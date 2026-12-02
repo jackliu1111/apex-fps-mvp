@@ -568,6 +568,29 @@ body:has(#review-page:not([hidden])) .workspace-status[hidden] {
 .clipping-workspace[data-layout="split"] > #analysis-page .library-status-badge[data-status="ready"] {
   color: #71717a;
 }
+.clipping-workspace[data-layout="split"] > #analysis-page .file.library-row:has(> .library-action-btn:not([hidden])) {
+  flex-wrap: wrap;
+  row-gap: 4px;
+  padding-top: 7px;
+  padding-bottom: 7px;
+}
+.clipping-workspace[data-layout="split"] > #analysis-page .file.library-row:has(> .library-action-btn:not([hidden])) > .library-row-identity {
+  flex: 1 1 100%;
+}
+.clipping-workspace[data-layout="split"] > #analysis-page .file.library-row:has(> .library-action-btn:not([hidden])) > .library-row-status {
+  margin-left: 0;
+  justify-content: flex-start;
+}
+.clipping-workspace[data-layout="split"] > #analysis-page .file.library-row > .library-action-btn {
+  margin-left: auto;
+  min-height: 22px;
+  padding: 2px 9px;
+  font-size: 11px;
+  font-weight: 550;
+  line-height: 1.3;
+  border-radius: var(--radius-pill);
+  flex: none;
+}
 .clipping-workspace[data-layout="split"] > #analysis-page .library-status-badge::before {
   width: 6px;
   height: 6px;
@@ -708,7 +731,7 @@ body:has(#review-page:not([hidden])) .workspace-status[hidden] {
 .welcome-center {
   margin: auto 0;
   width: 100%;
-  max-width: 720px;
+  max-width: 760px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -2456,12 +2479,14 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
     align-items: center;
     gap: 6px;
   }
+  .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .sidebar-collapse-toggle {
+    border-radius: 10px;
+  }
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .heading-label,
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .library-heading-title,
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .queue-footer,
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page #import-files .import-files-label,
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page #import-files .import-files-mode-tag,
-  .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .intake-folder-icon,
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .intake-label,
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .intake-value,
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .intake-auto-pill,
@@ -2476,31 +2501,27 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
     flex-direction: row;
     justify-content: center;
     align-items: center;
-    gap: 5px;
+    gap: 6px;
     width: auto;
   }
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .intake-control {
-    width: auto;
-    min-height: 28px;
-    border-radius: var(--radius-pill);
+    width: 34px;
+    height: 34px;
+    min-height: 34px;
+    justify-content: center;
+    border-radius: 10px;
   }
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .intake-control-main {
-    width: 28px;
-    height: 28px;
-    min-height: 28px;
+    width: 100%;
+    height: 100%;
+    min-height: 32px;
     padding: 0;
     justify-content: center;
-    border-radius: var(--radius-pill);
+    border-radius: 9px;
   }
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .intake-folder-badge {
-    width: auto;
-    height: auto;
-  }
-  .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .intake-dot {
-    position: static;
-    width: 8px;
-    height: 8px;
-    box-shadow: none;
+    width: 16px;
+    height: 16px;
   }
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .queue-heading-actions {
     flex: none;
@@ -2518,7 +2539,9 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
     padding: 6px 5px;
   }
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .file.library-row {
+    position: relative;
     display: flex;
+    flex-wrap: nowrap;
     align-items: center;
     justify-content: center;
     padding: 8px 4px;
@@ -2532,7 +2555,9 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
   }
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .library-row-identity,
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .library-row-status,
-  .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .library-row-summary {
+  .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .library-row-summary,
+  .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .library-action-btn,
+  .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .library-row-actions {
     display: none;
   }
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .library-rail-cell {
@@ -2540,7 +2565,7 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
     align-items: center;
     justify-content: center;
     gap: 5px;
-    position: relative;
+    position: static;
     width: 100%;
   }
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .library-rail-dot {
@@ -2569,8 +2594,8 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
   }
   .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .library-rail-new-dot {
     position: absolute;
-    top: -4px;
-    right: 0;
+    top: 4px;
+    right: 4px;
     width: 6px;
     height: 6px;
     border-radius: 50%;
