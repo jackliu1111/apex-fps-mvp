@@ -2,6 +2,8 @@ import { createMediaReadSource, acquirePreviewUrgent } from './media-read-source
 import { groupScoresAtTime } from './waveform-layers.mjs';
 import {
   buildAimReviewAnalysis,
+  createHudFiringTracker,
+  detectContentBounds,
   detectHealthBarInRgba,
   downsampleGray,
   estimateBackgroundFlowGray,
@@ -73,6 +75,7 @@ export async function extractAimReviewSession({
   playhead = null,
   sourceName = '',
   scoreTimeline = null,
+  firingOnly = true,
   onProgress = () => {},
   signal = null,
 }) {
@@ -127,6 +130,8 @@ export async function extractAimReviewSession({
     let prevDownGray = null;
     let prevBarCenter = null;
     let missedStreak = 0;
+    let contentBounds = null;
+    const hudTracker = createHudFiringTracker();
 
     onProgress({ phase: 'decoding', fraction: 0, frameCount: 0 });
 
@@ -143,6 +148,23 @@ export async function extractAimReviewSession({
 
       const imageData = analyzeCtx.getImageData(0, 0, analyzeW, analyzeH);
       const rgba = imageData.data;
+
+      // Refine non-black active content bounds across the first few frames (handles pillarboxed 21:9 / letterbox)
+      if (rawFrames.length < 4) {
+        const b = detectContentBounds(rgba, analyzeW, analyzeH);
+        if (!contentBounds) {
+          contentBounds = b;
+        } else {
+          contentBounds = {
+            right: Math.max(contentBounds.right, b.right),
+            top: Math.min(contentBounds.top, b.top),
+            bottom: Math.max(contentBounds.bottom, b.bottom),
+            height: Math.max(contentBounds.height, b.height),
+          };
+        }
+      }
+
+      const hud = hudTracker.update(rgba, analyzeW, analyzeH, relSourceTime, contentBounds);
 
       // Reset continuity anchor if target was lost for >6 consecutive frames so early flash cannot poison track
       if (missedStreak > 6) prevBarCenter = null;
@@ -172,11 +194,13 @@ export async function extractAimReviewSession({
       prevDownGray = downGray;
 
       // Reuse already-computed EfficientSED 40ms gunshot prediction score if available
-      let gunScore = 0.5;
+      let gunScore = 0;
+      let hasAudioScore = false;
       if (scoreTimeline) {
         const info = groupScoresAtTime(scoreTimeline, relSourceTime);
         if (info.status === 'ok' && info.scores && Number.isFinite(info.scores[0])) {
           gunScore = info.scores[0];
+          hasAudioScore = true;
         }
       }
 
@@ -190,6 +214,10 @@ export async function extractAimReviewSession({
         dgY,
         flowInliers,
         gunScore,
+        hasAudioScore,
+        hudValid: hud.hudValid,
+        ammoTick: hud.ammoTick,
+        weaponSwap: hud.weaponSwap,
       });
       previewBlobs.push(blob);
 
@@ -211,7 +239,7 @@ export async function extractAimReviewSession({
       }
     }
 
-    const analysis = buildAimReviewAnalysis({
+    const rawInput = {
       rawFrames,
       width: analyzeW,
       height: analyzeH,
@@ -219,12 +247,18 @@ export async function extractAimReviewSession({
       clipStart: win.start,
       clipEnd: win.end,
       sourceName,
+    };
+
+    const analysis = buildAimReviewAnalysis({
+      ...rawInput,
+      firingOnly,
     });
 
     onProgress({ phase: 'ready', fraction: 1, frameCount: rawFrames.length });
 
     return {
       analysis,
+      rawInput,
       previewBlobs,
       previewWidth: previewW,
       previewHeight: previewH,

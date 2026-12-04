@@ -41,7 +41,19 @@ import { createDiagnosticLog, collectDiagnostics, copyTextToClipboard } from './
 import { createAimReviewModal } from './aim-review-modal.mjs';
 
 const $ = (id) => document.getElementById(id);
-const aimReviewModal = $('aim-review-modal') ? createAimReviewModal({ root: $('aim-review-modal'), MB }) : null;
+const syncAimReviewButton = (expanded) => {
+  const btn = $('aim-review-btn');
+  if (btn) btn.setAttribute('aria-expanded', String(Boolean(expanded)));
+};
+const aimReviewModal = $('aim-review-modal')
+  ? createAimReviewModal({
+    root: $('aim-review-modal'),
+    MB,
+    onOpen: () => syncAimReviewButton(true),
+    onClose: () => syncAimReviewButton(false),
+  })
+  : null;
+syncAimReviewButton(false);
 const libraryPreview = isLibraryPreview();
 const workspacePreview = isWorkspacePreview();
 const bindings = new Map(), identified = new WeakMap(), pendingImports = new Map();
@@ -1320,6 +1332,11 @@ if ($('aim-review-btn')) {
     const clip = selectedClip();
     const record = saved ? bindings.get(saved.id) : null;
     if (!saved || !clip || clip.provisional || !(clip.end > clip.start) || !record?.file || !aimReviewModal) return;
+    const sessionKey = `${saved.id}:${clip.start.toFixed(3)}:${clip.end.toFixed(3)}`;
+    if (aimReviewModal.isOpen() && aimReviewModal.getActiveKey?.() === sessionKey) {
+      aimReviewModal.close();
+      return;
+    }
     player.pause();
     await aimReviewModal.open({
       file: record.file,
@@ -1329,6 +1346,7 @@ if ($('aim-review-btn')) {
       playhead: saved.review.position,
       sourceName: record.file?.name || saved.name || '',
       scoreTimeline: record.scoreTimeline || null,
+      sessionKey,
     });
   });
 }

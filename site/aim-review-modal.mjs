@@ -1,17 +1,28 @@
 import { t } from './i18n.js';
+import { buildAimReviewAnalysis } from './aim-review-engine.mjs';
 import { extractAimReviewSession } from './aim-review-extractor.mjs';
 
 const MAX_BITMAP_CACHE = 12;
 
 function getStateMeta(state) {
   switch (state) {
-    case 'on_target': return { label: t('aim_state_on_target'), short: t('aim_short_on_target'), color: '#38e589' };
-    case 'lag':       return { label: t('aim_state_lag'), short: t('aim_short_lag'), color: '#ff4d5e' };
-    case 'overshoot': return { label: t('aim_state_overshoot'), short: t('aim_short_overshoot'), color: '#ff9f43' };
-    case 'aim_high':  return { label: t('aim_state_aim_high'), short: t('aim_short_aim_high'), color: '#d67bff' };
-    case 'aim_low':   return { label: t('aim_state_aim_low'), short: t('aim_short_aim_low'), color: '#38d9ff' };
-    case 'off_gate':  return { label: t('aim_state_off_gate'), short: t('aim_short_off_gate'), color: '#7a879a' };
-    default:          return { label: t('aim_state_no_target'), short: t('aim_short_no_target'), color: '#5b6575' };
+    case 'on_target':  return { label: t('aim_state_on_target'),  short: t('aim_short_on_target'),  color: '#16a34a', videoColor: '#38e589', idle: false };
+    case 'lag':        return { label: t('aim_state_lag'),        short: t('aim_short_lag'),        color: '#dc2626', videoColor: '#ff4d5e', idle: false };
+    case 'overshoot':  return { label: t('aim_state_overshoot'),  short: t('aim_short_overshoot'),  color: '#ea580c', videoColor: '#ff9f43', idle: false };
+    case 'aim_high':   return { label: t('aim_state_aim_high'),   short: t('aim_short_aim_high'),   color: '#9333ea', videoColor: '#d67bff', idle: false };
+    case 'aim_low':    return { label: t('aim_state_aim_low'),    short: t('aim_short_aim_low'),    color: '#0284c7', videoColor: '#38d9ff', idle: false };
+    case 'not_firing': return { label: t('aim_state_not_firing'), short: t('aim_short_not_firing'), color: '#71717a', videoColor: '#a1a1aa', idle: true };
+    case 'off_gate':   return { label: t('aim_state_off_gate'),   short: t('aim_short_off_gate'),   color: '#71717a', videoColor: '#94a3b8', idle: true };
+    default:           return { label: t('aim_state_no_target'),  short: t('aim_short_no_target'),  color: '#71717a', videoColor: '#94a3b8', idle: true };
+  }
+}
+
+function getFiringModeLabel(mode) {
+  switch (mode) {
+    case 'hud+audio': return t('aim_firing_mode_hud_audio');
+    case 'hud':       return t('aim_firing_mode_hud');
+    case 'audio':     return t('aim_firing_mode_audio');
+    default:          return t('aim_firing_mode_none');
   }
 }
 
@@ -49,13 +60,14 @@ function syncCanvasSize(canvas, cssW, cssH) {
 }
 
 /**
- * Create the ephemeral V1 Aim Review triple-view modal controller.
+ * Create the ephemeral Aim Review floating window controller.
  * Nothing is stored to disk/IndexedDB/localStorage; closing frees all frames and bitmaps.
  */
-export function createAimReviewModal({ root, MB, onClose = () => {} }) {
-  if (!root) throw new Error('Aim review modal root element is required');
+export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = () => {} }) {
+  if (!root) throw new Error('Aim review floating window root element is required');
 
   const $ = (sel) => root.querySelector(sel);
+  const dragHandle = $('[data-aim-drag-handle]');
   const elMeta = $('[data-aim-meta]');
   const elKpiRow = $('[data-aim-kpis]');
   const elLoading = $('[data-aim-loading]');
@@ -77,25 +89,31 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
   const elTimelineLegend = $('[data-aim-timeline-legend]');
   const elMissStrip = $('[data-aim-miss-strip]');
 
+  const btnExpand = $('[data-aim-expand]');
   const btnClose = $('[data-aim-close]');
   const btnCancel = $('[data-aim-cancel]');
   const btnEmptyClose = $('[data-aim-empty-close]');
+  const btnShowAll = $('[data-aim-show-all]');
   const btnPlay = $('[data-aim-play]');
   const btnPrev = $('[data-aim-prev]');
   const btnNext = $('[data-aim-next]');
   const btnLoop = $('[data-aim-loop]');
 
+  const optFiringOnly = $('[data-aim-opt="firingOnly"]');
   const optTether = $('[data-aim-opt="tether"]');
   const optVel = $('[data-aim-opt="vel"]');
   const optPip = $('[data-aim-opt="pip"]');
   const optGunWeight = $('[data-aim-opt="gunWeight"]');
 
   let openState = false;
+  let activeKey = null;
   let abortController = null;
-  let session = null; // { analysis, previewBlobs, previewWidth, previewHeight, window }
+  let session = null; // { analysis, rawInput, previewBlobs, previewWidth, previewHeight, window }
   let bitmapCache = new Map(); // frameIdx -> ImageBitmap (LRU)
   let chipEntries = [];
 
+  let firingOnly = optFiringOnly ? Boolean(optFiringOnly.checked) : true;
+  let expanded = false;
   let curFrame = 0;
   let playing = false;
   let playbackSpeed = 0.25;
@@ -107,6 +125,43 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
   let playAnchorVideoSec = 0;
   let draggingTimeline = false;
   let renderToken = 0;
+
+  // Floating window drag state
+  let dragState = null;
+
+  function clampFloatingPosition({ fitFull = false } = {}) {
+    if (!openState || root.dataset.positioned !== 'true') return;
+    const rect = root.getBoundingClientRect();
+    const vw = window.innerWidth;
+    const vh = window.innerHeight;
+    const margin = 10;
+    const maxLeft = Math.max(margin, vw - Math.min(rect.width, vw - margin * 2) - margin);
+    const minLeft = fitFull ? margin : Math.min(margin, -(rect.width - 160));
+    const maxTop = fitFull
+      ? Math.max(margin, vh - Math.min(rect.height, vh - margin * 2) - margin)
+      : Math.max(margin, vh - 56);
+    const curLeft = parseFloat(root.style.left) || rect.left;
+    const curTop = parseFloat(root.style.top) || rect.top;
+    const nextLeft = Math.max(minLeft, Math.min(maxLeft, curLeft));
+    const nextTop = Math.max(margin, Math.min(maxTop, curTop));
+    root.style.left = `${Math.round(nextLeft)}px`;
+    root.style.top = `${Math.round(nextTop)}px`;
+  }
+
+  function resetFloatingPosition() {
+    delete root.dataset.positioned;
+    root.style.left = '';
+    root.style.top = '';
+  }
+
+  function updateExpandButton() {
+    root.dataset.size = expanded ? 'expanded' : 'compact';
+    if (btnExpand) {
+      const lbl = expanded ? t('aim_compact_aria') : t('aim_expand_aria');
+      btnExpand.setAttribute('aria-label', lbl);
+      btnExpand.title = lbl;
+    }
+  }
 
   function clearBitmapCache() {
     for (const bmp of bitmapCache.values()) {
@@ -157,10 +212,15 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
 
   function updateTimelineLegend() {
     if (!elTimelineLegend) return;
+    const showFiringBand = Boolean(session?.analysis?.meta?.firingOnly && session?.analysis?.meta?.firingMode !== 'none');
+    const firingItem = showFiringBand
+      ? `<span class="aim-legend-item"><span class="aim-swatch aim-swatch-firing"></span> ${t('aim_legend_firing_band')}</span>`
+      : '';
     if (timelineAxis === 'err') {
       elTimelineLegend.innerHTML = `
         <span class="aim-legend-item"><span class="aim-swatch aim-swatch-err"></span> ${t('aim_legend_err_curve')}</span>
         <span class="aim-legend-item"><span class="aim-swatch aim-swatch-thresh"></span> ${t('aim_legend_err_thresh')}</span>
+        ${firingItem}
         <span class="aim-legend-item"><span class="aim-swatch aim-swatch-gun"></span> ${t('aim_legend_gun_bars')}</span>
       `;
     } else {
@@ -170,6 +230,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
         <span class="aim-legend-item"><span class="aim-swatch aim-swatch-aim"></span> ${t('aim_legend_aim_curve')}</span>
         <span class="aim-legend-item"><span class="aim-swatch aim-swatch-miss-area"></span> ${t('aim_legend_miss_area')}</span>
         <span class="aim-legend-item"><span class="aim-swatch aim-swatch-hit-area"></span> ${t('aim_legend_hit_area')}</span>
+        ${firingItem}
         <span class="aim-legend-item"><span class="aim-swatch aim-swatch-gun"></span> ${t('aim_legend_gun_bars')}</span>
       `;
     }
@@ -179,7 +240,6 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     if (!session || idx < 0 || idx >= session.previewBlobs.length) return null;
     if (bitmapCache.has(idx)) {
       const bmp = bitmapCache.get(idx);
-      // Touch LRU order
       bitmapCache.delete(idx);
       bitmapCache.set(idx, bmp);
       return bmp;
@@ -220,25 +280,40 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     const sy = h / DATA.meta.height;
     const cx = DATA.meta.crosshair[0] * sx;
     const cy = DATA.meta.crosshair[1] * sy;
+    const isIdle = sm.idle || !s.target;
 
     if (elStatePill) {
       elStatePill.textContent = sm.label;
-      elStatePill.style.color = sm.color;
-      elStatePill.style.borderColor = sm.color;
+      elStatePill.dataset.idle = String(isIdle);
+      if (isIdle) {
+        elStatePill.style.color = '';
+        elStatePill.style.borderColor = '';
+      } else {
+        elStatePill.style.color = sm.color;
+        elStatePill.style.borderColor = `${sm.color}55`;
+      }
     }
     if (elMetricPill) {
-      const errMag = Math.hypot(s.errNorm[0], s.errNorm[1]);
-      elMetricPill.textContent = t('aim_live_metric', {
-        frame: String(idx).padStart(3, '0'),
-        time: s.sourceTime.toFixed(2),
-        err: errMag.toFixed(2),
-        gun: Math.round(s.gunScore * 100),
-      });
+      if (isIdle) {
+        elMetricPill.textContent = t('aim_live_metric_idle', {
+          frame: String(idx).padStart(3, '0'),
+          time: s.sourceTime.toFixed(2),
+          gun: Math.round(s.gunScore * 100),
+        });
+      } else {
+        const errMag = Math.hypot(s.errNorm[0], s.errNorm[1]);
+        elMetricPill.textContent = t('aim_live_metric', {
+          frame: String(idx).padStart(3, '0'),
+          time: s.sourceTime.toFixed(2),
+          err: errMag.toFixed(2),
+          gun: Math.round(s.gunScore * 100),
+        });
+      }
     }
 
-    // Center crosshair
+    // Center crosshair (quiet when non-firing/no-target, crisp when tracking)
     ctx.save();
-    ctx.strokeStyle = 'rgba(255,255,255,0.88)';
+    ctx.strokeStyle = isIdle ? 'rgba(255, 255, 255, 0.55)' : 'rgba(255, 255, 255, 0.90)';
     ctx.lineWidth = 1.5;
     const r = 9;
     ctx.beginPath();
@@ -249,6 +324,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     ctx.stroke();
     ctx.restore();
 
+    // Suppress all target overlays on non-firing / no-target frames
     if (!s.target) return;
 
     const [bx, by, bw, bh] = s.target.bbox;
@@ -260,18 +336,19 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     const tax = ax * sx;
     const tay = ay * sy;
     const gunBoost = optGunWeight?.checked ? (0.4 + 0.6 * s.gunScore) : 1.0;
+    const vc = sm.videoColor;
 
-    // Target box & ellipse
+    // Target box & hitbox ellipse
     ctx.save();
-    ctx.strokeStyle = sm.color;
+    ctx.strokeStyle = vc;
     ctx.globalAlpha = s.inGate ? (0.55 + 0.45 * gunBoost) : 0.35;
     ctx.lineWidth = s.state === 'on_target' ? 1.8 : 2.2;
     ctx.strokeRect(rx, ry, rw, rh);
     ctx.beginPath();
     ctx.ellipse(tax, tay, rw * 0.5, rh * 0.5, 0, 0, Math.PI * 2);
-    ctx.fillStyle = s.state === 'on_target' ? 'rgba(56,229,137,0.16)' : 'rgba(255,77,94,0.10)';
+    ctx.fillStyle = s.state === 'on_target' ? 'rgba(56,229,137,0.16)' : 'rgba(255,77,94,0.12)';
     ctx.fill();
-    ctx.fillStyle = sm.color;
+    ctx.fillStyle = vc;
     ctx.beginPath();
     ctx.arc(tax, tay, 3.2, 0, Math.PI * 2);
     ctx.fill();
@@ -282,12 +359,12 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     if (optTether?.checked && s.inGate) {
       const isMiss = s.state !== 'on_target';
       ctx.save();
-      ctx.strokeStyle = sm.color;
-      ctx.lineWidth = isMiss ? (2.0 + 2.2 * gunBoost) : 1.2;
-      ctx.globalAlpha = isMiss ? (0.6 + 0.4 * gunBoost) : 0.45;
+      ctx.strokeStyle = vc;
+      ctx.lineWidth = isMiss ? (2.0 + 2.0 * gunBoost) : 1.2;
+      ctx.globalAlpha = isMiss ? (0.65 + 0.35 * gunBoost) : 0.45;
       if (isMiss) {
-        ctx.shadowColor = sm.color;
-        ctx.shadowBlur = 8;
+        ctx.shadowColor = vc;
+        ctx.shadowBlur = 7;
       }
       ctx.beginPath();
       ctx.moveTo(cx, cy);
@@ -299,14 +376,14 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
         const my = (cy + tay) * 0.5 - 8;
         const txt = `${sm.short} ${errMag.toFixed(1)}×`;
         ctx.shadowBlur = 0;
-        ctx.font = '700 11px -apple-system, BlinkMacSystemFont, sans-serif';
+        ctx.font = '600 11px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
         const tw = ctx.measureText(txt).width + 10;
-        ctx.fillStyle = 'rgba(12, 15, 20, 0.86)';
+        ctx.fillStyle = 'rgba(20, 22, 25, 0.84)';
         ctx.fillRect(mx - 4, my - 12, tw, 17);
-        ctx.strokeStyle = sm.color;
+        ctx.strokeStyle = vc;
         ctx.lineWidth = 1;
         ctx.strokeRect(mx - 4, my - 12, tw, 17);
-        ctx.fillStyle = sm.color;
+        ctx.fillStyle = vc;
         ctx.fillText(txt, mx + 1, my);
       }
       ctx.restore();
@@ -323,7 +400,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
 
     // Target-Stabilized 2.5x Zoom PiP
     if (optPip?.checked && bmp) {
-      const pipSize = Math.min(196, Math.max(132, Math.round(w * 0.24)));
+      const pipSize = Math.min(184, Math.max(122, Math.round(w * 0.23)));
       const pad = 10;
       const px0 = w - pipSize - pad;
       const py0 = pad;
@@ -338,7 +415,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
       const bmpScaleY = bmp.height / DATA.meta.height;
 
       ctx.save();
-      ctx.fillStyle = '#090c11';
+      ctx.fillStyle = '#141619';
       ctx.fillRect(px0 - 2, py0 - 2, pipSize + 4, pipSize + 4);
       ctx.beginPath();
       ctx.rect(px0, py0, pipSize, pipSize);
@@ -359,7 +436,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
       const zoom = pipSize / srcCropOrig;
       const pbx = px0 + (bx - sx0) * zoom;
       const pby = py0 + (by - sy0) * zoom;
-      ctx.strokeStyle = sm.color;
+      ctx.strokeStyle = vc;
       ctx.lineWidth = 1.6;
       ctx.strokeRect(pbx, pby, bw * zoom, bh * zoom);
 
@@ -371,7 +448,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
         const f1 = DATA.frames[k + 1];
         if (!f0.target || !f1.target || !f1.inGate) continue;
         const frac = (k - (idx - trailFrames)) / trailFrames;
-        const c = getStateMeta(f1.state).color;
+        const c = getStateMeta(f1.state).videoColor;
         ctx.strokeStyle = c;
         ctx.globalAlpha = 0.16 + 0.78 * frac;
         ctx.lineWidth = 1.5 + 1.8 * frac;
@@ -384,7 +461,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
 
       const pCx = px0 + (DATA.meta.crosshair[0] - sx0) * zoom;
       const pCy = py0 + (DATA.meta.crosshair[1] - sy0) * zoom;
-      ctx.strokeStyle = sm.color;
+      ctx.strokeStyle = vc;
       ctx.lineWidth = 1.8;
       ctx.beginPath();
       ctx.moveTo(pTax, pTay);
@@ -392,22 +469,22 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
       ctx.stroke();
 
       ctx.strokeStyle = '#ffffff';
-      ctx.fillStyle = sm.color;
+      ctx.fillStyle = vc;
       ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(pCx, pCy, 4.4, 0, Math.PI * 2);
+      ctx.arc(pCx, pCy, 4.2, 0, Math.PI * 2);
       ctx.fill();
       ctx.stroke();
 
-      ctx.fillStyle = 'rgba(10, 14, 20, 0.78)';
+      ctx.fillStyle = 'rgba(20, 22, 25, 0.78)';
       ctx.fillRect(px0, py0, pipSize, 20);
-      ctx.fillStyle = '#e6edf7';
-      ctx.font = '600 10.5px -apple-system, BlinkMacSystemFont, sans-serif';
+      ctx.fillStyle = '#f4f4f5';
+      ctx.font = '600 10.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
       ctx.fillText(t('aim_pip_label'), px0 + 6, py0 + 13.5);
       ctx.restore();
 
-      ctx.strokeStyle = sm.color;
-      ctx.lineWidth = 1.8;
+      ctx.strokeStyle = vc;
+      ctx.lineWidth = 1.6;
       ctx.strokeRect(px0, py0, pipSize, pipSize);
     }
   }
@@ -433,34 +510,37 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     const toX = (u) => cx + Math.max(-maxUnits, Math.min(maxUnits, u)) * unitPx;
     const toY = (v) => cy - Math.max(-maxUnits, Math.min(maxUnits, v)) * unitPx;
 
+    // Subtle directional quadrant washes on light #f8f9fb well
     if (radarMode !== 'raw') {
-      ctx.fillStyle = 'rgba(255, 77, 94, 0.055)';
+      ctx.fillStyle = 'rgba(220, 38, 38, 0.045)';
       ctx.fillRect(0, 0, cx, h);
-      ctx.fillStyle = 'rgba(255, 159, 67, 0.045)';
+      ctx.fillStyle = 'rgba(234, 88, 12, 0.04)';
       ctx.fillRect(cx, 0, w - cx, h);
     }
 
+    // Concentric hitbox rings
     [1, 2, 3].forEach((r) => {
       ctx.beginPath();
       ctx.arc(cx, cy, r * unitPx, 0, Math.PI * 2);
       if (r === 1) {
-        ctx.fillStyle = 'rgba(56, 229, 137, 0.11)';
+        ctx.fillStyle = 'rgba(22, 163, 74, 0.09)';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(56, 229, 137, 0.72)';
-        ctx.lineWidth = 1.6;
+        ctx.strokeStyle = 'rgba(22, 163, 74, 0.62)';
+        ctx.lineWidth = 1.5;
       } else {
-        ctx.strokeStyle = 'rgba(139, 155, 180, 0.16)';
+        ctx.strokeStyle = 'rgba(113, 113, 122, 0.22)';
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 4]);
       }
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = 'rgba(139, 155, 180, 0.55)';
-      ctx.font = '10px -apple-system, sans-serif';
+      ctx.fillStyle = '#71717a';
+      ctx.font = '10px "Inter", -apple-system, sans-serif';
       ctx.fillText(`${r}×`, cx + r * unitPx + 3, cy - 3);
     });
 
-    ctx.strokeStyle = 'rgba(139, 155, 180, 0.25)';
+    // Crosshair axes
+    ctx.strokeStyle = 'rgba(113, 113, 122, 0.24)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(10, cy); ctx.lineTo(w - 10, cy);
@@ -469,8 +549,8 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
 
     // Stylized target silhouette
     ctx.save();
-    ctx.fillStyle = 'rgba(56, 229, 137, 0.22)';
-    ctx.strokeStyle = 'rgba(56, 229, 137, 0.55)';
+    ctx.fillStyle = 'rgba(22, 163, 74, 0.16)';
+    ctx.strokeStyle = 'rgba(22, 163, 74, 0.55)';
     ctx.lineWidth = 1.2;
     ctx.beginPath();
     ctx.arc(cx, cy - unitPx * 0.58, unitPx * 0.24, 0, Math.PI * 2);
@@ -487,63 +567,63 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     ctx.restore();
 
     if (radarMode !== 'raw') {
-      drawArrow(ctx, cx + 10, h - 20, cx + 64, h - 20, '#38d9ff', 2);
-      ctx.fillStyle = '#38d9ff';
-      ctx.font = '600 10.5px -apple-system, sans-serif';
+      drawArrow(ctx, cx + 10, h - 18, cx + 60, h - 18, '#0284c7', 1.9);
+      ctx.fillStyle = '#0284c7';
+      ctx.font = '600 10.5px "Inter", -apple-system, sans-serif';
       ctx.textAlign = 'right';
-      ctx.fillText(t('aim_radar_motion_dir'), cx + 4, h - 16);
+      ctx.fillText(t('aim_radar_motion_dir'), cx + 4, h - 14);
       ctx.textAlign = 'left';
     }
 
-    ctx.font = '600 11px -apple-system, sans-serif';
+    ctx.font = '600 10.5px "Inter", -apple-system, sans-serif';
     if (radarMode === 'aligned2d') {
-      ctx.fillStyle = 'rgba(255, 77, 94, 0.88)';
-      ctx.fillText(t('aim_radar_2d_left'), 10, 19);
-      ctx.fillStyle = 'rgba(255, 159, 67, 0.88)';
+      ctx.fillStyle = '#dc2626';
+      ctx.fillText(t('aim_radar_2d_left'), 10, 18);
+      ctx.fillStyle = '#ea580c';
       ctx.textAlign = 'right';
-      ctx.fillText(t('aim_radar_2d_right'), w - 10, 19);
+      ctx.fillText(t('aim_radar_2d_right'), w - 10, 18);
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(139, 155, 180, 0.72)';
-      ctx.fillText(t('aim_radar_2d_top'), cx, 35);
-      ctx.fillText(t('aim_radar_2d_bot'), cx, h - 34);
+      ctx.fillStyle = '#71717a';
+      ctx.fillText(t('aim_radar_2d_top'), cx, 33);
+      ctx.fillText(t('aim_radar_2d_bot'), cx, h - 32);
       ctx.textAlign = 'left';
     } else if (radarMode === 'alignedH') {
-      ctx.fillStyle = 'rgba(255, 77, 94, 0.88)';
-      ctx.fillText(t('aim_radar_h_left'), 10, 19);
-      ctx.fillStyle = 'rgba(255, 159, 67, 0.88)';
+      ctx.fillStyle = '#dc2626';
+      ctx.fillText(t('aim_radar_h_left'), 10, 18);
+      ctx.fillStyle = '#ea580c';
       ctx.textAlign = 'right';
-      ctx.fillText(t('aim_radar_h_right'), w - 10, 19);
+      ctx.fillText(t('aim_radar_h_right'), w - 10, 18);
       ctx.textAlign = 'center';
-      ctx.fillStyle = 'rgba(214, 123, 255, 0.85)';
-      ctx.fillText(t('aim_radar_h_top'), cx, 35);
-      ctx.fillStyle = 'rgba(56, 217, 255, 0.85)';
-      ctx.fillText(t('aim_radar_h_bot'), cx, h - 34);
+      ctx.fillStyle = '#9333ea';
+      ctx.fillText(t('aim_radar_h_top'), cx, 33);
+      ctx.fillStyle = '#0284c7';
+      ctx.fillText(t('aim_radar_h_bot'), cx, h - 32);
       ctx.textAlign = 'left';
     } else {
-      ctx.fillStyle = 'rgba(139, 155, 180, 0.82)';
-      ctx.fillText(t('aim_radar_raw_left'), 10, 19);
+      ctx.fillStyle = '#52525b';
+      ctx.fillText(t('aim_radar_raw_left'), 10, 18);
       ctx.textAlign = 'right';
-      ctx.fillText(t('aim_radar_raw_right'), w - 10, 19);
+      ctx.fillText(t('aim_radar_raw_right'), w - 10, 18);
       ctx.textAlign = 'center';
-      ctx.fillText(t('aim_radar_raw_top'), cx, 35);
-      ctx.fillText(t('aim_radar_raw_bot'), cx, h - 14);
+      ctx.fillText(t('aim_radar_raw_top'), cx, 33);
+      ctx.fillText(t('aim_radar_raw_bot'), cx, h - 12);
       ctx.textAlign = 'left';
     }
 
-    // Ghost scatter of all gated frames
+    // Ghost scatter of active gated frames only
     for (let i = 0; i < DATA.frames.length; i++) {
       const f = DATA.frames[i];
       if (!f.inGate || !f.target) continue;
       const [u, v] = getRadarCoords(f);
       ctx.fillStyle = getStateMeta(f.state).color;
-      ctx.globalAlpha = optGunWeight?.checked ? (0.08 + 0.24 * f.gunScore) : 0.16;
+      ctx.globalAlpha = optGunWeight?.checked ? (0.12 + 0.28 * f.gunScore) : 0.22;
       ctx.beginPath();
-      ctx.arc(toX(u), toY(v), 2.2 + (optGunWeight?.checked ? f.gunScore * 1.4 : 0), 0, Math.PI * 2);
+      ctx.arc(toX(u), toY(v), 2.3 + (optGunWeight?.checked ? f.gunScore * 1.2 : 0), 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = 1;
 
-    // 0.55s comet trail
+    // 0.55s comet trail (active frames only)
     const trailLen = Math.max(15, Math.round(DATA.meta.fps * 0.55));
     const startK = Math.max(0, idx - trailLen);
     for (let k = startK; k < idx; k++) {
@@ -555,8 +635,8 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
       const frac = (k - startK + 1) / trailLen;
       const gw = optGunWeight?.checked ? (0.45 + 0.55 * f1.gunScore) : 1.0;
       ctx.strokeStyle = getStateMeta(f1.state).color;
-      ctx.globalAlpha = (0.12 + 0.88 * frac) * gw;
-      ctx.lineWidth = (1.5 + 3.0 * frac) * (0.7 + 0.4 * gw);
+      ctx.globalAlpha = (0.16 + 0.84 * frac) * gw;
+      ctx.lineWidth = (1.5 + 2.6 * frac) * (0.75 + 0.35 * gw);
       ctx.beginPath();
       ctx.moveTo(toX(u0), toY(v0));
       ctx.lineTo(toX(u1), toY(v1));
@@ -572,7 +652,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
       const sm = getStateMeta(cur.state);
 
       ctx.strokeStyle = sm.color;
-      ctx.lineWidth = 1.6;
+      ctx.lineWidth = 1.5;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
       ctx.moveTo(cx, cy);
@@ -583,7 +663,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
       ctx.beginPath();
       ctx.arc(px, py, 9.5, 0, Math.PI * 2);
       ctx.fillStyle = sm.color;
-      ctx.globalAlpha = 0.25;
+      ctx.globalAlpha = 0.18;
       ctx.fill();
       ctx.globalAlpha = 1;
 
@@ -592,7 +672,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
       ctx.fillStyle = sm.color;
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 1.7;
+      ctx.lineWidth = 2;
       ctx.stroke();
     }
   }
@@ -608,52 +688,68 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     const N = DATA.frames.length;
     if (!N) return;
 
-    const padL = 44;
+    const padL = 42;
     const padR = 14;
-    const padT = 12;
-    const padB = 24;
+    const padT = 10;
+    const padB = 22;
     const plotW = w - padL - padR;
     const plotH = h - padT - padB;
     const xOf = (i) => padL + (i / Math.max(N - 1, 1)) * plotW;
+
+    // Firing-phase highlight bands (matching airy sky-blue selection palette in DESIGN.md)
+    if (DATA.meta.firingOnly && DATA.meta.firingMode !== 'none' && DATA.meta.firingSpans?.length) {
+      for (const span of DATA.meta.firingSpans) {
+        const x0 = xOf(span.startFrame);
+        const x1 = xOf(span.endFrame);
+        const bw = Math.max(3, x1 - x0);
+        ctx.fillStyle = 'rgba(59, 130, 246, 0.08)';
+        ctx.fillRect(x0, padT, bw, plotH);
+        ctx.fillStyle = '#60a5fa';
+        ctx.fillRect(x0, padT, bw, 2.5);
+      }
+    }
 
     // Miss segment bands
     for (const seg of DATA.missSegments) {
       const col = getStateMeta(seg.type).color;
       const x0 = xOf(seg.startFrame);
       const x1 = xOf(seg.endFrame);
+      const bw = Math.max(3, x1 - x0);
       ctx.fillStyle = col;
-      ctx.globalAlpha = 0.11;
-      ctx.fillRect(x0, padT, Math.max(3, x1 - x0), plotH);
+      ctx.globalAlpha = 0.09;
+      ctx.fillRect(x0, padT, bw, plotH);
       ctx.globalAlpha = 0.85;
-      ctx.fillRect(x0, padT + plotH - 4, Math.max(3, x1 - x0), 4);
+      ctx.fillRect(x0, padT + plotH - 3.5, bw, 3.5);
     }
     ctx.globalAlpha = 1;
 
-    // Gunshot score bars
+    // Gunshot score bars (vermilion red matching DISPLAY_GROUPS[0] #dc3b26)
     const gunMaxH = plotH * 0.28;
     const barW = Math.max(2, plotW / N);
+    ctx.fillStyle = 'rgba(220, 59, 38, 0.24)';
     for (let i = 0; i < N; i++) {
       const bh = DATA.frames[i].gunScore * gunMaxH;
-      ctx.fillStyle = 'rgba(255, 212, 59, 0.24)';
-      ctx.fillRect(xOf(i) - barW * 0.5, padT + plotH - 5 - bh, barW, bh);
+      if (bh > 0.5) {
+        ctx.fillRect(xOf(i) - barW * 0.5, padT + plotH - 4 - bh, barW, bh);
+      }
     }
 
     if (timelineAxis === 'err') {
-      const vals = DATA.frames.map((f) => (f.inGate ? Math.min(5, Math.hypot(f.errNorm[0], f.errNorm[1])) : null));
+      const vals = DATA.frames.map((f) => (f.inGate && f.target ? Math.min(5, Math.hypot(f.errNorm[0], f.errNorm[1])) : null));
       const maxV = 4.5;
       const yOf = (v) => padT + plotH - (v / maxV) * plotH;
 
       [1.1, 2.0, 3.0, 4.0].forEach((gv) => {
         const y = yOf(gv);
-        ctx.strokeStyle = gv === 1.1 ? 'rgba(56,229,137,0.65)' : 'rgba(139,155,180,0.14)';
-        ctx.lineWidth = gv === 1.1 ? 1.4 : 1;
-        ctx.setLineDash(gv === 1.1 ? [5, 4] : []);
+        ctx.strokeStyle = gv === 1.1 ? 'rgba(22, 163, 74, 0.65)' : 'rgba(113, 113, 122, 0.16)';
+        ctx.lineWidth = gv === 1.1 ? 1.3 : 1;
+        ctx.setLineDash(gv === 1.1 ? [4, 4] : []);
         ctx.beginPath();
         ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
         ctx.stroke();
         ctx.setLineDash([]);
-        ctx.fillStyle = gv === 1.1 ? '#38e589' : '#7a879a';
-        ctx.font = '10px -apple-system, sans-serif';
+        ctx.fillStyle = gv === 1.1 ? '#15803d' : '#71717a';
+        ctx.font = '10px "Inter", -apple-system, sans-serif';
         ctx.fillText(`${gv.toFixed(1)}×`, 6, y + 3);
       });
 
@@ -665,7 +761,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
         const y0 = yOf(vals[i]);
         const y1 = yOf(vals[i + 1]);
         if (vals[i] > 1.1 || vals[i + 1] > 1.1) {
-          ctx.fillStyle = 'rgba(255, 77, 94, 0.28)';
+          ctx.fillStyle = 'rgba(220, 38, 38, 0.22)';
           ctx.beginPath();
           ctx.moveTo(x0, Math.min(y0, yThresh));
           ctx.lineTo(x1, Math.min(y1, yThresh));
@@ -675,7 +771,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
           ctx.fill();
         }
         ctx.strokeStyle = getStateMeta(DATA.frames[i + 1].state).color;
-        ctx.lineWidth = 2.2;
+        ctx.lineWidth = 2.1;
         ctx.beginPath();
         ctx.moveTo(x0, y0);
         ctx.lineTo(x1, y1);
@@ -693,7 +789,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
         }
       }
       if (!Number.isFinite(minV)) { minV = -100; maxV = 100; }
-      const padV = Math.max(30, (maxV - minV) * 0.12);
+      const padV = Math.max(30, (maxV - minV) * 0.14);
       minV -= padV;
       maxV += padV;
       const yOf = (v) => padT + plotH - ((v - minV) / Math.max(maxV - minV, 1)) * plotH;
@@ -701,13 +797,13 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
       for (let g = 0; g <= 3; g++) {
         const v = minV + (g / 3) * (maxV - minV);
         const y = yOf(v);
-        ctx.strokeStyle = 'rgba(139,155,180,0.12)';
+        ctx.strokeStyle = 'rgba(113, 113, 122, 0.14)';
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
         ctx.stroke();
-        ctx.fillStyle = '#7a879a';
-        ctx.font = '10px -apple-system, sans-serif';
+        ctx.fillStyle = '#71717a';
+        ctx.font = '10px "Inter", -apple-system, sans-serif';
         ctx.fillText(`${Math.round(v)}`, 6, y + 3);
       }
 
@@ -724,8 +820,8 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
         const isMiss = f1.inGate && f1.state !== 'on_target';
         const gw = optGunWeight?.checked ? (0.45 + 0.55 * f1.gunScore) : 0.9;
         ctx.fillStyle = isMiss
-          ? `rgba(255, 77, 94, ${(0.18 + 0.34 * gw).toFixed(2)})`
-          : (f1.inGate ? 'rgba(56, 229, 137, 0.22)' : 'rgba(139,155,180,0.08)');
+          ? `rgba(220, 38, 38, ${(0.14 + 0.24 * gw).toFixed(2)})`
+          : (f1.inGate ? 'rgba(22, 163, 74, 0.20)' : 'rgba(113, 113, 122, 0.08)');
         ctx.beginPath();
         ctx.moveTo(x0, yt0); ctx.lineTo(x1, yt1);
         ctx.lineTo(x1, ya1); ctx.lineTo(x0, ya0);
@@ -733,8 +829,9 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
         ctx.fill();
       }
 
-      ctx.strokeStyle = '#38d9ff';
-      ctx.lineWidth = 2.2;
+      // Target curve (ocean cyan-blue)
+      ctx.strokeStyle = '#0284c7';
+      ctx.lineWidth = 2.1;
       ctx.beginPath();
       let started = false;
       for (let i = 0; i < N; i++) {
@@ -746,42 +843,44 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
       }
       ctx.stroke();
 
-      ctx.strokeStyle = '#ff9f43';
-      ctx.lineWidth = 2.2;
-      ctx.beginPath();
-      for (let i = 0; i < N; i++) {
-        const x = xOf(i);
-        const y = yOf(DATA.frames[i].unwrapped[keyA]);
-        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      // Aim trajectory curve (orange; subtle outside active firing spans so active spans stand out)
+      for (let i = 0; i < N - 1; i++) {
+        const active = !DATA.meta.firingOnly || DATA.meta.firingMode === 'none' || DATA.frames[i].firing || DATA.frames[i + 1].firing;
+        ctx.strokeStyle = active ? '#ea580c' : 'rgba(234, 88, 12, 0.28)';
+        ctx.lineWidth = active ? 2.1 : 1.25;
+        ctx.beginPath();
+        ctx.moveTo(xOf(i), yOf(DATA.frames[i].unwrapped[keyA]));
+        ctx.lineTo(xOf(i + 1), yOf(DATA.frames[i + 1].unwrapped[keyA]));
+        ctx.stroke();
       }
-      ctx.stroke();
     }
 
     // Time ticks
-    ctx.fillStyle = '#8b9bb4';
-    ctx.font = '10.5px -apple-system, sans-serif';
+    ctx.fillStyle = '#71717a';
+    ctx.font = '10px "Menlo", "Monaco", "Consolas", monospace';
     const dur = Math.max(0.1, DATA.meta.duration);
     const step = dur <= 3 ? 0.25 : dur <= 6 ? 0.5 : 1.0;
     for (let sec = 0; sec <= dur + 0.001; sec += step) {
       const fIdx = Math.min(N - 1, (sec / dur) * (N - 1));
       const x = xOf(fIdx);
-      ctx.strokeStyle = 'rgba(139,155,180,0.22)';
+      ctx.strokeStyle = 'rgba(113, 113, 122, 0.24)';
+      ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(x, padT + plotH); ctx.lineTo(x, padT + plotH + 4);
       ctx.stroke();
       ctx.fillText(`${(DATA.meta.clipStart + sec).toFixed(2)}s`, Math.max(padL - 8, x - 16), h - 5);
     }
 
-    // Playhead
+    // Playhead needle (#18181b ink charcoal matching main #source-head)
     const px = xOf(idx);
-    ctx.strokeStyle = '#ffffff';
+    ctx.strokeStyle = '#18181b';
     ctx.lineWidth = 1.8;
     ctx.beginPath();
-    ctx.moveTo(px, 4); ctx.lineTo(px, padT + plotH);
+    ctx.moveTo(px, 3); ctx.lineTo(px, padT + plotH);
     ctx.stroke();
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = '#18181b';
     ctx.beginPath();
-    ctx.moveTo(px, 11); ctx.lineTo(px - 5, 4); ctx.lineTo(px + 5, 4);
+    ctx.moveTo(px, 9.5); ctx.lineTo(px - 4.5, 3); ctx.lineTo(px + 4.5, 3);
     ctx.closePath();
     ctx.fill();
 
@@ -806,7 +905,6 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
         }
       });
     }
-    // Prefetch next frame while playing
     if (playing && curFrame + 1 < session.previewBlobs.length && !bitmapCache.has(curFrame + 1)) {
       void getFrameBitmap(curFrame + 1);
     }
@@ -836,7 +934,6 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
           return;
         }
       }
-      // Binary/linear search for nearest frame at targetT
       let nextIdx = curFrame;
       if (frames[nextIdx].t > targetT) nextIdx = 0;
       while (nextIdx + 1 < frames.length && frames[nextIdx + 1].t <= targetT) nextIdx++;
@@ -854,30 +951,31 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     const { meta, summary, missSegments } = analysis;
 
     const truncNote = win.truncated ? ` · ${t('aim_truncated_note', { sec: Math.round(win.end - win.start) })}` : '';
+    const modeNote = meta.firingOnly && meta.firingMode !== 'none' ? ` · ${getFiringModeLabel(meta.firingMode)}` : '';
     if (elMeta) {
       elMeta.textContent = t('aim_modal_meta', {
         name: meta.sourceName || t('aim_unnamed_source'),
         start: meta.clipStart.toFixed(2),
         end: meta.clipEnd.toFixed(2),
         fps: Math.round(meta.fps),
-        frames: meta.numFrames,
-      }) + truncNote;
+      }) + truncNote + modeNote;
+      elMeta.title = `${elMeta.textContent} · ${t('aim_ephemeral_badge')}`;
     }
 
     if (elKpiRow) {
       const onPct = Math.round(summary.onTargetRatio * 100);
+      const trackedLabel = meta.firingOnly ? t('aim_kpi_detected') : t('aim_kpi_detected_all');
       const kpis = [
         { k: t('aim_kpi_on_target'), v: `${onPct}%`, tone: onPct >= 45 ? 'good' : 'warn' },
         { k: t('aim_kpi_avg_err'), v: `${summary.avgNormError.toFixed(2)}×`, tone: 'neutral' },
-        { k: t('aim_kpi_miss_segs'), v: `${missSegments.length}`, tone: 'danger' },
-        { k: t('aim_kpi_detected'), v: `${summary.detectedFrames}/${meta.numFrames}`, tone: 'info' },
+        { k: t('aim_kpi_miss_segs'), v: `${missSegments.length}`, tone: missSegments.length ? 'danger' : 'good' },
+        { k: trackedLabel, v: `${summary.detectedFrames}/${meta.numFrames}`, tone: 'info' },
       ];
       elKpiRow.innerHTML = kpis.map((item) =>
         `<div class="aim-kpi"><span class="aim-kpi-k">${item.k}</span><span class="aim-kpi-v" data-tone="${item.tone}">${item.v}</span></div>`
       ).join('');
     }
 
-    // Miss chips
     chipEntries = [];
     if (elMissStrip) {
       elMissStrip.innerHTML = '';
@@ -907,6 +1005,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     updateTimelineLegend();
     updatePlayButton();
     updateLoopButton();
+    updateExpandButton();
   }
 
   function showPhase(phase) {
@@ -915,16 +1014,64 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     if (elWorkspace) elWorkspace.hidden = phase !== 'ready';
   }
 
+  function presentAnalysis({ preserveFrame = false } = {}) {
+    if (!session) return;
+    const { summary, meta, frames } = session.analysis;
+
+    if (!frames.length || summary.detectedFrames < 3) {
+      const skippedNonFiring = meta.firingOnly && summary.rawDetectedFrames >= 3;
+      if (btnShowAll) btnShowAll.hidden = !skippedNonFiring;
+      if (skippedNonFiring) {
+        if (elEmptyTitle) elEmptyTitle.textContent = t('aim_empty_firing_title');
+        if (elEmptyDesc) elEmptyDesc.textContent = t('aim_empty_firing_desc', { skipped: summary.rawDetectedFrames });
+      } else {
+        if (elEmptyTitle) elEmptyTitle.textContent = t('aim_empty_title');
+        if (elEmptyDesc) elEmptyDesc.textContent = t('aim_empty_desc');
+      }
+      if (elKpiRow) elKpiRow.innerHTML = '';
+      showPhase('empty');
+      return;
+    }
+
+    if (btnShowAll) btnShowAll.hidden = true;
+    showPhase('ready');
+    populateSessionUI();
+
+    let targetFrame = preserveFrame ? curFrame : Math.max(0, meta.firstActiveFrame ?? meta.firstDetectedFrame ?? 0);
+    // If toggling firingOnly ON while sitting on a non-firing frame, jump cleanly to first active firing frame
+    if (preserveFrame && meta.firingOnly && frames[targetFrame] && !frames[targetFrame].target && meta.firstActiveFrame >= 0) {
+      targetFrame = meta.firstActiveFrame;
+    }
+
+    requestAnimationFrame(() => {
+      if (!openState || !session) return;
+      clampFloatingPosition();
+      renderFrame(targetFrame);
+    });
+  }
+
+  function recomputeAnalysisForFiringToggle() {
+    if (!session?.rawInput) return;
+    stopPlayback();
+    session.analysis = buildAimReviewAnalysis({
+      ...session.rawInput,
+      firingOnly,
+    });
+    presentAnalysis({ preserveFrame: true });
+  }
+
   function close() {
     if (!openState && !abortController && !session) return;
     openState = false;
+    activeKey = null;
+    dragState = null;
+    root.classList.remove('is-dragging');
     stopPlayback();
     if (abortController) {
       abortController.abort(new DOMException('Aim review closed', 'AbortError'));
       abortController = null;
     }
     clearBitmapCache();
-    // Explicitly drop all in-memory blobs & analysis data (zero persistence)
     session = null;
     chipEntries = [];
     if (elKpiRow) elKpiRow.innerHTML = '';
@@ -933,14 +1080,22 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     onClose();
   }
 
-  async function open({ file, origin = null, start, end, playhead = null, sourceName = '', scoreTimeline = null }) {
+  async function open({ file, origin = null, start, end, playhead = null, sourceName = '', scoreTimeline = null, sessionKey = null }) {
+    const key = sessionKey ?? `${sourceName}:${Number(start).toFixed(3)}:${Number(end).toFixed(3)}`;
     close();
     openState = true;
+    activeKey = key;
+    firingOnly = optFiringOnly ? Boolean(optFiringOnly.checked) : true;
+    resetFloatingPosition();
+    updateExpandButton();
     root.hidden = false;
     showPhase('loading');
+    onOpen();
+
     if (elMeta) elMeta.textContent = `${sourceName} · ${Number(start).toFixed(2)}s – ${Number(end).toFixed(2)}s`;
     if (elProgressFill) elProgressFill.style.width = '4%';
     if (elProgressMeta) elProgressMeta.textContent = t('aim_loading_preparing');
+    if (btnShowAll) btnShowAll.hidden = true;
 
     const ctrl = new AbortController();
     abortController = ctrl;
@@ -955,6 +1110,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
         playhead,
         sourceName,
         scoreTimeline,
+        firingOnly,
         signal: ctrl.signal,
         onProgress({ fraction, frameCount }) {
           if (abortController !== ctrl || !openState) return;
@@ -969,9 +1125,10 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
       if (abortController !== ctrl || !openState) return;
       abortController = null;
 
-      if (!result.analysis.frames.length || result.analysis.summary.detectedFrames < 3) {
-        // Release blobs immediately when nothing was detected
+      // Release blobs immediately only if zero raw health bars exist anywhere in the clip
+      if (!result.analysis.frames.length || result.analysis.summary.rawDetectedFrames < 3) {
         result.previewBlobs.length = 0;
+        if (btnShowAll) btnShowAll.hidden = true;
         if (elEmptyTitle) elEmptyTitle.textContent = t('aim_empty_title');
         if (elEmptyDesc) elEmptyDesc.textContent = t('aim_empty_desc');
         showPhase('empty');
@@ -979,31 +1136,78 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
       }
 
       session = result;
-      showPhase('ready');
-      populateSessionUI();
-      // Start at first detected frame (or first miss segment if near start)
-      const initialFrame = Math.max(0, result.analysis.meta.firstDetectedFrame || 0);
       setSpeed(0.25);
-      // Wait one layout frame so canvases have measured dimensions
-      requestAnimationFrame(() => {
-        if (!openState || !session) return;
-        renderFrame(initialFrame);
-      });
+      presentAnalysis({ preserveFrame: false });
     } catch (error) {
       if (error?.name === 'AbortError' || !openState) return;
       abortController = null;
+      if (btnShowAll) btnShowAll.hidden = true;
       if (elEmptyTitle) elEmptyTitle.textContent = t('aim_error_title');
       if (elEmptyDesc) elEmptyDesc.textContent = error?.message || String(error);
       showPhase('empty');
     }
   }
 
+  // Draggable header bar
+  dragHandle?.addEventListener('pointerdown', (e) => {
+    if (e.button !== 0) return;
+    if (e.target.closest('button, input, label, select, a')) return;
+    const rect = root.getBoundingClientRect();
+    root.dataset.positioned = 'true';
+    root.style.left = `${Math.round(rect.left)}px`;
+    root.style.top = `${Math.round(rect.top)}px`;
+    root.classList.add('is-dragging');
+    dragState = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originLeft: rect.left,
+      originTop: rect.top,
+    };
+    dragHandle.setPointerCapture?.(e.pointerId);
+    e.preventDefault();
+  });
+
+  dragHandle?.addEventListener('pointermove', (e) => {
+    if (!dragState || e.pointerId !== dragState.pointerId) return;
+    const dx = e.clientX - dragState.startX;
+    const dy = e.clientY - dragState.startY;
+    root.style.left = `${Math.round(dragState.originLeft + dx)}px`;
+    root.style.top = `${Math.round(dragState.originTop + dy)}px`;
+    clampFloatingPosition();
+  });
+
+  const endDrag = (e) => {
+    if (!dragState || (e && e.pointerId !== dragState.pointerId)) return;
+    dragState = null;
+    root.classList.remove('is-dragging');
+  };
+  dragHandle?.addEventListener('pointerup', endDrag);
+  dragHandle?.addEventListener('pointercancel', endDrag);
+
   // Event bindings
   btnClose?.addEventListener('click', close);
   btnCancel?.addEventListener('click', close);
   btnEmptyClose?.addEventListener('click', close);
-  root.addEventListener('click', (e) => {
-    if (e.target === root) close();
+
+  btnShowAll?.addEventListener('click', () => {
+    firingOnly = false;
+    if (optFiringOnly) optFiringOnly.checked = false;
+    recomputeAnalysisForFiringToggle();
+  });
+
+  optFiringOnly?.addEventListener('change', () => {
+    firingOnly = Boolean(optFiringOnly.checked);
+    if (session) recomputeAnalysisForFiringToggle();
+  });
+
+  btnExpand?.addEventListener('click', () => {
+    expanded = !expanded;
+    updateExpandButton();
+    requestAnimationFrame(() => {
+      clampFloatingPosition({ fitFull: true });
+      if (openState && session) renderFrame(curFrame);
+    });
   });
 
   btnPlay?.addEventListener('click', () => {
@@ -1058,7 +1262,7 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
   function scrubFromPointer(e) {
     if (!session || !timelineCanvas) return;
     const rect = timelineCanvas.getBoundingClientRect();
-    const padL = 44;
+    const padL = 42;
     const padR = 14;
     const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - padL) / Math.max(1, rect.width - padL - padR)));
     const idx = Math.round(frac * Math.max(0, session.analysis.frames.length - 1));
@@ -1079,7 +1283,9 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
   timelineBox?.addEventListener('pointercancel', () => { draggingTimeline = false; });
 
   window.addEventListener('resize', () => {
-    if (openState && session) renderFrame(curFrame);
+    if (!openState) return;
+    clampFloatingPosition({ fitFull: true });
+    if (session) renderFrame(curFrame);
   });
 
   window.addEventListener('keydown', (e) => {
@@ -1116,11 +1322,12 @@ export function createAimReviewModal({ root, MB, onClose = () => {} }) {
     open,
     close,
     isOpen: () => openState,
+    getActiveKey: () => activeKey,
     syncLanguage() {
       if (!openState) return;
+      updateExpandButton();
       if (session) {
-        populateSessionUI();
-        renderFrame(curFrame);
+        presentAnalysis({ preserveFrame: true });
       }
     },
   };

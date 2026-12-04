@@ -17,6 +17,7 @@ export const AIM_STATES = Object.freeze({
   AIM_LOW: 'aim_low',
   OFF_GATE: 'off_gate',
   NO_TARGET: 'no_target',
+  NOT_FIRING: 'not_firing',
 });
 
 /** Convert RGBA Uint8ClampedArray to single-channel luma Uint8Array. */
@@ -532,17 +533,397 @@ function smoothSeries(values, radius = 2) {
 }
 
 /**
+ * Detect active non-black content bounds (handling pillarboxed ultrawide / letterboxed recordings).
+ */
+export function detectContentBounds(rgba, width, height) {
+  let right = width;
+  const minRight = Math.floor(width * 0.65);
+  const yStart = Math.floor(height * 0.12);
+  const yEnd = Math.ceil(height * 0.88);
+  for (let x = width - 1; x >= minRight; x--) {
+    let hasContent = false;
+    for (let y = yStart; y < yEnd; y += 6) {
+      const p = (y * width + x) * 4;
+      if (rgba[p] + rgba[p + 1] + rgba[p + 2] > 18) {
+        hasContent = true;
+        break;
+      }
+    }
+    if (hasContent) {
+      right = x + 1;
+      break;
+    }
+  }
+
+  let bottom = height;
+  const minBottom = Math.floor(height * 0.72);
+  const xStart = Math.floor(width * 0.15);
+  const xEnd = Math.ceil(Math.min(width, right) * 0.85);
+  for (let y = height - 1; y >= minBottom; y--) {
+    let hasContent = false;
+    for (let x = xStart; x < xEnd; x += 8) {
+      const p = (y * width + x) * 4;
+      if (rgba[p] + rgba[p + 1] + rgba[p + 2] > 18) {
+        hasContent = true;
+        break;
+      }
+    }
+    if (hasContent) {
+      bottom = y + 1;
+      break;
+    }
+  }
+
+  let top = 0;
+  const maxTop = Math.floor(height * 0.25);
+  for (let y = 0; y < maxTop; y++) {
+    let hasContent = false;
+    for (let x = xStart; x < xEnd; x += 8) {
+      const p = (y * width + x) * 4;
+      if (rgba[p] + rgba[p + 1] + rgba[p + 2] > 18) {
+        hasContent = true;
+        break;
+      }
+    }
+    if (hasContent) {
+      top = y;
+      break;
+    }
+  }
+
+  const contentHeight = Math.max(120, bottom - top);
+  return { right, top, bottom, height: contentHeight };
+}
+
+/**
+ * Extract compact foreground masks for the Apex bottom-right weapon HUD:
+ * - magazine ammo digits (bright neutral white or low-ammo red/orange)
+ * - weapon silhouette immediately to the left (bright neutral white)
+ */
+export function extractHudWeaponSnapshot(rgba, width, height, contentBounds = null) {
+  const right = Math.min(width, contentBounds?.right ?? width);
+  const bottom = Math.min(height, contentBounds?.bottom ?? height);
+  const contentH = contentBounds?.height ?? height;
+  const s = contentH / 720;
+
+  const ax0 = Math.max(0, Math.round(right - 156 * s));
+  const ax1 = Math.min(width, Math.round(right - 88 * s));
+  const ay0 = Math.max(0, Math.round(bottom - 94 * s));
+  const ay1 = Math.min(height, Math.round(bottom - 54 * s));
+
+  const wx0 = Math.max(0, Math.round(right - 252 * s));
+  const wx1 = Math.min(width, Math.round(right - 158 * s));
+  const wy0 = Math.max(0, Math.round(bottom - 92 * s));
+  const wy1 = Math.min(height, Math.round(bottom - 54 * s));
+
+  const aw = ax1 - ax0;
+  const ah = ay1 - ay0;
+  const ww = wx1 - wx0;
+  const wh = wy1 - wy0;
+  if (aw < 12 || ah < 10 || ww < 16 || wh < 10) {
+    return { ammoMask: new Uint8Array(0), ammoPixels: 0, weapMask: new Uint8Array(0), weapPixels: 0, valid: false };
+  }
+
+  const ammoMask = new Uint8Array(aw * ah);
+  let ammoPixels = 0;
+  for (let y = 0; y < ah; y++) {
+    const rowOff = (ay0 + y) * width + ax0;
+    const dstOff = y * aw;
+    for (let x = 0; x < aw; x++) {
+      const p = (rowOff + x) * 4;
+      const r = rgba[p];
+      const g = rgba[p + 1];
+      const b = rgba[p + 2];
+      const luma = (r * 77 + g * 150 + b * 29) >> 8;
+      const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      const chroma = maxC - minC;
+      // Crisp opaque bright white digits OR low-ammo glowing red/orange digits
+      const isWhite = luma > 216 && chroma < 36;
+      const isLowAmmoRed = r > 205 && (r - b) > 85 && (r - g) > 65 && luma > 72;
+      if (isWhite || isLowAmmoRed) {
+        ammoMask[dstOff + x] = 1;
+        ammoPixels++;
+      }
+    }
+  }
+
+  const weapMask = new Uint8Array(ww * wh);
+  let weapPixels = 0;
+  for (let y = 0; y < wh; y++) {
+    const rowOff = (wy0 + y) * width + wx0;
+    const dstOff = y * ww;
+    for (let x = 0; x < ww; x++) {
+      const p = (rowOff + x) * 4;
+      const r = rgba[p];
+      const g = rgba[p + 1];
+      const b = rgba[p + 2];
+      const luma = (r * 77 + g * 150 + b * 29) >> 8;
+      const maxC = r > g ? (r > b ? r : b) : (g > b ? g : b);
+      const minC = r < g ? (r < b ? r : b) : (g < b ? g : b);
+      if (luma > 180 && (maxC - minC) < 55) {
+        weapMask[dstOff + x] = 1;
+        weapPixels++;
+      }
+    }
+  }
+
+  const ammoFrac = ammoPixels / (aw * ah);
+  const weapFrac = weapPixels / (ww * wh);
+  const valid = ammoFrac >= 0.015 && ammoFrac <= 0.50 && weapFrac >= 0.05 && weapFrac <= 0.65;
+  return { ammoMask, ammoW: aw, ammoH: ah, ammoPixels, weapMask, weapPixels, valid };
+}
+
+function maskDiffRatio(a, b) {
+  if (!a || !b || a.length !== b.length || a.length === 0) return 0;
+  let diff = 0;
+  let union = 0;
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i]) diff++;
+    if (a[i] || b[i]) union++;
+  }
+  return union >= 15 ? diff / union : 0;
+}
+
+function rightHalfDiffRatio(a, b, w, h) {
+  if (!a || !b || a.length !== b.length || w < 8 || h < 4) return 0;
+  const xMid = w >> 1;
+  let diff = 0;
+  let union = 0;
+  for (let y = 0; y < h; y++) {
+    const row = y * w;
+    for (let x = xMid; x < w; x++) {
+      const idx = row + x;
+      if (a[idx] !== b[idx]) diff++;
+      if (a[idx] || b[idx]) union++;
+    }
+  }
+  return union >= 15 ? diff / union : 0;
+}
+
+/**
+ * Stateful frame-to-frame tracker detecting local-player magazine ammo ticks
+ * while separating real shots from weapon swaps, holsters, and compression jitter.
+ */
+export function createHudFiringTracker() {
+  let baselineAmmo = null;
+  let baselineWeap = null;
+  let prevValid = false;
+  let swapCooldownUntil = -Infinity;
+
+  return {
+    update(rgba, width, height, timestamp, contentBounds = null) {
+      const snap = extractHudWeaponSnapshot(rgba, width, height, contentBounds);
+      if (!snap.valid) {
+        const weaponSwap = prevValid;
+        prevValid = false;
+        baselineAmmo = null;
+        baselineWeap = null;
+        if (weaponSwap) swapCooldownUntil = timestamp + 0.12;
+        return { hudValid: false, ammoTick: false, weaponSwap, ammoDiff: 0, weapDiff: 0 };
+      }
+
+      if (!prevValid || !baselineAmmo || !baselineWeap || baselineAmmo.length !== snap.ammoMask.length || baselineWeap.length !== snap.weapMask.length) {
+        prevValid = true;
+        baselineAmmo = snap.ammoMask;
+        baselineWeap = snap.weapMask;
+        swapCooldownUntil = Math.max(swapCooldownUntil, timestamp + 0.08);
+        return { hudValid: true, ammoTick: false, weaponSwap: false, ammoDiff: 0, weapDiff: 0 };
+      }
+
+      const fullAmmoDiff = maskDiffRatio(baselineAmmo, snap.ammoMask);
+      const onesAmmoDiff = rightHalfDiffRatio(baselineAmmo, snap.ammoMask, snap.ammoW, snap.ammoH);
+      const ammoDiff = Math.max(fullAmmoDiff, onesAmmoDiff * 0.85);
+      const weapDiff = maskDiffRatio(baselineWeap, snap.weapMask);
+
+      if (weapDiff > 0.14) {
+        baselineAmmo = snap.ammoMask;
+        baselineWeap = snap.weapMask;
+        swapCooldownUntil = timestamp + 0.12;
+        return { hudValid: true, ammoTick: false, weaponSwap: true, ammoDiff, weapDiff };
+      }
+
+      if (timestamp < swapCooldownUntil) {
+        baselineAmmo = snap.ammoMask;
+        baselineWeap = snap.weapMask;
+        return { hudValid: true, ammoTick: false, weaponSwap: false, ammoDiff, weapDiff };
+      }
+
+      const ammoTick = ammoDiff >= 0.16 && weapDiff <= 0.10;
+      if (ammoTick) {
+        baselineAmmo = snap.ammoMask;
+        baselineWeap = snap.weapMask;
+      } else if (weapDiff < 0.04) {
+        baselineWeap = snap.weapMask;
+      }
+
+      return { hudValid: true, ammoTick, weaponSwap: false, ammoDiff, weapDiff };
+    },
+  };
+}
+
+/**
+ * Determine active local-player firing frames using fused HUD magazine ticks + audio gunshot score,
+ * with automatic fallback to audio-only gating when bottom-right HUD is absent or obscured.
+ */
+export function resolveFiringSchedule(rawFrames, fps = 60) {
+  const N = rawFrames.length;
+  const isFiring = new Uint8Array(N);
+  if (N === 0) {
+    return { isFiring, firingMode: 'none', firingSpans: [], confirmedTickCount: 0 };
+  }
+
+  const safeFps = fps > 0 ? fps : 60;
+  let hudValidCount = 0;
+  let audioValidCount = 0;
+  for (let i = 0; i < N; i++) {
+    const rf = rawFrames[i];
+    if (rf.hudValid) hudValidCount++;
+    if (rf.hasAudioScore !== undefined ? rf.hasAudioScore : Number.isFinite(rf.gunScore)) {
+      audioValidCount++;
+    }
+  }
+
+  const hasHud = hudValidCount >= Math.max(3, Math.floor(N * 0.25));
+  const hasAudio = audioValidCount >= Math.max(2, Math.floor(N * 0.25));
+
+  const getTime = (i) => (Number.isFinite(rawFrames[i].t) ? rawFrames[i].t : i / safeFps);
+  const getGun = (i) => (Number.isFinite(rawFrames[i].gunScore) ? Math.max(0, Math.min(1, rawFrames[i].gunScore)) : 0);
+
+  let firingMode = 'none';
+  let confirmedTickCount = 0;
+
+  const hasSwapBetween = (a, b) => {
+    for (let k = a + 1; k <= b; k++) {
+      if (rawFrames[k].weaponSwap) return true;
+    }
+    return false;
+  };
+
+  const applyTicksToMask = (tickIndices, { leadSec = 0.06, tailSec = 0.14, bridgeSec = 0.45 } = {}) => {
+    if (!tickIndices.length) return;
+    // Mark immediate window around each confirmed shot, respecting weaponSwap boundaries
+    for (const idx of tickIndices) {
+      const tTick = getTime(idx);
+      isFiring[idx] = 1;
+      for (let k = idx - 1; k >= 0; k--) {
+        if (rawFrames[k].weaponSwap) break;
+        if (tTick - getTime(k) > leadSec) break;
+        isFiring[k] = 1;
+      }
+      for (let k = idx + 1; k < N; k++) {
+        if (rawFrames[k].weaponSwap) break;
+        if (getTime(k) - tTick > tailSec) break;
+        isFiring[k] = 1;
+      }
+    }
+    // Bridge continuous burst / semi-auto intervals when same weapon stays equipped
+    for (let m = 0; m + 1 < tickIndices.length; m++) {
+      const a = tickIndices[m];
+      const b = tickIndices[m + 1];
+      if (getTime(b) - getTime(a) <= bridgeSec && !hasSwapBetween(a, b)) {
+        for (let k = a; k <= b; k++) isFiring[k] = 1;
+      }
+    }
+  };
+
+  if (hasHud && hasAudio) {
+    firingMode = 'hud+audio';
+    const rawTicks = [];
+    for (let i = 0; i < N; i++) {
+      if (rawFrames[i].ammoTick) rawTicks.push(i);
+    }
+    const confirmed = [];
+    for (let r = 0; r < rawTicks.length; r++) {
+      const idx = rawTicks[r];
+      const tTick = getTime(idx);
+      let localMaxGun = 0;
+      for (let k = idx; k >= 0 && tTick - getTime(k) <= 0.18; k--) {
+        const g = getGun(k);
+        if (g > localMaxGun) localMaxGun = g;
+      }
+      for (let k = idx + 1; k < N && getTime(k) - tTick <= 0.18; k++) {
+        const g = getGun(k);
+        if (g > localMaxGun) localMaxGun = g;
+      }
+      const hasCloseNeighbor =
+        (r > 0 && tTick - getTime(rawTicks[r - 1]) <= 0.25 && !hasSwapBetween(rawTicks[r - 1], idx)) ||
+        (r + 1 < rawTicks.length && getTime(rawTicks[r + 1]) - tTick <= 0.25 && !hasSwapBetween(idx, rawTicks[r + 1]));
+      if (localMaxGun >= 0.22 || (hasCloseNeighbor && localMaxGun >= 0.18)) {
+        confirmed.push(idx);
+      }
+    }
+    confirmedTickCount = confirmed.length;
+    applyTicksToMask(confirmed, { leadSec: 0.06, tailSec: 0.14, bridgeSec: 0.45 });
+  } else if (hasHud && !hasAudio) {
+    firingMode = 'hud';
+    const ticks = [];
+    for (let i = 0; i < N; i++) {
+      if (rawFrames[i].ammoTick) ticks.push(i);
+    }
+    confirmedTickCount = ticks.length;
+    applyTicksToMask(ticks, { leadSec: 0.06, tailSec: 0.14, bridgeSec: 0.40 });
+  } else if (hasAudio) {
+    firingMode = 'audio';
+    // Hysteresis gate on gunshot probability (enter >= 0.28, sustain >= 0.20)
+    let active = false;
+    for (let i = 0; i < N; i++) {
+      const g = getGun(i);
+      if (!active && g >= 0.28) active = true;
+      else if (active && g < 0.20) active = false;
+      if (active) isFiring[i] = 1;
+    }
+    // Bridge short dips <= 0.30s between firing bursts
+    let lastActive = -1;
+    for (let i = 0; i < N; i++) {
+      if (isFiring[i]) {
+        if (lastActive >= 0 && i - lastActive > 1 && getTime(i) - getTime(lastActive) <= 0.30) {
+          for (let k = lastActive + 1; k < i; k++) isFiring[k] = 1;
+        }
+        lastActive = i;
+      }
+    }
+  } else {
+    firingMode = 'none';
+    isFiring.fill(1);
+  }
+
+  const t0 = getTime(0);
+  const firingSpans = [];
+  let spanStart = -1;
+  for (let i = 0; i <= N; i++) {
+    if (i < N && isFiring[i]) {
+      if (spanStart < 0) spanStart = i;
+    } else if (spanStart >= 0) {
+      const end = i - 1;
+      firingSpans.push({
+        startFrame: spanStart,
+        endFrame: end,
+        tStart: Number(Math.max(0, getTime(spanStart) - t0).toFixed(4)),
+        tEnd: Number(Math.max(0, getTime(end) - t0).toFixed(4)),
+        sourceStart: Number(getTime(spanStart).toFixed(4)),
+        sourceEnd: Number(getTime(end).toFixed(4)),
+      });
+      spanStart = -1;
+    }
+  }
+
+  return { isFiring, firingMode, firingSpans, confirmedTickCount };
+}
+
+/**
  * Refine bidirectional raw detections, compute drift-free unwrapped curves,
  * normalized & velocity-aligned aim errors, and miss-segment diagnostics.
  *
  * @param {object} params
- * @param {Array<{ t: number, det: object|null, dgX: number, dgY: number, flowInliers: number, gunScore: number }>} params.rawFrames
+ * @param {Array<{ t: number, det: object|null, dgX: number, dgY: number, flowInliers: number, gunScore: number, hasAudioScore?: boolean, hudValid?: boolean, ammoTick?: boolean, weaponSwap?: boolean }>} params.rawFrames
  * @param {number} params.width
  * @param {number} params.height
  * @param {number} params.fps
  * @param {number} [params.clipStart=0]
  * @param {number} [params.clipEnd]
  * @param {string} [params.sourceName='']
+ * @param {boolean} [params.firingOnly=true]
  */
 export function buildAimReviewAnalysis({
   rawFrames,
@@ -552,15 +933,25 @@ export function buildAimReviewAnalysis({
   clipStart = 0,
   clipEnd = null,
   sourceName = '',
+  firingOnly = true,
 }) {
   const N = rawFrames.length;
   const safeFps = fps > 0 ? fps : 60;
   const cx = width * 0.5;
   const cy = height * 0.5;
 
+  const { isFiring, firingMode, firingSpans, confirmedTickCount } = resolveFiringSchedule(rawFrames, safeFps);
+  const gateByFiring = Boolean(firingOnly) && firingMode !== 'none';
+
+  let rawDetectedFrames = 0;
+  let firingFrames = 0;
   const validIndices = [];
   for (let i = 0; i < N; i++) {
-    if (rawFrames[i].det) validIndices.push(i);
+    if (isFiring[i]) firingFrames++;
+    if (rawFrames[i].det) {
+      rawDetectedFrames++;
+      if (!gateByFiring || isFiring[i]) validIndices.push(i);
+    }
   }
 
   const dets = new Array(N).fill(null);
@@ -570,7 +961,8 @@ export function buildAimReviewAnalysis({
   if (validIndices.length > 0) {
     firstV = validIndices[0];
     lastV = validIndices[validIndices.length - 1];
-    // Bridge short gaps (<= 15 frames = 250ms at 60fps) via linear interpolation
+    // Bridge short gaps (<= 15 frames = 250ms at 60fps) via linear interpolation,
+    // staying strictly inside active firing spans when firingOnly is enabled.
     const maxGap = Math.max(8, Math.round(safeFps * 0.25));
     for (let idx = 0; idx < validIndices.length; idx++) {
       const i = validIndices[idx];
@@ -579,17 +971,28 @@ export function buildAimReviewAnalysis({
         const nextI = validIndices[idx + 1];
         const gap = nextI - i - 1;
         if (gap > 0 && gap <= maxGap) {
-          const dp = rawFrames[i].det;
-          const dn = rawFrames[nextI].det;
-          for (let g = 1; g <= gap; g++) {
-            const a = g / (gap + 1);
-            dets[i + g] = {
-              bbox: [0, 1, 2, 3].map((k) => dp.bbox[k] * (1 - a) + dn.bbox[k] * a),
-              anchor: [0, 1].map((k) => dp.anchor[k] * (1 - a) + dn.anchor[k] * a),
-              bar: [0, 1, 2, 3].map((k) => dp.bar[k] * (1 - a) + dn.bar[k] * a),
-              conf: 0.5,
-              interpolated: true,
-            };
+          let gapAllowed = true;
+          if (gateByFiring) {
+            for (let g = 1; g <= gap; g++) {
+              if (!isFiring[i + g]) {
+                gapAllowed = false;
+                break;
+              }
+            }
+          }
+          if (gapAllowed) {
+            const dp = rawFrames[i].det;
+            const dn = rawFrames[nextI].det;
+            for (let g = 1; g <= gap; g++) {
+              const a = g / (gap + 1);
+              dets[i + g] = {
+                bbox: [0, 1, 2, 3].map((k) => dp.bbox[k] * (1 - a) + dn.bbox[k] * a),
+                anchor: [0, 1].map((k) => dp.anchor[k] * (1 - a) + dn.anchor[k] * a),
+                bar: [0, 1, 2, 3].map((k) => dp.bar[k] * (1 - a) + dn.bar[k] * a),
+                conf: 0.5,
+                interpolated: true,
+              };
+            }
           }
         }
       }
@@ -684,6 +1087,7 @@ export function buildAimReviewAnalysis({
     const rf = rawFrames[i];
     const relT = Math.max(0, rf.t - t0);
     const gunScore = Number.isFinite(rf.gunScore) ? Math.max(0, Math.min(1, rf.gunScore)) : 0;
+    const firing = Boolean(isFiring[i]);
     const det = dets[i];
     if (!det) {
       frames.push({
@@ -691,6 +1095,7 @@ export function buildAimReviewAnalysis({
         t: Number(relT.toFixed(4)),
         sourceTime: Number(rf.t.toFixed(4)),
         gunScore: Number(gunScore.toFixed(3)),
+        firing,
         inGate: false,
         target: null,
         cameraDelta: [Number(dxAim[i].toFixed(2)), Number(dyAim[i].toFixed(2))],
@@ -709,7 +1114,7 @@ export function buildAimReviewAnalysis({
         velAim: [Number(vxAimS[i].toFixed(1)), Number((-vyAimS[i]).toFixed(1))],
         motionSignX: lastSx,
         motionDir2D: lastDir2D,
-        state: AIM_STATES.NO_TARGET,
+        state: gateByFiring && !firing ? AIM_STATES.NOT_FIRING : AIM_STATES.NO_TARGET,
       });
       continue;
     }
@@ -759,6 +1164,7 @@ export function buildAimReviewAnalysis({
       t: Number(relT.toFixed(4)),
       sourceTime: Number(rf.t.toFixed(4)),
       gunScore: Number(gunScore.toFixed(3)),
+      firing,
       inGate,
       target: {
         bbox: det.bbox.map((v) => Number(v.toFixed(1))),
@@ -792,7 +1198,11 @@ export function buildAimReviewAnalysis({
   let cur = null;
   for (let i = 0; i < frames.length; i++) {
     const f = frames[i];
-    const isMiss = f.inGate && f.state !== AIM_STATES.ON_TARGET && f.state !== AIM_STATES.NO_TARGET && f.state !== AIM_STATES.OFF_GATE;
+    const isMiss = f.inGate
+      && f.state !== AIM_STATES.ON_TARGET
+      && f.state !== AIM_STATES.NO_TARGET
+      && f.state !== AIM_STATES.NOT_FIRING
+      && f.state !== AIM_STATES.OFF_GATE;
     if (isMiss) {
       const rErr = Math.hypot(f.errNorm[0], f.errNorm[1]);
       if (!cur || cur.type !== f.state) {
@@ -837,6 +1247,9 @@ export function buildAimReviewAnalysis({
     ? Math.max(0.01, frames[N - 1].t + 1 / safeFps)
     : Math.max(0, (clipEnd ?? clipStart) - clipStart);
 
+  const firstFiringFrame = firingSpans.length ? firingSpans[0].startFrame : -1;
+  const firstActiveFrame = firstV >= 0 ? firstV : (firstFiringFrame >= 0 ? firstFiringFrame : 0);
+
   return {
     meta: {
       sourceName,
@@ -850,9 +1263,16 @@ export function buildAimReviewAnalysis({
       crosshair: [cx, cy],
       firstDetectedFrame: firstV,
       lastDetectedFrame: lastV,
+      firstActiveFrame,
+      firingOnly: Boolean(firingOnly),
+      firingMode,
+      firingSpans,
     },
     summary: {
       detectedFrames: validIndices.length,
+      rawDetectedFrames,
+      firingFrames,
+      firingTickCount: confirmedTickCount,
       gatedFrames: gated.length,
       onTargetRatio: gated.length ? Number((onCount / gated.length).toFixed(3)) : 0,
       avgNormError: gated.length

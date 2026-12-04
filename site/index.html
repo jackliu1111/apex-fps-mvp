@@ -305,26 +305,39 @@
     </section>
     <footer class="workspace-footer"><span data-i18n="footer_tag">Apex Local Cut · Local Video Clipping Workspace</span><span data-i18n="footer_disclaimer">Combat segments are detected from game audio—preview before exporting.</span></footer>
   </main>
-  <div id="aim-review-modal" class="aim-review-modal" role="dialog" aria-modal="true" aria-label="Aim Review Triple-View" data-i18n-aria="aim_modal_aria" hidden>
-    <div class="aim-modal-shell">
-      <div class="aim-modal-header">
+  <div id="aim-review-modal" class="aim-float-window" role="dialog" aria-modal="false" aria-label="Aim Review Floating Window" data-i18n-aria="aim_modal_aria" data-size="compact" hidden>
+    <div class="aim-float-shell">
+      <div class="aim-float-header" data-aim-drag-handle title="Drag to move floating window" data-i18n-title="aim_drag_hint">
         <div class="aim-header-left">
-          <span class="aim-v1-badge">V1</span>
-          <div>
-            <h2 class="aim-modal-title" data-i18n="aim_modal_title">Aim Review · Relative Motion Triple-View</h2>
+          <span class="aim-drag-grip" aria-hidden="true">
+            <svg viewBox="0 0 12 16" width="10" height="14"><circle cx="3" cy="3" r="1.25" fill="currentColor" stroke="none"/><circle cx="9" cy="3" r="1.25" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="9" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="3" cy="13" r="1.25" fill="currentColor" stroke="none"/><circle cx="9" cy="13" r="1.25" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <span class="aim-title-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+          </span>
+          <div class="aim-title-block">
+            <h2 class="aim-modal-title" data-i18n="aim_modal_title">Aim Review</h2>
             <div class="aim-modal-meta" data-aim-meta></div>
           </div>
-          <span class="aim-ephemeral-badge" data-i18n="aim_ephemeral_badge">In-memory only · Cleared on close</span>
         </div>
         <div class="aim-header-right">
           <div class="aim-kpi-row" data-aim-kpis></div>
-          <button type="button" class="aim-close-btn" data-aim-close aria-label="Close aim review" data-i18n-aria="aim_close_aria" title="Esc">×</button>
+          <label class="aim-firing-toggle" title="Only track and score frames while local weapon is firing" data-i18n-title="aim_firing_only_title">
+            <input type="checkbox" data-aim-opt="firingOnly" checked>
+            <span class="aim-switch-track" aria-hidden="true"></span>
+            <span class="aim-firing-toggle-text" data-i18n="aim_firing_only_label">Firing only</span>
+          </label>
+          <button type="button" class="aim-icon-btn" data-aim-expand aria-label="Expand floating window" data-i18n-aria="aim_expand_aria" title="Expand / Compact">
+            <svg class="aim-icon-expand" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+            <svg class="aim-icon-compact" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/></svg>
+          </button>
+          <button type="button" class="aim-icon-btn aim-close-btn" data-aim-close aria-label="Close aim review" data-i18n-aria="aim_close_aria" title="Esc">×</button>
         </div>
       </div>
 
       <div class="aim-state-view" data-aim-loading hidden>
         <h3 class="aim-state-title" data-i18n="aim_loading_title">Analyzing Selected Segment…</h3>
-        <p class="aim-state-desc" data-i18n="aim_loading_desc">Streaming frames locally via WebCodecs to track Apex enemy health bars and decouple camera motion. Nothing is saved to disk.</p>
+        <p class="aim-state-desc" data-i18n="aim_loading_desc">Decoding frames locally in memory to detect firing windows, enemy health bars, and camera motion. Nothing is saved to disk.</p>
         <div class="aim-progress-track"><div class="aim-progress-fill" data-aim-progress-fill></div></div>
         <div class="aim-progress-meta" data-aim-progress-meta></div>
         <button type="button" class="aim-btn" data-aim-cancel data-i18n="aim_cancel_btn">Cancel</button>
@@ -333,18 +346,21 @@
       <div class="aim-state-view" data-aim-empty hidden>
         <h3 class="aim-state-title" data-aim-empty-title data-i18n="aim_empty_title">No Apex enemy health bars detected</h3>
         <p class="aim-state-desc" data-aim-empty-desc data-i18n="aim_empty_desc"></p>
-        <button type="button" class="aim-btn aim-btn-primary" data-aim-empty-close data-i18n="aim_close_btn">Close</button>
+        <div class="aim-empty-actions">
+          <button type="button" class="aim-btn aim-btn-primary" data-aim-show-all data-i18n="aim_show_all_frames_btn" hidden>Show all frames</button>
+          <button type="button" class="aim-btn" data-aim-empty-close data-i18n="aim_close_btn">Close</button>
+        </div>
       </div>
 
       <div class="aim-workspace-body" data-aim-workspace hidden>
         <div class="aim-upper-grid">
           <div class="aim-card">
             <div class="aim-card-head">
-              <div class="aim-card-title"><span class="aim-view-num">1</span><span data-i18n="aim_view1_title">Combat Overlay (Error Tether + Target-Locked Zoom)</span></div>
+              <div class="aim-card-title"><span class="aim-view-num">1</span><span data-i18n="aim_view1_title">Combat Overlay</span></div>
               <div class="aim-toggles">
                 <label><input type="checkbox" data-aim-opt="tether" checked> <span data-i18n="aim_opt_tether">Error tether</span></label>
                 <label><input type="checkbox" data-aim-opt="vel" checked> <span data-i18n="aim_opt_vel">Motion vector</span></label>
-                <label><input type="checkbox" data-aim-opt="pip" checked> <span data-i18n="aim_opt_pip">2.5× target lock</span></label>
+                <label><input type="checkbox" data-aim-opt="pip" checked> <span data-i18n="aim_opt_pip">2.5× lock</span></label>
                 <label><input type="checkbox" data-aim-opt="gunWeight" checked> <span data-i18n="aim_opt_gun">Gunshot weight</span></label>
               </div>
             </div>
@@ -360,25 +376,25 @@
                 <button type="button" class="aim-btn aim-btn-primary" data-aim-play data-i18n="aim_play_btn">▶ Play</button>
                 <button type="button" class="aim-btn" data-aim-prev data-i18n="aim_prev_frame">◀ -1f</button>
                 <button type="button" class="aim-btn" data-aim-next data-i18n="aim_next_frame">+1f ▶</button>
-                <button type="button" class="aim-btn active" data-aim-loop data-i18n="aim_loop_on">Loop: On</button>
+                <button type="button" class="aim-btn active" data-aim-loop data-i18n="aim_loop_on">Loop</button>
               </div>
-              <div class="aim-btn-group">
-                <span class="aim-speed-label" data-i18n="aim_speed_label">Speed:</span>
-                <button type="button" class="aim-btn" data-aim-speed="0.15">0.15×</button>
-                <button type="button" class="aim-btn active" data-aim-speed="0.25">0.25×</button>
-                <button type="button" class="aim-btn" data-aim-speed="0.5">0.5×</button>
-                <button type="button" class="aim-btn" data-aim-speed="1">1.0×</button>
+              <div class="aim-segmented" role="group" aria-label="Playback speed">
+                <span class="aim-speed-label" data-i18n="aim_speed_label">Speed</span>
+                <button type="button" class="aim-seg-btn" data-aim-speed="0.15">0.15×</button>
+                <button type="button" class="aim-seg-btn active" data-aim-speed="0.25">0.25×</button>
+                <button type="button" class="aim-seg-btn" data-aim-speed="0.5">0.5×</button>
+                <button type="button" class="aim-seg-btn" data-aim-speed="1">1.0×</button>
               </div>
             </div>
           </div>
 
           <div class="aim-card">
             <div class="aim-card-head">
-              <div class="aim-card-title"><span class="aim-view-num">2</span><span data-i18n="aim_view2_title">Target-Centric Radar</span></div>
-              <div class="aim-btn-group">
-                <button type="button" class="aim-btn" data-aim-radar-mode="aligned2d" title="1" data-i18n="aim_radar_mode_2d">2D Velocity</button>
-                <button type="button" class="aim-btn active" data-aim-radar-mode="alignedH" title="2" data-i18n="aim_radar_mode_h">Horizontal</button>
-                <button type="button" class="aim-btn" data-aim-radar-mode="raw" title="3" data-i18n="aim_radar_mode_raw">Raw Offset</button>
+              <div class="aim-card-title"><span class="aim-view-num">2</span><span data-i18n="aim_view2_title">Target Radar</span></div>
+              <div class="aim-segmented" role="group" aria-label="Radar coordinate mode">
+                <button type="button" class="aim-seg-btn" data-aim-radar-mode="aligned2d" title="1" data-i18n="aim_radar_mode_2d">2D Vel</button>
+                <button type="button" class="aim-seg-btn active" data-aim-radar-mode="alignedH" title="2" data-i18n="aim_radar_mode_h">Horizontal</button>
+                <button type="button" class="aim-seg-btn" data-aim-radar-mode="raw" title="3" data-i18n="aim_radar_mode_raw">Raw</button>
               </div>
             </div>
             <div class="aim-radar-wrap">
@@ -390,11 +406,11 @@
 
         <div class="aim-card">
           <div class="aim-card-head">
-            <div class="aim-card-title"><span class="aim-view-num">3</span><span data-i18n="aim_view3_title">Synced Tracking Curves (Background-Flow Decoupled)</span></div>
-            <div class="aim-btn-group">
-              <button type="button" class="aim-btn active" data-aim-axis="y" data-i18n="aim_axis_y">Vertical Y</button>
-              <button type="button" class="aim-btn" data-aim-axis="x" data-i18n="aim_axis_x">Horizontal X</button>
-              <button type="button" class="aim-btn" data-aim-axis="err" data-i18n="aim_axis_err">Total Offset |e|</button>
+            <div class="aim-card-title"><span class="aim-view-num">3</span><span data-i18n="aim_view3_title">Tracking Curves</span></div>
+            <div class="aim-segmented" role="group" aria-label="Timeline axis">
+              <button type="button" class="aim-seg-btn active" data-aim-axis="y" data-i18n="aim_axis_y">Vertical Y</button>
+              <button type="button" class="aim-seg-btn" data-aim-axis="x" data-i18n="aim_axis_x">Horizontal X</button>
+              <button type="button" class="aim-seg-btn" data-aim-axis="err" data-i18n="aim_axis_err">Offset |e|</button>
             </div>
           </div>
           <div class="aim-timeline-body">

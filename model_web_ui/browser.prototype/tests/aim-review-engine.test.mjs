@@ -4,6 +4,8 @@ import assert from 'node:assert/strict';
 import {
   AIM_STATES,
   buildAimReviewAnalysis,
+  createHudFiringTracker,
+  detectContentBounds,
   detectHealthBarInRgba,
   downsampleGray,
   estimateBackgroundFlowGray,
@@ -189,4 +191,162 @@ test('resolveAimReviewWindow caps long segments around playhead without mutating
   assert.equal(longWin.truncated, true);
   assert.equal(longWin.end - longWin.start, MAX_AIM_REVIEW_SECONDS);
   assert.ok(longWin.start <= 25 && longWin.end >= 25);
+});
+
+test('createHudFiringTracker detects magazine digit ticks while separating weapon swaps and pillarbox bars', () => {
+  const W = 1280;
+  const H = 720;
+  // Simulate a dark HUD plate at bottom right with a weapon silhouette + digit glyphs
+  const makeHudFrame = (digitPattern, weaponVariant = 0, pillarboxRight = 0) => {
+    const f = new Uint8ClampedArray(W * H * 4);
+    const activeRight = W - pillarboxRight;
+    // Mid-gray gameplay background inside active region
+    for (let y = 0; y < H; y++) {
+      for (let x = 0; x < activeRight; x++) {
+        const p = (y * W + x) * 4;
+        f[p] = 70;
+        f[p + 1] = 80;
+        f[p + 2] = 90;
+        f[p + 3] = 255;
+      }
+      for (let x = activeRight; x < W; x++) {
+        const p = (y * W + x) * 4;
+        f[p] = 0;
+        f[p + 1] = 0;
+        f[p + 2] = 0;
+        f[p + 3] = 255;
+      }
+    }
+    // Dark translucent weapon HUD plate
+    fillRect(f, W, H, activeRight - 260, H - 100, 220, 52, 32, 36, 42);
+    // Static white weapon silhouette on the left of the plate
+    if (weaponVariant === 0) {
+      fillRect(f, W, H, activeRight - 242, H - 82, 74, 14, 245, 245, 245);
+      fillRect(f, W, H, activeRight - 220, H - 68, 12, 10, 245, 245, 245);
+    } else {
+      // Different weapon shape (simulating weapon swap)
+      fillRect(f, W, H, activeRight - 236, H - 72, 62, 10, 245, 245, 245);
+      fillRect(f, W, H, activeRight - 190, H - 86, 18, 24, 245, 245, 245);
+    }
+    // Large white ammo digits on the right of the plate (realistic stroke glyphs)
+    const dx = activeRight - 142;
+    const dy = H - 88;
+    // Tens digit "2"
+    fillRect(f, W, H, dx, dy, 16, 4, 248, 248, 248);
+    fillRect(f, W, H, dx + 12, dy, 4, 13, 248, 248, 248);
+    fillRect(f, W, H, dx, dy + 11, 16, 4, 248, 248, 248);
+    fillRect(f, W, H, dx, dy + 11, 4, 15, 248, 248, 248);
+    fillRect(f, W, H, dx, dy + 22, 16, 4, 248, 248, 248);
+    if (digitPattern === 26) {
+      // Ones digit "6"
+      fillRect(f, W, H, dx + 22, dy, 16, 4, 248, 248, 248);
+      fillRect(f, W, H, dx + 22, dy, 4, 26, 248, 248, 248);
+      fillRect(f, W, H, dx + 22, dy + 11, 16, 4, 248, 248, 248);
+      fillRect(f, W, H, dx + 34, dy + 11, 4, 15, 248, 248, 248);
+      fillRect(f, W, H, dx + 22, dy + 22, 16, 4, 248, 248, 248);
+    } else if (digitPattern === 25) {
+      // Ones digit "5"
+      fillRect(f, W, H, dx + 22, dy, 16, 4, 248, 248, 248);
+      fillRect(f, W, H, dx + 22, dy, 4, 13, 248, 248, 248);
+      fillRect(f, W, H, dx + 22, dy + 11, 16, 4, 248, 248, 248);
+      fillRect(f, W, H, dx + 34, dy + 11, 4, 15, 248, 248, 248);
+      fillRect(f, W, H, dx + 22, dy + 22, 16, 4, 248, 248, 248);
+    } else if (digitPattern === 24) {
+      // Ones digit "4"
+      fillRect(f, W, H, dx + 22, dy, 4, 14, 248, 248, 248);
+      fillRect(f, W, H, dx + 22, dy + 11, 16, 4, 248, 248, 248);
+      fillRect(f, W, H, dx + 34, dy, 4, 26, 248, 248, 248);
+    } else {
+      fillRect(f, W, H, dx + 26, dy, 6, 26, 248, 248, 248);
+    }
+    return f;
+  };
+
+  const f0 = makeHudFrame(26, 0, 80);
+  const bounds = detectContentBounds(f0, W, H);
+  assert.equal(bounds.right, W - 80);
+
+  const tracker = createHudFiringTracker();
+  const r0 = tracker.update(f0, W, H, 1.00, bounds);
+  assert.equal(r0.hudValid, true);
+  assert.equal(r0.ammoTick, false);
+
+  // Static ammo after settle window -> no tick
+  const r1 = tracker.update(makeHudFrame(26, 0, 80), W, H, 1.20, bounds);
+  assert.equal(r1.ammoTick, false);
+  assert.equal(r1.weaponSwap, false);
+
+  // Ammo drops 26 -> 24 with same weapon -> firing tick!
+  const r2 = tracker.update(makeHudFrame(24, 0, 80), W, H, 1.25, bounds);
+  assert.equal(r2.ammoTick, true);
+  assert.equal(r2.weaponSwap, false);
+
+  // Weapon swap changes both weapon silhouette and ammo -> flagged as weaponSwap, not ammoTick
+  const r3 = tracker.update(makeHudFrame(18, 1, 80), W, H, 1.35, bounds);
+  assert.equal(r3.weaponSwap, true);
+  assert.equal(r3.ammoTick, false);
+});
+
+test('buildAimReviewAnalysis suppresses wallhack detections outside firing spans and supports audio fallback', () => {
+  const W = 1280;
+  const H = 720;
+  const fps = 30;
+  const det = { bbox: [625, 330, 30, 60], anchor: [640, 360], bar: [610, 318, 60, 4], conf: 1 };
+  const rawFrames = [];
+
+  // 0.0s..1.0s (frames 0..29): Wallhack behind cover! Enemy bar visible & teammate gunfire gunScore=0.38, but NO ammoTick!
+  // 1.0s..1.8s (frames 30..53): Local player fires semi-auto shots at t=1.07s, 1.40s, 1.70s (bridged <= 0.45s!)
+  // 1.83s (frame 55): Weapon swap!
+  // 1.87s..2.5s (frames 56..74): Enemy drops behind hill (wallhack visible + reverb gunScore=0.36), NO ammoTick!
+  for (let i = 0; i < 75; i++) {
+    const t = i / fps;
+    const isTick = i === 32 || i === 42 || i === 51;
+    const isSwap = i === 55;
+    rawFrames.push({
+      t,
+      det,
+      dgX: 0,
+      dgY: 0,
+      flowInliers: 20,
+      gunScore: i < 30 ? 0.38 : i < 55 ? 0.48 : 0.36,
+      hasAudioScore: true,
+      hudValid: true,
+      ammoTick: isTick,
+      weaponSwap: isSwap,
+    });
+  }
+
+  const gated = buildAimReviewAnalysis({ rawFrames, width: W, height: H, fps, clipStart: 0, clipEnd: 2.5, firingOnly: true });
+  assert.equal(gated.meta.firingMode, 'hud+audio');
+  assert.equal(gated.summary.rawDetectedFrames, 75);
+  assert.equal(gated.summary.firingTickCount, 3);
+  // Pre-fire wallhack frame 10 must be NOT_FIRING with target=null
+  assert.equal(gated.frames[10].state, AIM_STATES.NOT_FIRING);
+  assert.equal(gated.frames[10].target, null);
+  // Semi-auto gap frame 37 (between ticks at 32 and 42 = 0.33s apart) must be bridged as active!
+  assert.equal(gated.frames[37].firing, true);
+  assert.ok(gated.frames[37].target, 'semi-auto intra-burst frame should remain tracked');
+  // Post-swap wallhack frame 58 must be cut off immediately after weaponSwap at frame 55
+  assert.equal(gated.frames[58].state, AIM_STATES.NOT_FIRING);
+  assert.equal(gated.frames[58].target, null);
+
+  // Turning firingOnly off restores all 75 tracked frames
+  const ungated = buildAimReviewAnalysis({ rawFrames, width: W, height: H, fps, clipStart: 0, clipEnd: 2.5, firingOnly: false });
+  assert.equal(ungated.summary.detectedFrames, 75);
+  assert.ok(ungated.frames[10].target);
+
+  // Audio-only fallback when HUD is obscured (hudValid=false)
+  const noHudFrames = rawFrames.map((rf, i) => ({
+    ...rf,
+    hudValid: false,
+    ammoTick: false,
+    weaponSwap: false,
+    gunScore: i >= 30 && i <= 50 ? 0.45 : 0.08,
+  }));
+  const audioFallback = buildAimReviewAnalysis({ rawFrames: noHudFrames, width: W, height: H, fps, firingOnly: true });
+  assert.equal(audioFallback.meta.firingMode, 'audio');
+  assert.equal(audioFallback.frames[10].state, AIM_STATES.NOT_FIRING);
+  assert.equal(audioFallback.frames[40].firing, true);
+  assert.ok(audioFallback.frames[40].target);
+  assert.equal(audioFallback.frames[65].state, AIM_STATES.NOT_FIRING);
 });
