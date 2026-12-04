@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="tactical-theme.css">
   <link rel="stylesheet" href="selection-timeline.css">
+  <link rel="stylesheet" href="aim-review.css">
 </head>
 <body>
   <svg class="brand-defs" aria-hidden="true" focusable="false"><defs><g id="brand-icon-path"><path fill-rule="evenodd" d="M400 320H580V220H620V320H800A200 200 0 0 1 1000 520V540H1060A30 30 0 0 1 1090 570V690A30 30 0 0 1 1060 720H1000V780A200 200 0 0 1 800 980H400A200 200 0 0 1 200 780V720H140A30 30 0 0 1 110 690V570A30 30 0 0 1 140 540H200V520A200 200 0 0 1 400 320ZM550 150A50 50 0 1 0 650 150A50 50 0 1 0 550 150ZM360 450H840A90 90 0 0 1 930 540V710A90 90 0 0 1 840 800H360A90 90 0 0 1 270 710V540A90 90 0 0 1 360 450ZM395 565A55 55 0 1 0 505 565A55 55 0 1 0 395 565ZM695 565A55 55 0 1 0 805 565A55 55 0 1 0 695 565ZM480 675H480A18 18 0 0 1 498 693V707A18 18 0 0 1 480 725H480A18 18 0 0 1 462 707V693A18 18 0 0 1 480 675ZM540 650H540A18 18 0 0 1 558 668V732A18 18 0 0 1 540 750H540A18 18 0 0 1 522 732V668A18 18 0 0 1 540 650ZM600 630H600A18 18 0 0 1 618 648V752A18 18 0 0 1 600 770H600A18 18 0 0 1 582 752V648A18 18 0 0 1 600 630ZM660 650H660A18 18 0 0 1 678 668V732A18 18 0 0 1 660 750H660A18 18 0 0 1 642 732V668A18 18 0 0 1 660 650ZM720 675H720A18 18 0 0 1 738 693V707A18 18 0 0 1 720 725H720A18 18 0 0 1 702 707V693A18 18 0 0 1 720 675Z"/></g></defs></svg>
@@ -223,7 +224,7 @@
                 <span id="overview-position" class="player-overview-readout" hidden></span>
               </div>
               <div class="row player-controls">
-                <div class="row player-transport"><button id="play-pause" disabled data-playing="false" title="Play / Pause (Space)" data-i18n-title="play_pause_title" aria-keyshortcuts="Space"><svg class="btn-icon icon-play-state" viewBox="0 0 24 24" aria-hidden="true"><polygon class="icon-play" points="7 5 19 12 7 19 7 5"/><path class="icon-pause" d="M7 5h3.5v14H7Zm6.5 0H17v14h-3.5Z"/></svg><span class="btn-label" data-i18n="play">Play</span></button><button id="play-selection" disabled title="Play from clip start, pause at end (Shift+Space)" data-i18n-title="audition_clip_title" aria-keyshortcuts="Shift+Space"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12M20 6v12"/><polygon points="9 8 16 12 9 16" fill="currentColor" stroke="none"/></svg><span class="btn-label" data-i18n="audition_clip">Audition Clip</span></button></div>
+                <div class="row player-transport"><button id="play-pause" disabled data-playing="false" title="Play / Pause (Space)" data-i18n-title="play_pause_title" aria-keyshortcuts="Space"><svg class="btn-icon icon-play-state" viewBox="0 0 24 24" aria-hidden="true"><polygon class="icon-play" points="7 5 19 12 7 19 7 5"/><path class="icon-pause" d="M7 5h3.5v14H7Zm6.5 0H17v14h-3.5Z"/></svg><span class="btn-label" data-i18n="play">Play</span></button><button id="play-selection" disabled title="Play from clip start, pause at end (Shift+Space)" data-i18n-title="audition_clip_title" aria-keyshortcuts="Shift+Space"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12M20 6v12"/><polygon points="9 8 16 12 9 16" fill="currentColor" stroke="none"/></svg><span class="btn-label" data-i18n="audition_clip">Audition Clip</span></button><button id="aim-review-btn" class="quiet" type="button" disabled title="Analyze selected clip aiming on demand (in-memory only, not saved)" data-i18n-title="aim_review_btn_title"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span class="btn-label" data-i18n="aim_review_btn">Aim Review</span></button></div>
                 <span id="playback-time" class="playback-time"></span>
                 <div class="row candidate-nav"><button id="prev-candidate" class="quiet" disabled title="Previous Clip ([)" data-i18n-title="prev_candidate_title" aria-keyshortcuts="["><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg><span class="btn-label" data-i18n="prev_candidate">Previous Clip</span></button><button id="next-candidate" class="quiet" title="Next Clip (])" data-i18n-title="next_candidate_title" aria-keyshortcuts="]"><span class="btn-label" data-i18n="next_candidate">Next Clip</span><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button></div>
                 <div class="player-audio" role="group" aria-label="Audition volume" data-i18n-aria="volume_aria">
@@ -304,6 +305,107 @@
     </section>
     <footer class="workspace-footer"><span data-i18n="footer_tag">Apex Local Cut · Local Video Clipping Workspace</span><span data-i18n="footer_disclaimer">Combat segments are detected from game audio—preview before exporting.</span></footer>
   </main>
+  <div id="aim-review-modal" class="aim-review-modal" role="dialog" aria-modal="true" aria-label="Aim Review Triple-View" data-i18n-aria="aim_modal_aria" hidden>
+    <div class="aim-modal-shell">
+      <div class="aim-modal-header">
+        <div class="aim-header-left">
+          <span class="aim-v1-badge">V1</span>
+          <div>
+            <h2 class="aim-modal-title" data-i18n="aim_modal_title">Aim Review · Relative Motion Triple-View</h2>
+            <div class="aim-modal-meta" data-aim-meta></div>
+          </div>
+          <span class="aim-ephemeral-badge" data-i18n="aim_ephemeral_badge">In-memory only · Cleared on close</span>
+        </div>
+        <div class="aim-header-right">
+          <div class="aim-kpi-row" data-aim-kpis></div>
+          <button type="button" class="aim-close-btn" data-aim-close aria-label="Close aim review" data-i18n-aria="aim_close_aria" title="Esc">×</button>
+        </div>
+      </div>
+
+      <div class="aim-state-view" data-aim-loading hidden>
+        <h3 class="aim-state-title" data-i18n="aim_loading_title">Analyzing Selected Segment…</h3>
+        <p class="aim-state-desc" data-i18n="aim_loading_desc">Streaming frames locally via WebCodecs to track Apex enemy health bars and decouple camera motion. Nothing is saved to disk.</p>
+        <div class="aim-progress-track"><div class="aim-progress-fill" data-aim-progress-fill></div></div>
+        <div class="aim-progress-meta" data-aim-progress-meta></div>
+        <button type="button" class="aim-btn" data-aim-cancel data-i18n="aim_cancel_btn">Cancel</button>
+      </div>
+
+      <div class="aim-state-view" data-aim-empty hidden>
+        <h3 class="aim-state-title" data-aim-empty-title data-i18n="aim_empty_title">No Apex enemy health bars detected</h3>
+        <p class="aim-state-desc" data-aim-empty-desc data-i18n="aim_empty_desc"></p>
+        <button type="button" class="aim-btn aim-btn-primary" data-aim-empty-close data-i18n="aim_close_btn">Close</button>
+      </div>
+
+      <div class="aim-workspace-body" data-aim-workspace hidden>
+        <div class="aim-upper-grid">
+          <div class="aim-card">
+            <div class="aim-card-head">
+              <div class="aim-card-title"><span class="aim-view-num">1</span><span data-i18n="aim_view1_title">Combat Overlay (Error Tether + Target-Locked Zoom)</span></div>
+              <div class="aim-toggles">
+                <label><input type="checkbox" data-aim-opt="tether" checked> <span data-i18n="aim_opt_tether">Error tether</span></label>
+                <label><input type="checkbox" data-aim-opt="vel" checked> <span data-i18n="aim_opt_vel">Motion vector</span></label>
+                <label><input type="checkbox" data-aim-opt="pip" checked> <span data-i18n="aim_opt_pip">2.5× target lock</span></label>
+                <label><input type="checkbox" data-aim-opt="gunWeight" checked> <span data-i18n="aim_opt_gun">Gunshot weight</span></label>
+              </div>
+            </div>
+            <div class="aim-video-stage">
+              <canvas data-aim-stage-canvas></canvas>
+              <div class="aim-live-hud">
+                <div class="aim-state-pill" data-aim-state-pill>--</div>
+                <div class="aim-metric-pill" data-aim-metric-pill></div>
+              </div>
+            </div>
+            <div class="aim-controls">
+              <div class="aim-btn-group">
+                <button type="button" class="aim-btn aim-btn-primary" data-aim-play data-i18n="aim_play_btn">▶ Play</button>
+                <button type="button" class="aim-btn" data-aim-prev data-i18n="aim_prev_frame">◀ -1f</button>
+                <button type="button" class="aim-btn" data-aim-next data-i18n="aim_next_frame">+1f ▶</button>
+                <button type="button" class="aim-btn active" data-aim-loop data-i18n="aim_loop_on">Loop: On</button>
+              </div>
+              <div class="aim-btn-group">
+                <span class="aim-speed-label" data-i18n="aim_speed_label">Speed:</span>
+                <button type="button" class="aim-btn" data-aim-speed="0.15">0.15×</button>
+                <button type="button" class="aim-btn active" data-aim-speed="0.25">0.25×</button>
+                <button type="button" class="aim-btn" data-aim-speed="0.5">0.5×</button>
+                <button type="button" class="aim-btn" data-aim-speed="1">1.0×</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="aim-card">
+            <div class="aim-card-head">
+              <div class="aim-card-title"><span class="aim-view-num">2</span><span data-i18n="aim_view2_title">Target-Centric Radar</span></div>
+              <div class="aim-btn-group">
+                <button type="button" class="aim-btn" data-aim-radar-mode="aligned2d" title="1" data-i18n="aim_radar_mode_2d">2D Velocity</button>
+                <button type="button" class="aim-btn active" data-aim-radar-mode="alignedH" title="2" data-i18n="aim_radar_mode_h">Horizontal</button>
+                <button type="button" class="aim-btn" data-aim-radar-mode="raw" title="3" data-i18n="aim_radar_mode_raw">Raw Offset</button>
+              </div>
+            </div>
+            <div class="aim-radar-wrap">
+              <div class="aim-radar-box"><canvas data-aim-radar-canvas></canvas></div>
+              <div class="aim-radar-desc" data-aim-radar-desc></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="aim-card">
+          <div class="aim-card-head">
+            <div class="aim-card-title"><span class="aim-view-num">3</span><span data-i18n="aim_view3_title">Synced Tracking Curves (Background-Flow Decoupled)</span></div>
+            <div class="aim-btn-group">
+              <button type="button" class="aim-btn active" data-aim-axis="y" data-i18n="aim_axis_y">Vertical Y</button>
+              <button type="button" class="aim-btn" data-aim-axis="x" data-i18n="aim_axis_x">Horizontal X</button>
+              <button type="button" class="aim-btn" data-aim-axis="err" data-i18n="aim_axis_err">Total Offset |e|</button>
+            </div>
+          </div>
+          <div class="aim-timeline-body">
+            <div class="aim-legend-row" data-aim-timeline-legend></div>
+            <div class="aim-timeline-box" data-aim-timeline-box><canvas data-aim-timeline-canvas></canvas></div>
+            <div class="aim-miss-strip" data-aim-miss-strip></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
   <script type="module" src="i18n.js"></script>
   <script type="module" src="app.js"></script>
 </body>

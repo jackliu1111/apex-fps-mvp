@@ -38,8 +38,10 @@ import {
   pickFirstReviewableCandidate,
 } from './background-readiness-controller.mjs';
 import { createDiagnosticLog, collectDiagnostics, copyTextToClipboard } from './diagnostics.mjs';
+import { createAimReviewModal } from './aim-review-modal.mjs';
 
 const $ = (id) => document.getElementById(id);
+const aimReviewModal = $('aim-review-modal') ? createAimReviewModal({ root: $('aim-review-modal'), MB }) : null;
 const libraryPreview = isLibraryPreview();
 const workspacePreview = isWorkspacePreview();
 const bindings = new Map(), identified = new WeakMap(), pendingImports = new Map();
@@ -511,6 +513,7 @@ function renderReadyToast() {
 }
 
 async function openReview(id, { focusFirstCandidate = false } = {}) {
+  aimReviewModal?.close();
   const snapshot = buildLibrarySnapshot();
   const hasItem = snapshot.items.some((item) => item.id === id) || view.sources.some((item) => item.id === id);
   if (!hasItem) return;
@@ -704,6 +707,10 @@ function renderPlayer() {
   const clip = selectedClip();
   $('play-selection').disabled = $('play-pause').disabled || !clip || clip.provisional || !(clip.end > clip.start);
   $('play-selection').dataset.playing = String(!!playerState.playRange && playerState.playing);
+  const aimBtn = $('aim-review-btn');
+  if (aimBtn) {
+    aimBtn.disabled = !bound || Boolean(record?.isPreviewMock) || isLoading || !clip || clip.provisional || !(clip.end > clip.start);
+  }
   const volume = playerState.volume ?? 0.5, muted = !!playerState.muted;
   const volumeText = `${Math.round(volume * 100)}%`;
   setValue($('player-volume'), volume);
@@ -841,6 +848,7 @@ function renderReview(activeItem = null) {
     playPauseEmptyBtn.dataset.playing = 'false';
     (playPauseEmptyBtn.querySelector?.('.btn-label') || playPauseEmptyBtn).textContent = t('play');
     $('play-selection').disabled = true;
+    if ($('aim-review-btn')) $('aim-review-btn').disabled = true;
     $('prev-candidate').disabled = true;
     $('next-candidate').disabled = true;
     if ($('player-fullscreen')) $('player-fullscreen').disabled = true;
@@ -1306,6 +1314,24 @@ $('play-selection').onclick = () => safely(() => {
   const clip = selectedClip();
   if (!$('play-selection').disabled && clip) return player.playRange({ start: clip.start, end: clip.end });
 });
+if ($('aim-review-btn')) {
+  $('aim-review-btn').onclick = () => safely(async () => {
+    const saved = source();
+    const clip = selectedClip();
+    const record = saved ? bindings.get(saved.id) : null;
+    if (!saved || !clip || clip.provisional || !(clip.end > clip.start) || !record?.file || !aimReviewModal) return;
+    player.pause();
+    await aimReviewModal.open({
+      file: record.file,
+      origin: record.origin ?? null,
+      start: clip.start,
+      end: clip.end,
+      playhead: saved.review.position,
+      sourceName: record.file?.name || saved.name || '',
+      scoreTimeline: record.scoreTimeline || null,
+    });
+  });
+}
 $('player-mute').onclick = () => player.toggleMute();
 $('player-volume').oninput = () => {
   player.setVolume(Number($('player-volume').value));
@@ -1435,7 +1461,7 @@ window.addEventListener('keydown', (event) => {
 });
 
 selectionTimeline = createSelectionTimeline({ MB, workspace, getSource: source, getRecord: (id) => bindings.get(id), selectRange, seek, pause: () => player.pause(),
-  isActive: () => currentPage === 'clipping' && Boolean(source()) && !playerSync.isLoading,
+  isActive: () => currentPage === 'clipping' && Boolean(source()) && !playerSync.isLoading && !aimReviewModal?.isOpen(),
   playPause: () => { if (!$('play-pause').disabled) $('play-pause').click(); },
   playRange: () => { if (!$('play-selection').disabled) $('play-selection').click(); },
   toggleMute: () => player.toggleMute(),
@@ -1457,6 +1483,7 @@ document.addEventListener('visibilitychange', () => {
 
 onLanguageChange(() => {
   readyNotifier.syncTitle();
+  aimReviewModal?.syncLanguage();
   render();
 });
 
