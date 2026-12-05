@@ -117,10 +117,44 @@ export function createAnalysisQueue({ prepare, analyze, onPrepared = async () =>
         if (!current() || controller.signal.aborted) return record;
         if (typeof precomputed.apply === 'function') await precomputed.apply(record);
         if (!current() || controller.signal.aborted) return record;
-        record.status = 'complete';
+        let coveredSeconds = record.duration;
+        let isPartial = record.partialCoverage === true;
+        if (record.duration > 0 && Array.isArray(record.windowScores) && record.windowScores.length > 0) {
+          const intervals = record.windowScores
+            .map((w) => [Math.max(0, Math.min(record.duration, Number(w?.start) || 0)), Math.max(0, Math.min(record.duration, Number(w?.end) || 0))])
+            .filter(([s, e]) => e > s)
+            .sort((a, b) => a[0] - b[0]);
+          let union = 0;
+          if (intervals.length) {
+            let [cs, ce] = intervals[0];
+            for (let i = 1; i < intervals.length; i++) {
+              const [s, e] = intervals[i];
+              if (s <= ce + 1e-3) ce = Math.max(ce, e);
+              else { union += ce - cs; cs = s; ce = e; }
+            }
+            union += ce - cs;
+          }
+          coveredSeconds = Math.min(record.duration, union);
+          const fullThreshold = record.duration - Math.min(10, record.duration * 0.1);
+          if (coveredSeconds < fullThreshold) isPartial = true;
+        } else if (Number.isFinite(record.coveredSeconds)) {
+          coveredSeconds = Math.max(0, Math.min(record.duration || 0, record.coveredSeconds));
+        }
+
         record.error = null;
-        record.processedUntil = record.duration;
-        record.frontier = Infinity;
+        if (isPartial) {
+          record.status = 'unanalyzed';
+          record.processedUntil = coveredSeconds;
+          record.frontier = coveredSeconds;
+          record.partialCoverage = true;
+          record.coverageRatio = record.duration > 0 ? Math.min(1, coveredSeconds / record.duration) : 0;
+        } else {
+          record.status = 'complete';
+          record.processedUntil = record.duration;
+          record.frontier = Infinity;
+          record.partialCoverage = false;
+          record.coverageRatio = 1;
+        }
         jobs.delete(record.id);
         onCandidates(record, record.candidates);
         emit(record);

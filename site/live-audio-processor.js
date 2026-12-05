@@ -33,6 +33,8 @@ class LiveAudioProcessor extends AudioWorkletProcessor {
         this.envCount = 0;
         this.envBatch = [];
         this.silentBuckets = 0;
+        this.resamplePos = 0;
+        this.prevSample = 0;
       }
     };
   }

@@ -293,12 +293,15 @@ export function createAutoIntakeService({
         : undefined;
 
       if (canConform) {
+        const isFullCoverage = aligned.mapped.isFullCoverage !== false;
         alignment = {
           confidence: aligned.confidence,
           offsetMs: aligned.offsetMs,
           correlation: aligned.correlation,
           driftPpm: aligned.driftPpm,
           anchorStartSec: aligned.anchorStartSec,
+          partialCoverage: !isFullCoverage,
+          ...(Number.isFinite(aligned.mapped.coverageRatio) ? { coverageRatio: aligned.mapped.coverageRatio } : {}),
           ...(Number.isFinite(aligned.masterStartEpochMs) ? { masterStartEpochMs: aligned.masterStartEpochMs } : {}),
           ...(Number.isFinite(aligned.coarseStartEpochMs) ? { coarseStartEpochMs: aligned.coarseStartEpochMs } : {}),
         };
@@ -307,22 +310,37 @@ export function createAutoIntakeService({
           threshold,
           audioDuration: conformAttempt.audioDuration,
           audioOffset: 0,
+          scores: aligned.mapped.scores || null,
+          scoreFrames: aligned.mapped.scoreFrames || 0,
+          frameSeconds: aligned.mapped.frameSeconds || 0.04,
+          coveredSeconds: aligned.mapped.coveredSeconds,
+          coverageRatio: aligned.mapped.coverageRatio,
+          isFullCoverage,
           windowScores: aligned.mapped.windowScores,
           alignment,
           modelInfo: {
             model: resolvedModel,
             scoreType: 'frame',
             sampleRate: 16000,
-            frameSeconds: 0.04,
+            frameSeconds: aligned.mapped.frameSeconds || 0.04,
             source: 'live-monitor',
           },
           scoreTimeline: aligned.mapped.scoreTimeline,
           waveform: aligned.mapped.waveform,
         };
         record = await queue.importPrecomputed(file, precomputed, reusableExistingId);
-        eventKind = aligned.confidence === ALIGNMENT_CONFIDENCE.EXACT
-          ? INTAKE_EVENT_KINDS.CONFORMED_EXACT
-          : INTAKE_EVENT_KINDS.CONFORMED_COARSE;
+        if (!isFullCoverage) {
+          if (autoAnalyze && record && record.status === 'unanalyzed') {
+            await queue.start(record.id, { model: resolvedModel, threshold });
+            eventKind = INTAKE_EVENT_KINDS.QUEUED_OFFLINE;
+          } else {
+            eventKind = INTAKE_EVENT_KINDS.UNANALYZED;
+          }
+        } else {
+          eventKind = aligned.confidence === ALIGNMENT_CONFIDENCE.EXACT
+            ? INTAKE_EVENT_KINDS.CONFORMED_EXACT
+            : INTAKE_EVENT_KINDS.CONFORMED_COARSE;
+        }
       } else {
         const shouldAutoAnalyze = Boolean(autoAnalyze);
         const [imported] = await queue.importFiles([file], {

@@ -150,7 +150,15 @@ export function createLiveAudioHistory({
       if (!interleavedPeakRms || interleavedPeakRms.length < 2) return 0;
       const incomingBuckets = Math.floor(interleavedPeakRms.length / 2);
       if (incomingBuckets <= 0) return 0;
-      if (!startEpochMs) startEpochMs = nowMs;
+      const incomingDurationMs = incomingBuckets * stepMs;
+      if (!startEpochMs) {
+        startEpochMs = nowMs;
+      } else if (Number.isFinite(nowMs) && nowMs > 0) {
+        const expectedEndMs = latestEnvelopeEpochMs() + incomingDurationMs;
+        if (nowMs - expectedEndMs > 250) {
+          syncWallClock(nowMs - incomingDurationMs);
+        }
+      }
       ensureCapacity(count + incomingBuckets);
       for (let i = 0; i < incomingBuckets; i++) {
         appendBucket(interleavedPeakRms[i * 2], interleavedPeakRms[i * 2 + 1]);
@@ -165,6 +173,7 @@ export function createLiveAudioHistory({
       scores,
       groupScores = null,
       frameGroupScores = null,
+      frameGunshotScores = null,
       frameSeconds = 0.04,
     }) {
       const scorePair = Array.from(scores || [0, 0], (v) => Number(v) || 0);
@@ -178,6 +187,7 @@ export function createLiveAudioHistory({
         scores: scorePair,
         groupScores: resolvedGroups,
         frameGroupScores: frameGroupScores ? Float32Array.from(frameGroupScores) : null,
+        frameGunshotScores: frameGunshotScores ? Float32Array.from(frameGunshotScores) : null,
         frameSeconds: Number(frameSeconds) || 0.04,
         maxScore,
       };
@@ -211,6 +221,7 @@ export function createLiveAudioHistory({
           scores: [...w.scores],
           groupScores: [...w.groupScores],
           frameGroupScores: w.frameGroupScores ? Float32Array.from(w.frameGroupScores) : null,
+          frameGunshotScores: w.frameGunshotScores ? Float32Array.from(w.frameGunshotScores) : null,
           frameSeconds: w.frameSeconds,
           maxScore: w.maxScore,
         })),

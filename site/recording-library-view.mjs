@@ -335,15 +335,24 @@ export function createRecordingLibraryView({
     const statusLabel = formatStatusLabel(item, translate);
     if (!showActions) {
       row.setAttribute('aria-selected', String(Boolean(item.selected)));
-      if (row.title !== item.filename) row.title = item.filename;
-      const ariaParts = [item.filename, item.recordedTimeText, statusLabel].filter(Boolean);
+      const rowTitle = item.error ? `${item.filename} — ${item.error}` : item.filename;
+      if (row.title !== rowTitle) row.title = rowTitle;
+      const ariaParts = [item.filename, item.recordedTimeText, statusLabel, item.error].filter(Boolean);
       row.setAttribute('aria-label', ariaParts.join(' · '));
     }
 
     if (!showActions) {
       const button = row._refs.analyzeBtn;
-      button.hidden = item.intakeSource !== 'auto' || item.primaryAction !== 'analyze' || item.canAnalyze === false || item.selected;
-      if (!button.hidden) setText(button, translate('library_action_analyze'));
+      const showRemove = item.status === 'failed' && item.primaryAction === 'remove' && item.canRemove !== false;
+      const showAutoAnalyze = item.intakeSource === 'auto' && item.primaryAction === 'analyze' && item.canAnalyze !== false && !item.selected;
+      button.hidden = !(showRemove || showAutoAnalyze);
+      if (showRemove) {
+        button.dataset.action = 'remove';
+        setText(button, translate('library_action_remove'));
+      } else if (showAutoAnalyze) {
+        button.dataset.action = 'analyze';
+        setText(button, translate('library_action_analyze'));
+      }
     }
     const { filename, newBadge, meta, statusBadge, summaryText, actionsRefs, railRefs } = row._refs;
 
@@ -357,6 +366,7 @@ export function createRecordingLibraryView({
 
     statusBadge.dataset.status = item.status;
     statusBadge.dataset.phase = item.phase;
+    statusBadge.title = item.error || '';
     setText(statusBadge, statusLabel);
 
     setText(summaryText, formatSummaryLabel(item, translate));
