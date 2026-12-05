@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 
 import {
   AIM_STATES,
@@ -350,3 +351,35 @@ test('buildAimReviewAnalysis suppresses wallhack detections outside firing spans
   assert.ok(audioFallback.frames[40].target);
   assert.equal(audioFallback.frames[65].state, AIM_STATES.NOT_FIRING);
 });
+
+test('aim review integration guards fullscreen/tab-switch/editable keys and streamlines video toolbars', () => {
+  const html = fs.readFileSync(new URL('../../../site/index.html', import.meta.url), 'utf8');
+  const appJs = fs.readFileSync(new URL('../../../site/app.js', import.meta.url), 'utf8');
+  const modalJs = fs.readFileSync(new URL('../../../site/aim-review-modal.mjs', import.meta.url), 'utf8');
+  const i18nJs = fs.readFileSync(new URL('../../../site/i18n.js', import.meta.url), 'utf8');
+
+  // Streamlined player & timeline toolbars
+  assert.equal(html.includes('id="view-exports"'), false, 'redundant bottom View Export Tasks button removed');
+  assert.equal(html.includes('id="player-volume-value"'), false, 'redundant volume % readout removed');
+  assert.equal(html.includes('class="waveform-group-bar"'), false, 'standalone waveform layer bar folded into popover');
+  assert.ok(html.includes('id="timeline-more-menu"'), 'secondary clip actions folded into More popover');
+  assert.ok(html.includes('id="timeline-layers-menu"'), 'sound layers folded into Layers popover');
+
+  // Aim Review button lives in timeline toolbar rather than player-transport
+  const transportIdx = html.indexOf('class="row player-transport"');
+  const toolbarIdx = html.indexOf('class="timeline-toolbar"');
+  const aimBtnIdx = html.indexOf('id="aim-review-btn"');
+  assert.ok(toolbarIdx > transportIdx && aimBtnIdx > toolbarIdx, '#aim-review-btn placed in timeline toolbar');
+
+  // Merge-readiness guards: fullscreen exit, tab-switch close, editable target keydown guard
+  assert.ok(appJs.includes("if (layout !== 'split') aimReviewModal?.close();"), 'close Aim Review when leaving split view');
+  assert.ok(appJs.includes('document.exitFullscreen'), 'exit fullscreen before opening Aim Review');
+  assert.ok(modalJs.includes("input, select, textarea"), 'non-modal Aim Review ignores editable form targets');
+
+  // i18n parity for timeline_more_title
+  const enBlock = i18nJs.slice(i18nJs.indexOf('en: {'), i18nJs.indexOf('zh: {'));
+  const zhBlock = i18nJs.slice(i18nJs.indexOf('zh: {'));
+  assert.ok(enBlock.includes('timeline_more_title:'), 'en timeline_more_title present');
+  assert.ok(zhBlock.includes('timeline_more_title:'), 'zh timeline_more_title present');
+});
+

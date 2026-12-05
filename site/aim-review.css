@@ -687,8 +687,8 @@
   color: var(--selection-ink, #2563eb);
 }
 #aim-review-btn .btn-icon {
-  width: 15px;
-  height: 15px;
+  width: 13px;
+  height: 13px;
   fill: none;
   stroke: currentColor;
   stroke-width: 1.9;

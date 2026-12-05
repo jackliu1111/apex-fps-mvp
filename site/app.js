@@ -727,7 +727,8 @@ function renderPlayer() {
   const volumeText = `${Math.round(volume * 100)}%`;
   setValue($('player-volume'), volume);
   $('player-volume').setAttribute('aria-valuetext', `${volumeText}${muted ? ` (${t('volume_muted')})` : ''}`);
-  $('player-volume-value').textContent = muted ? t('volume_muted') : volumeText;
+  $('player-volume').title = muted ? t('volume_muted') : volumeText;
+  if ($('player-volume-value')) $('player-volume-value').textContent = muted ? t('volume_muted') : volumeText;
   $('player-mute').setAttribute('aria-pressed', String(muted));
   $('player-mute').dataset.silent = String(muted || volume === 0);
   $('player-mute').title = muted ? t('unmute_title') : t('mute_title');
@@ -1063,6 +1064,7 @@ function render() {
     }
     $('analysis-page').hidden = layout === 'exports';
     $('review-page').hidden = layout !== 'split';
+    if (layout !== 'split') aimReviewModal?.close();
 
     $('nav-exports').setAttribute('aria-current', layout === 'exports' ? 'page' : 'false');
     const activeExports = view.batches.filter((batch) => ['awaiting-destination', 'queued', 'running'].includes(batch.status)).length;
@@ -1313,7 +1315,8 @@ window.addEventListener('dragend', () => {
   workspaceDragDepth = 0;
   setWorkspaceDragOver(false);
 });
-$('nav-exports').onclick = $('view-exports').onclick = showExports;
+$('nav-exports').onclick = showExports;
+if ($('view-exports')) $('view-exports').onclick = showExports;
 $('nav-analysis').onclick = showAnalysis;
 if ($('review-primary-action')) {
   $('review-primary-action').onclick = () => safely(async () => {
@@ -1337,6 +1340,12 @@ if ($('aim-review-btn')) {
       aimReviewModal.close();
       return;
     }
+    if (document.fullscreenElement || document.webkitFullscreenElement) {
+      try {
+        if (document.exitFullscreen) await document.exitFullscreen();
+        else if (document.webkitExitFullscreen) await document.webkitExitFullscreen();
+      } catch {}
+    }
     player.pause();
     await aimReviewModal.open({
       file: record.file,
@@ -1350,6 +1359,11 @@ if ($('aim-review-btn')) {
     });
   });
 }
+document.addEventListener('pointerdown', (event) => {
+  for (const menu of document.querySelectorAll('details.timeline-popover[open]')) {
+    if (!menu.contains(event.target)) menu.open = false;
+  }
+});
 $('player-mute').onclick = () => player.toggleMute();
 $('player-volume').oninput = () => {
   player.setVolume(Number($('player-volume').value));

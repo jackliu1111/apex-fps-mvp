@@ -155,11 +155,13 @@ export async function extractAimReviewSession({
         if (!contentBounds) {
           contentBounds = b;
         } else {
+          const nextTop = Math.min(contentBounds.top, b.top);
+          const nextBottom = Math.max(contentBounds.bottom, b.bottom);
           contentBounds = {
             right: Math.max(contentBounds.right, b.right),
-            top: Math.min(contentBounds.top, b.top),
-            bottom: Math.max(contentBounds.bottom, b.bottom),
-            height: Math.max(contentBounds.height, b.height),
+            top: nextTop,
+            bottom: nextBottom,
+            height: Math.max(1, nextBottom - nextTop),
           };
         }
       }

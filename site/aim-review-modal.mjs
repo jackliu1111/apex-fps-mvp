@@ -1297,6 +1297,12 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
       return;
     }
     if (!session) return;
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+    const target = e.target;
+    if (target && typeof target.closest === 'function'
+      && target.closest('input, select, textarea, [contenteditable=""], [contenteditable="true"]')) {
+      return;
+    }
     if (e.code === 'Space') {
       e.preventDefault();
       e.stopPropagation();
