@@ -1,12 +1,14 @@
 /**
- * V1 Aim Review Engine (pure JS, zero ML weights, zero DOM dependency).
+ * V2 Aim Review Engine (pure JS, zero DOM dependency).
  *
  * Implements:
- * 1. Resolution-independent Apex enemy health-bar localization (crimson HP + 5 shield colors + dark empty bar).
- * 2. Background sparse optical flow (coarse-to-fine block matching + subpixel refinement + trimmed median)
+ * 1. Hybrid enemy-detector + hardened Apex health-bar target fusion with teammate rejection
+ *    and crosshair-proximity / temporal-continuity distractor gating.
+ * 2. Optical-flow-guided inter-frame propagation & short occlusion bridging (<= 250ms).
+ * 3. Background sparse optical flow (coarse-to-fine block matching + subpixel refinement + trimmed median)
  *    to decouple camera pan/tilt from independent target movement.
- * 3. Drift-free unwrapped trajectories, hitbox-normalized & velocity-aligned aim error modeling,
- *    contiguous miss-segment classification, and short backward pre-hit tracking.
+ * 4. Drift-free unwrapped trajectories, hitbox-normalized & velocity-aligned aim error modeling,
+ *    contiguous miss-segment classification, and reload-safe HUD firing detection.
  */
 
 export const AIM_STATES = Object.freeze({
@@ -59,7 +61,7 @@ export function downsampleGray(gray, width, height, factor = 4) {
  * - 5 shield tiers (white, blue, purple, red evo, gold)
  */
 function isCrimsonPixel(r, g, b) {
-  return r > 150 && g < 88 && b < 98 && (r - g) > 90;
+  return r >= 165 && g <= 78 && b <= 82 && (r - g) >= 105 && (r - b) >= 95 && b <= g + 35;
 }
 
 function isShieldFillPixel(r, g, b) {
@@ -148,11 +150,12 @@ function findBinaryComponents(mask, rw, rh) {
  */
 export function detectHealthBarInRgba(rgba, width, height, prevCenter = null) {
   const scale = height / 720;
-  // Search central gameplay band (exclude minimap, killfeed, squad & weapon HUD)
+  // Tighter central gameplay band: excludes minimap, top-right killfeed, bottom-left squad HUD,
+  // and bottom weapon/ammo/tactical HUD (y < 0.78).
   const x0 = Math.floor(width * 0.20);
   const x1 = Math.ceil(width * 0.80);
-  const y0 = Math.floor(height * 0.03);
-  const y1 = Math.ceil(height * 0.92);
+  const y0 = Math.floor(height * 0.06);
+  const y1 = Math.ceil(height * 0.78);
   const rw = x1 - x0;
   const rh = y1 - y0;
   if (rw < 32 || rh < 32) return null;
@@ -181,10 +184,10 @@ export function detectHealthBarInRgba(rgba, width, height, prevCenter = null) {
     }
   }
 
-  const minSeedW = Math.max(5, Math.round(6 * scale));
-  const maxSeedW = Math.round(125 * scale);
+  const minSeedW = Math.max(6, Math.round(7 * scale));
+  const maxSeedW = Math.round(92 * scale);
   const minSeedH = Math.max(2, Math.round(2 * scale));
-  const maxSeedH = Math.max(8, Math.round(10 * scale));
+  const maxSeedH = Math.max(7, Math.round(8 * scale));
   const maxBarW = Math.round(78 * scale);
   const minBarW = Math.round(44 * scale);
   const stdBarW = Math.round(58 * scale);
@@ -200,10 +203,18 @@ export function detectHealthBarInRgba(rgba, width, height, prevCenter = null) {
     if (c.w < minSeedW || c.w > maxSeedW || c.h < minSeedH || c.h > maxSeedH) continue;
     const aspect = c.w / Math.max(c.h, 1);
     const fill = c.area / Math.max(c.w * c.h, 1);
-    if (aspect < 1.55 || fill < 0.48) continue;
+    if (aspect < 2.0 || fill < 0.58) continue;
 
     const gx = x0 + c.x;
     const gy = y0 + c.y;
+
+    // Exclude corner HUD zones (top-right killfeed, bottom-left squad HUD, top-left minimap)
+    const seedCx = gx + c.w * 0.5;
+    const seedCy = gy + c.h * 0.5;
+    if (seedCx > width * 0.68 && seedCy < height * 0.24) continue;
+    if (seedCx < width * 0.30 && seedCy > height * 0.70) continue;
+    if (seedCx < width * 0.24 && seedCy < height * 0.24) continue;
+
     const rowY0 = Math.max(0, gy - 1);
     const rowY1 = Math.min(height, gy + c.h + 1);
     const rowSpan = Math.max(1, rowY1 - rowY0);
@@ -212,8 +223,49 @@ export function detectHealthBarInRgba(rgba, width, height, prevCenter = null) {
     const stripW = stripX1 - stripX0;
     if (stripW < minSeedW) continue;
 
-    const topBorderY = Math.max(0, gy - Math.max(2, Math.round(2 * scale)));
-    const botBorderY = Math.min(height - 1, gy + c.h + Math.max(1, Math.round(1 * scale)));
+    const topBorderY1 = Math.max(0, gy - 1);
+    const topBorderY2 = Math.max(0, gy - Math.max(2, Math.round(2 * scale)));
+    const botBorderY1 = Math.min(height - 1, gy + c.h);
+    const botBorderY2 = Math.min(height - 1, gy + c.h + Math.max(1, Math.round(1 * scale)));
+
+    // Verify dark capsule border & no vertical crimson/pink bleed directly above/below the seed
+    let seedTopDark = 0;
+    let seedBotDark = 0;
+    let seedBorderRed = 0;
+    let seedInteriorLumaSum = 0;
+    let seedBorderLumaSum = 0;
+    for (let sx = 0; sx < c.w; sx++) {
+      const px = gx + sx;
+      const pT1 = (topBorderY1 * width + px) * 4;
+      const pT2 = (topBorderY2 * width + px) * 4;
+      const pB1 = (botBorderY1 * width + px) * 4;
+      const pB2 = (botBorderY2 * width + px) * 4;
+      const tL1 = (rgba[pT1] * 77 + rgba[pT1 + 1] * 150 + rgba[pT1 + 2] * 29) >> 8;
+      const tL2 = (rgba[pT2] * 77 + rgba[pT2 + 1] * 150 + rgba[pT2 + 2] * 29) >> 8;
+      const bL1 = (rgba[pB1] * 77 + rgba[pB1 + 1] * 150 + rgba[pB1 + 2] * 29) >> 8;
+      const bL2 = (rgba[pB2] * 77 + rgba[pB2 + 1] * 150 + rgba[pB2 + 2] * 29) >> 8;
+      const topL = Math.min(tL1, tL2);
+      const botL = Math.min(bL1, bL2);
+      if (topL < 110) seedTopDark++;
+      if (botL < 110) seedBotDark++;
+      seedBorderLumaSum += (topL + botL) * 0.5;
+      if (
+        isCrimsonPixel(rgba[pT2], rgba[pT2 + 1], rgba[pT2 + 2]) ||
+        isCrimsonPixel(rgba[pB2], rgba[pB2 + 1], rgba[pB2 + 2])
+      ) {
+        seedBorderRed++;
+      }
+      const pMid = ((gy + (c.h >> 1)) * width + px) * 4;
+      seedInteriorLumaSum += (rgba[pMid] * 77 + rgba[pMid + 1] * 150 + rgba[pMid + 2] * 29) >> 8;
+    }
+    const topDarkFrac = seedTopDark / c.w;
+    const botDarkFrac = seedBotDark / c.w;
+    const borderRedFrac = seedBorderRed / c.w;
+    const avgBorderLuma = seedBorderLumaSum / c.w;
+    const avgInteriorLuma = seedInteriorLumaSum / c.w;
+    // Require dark border/capsule contrast above AND below the crimson segment, without red bleeding vertically
+    if (topDarkFrac < 0.55 || botDarkFrac < 0.55 || borderRedFrac > 0.18) continue;
+    if (avgInteriorLuma - avgBorderLuma < 8 && avgBorderLuma > 70) continue;
 
     const isBarCol = new Uint8Array(stripW);
     for (let sx = 0; sx < stripW; sx++) {
@@ -231,13 +283,14 @@ export function detectHealthBarInRgba(rgba, width, height, prevCenter = null) {
         if (luma < 92) darkCnt++;
         if (isShieldFillPixel(r, g, b)) shieldCnt++;
       }
-      const pTop = (topBorderY * width + px) * 4;
-      const pBot = (botBorderY * width + px) * 4;
+      const pTop = (topBorderY2 * width + px) * 4;
+      const pBot = (botBorderY2 * width + px) * 4;
       const topLuma = (rgba[pTop] * 77 + rgba[pTop + 1] * 150 + rgba[pTop + 2] * 29) >> 8;
       const botLuma = (rgba[pBot] * 77 + rgba[pBot + 1] * 150 + rgba[pBot + 2] * 29) >> 8;
-      const hasBorder = topLuma < 120 || botLuma < 120;
+      const hasBorder = topLuma < 115 && botLuma < 115;
+      const hasAnyBorder = topLuma < 115 || botLuma < 115;
 
-      if (redCnt / rowSpan > 0.28 || darkCnt / rowSpan > 0.38 || (shieldCnt / rowSpan > 0.36 && hasBorder)) {
+      if (redCnt / rowSpan > 0.28 || (darkCnt / rowSpan > 0.38 && hasAnyBorder) || (shieldCnt / rowSpan > 0.36 && hasBorder)) {
         isBarCol[sx] = 1;
       }
     }
@@ -268,16 +321,17 @@ export function detectHealthBarInRgba(rgba, width, height, prevCenter = null) {
     const barCx = fullX + fullW * 0.5;
     const barCy = gy + c.h * 0.5;
     const distCenter = Math.hypot(barCx - width * 0.5, barCy - height * 0.5);
+    const borderQuality = 0.5 * (topDarkFrac + botDarkFrac);
     let score;
     if (prevCenter) {
       const distPrev = Math.hypot(barCx - prevCenter[0], barCy - prevCenter[1]);
       if (distPrev > maxJumpPx) continue;
-      score = -distPrev - 0.05 * distCenter + 0.3 * Math.min(fullW, Math.round(72 * scale));
+      score = -distPrev - 0.05 * distCenter + 0.3 * Math.min(fullW, Math.round(72 * scale)) + 15 * borderQuality;
     } else {
-      score = -distCenter + 2.0 * Math.min(c.area, Math.round(250 * scale * scale));
+      score = -distCenter + 2.0 * Math.min(c.area, Math.round(250 * scale * scale)) + 25 * borderQuality;
     }
 
-    cands.push({ score, fullX, gy, fullW, bh: c.h, barCx, barCy });
+    cands.push({ score, fullX, gy, fullW, bh: c.h, barCx, barCy, borderQuality });
   }
 
   if (!cands.length) return null;
@@ -333,16 +387,16 @@ export function detectHealthBarInRgba(rgba, width, height, prevCenter = null) {
     bbox: [boxCx - estW * 0.5, boxTop, estW, estH],
     anchor: [boxCx, boxCy],
     bar: [best.fullX, best.gy, best.fullW, best.bh],
-    conf: 1.0,
+    conf: Number(Math.max(0.55, Math.min(1.0, best.borderQuality)).toFixed(3)),
   };
 }
 
 /**
  * Estimate global background pixel translation (dgX, dgY) in original frame pixel coordinates
  * using coarse-to-fine block matching on downsampled grayscale buffers (typically 320x180).
- * Masks out HUD borders, bottom-center weapon model, and the tracked enemy bbox.
+ * Masks out HUD borders, bottom-center weapon model, and an optional tracked enemy excludeBox.
  */
-export function estimateBackgroundFlowGray(prevDown, currDown, targetBboxOrig = null) {
+export function estimateBackgroundFlowGray(prevDown, currDown, excludeBox = null) {
   const { data: g0, width: dw, height: dh, factor } = prevDown;
   const g1 = currDown.data;
   if (!g0 || !g1 || g0.length !== g1.length) {
@@ -362,17 +416,30 @@ export function estimateBackgroundFlowGray(prevDown, currDown, targetBboxOrig = 
   let tbY0 = -1;
   let tbX1 = -1;
   let tbY1 = -1;
-  if (targetBboxOrig) {
-    const [bx, by, bw, bh] = targetBboxOrig;
-    tbX0 = Math.floor((bx - bw) / factor);
-    tbY0 = Math.floor((by - bh * 0.9) / factor);
-    tbX1 = Math.ceil((bx + bw * 2) / factor);
-    tbY1 = Math.ceil((by + bh * 1.6) / factor);
+  const boxObj = excludeBox && typeof excludeBox === 'object' && !Array.isArray(excludeBox) && excludeBox.excludeBox
+    ? excludeBox.excludeBox
+    : excludeBox;
+  if (boxObj) {
+    const bx = Array.isArray(boxObj) ? boxObj[0] : boxObj.x;
+    const by = Array.isArray(boxObj) ? boxObj[1] : boxObj.y;
+    const bw = Array.isArray(boxObj) ? boxObj[2] : boxObj.w;
+    const bh = Array.isArray(boxObj) ? boxObj[3] : boxObj.h;
+    if (Number.isFinite(bx) && Number.isFinite(by) && bw > 0 && bh > 0) {
+      // Tighter padding for large close-range detector boxes so background flow inliers aren't starved
+      const isLargeBox = bw > 60 || bh > 120;
+      const padX = isLargeBox ? bw * 0.25 : bw * 0.9;
+      const padTop = isLargeBox ? bh * 0.20 : bh * 0.85;
+      const padBot = isLargeBox ? bh * 0.15 : bh * 0.55;
+      tbX0 = Math.floor((bx - padX) / factor);
+      tbY0 = Math.floor((by - padTop) / factor);
+      tbX1 = Math.ceil((bx + bw + padX) / factor);
+      tbY1 = Math.ceil((by + bh + padBot) / factor);
+    }
   }
 
   // Stratified grid feature selection: pick highest-contrast point inside each cell
   const patchR = 4; // 9x9 patch in 320x180 (~36x36 in 1280x720)
-  const searchR = 14; // +/- 14px in 320x180 => +/- 56px per 60fps frame!
+  const searchR = Math.min(18, Math.max(6, Math.floor(Math.min(dw, dh) / 4) - patchR - 2)); // +/- 18px in 320x180 => +/- 72px per frame
   const margin = patchR + searchR + 2;
   const cellW = 24;
   const cellH = 18;
@@ -621,11 +688,24 @@ export function extractHudWeaponSnapshot(rgba, width, height, contentBounds = nu
   const ww = wx1 - wx0;
   const wh = wy1 - wy0;
   if (aw < 12 || ah < 10 || ww < 16 || wh < 10) {
-    return { ammoMask: new Uint8Array(0), ammoPixels: 0, weapMask: new Uint8Array(0), weapPixels: 0, valid: false };
+    return {
+      ammoMask: new Uint8Array(0),
+      ammoW: 0,
+      ammoH: 0,
+      ammoPixels: 0,
+      lowAmmoPixels: 0,
+      leftAmmoPixels: 0,
+      weapMask: new Uint8Array(0),
+      weapPixels: 0,
+      valid: false,
+    };
   }
 
   const ammoMask = new Uint8Array(aw * ah);
+  const ammoMidX = aw >> 1;
   let ammoPixels = 0;
+  let lowAmmoPixels = 0;
+  let leftAmmoPixels = 0;
   for (let y = 0; y < ah; y++) {
     const rowOff = (ay0 + y) * width + ax0;
     const dstOff = y * aw;
@@ -644,6 +724,8 @@ export function extractHudWeaponSnapshot(rgba, width, height, contentBounds = nu
       if (isWhite || isLowAmmoRed) {
         ammoMask[dstOff + x] = 1;
         ammoPixels++;
+        if (isLowAmmoRed) lowAmmoPixels++;
+        if (x < ammoMidX) leftAmmoPixels++;
       }
     }
   }
@@ -671,7 +753,17 @@ export function extractHudWeaponSnapshot(rgba, width, height, contentBounds = nu
   const ammoFrac = ammoPixels / (aw * ah);
   const weapFrac = weapPixels / (ww * wh);
   const valid = ammoFrac >= 0.015 && ammoFrac <= 0.50 && weapFrac >= 0.05 && weapFrac <= 0.65;
-  return { ammoMask, ammoW: aw, ammoH: ah, ammoPixels, weapMask, weapPixels, valid };
+  return {
+    ammoMask,
+    ammoW: aw,
+    ammoH: ah,
+    ammoPixels,
+    lowAmmoPixels,
+    leftAmmoPixels,
+    weapMask,
+    weapPixels,
+    valid,
+  };
 }
 
 function maskDiffRatio(a, b) {
@@ -703,13 +795,24 @@ function rightHalfDiffRatio(a, b, w, h) {
 
 /**
  * Stateful frame-to-frame tracker detecting local-player magazine ammo ticks
- * while separating real shots from weapon swaps, holsters, and compression jitter.
+ * while separating real shots from weapon swaps, reloads (e.g. 0->25), holsters, and compression jitter.
  */
 export function createHudFiringTracker() {
   let baselineAmmo = null;
+  let baselineAmmoPixels = 0;
+  let baselineLowAmmoFrac = 0;
+  let baselineLeftPixels = 0;
   let baselineWeap = null;
   let prevValid = false;
   let swapCooldownUntil = -Infinity;
+
+  const setBaseline = (snap) => {
+    baselineAmmo = snap.ammoMask;
+    baselineAmmoPixels = snap.ammoPixels;
+    baselineLowAmmoFrac = snap.ammoPixels > 0 ? snap.lowAmmoPixels / snap.ammoPixels : 0;
+    baselineLeftPixels = snap.leftAmmoPixels;
+    baselineWeap = snap.weapMask;
+  };
 
   return {
     update(rgba, width, height, timestamp, contentBounds = null) {
@@ -719,16 +822,18 @@ export function createHudFiringTracker() {
         prevValid = false;
         baselineAmmo = null;
         baselineWeap = null;
+        baselineAmmoPixels = 0;
+        baselineLowAmmoFrac = 0;
+        baselineLeftPixels = 0;
         if (weaponSwap) swapCooldownUntil = timestamp + 0.12;
-        return { hudValid: false, ammoTick: false, weaponSwap, ammoDiff: 0, weapDiff: 0 };
+        return { hudValid: false, ammoTick: false, weaponSwap, reloadJump: false, ammoDiff: 0, weapDiff: 0 };
       }
 
       if (!prevValid || !baselineAmmo || !baselineWeap || baselineAmmo.length !== snap.ammoMask.length || baselineWeap.length !== snap.weapMask.length) {
         prevValid = true;
-        baselineAmmo = snap.ammoMask;
-        baselineWeap = snap.weapMask;
+        setBaseline(snap);
         swapCooldownUntil = Math.max(swapCooldownUntil, timestamp + 0.08);
-        return { hudValid: true, ammoTick: false, weaponSwap: false, ammoDiff: 0, weapDiff: 0 };
+        return { hudValid: true, ammoTick: false, weaponSwap: false, reloadJump: false, ammoDiff: 0, weapDiff: 0 };
       }
 
       const fullAmmoDiff = maskDiffRatio(baselineAmmo, snap.ammoMask);
@@ -737,27 +842,35 @@ export function createHudFiringTracker() {
       const weapDiff = maskDiffRatio(baselineWeap, snap.weapMask);
 
       if (weapDiff > 0.14) {
-        baselineAmmo = snap.ammoMask;
-        baselineWeap = snap.weapMask;
+        setBaseline(snap);
         swapCooldownUntil = timestamp + 0.12;
-        return { hudValid: true, ammoTick: false, weaponSwap: true, ammoDiff, weapDiff };
+        return { hudValid: true, ammoTick: false, weaponSwap: true, reloadJump: false, ammoDiff, weapDiff };
       }
 
       if (timestamp < swapCooldownUntil) {
-        baselineAmmo = snap.ammoMask;
-        baselineWeap = snap.weapMask;
-        return { hudValid: true, ammoTick: false, weaponSwap: false, ammoDiff, weapDiff };
+        setBaseline(snap);
+        return { hudValid: true, ammoTick: false, weaponSwap: false, reloadJump: false, ammoDiff, weapDiff };
       }
 
-      const ammoTick = ammoDiff >= 0.16 && weapDiff <= 0.10;
+      // Detect reload jumps (e.g. 0->25, low-ammo red -> full white, or single-digit -> double-digit surge)
+      const curLowAmmoFrac = snap.ammoPixels > 0 ? snap.lowAmmoPixels / snap.ammoPixels : 0;
+      const redToWhiteReload = baselineLowAmmoFrac >= 0.45 && curLowAmmoFrac <= 0.15;
+      const digitSurgeReload = baselineLeftPixels < 12 && snap.leftAmmoPixels >= 28;
+      const pixelSurgeReload = baselineAmmoPixels > 0 && snap.ammoPixels > baselineAmmoPixels * 1.48 && ammoDiff >= 0.18;
+      if (redToWhiteReload || digitSurgeReload || pixelSurgeReload) {
+        setBaseline(snap);
+        swapCooldownUntil = timestamp + 0.12;
+        return { hudValid: true, ammoTick: false, weaponSwap: false, reloadJump: true, ammoDiff, weapDiff };
+      }
+
+      const ammoTick = (fullAmmoDiff >= 0.18 || onesAmmoDiff * 0.85 >= 0.20) && weapDiff <= 0.10;
       if (ammoTick) {
-        baselineAmmo = snap.ammoMask;
-        baselineWeap = snap.weapMask;
+        setBaseline(snap);
       } else if (weapDiff < 0.04) {
         baselineWeap = snap.weapMask;
       }
 
-      return { hudValid: true, ammoTick, weaponSwap: false, ammoDiff, weapDiff };
+      return { hudValid: true, ammoTick, weaponSwap: false, reloadJump: false, ammoDiff, weapDiff };
     },
   };
 }
@@ -857,12 +970,27 @@ export function resolveFiringSchedule(rawFrames, fps = 60) {
     applyTicksToMask(confirmed, { leadSec: 0.06, tailSec: 0.14, bridgeSec: 0.45 });
   } else if (hasHud && !hasAudio) {
     firingMode = 'hud';
-    const ticks = [];
+    const rawTicks = [];
     for (let i = 0; i < N; i++) {
-      if (rawFrames[i].ammoTick) ticks.push(i);
+      if (rawFrames[i].ammoTick) rawTicks.push(i);
     }
-    confirmedTickCount = ticks.length;
-    applyTicksToMask(ticks, { leadSec: 0.06, tailSec: 0.14, bridgeSec: 0.40 });
+    // Reject isolated low-diff noise ticks when audio confirmation is absent:
+    // keep ticks that belong to a burst/semi-auto pair (<= 0.50s apart) OR have strong ammoDiff (>= 0.26).
+    const filteredTicks = [];
+    for (let r = 0; r < rawTicks.length; r++) {
+      const idx = rawTicks[r];
+      const tTick = getTime(idx);
+      const hasNeighbor =
+        (r > 0 && tTick - getTime(rawTicks[r - 1]) <= 0.50 && !hasSwapBetween(rawTicks[r - 1], idx)) ||
+        (r + 1 < rawTicks.length && getTime(rawTicks[r + 1]) - tTick <= 0.50 && !hasSwapBetween(idx, rawTicks[r + 1]));
+      const diff = rawFrames[idx].ammoDiff;
+      const strongSingle = diff === undefined || diff >= 0.26;
+      if (hasNeighbor || strongSingle) {
+        filteredTicks.push(idx);
+      }
+    }
+    confirmedTickCount = filteredTicks.length;
+    applyTicksToMask(filteredTicks, { leadSec: 0.06, tailSec: 0.14, bridgeSec: 0.40 });
   } else if (hasAudio) {
     firingMode = 'audio';
     // Hysteresis gate on gunshot probability (enter >= 0.28, sustain >= 0.20)
@@ -912,11 +1040,437 @@ export function resolveFiringSchedule(rawFrames, fps = 60) {
 }
 
 /**
+ * Compute intersection-over-union (IoU) between two boxes.
+ * Accepts either `[x, y, w, h]` tuples or `{ x, y, w, h }` objects.
+ */
+export function computeBoxIoU(boxA, boxB) {
+  if (!boxA || !boxB) return 0;
+  const ax = Array.isArray(boxA) ? boxA[0] : boxA.x;
+  const ay = Array.isArray(boxA) ? boxA[1] : boxA.y;
+  const aw = Array.isArray(boxA) ? boxA[2] : boxA.w;
+  const ah = Array.isArray(boxA) ? boxA[3] : boxA.h;
+  const bx = Array.isArray(boxB) ? boxB[0] : boxB.x;
+  const by = Array.isArray(boxB) ? boxB[1] : boxB.y;
+  const bw = Array.isArray(boxB) ? boxB[2] : boxB.w;
+  const bh = Array.isArray(boxB) ? boxB[3] : boxB.h;
+  if (!(aw > 0 && ah > 0 && bw > 0 && bh > 0)) return 0;
+  const ix0 = Math.max(ax, bx);
+  const iy0 = Math.max(ay, by);
+  const ix1 = Math.min(ax + aw, bx + bw);
+  const iy1 = Math.min(ay + ah, by + bh);
+  const iw = Math.max(0, ix1 - ix0);
+  const ih = Math.max(0, iy1 - iy0);
+  const inter = iw * ih;
+  if (inter <= 0) return 0;
+  const union = aw * ah + bw * bh - inter;
+  return union > 0 ? inter / union : 0;
+}
+
+/**
+ * Pure YOLOv8 ONNX output post-processor (`[1, 4 + numClasses, numBoxes]` transposed layout).
+ * Maps ROI/resized boxes back to full-frame pixel coordinates and applies per-class greedy NMS.
+ *
+ * @param {Float32Array|Array<number>} outputData
+ * @param {number} numBoxes
+ * @param {object} [opts]
+ * @returns {Array<{ x: number, y: number, w: number, h: number, score: number, label: string }>}
+ */
+export function postprocessYoloDetections(outputData, numBoxes, opts = {}) {
+  if (!outputData || !(numBoxes > 0)) return [];
+  const {
+    labels = ['enemy', 'mate'],
+    confThreshold = 0.20,
+    iouThreshold = 0.45,
+    offsetX = 0,
+    offsetY = 0,
+    scaleX = 1,
+    scaleY = 1,
+    frameWidth = Infinity,
+    frameHeight = Infinity,
+    maxDetections = 32,
+  } = opts;
+
+  const numClasses = labels.length;
+  const candidates = [];
+  for (let i = 0; i < numBoxes; i++) {
+    let bestClass = -1;
+    let bestScore = confThreshold;
+    for (let c = 0; c < numClasses; c++) {
+      const s = outputData[(4 + c) * numBoxes + i];
+      if (s >= bestScore) {
+        bestScore = s;
+        bestClass = c;
+      }
+    }
+    if (bestClass < 0) continue;
+
+    const cx = outputData[i];
+    const cy = outputData[numBoxes + i];
+    const bw = outputData[2 * numBoxes + i];
+    const bh = outputData[3 * numBoxes + i];
+    if (!(bw > 1 && bh > 1)) continue;
+
+    let x0 = (cx - bw * 0.5) * scaleX + offsetX;
+    let y0 = (cy - bh * 0.5) * scaleY + offsetY;
+    let x1 = (cx + bw * 0.5) * scaleX + offsetX;
+    let y1 = (cy + bh * 0.5) * scaleY + offsetY;
+    if (Number.isFinite(frameWidth)) {
+      x0 = Math.max(0, Math.min(frameWidth, x0));
+      x1 = Math.max(0, Math.min(frameWidth, x1));
+    }
+    if (Number.isFinite(frameHeight)) {
+      y0 = Math.max(0, Math.min(frameHeight, y0));
+      y1 = Math.max(0, Math.min(frameHeight, y1));
+    }
+    const w = x1 - x0;
+    const h = y1 - y0;
+    if (w <= 1 || h <= 1) continue;
+
+    candidates.push({
+      x: x0,
+      y: y0,
+      w,
+      h,
+      score: bestScore,
+      label: labels[bestClass] ?? String(bestClass),
+    });
+  }
+
+  if (!candidates.length) return [];
+  candidates.sort((a, b) => b.score - a.score);
+
+  const kept = [];
+  for (let i = 0; i < candidates.length && kept.length < maxDetections; i++) {
+    const c = candidates[i];
+    let suppressed = false;
+    for (let j = 0; j < kept.length; j++) {
+      if (kept[j].label === c.label && computeBoxIoU(kept[j], c) >= iouThreshold) {
+        suppressed = true;
+        break;
+      }
+    }
+    if (!suppressed) kept.push(c);
+  }
+  return kept;
+}
+
+const DETECTOR_ANCHOR_Y_RATIO = 0.38;
+const HEALTHBAR_ANCHOR_Y_RATIO = 0.44;
+
+function boxToAnchor(box, yRatio = DETECTOR_ANCHOR_Y_RATIO) {
+  return [box[0] + box[2] * 0.5, box[1] + box[3] * yRatio];
+}
+
+/**
+ * Filter raw detector boxes: keep `enemy` boxes (`score >= 0.20`) that do NOT heavily overlap
+ * a `mate` box (`IoU >= 0.45 && mate.score >= enemy.score * 0.85`).
+ */
+function filterEnemyDetections(detections, width, height) {
+  if (!Array.isArray(detections) || detections.length === 0) return [];
+  const enemies = [];
+  const mates = [];
+  for (let i = 0; i < detections.length; i++) {
+    const d = detections[i];
+    if (!d || !(d.w > 2 && d.h > 2) || !Number.isFinite(d.score)) continue;
+    if (d.w > width * 0.55 || d.h > height * 0.88) continue;
+    if (d.label === 'enemy' && d.score >= 0.20) {
+      enemies.push(d);
+    } else if (d.label === 'mate' && d.score >= 0.15) {
+      mates.push(d);
+    }
+  }
+  if (!enemies.length) return [];
+  if (!mates.length) return enemies;
+
+  const filtered = [];
+  for (let i = 0; i < enemies.length; i++) {
+    const e = enemies[i];
+    let isMateOverlap = false;
+    for (let j = 0; j < mates.length; j++) {
+      const m = mates[j];
+      if (m.score >= e.score * 0.85 && computeBoxIoU(e, m) >= 0.45) {
+        isMateOverlap = true;
+        break;
+      }
+    }
+    if (!isMateOverlap) filtered.push(e);
+  }
+  return filtered;
+}
+
+/** Check whether a hardened healthbar lies directly above the upper edge of an enemy box. */
+function doesHealthbarConfirmBox(hbDet, box, scale) {
+  if (!hbDet || !hbDet.bar || !box) return false;
+  const [barX, barY, barW, barH] = hbDet.bar;
+  const barCx = barX + barW * 0.5;
+  const barBot = barY + barH;
+  const boxCx = box.x + box.w * 0.5;
+  const boxTop = box.y;
+  const horizTol = Math.max(box.w * 0.75, barW * 0.75, 28 * scale);
+  if (Math.abs(barCx - boxCx) > horizTol) return false;
+  const maxAbove = Math.max(box.h * 0.55, 52 * scale);
+  const maxBelow = Math.max(box.h * 0.30, 18 * scale);
+  return barBot >= boxTop - maxAbove && barBot <= boxTop + maxBelow;
+}
+
+/**
+ * Resolve per-frame targets using detector + hardened healthbar hybrid fusion,
+ * optical-flow-guided inter-frame propagation across strided keyframes, and short occlusion bridging.
+ */
+function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gateByFiring }) {
+  const N = rawFrames.length;
+  const cx = width * 0.5;
+  const cy = height * 0.5;
+  const scale = height / 720;
+  const maxPropSec = 0.25;
+  const maxJumpPx = 80 * scale;
+
+  const dets = new Array(N).fill(null);
+  let rawDetectedFrames = 0;
+
+  // Track state for forward flow-guided propagation & re-lock gating
+  let track = null; // { bbox: [x,y,w,h], anchor: [ax,ay], vxWorld, vyWorld, missedFrames, missedSec, lastKeyIdx, predAtFrame }
+  const predSnapshots = new Array(N).fill(null);
+  const keyLockIndices = [];
+
+  const getDt = (i) => {
+    if (i <= 0) return 1 / safeFps;
+    const rawDt = rawFrames[i].t - rawFrames[i - 1].t;
+    return Number.isFinite(rawDt) && rawDt > 1e-4 ? Math.min(0.25, rawDt) : (1 / safeFps);
+  };
+
+  for (let i = 0; i < N; i++) {
+    const rf = rawFrames[i];
+    const hasDetectorArray = Array.isArray(rf.detections);
+    const enemies = hasDetectorArray ? filterEnemyDetections(rf.detections, width, height) : [];
+    const hbDet = rf.det || null;
+
+    if (enemies.length > 0 || hbDet) {
+      rawDetectedFrames++;
+    }
+
+    if (gateByFiring && !isFiring[i]) {
+      track = null;
+      continue;
+    }
+
+    const dt = getDt(i);
+    const dgX = Number.isFinite(rf.dgX) ? rf.dgX : 0;
+    const dgY = Number.isFinite(rf.dgY) ? rf.dgY : 0;
+
+    // Predict current box from previous track using camera flow + damped target velocity
+    let predBox = null;
+    let predAnchor = null;
+    if (track) {
+      const damp = Math.pow(0.75, track.missedFrames);
+      const vxStep = Math.max(-18 * scale, Math.min(18 * scale, track.vxWorld * damp));
+      const vyStep = Math.max(-10 * scale, Math.min(10 * scale, track.vyWorld * damp));
+      predBox = [
+        track.bbox[0] + dgX + vxStep,
+        track.bbox[1] + dgY + vyStep,
+        track.bbox[2],
+        track.bbox[3],
+      ];
+      predAnchor = boxToAnchor(predBox, DETECTOR_ANCHOR_Y_RATIO);
+      predSnapshots[i] = { bbox: predBox, anchor: predAnchor };
+    }
+
+    // 1. Detector keyframe: fuse enemy boxes with healthbar confirmation + continuity/crosshair gating
+    let chosen = null;
+    if (hasDetectorArray && enemies.length > 0) {
+      let bestCand = null;
+      let bestScore = -Infinity;
+      const prevDistCrosshair = track
+        ? Math.hypot(track.anchor[0] - cx, track.anchor[1] - cy)
+        : Infinity;
+
+      for (let c = 0; c < enemies.length; c++) {
+        const cand = enemies[c];
+        const candBox = [cand.x, cand.y, cand.w, cand.h];
+        const candAnchor = boxToAnchor(candBox, DETECTOR_ANCHOR_Y_RATIO);
+        const distCrosshair = Math.hypot(candAnchor[0] - cx, candAnchor[1] - cy);
+        const hbMatch = doesHealthbarConfirmBox(hbDet, cand, scale);
+
+        if (!track) {
+          // Cold acquisition: reject far-side distractors
+          const maxColdDist = hbMatch
+            ? width * 0.26
+            : cand.score < 0.35
+              ? width * 0.16
+              : width * 0.22;
+          if (distCrosshair > maxColdDist) continue;
+        } else {
+          const iou = computeBoxIoU(candBox, predBox);
+          const distPred = Math.hypot(candAnchor[0] - predAnchor[0], candAnchor[1] - predAnchor[1]);
+          const contDistLim = Math.max(72 * scale, Math.hypot(predBox[2], predBox[3]) * 0.85);
+          const isContinuous = iou >= 0.15 || distPred <= contDistLim;
+          if (!isContinuous) {
+            // Anti-teleport gate: reject >80px jump unless it's a clear high-conf target switch onto crosshair
+            const allowSwitch = distPred <= maxJumpPx
+              ? distCrosshair <= width * 0.20
+              : (distCrosshair < width * 0.12 && (cand.score >= 0.55 || hbMatch) && prevDistCrosshair > width * 0.18);
+            if (!allowSwitch) continue;
+          }
+        }
+
+        const normCrosshair = distCrosshair / Math.max(1, width * 0.22);
+        let score = cand.score * 2.2 - normCrosshair * 1.6;
+        if (hbMatch) score += 1.4;
+        if (track) {
+          const iou = computeBoxIoU(candBox, predBox);
+          const distPred = Math.hypot(candAnchor[0] - predAnchor[0], candAnchor[1] - predAnchor[1]);
+          const normPred = distPred / Math.max(60 * scale, Math.hypot(predBox[2], predBox[3]));
+          score += iou * 2.0 - normPred * 1.1;
+        }
+
+        if (score > bestScore) {
+          bestScore = score;
+          bestCand = { cand, candBox, candAnchor, hbMatch };
+        }
+      }
+
+      if (bestCand) {
+        const { cand, candBox, candAnchor, hbMatch } = bestCand;
+        const source = hbMatch ? 'detector+hb' : 'detector';
+        chosen = {
+          bbox: candBox,
+          anchor: candAnchor,
+          bar: hbMatch && hbDet ? hbDet.bar : null,
+          conf: cand.score,
+          interpolated: false,
+          source,
+        };
+
+        // Update world-space velocity estimate smoothly when continuous with prior track
+        let vxWorld = 0;
+        let vyWorld = 0;
+        if (track) {
+          const jumpDist = Math.hypot(candAnchor[0] - predAnchor[0], candAnchor[1] - predAnchor[1]);
+          if (jumpDist <= maxJumpPx) {
+            const rawVx = (candAnchor[0] - track.anchor[0]) - dgX;
+            const rawVy = (candAnchor[1] - track.anchor[1]) - dgY;
+            vxWorld = 0.55 * track.vxWorld + 0.45 * Math.max(-18 * scale, Math.min(18 * scale, rawVx));
+            vyWorld = 0.55 * track.vyWorld + 0.45 * Math.max(-10 * scale, Math.min(10 * scale, rawVy));
+          }
+        }
+        track = {
+          bbox: candBox,
+          anchor: candAnchor,
+          vxWorld,
+          vyWorld,
+          missedFrames: 0,
+          missedSec: 0,
+          lastKeyIdx: i,
+        };
+        keyLockIndices.push(i);
+      }
+    }
+
+    // 2. Non-keyframe or short occlusion: propagate active track via background flow + damped velocity
+    if (!chosen && track) {
+      const nextMissedSec = track.missedSec + dt;
+      const inFrame =
+        predBox[0] + predBox[2] > 0 &&
+        predBox[0] < width &&
+        predBox[1] + predBox[3] > 0 &&
+        predBox[1] < height;
+      const distCrosshair = Math.hypot(predAnchor[0] - cx, predAnchor[1] - cy);
+
+      if (nextMissedSec <= maxPropSec + 1e-6 && inFrame && distCrosshair <= width * 0.32) {
+        let propBox = predBox.slice();
+        let propBar = null;
+        // Gently nudge horizontal alignment if hardened healthbar confirms the propagated box
+        const predObj = { x: propBox[0], y: propBox[1], w: propBox[2], h: propBox[3] };
+        if (hbDet && doesHealthbarConfirmBox(hbDet, predObj, scale)) {
+          const barCx = hbDet.bar[0] + hbDet.bar[2] * 0.5;
+          const curCx = propBox[0] + propBox[2] * 0.5;
+          propBox[0] += (barCx - curCx) * 0.30;
+          propBar = hbDet.bar;
+        }
+        const propAnchor = boxToAnchor(propBox, DETECTOR_ANCHOR_Y_RATIO);
+        chosen = {
+          bbox: propBox,
+          anchor: propAnchor,
+          bar: propBar,
+          conf: Number((0.65 * Math.pow(0.88, track.missedFrames)).toFixed(3)),
+          interpolated: true,
+          source: 'propagated',
+        };
+        track = {
+          ...track,
+          bbox: propBox,
+          anchor: propAnchor,
+          missedFrames: track.missedFrames + 1,
+          missedSec: nextMissedSec,
+        };
+      } else {
+        track = null;
+      }
+    }
+
+    // 3. Long-range hardened healthbar fallback when detector & propagation have no target
+    if (!chosen && hbDet) {
+      const distCrosshair = Math.hypot(hbDet.anchor[0] - cx, hbDet.anchor[1] - cy);
+      if (distCrosshair <= width * 0.24) {
+        chosen = {
+          bbox: hbDet.bbox.slice(),
+          anchor: hbDet.anchor.slice(),
+          bar: hbDet.bar ? hbDet.bar.slice() : null,
+          conf: hbDet.conf ?? 0.8,
+          interpolated: false,
+          source: 'healthbar',
+        };
+      }
+    }
+
+    dets[i] = chosen;
+  }
+
+  // Residual-closing refinement across propagated spans bracketed by two continuous detector keyframes:
+  // keeps per-frame optical-flow motion intact while eliminating any snap at re-lock.
+  for (let k = 0; k + 1 < keyLockIndices.length; k++) {
+    const a = keyLockIndices[k];
+    const b = keyLockIndices[k + 1];
+    const gap = b - a - 1;
+    if (gap <= 0) continue;
+    let allPropagated = true;
+    for (let g = 1; g <= gap; g++) {
+      if (!dets[a + g] || dets[a + g].source !== 'propagated') {
+        allPropagated = false;
+        break;
+      }
+    }
+    if (!allPropagated || !predSnapshots[b]) continue;
+    const predEnd = predSnapshots[b].bbox;
+    const actualEnd = dets[b].bbox;
+    const endErrDist = Math.hypot(
+      (actualEnd[0] + actualEnd[2] * 0.5) - (predEnd[0] + predEnd[2] * 0.5),
+      (actualEnd[1] + actualEnd[3] * 0.5) - (predEnd[1] + predEnd[3] * 0.5),
+    );
+    if (endErrDist > maxJumpPx) continue;
+    for (let g = 1; g <= gap; g++) {
+      const frac = g / (gap + 1);
+      const d = dets[a + g];
+      const nextBox = [
+        d.bbox[0] + (actualEnd[0] - predEnd[0]) * frac,
+        d.bbox[1] + (actualEnd[1] - predEnd[1]) * frac,
+        d.bbox[2] + (actualEnd[2] - predEnd[2]) * frac,
+        d.bbox[3] + (actualEnd[3] - predEnd[3]) * frac,
+      ];
+      d.bbox = nextBox;
+      d.anchor = boxToAnchor(nextBox, DETECTOR_ANCHOR_Y_RATIO);
+    }
+  }
+
+  return { dets, rawDetectedFrames };
+}
+
+/**
  * Refine bidirectional raw detections, compute drift-free unwrapped curves,
  * normalized & velocity-aligned aim errors, and miss-segment diagnostics.
  *
  * @param {object} params
- * @param {Array<{ t: number, det: object|null, dgX: number, dgY: number, flowInliers: number, gunScore: number, hasAudioScore?: boolean, hudValid?: boolean, ammoTick?: boolean, weaponSwap?: boolean }>} params.rawFrames
+ * @param {Array<{ t: number, det?: object|null, detections?: Array<{ x: number, y: number, w: number, h: number, score: number, label: 'enemy'|'mate' }>|null, dgX: number, dgY: number, flowInliers: number, gunScore: number, hasAudioScore?: boolean, hudValid?: boolean, ammoTick?: boolean, weaponSwap?: boolean }>} params.rawFrames
  * @param {number} params.width
  * @param {number} params.height
  * @param {number} params.fps
@@ -942,63 +1496,86 @@ export function buildAimReviewAnalysis({
 
   const { isFiring, firingMode, firingSpans, confirmedTickCount } = resolveFiringSchedule(rawFrames, safeFps);
   const gateByFiring = Boolean(firingOnly) && firingMode !== 'none';
+  const detectorUsed = rawFrames.some((rf) => Array.isArray(rf.detections));
 
-  let rawDetectedFrames = 0;
   let firingFrames = 0;
-  const validIndices = [];
   for (let i = 0; i < N; i++) {
     if (isFiring[i]) firingFrames++;
-    if (rawFrames[i].det) {
-      rawDetectedFrames++;
-      if (!gateByFiring || isFiring[i]) validIndices.push(i);
-    }
   }
 
-  const dets = new Array(N).fill(null);
+  let dets = new Array(N).fill(null);
+  let rawDetectedFrames = 0;
+  let detectedFrameCount = 0;
   let firstV = -1;
   let lastV = -1;
 
-  if (validIndices.length > 0) {
-    firstV = validIndices[0];
-    lastV = validIndices[validIndices.length - 1];
-    // Bridge short gaps (<= 15 frames = 250ms at 60fps) via linear interpolation,
-    // staying strictly inside active firing spans when firingOnly is enabled.
-    const maxGap = Math.max(8, Math.round(safeFps * 0.25));
-    for (let idx = 0; idx < validIndices.length; idx++) {
-      const i = validIndices[idx];
-      dets[i] = { ...rawFrames[i].det, interpolated: false };
-      if (idx + 1 < validIndices.length) {
-        const nextI = validIndices[idx + 1];
-        const gap = nextI - i - 1;
-        if (gap > 0 && gap <= maxGap) {
-          let gapAllowed = true;
-          if (gateByFiring) {
-            for (let g = 1; g <= gap; g++) {
-              if (!isFiring[i + g]) {
-                gapAllowed = false;
-                break;
+  if (detectorUsed) {
+    const hybrid = resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gateByFiring });
+    dets = hybrid.dets;
+    rawDetectedFrames = hybrid.rawDetectedFrames;
+    for (let i = 0; i < N; i++) {
+      if (dets[i]) {
+        if (firstV < 0) firstV = i;
+        lastV = i;
+        detectedFrameCount++;
+      }
+    }
+  } else {
+    // Graceful healthbar-only fallback when detector boxes are omitted
+    const validIndices = [];
+    for (let i = 0; i < N; i++) {
+      if (rawFrames[i].det) {
+        rawDetectedFrames++;
+        if (!gateByFiring || isFiring[i]) validIndices.push(i);
+      }
+    }
+    detectedFrameCount = validIndices.length;
+
+    if (validIndices.length > 0) {
+      firstV = validIndices[0];
+      lastV = validIndices[validIndices.length - 1];
+      // Bridge short gaps (<= 250ms) via linear interpolation,
+      // staying strictly inside active firing spans when firingOnly is enabled.
+      const maxGap = Math.max(8, Math.round(safeFps * 0.25));
+      for (let idx = 0; idx < validIndices.length; idx++) {
+        const i = validIndices[idx];
+        dets[i] = { ...rawFrames[i].det, interpolated: false, source: 'healthbar' };
+        if (idx + 1 < validIndices.length) {
+          const nextI = validIndices[idx + 1];
+          const gap = nextI - i - 1;
+          if (gap > 0 && gap <= maxGap) {
+            let gapAllowed = true;
+            if (gateByFiring) {
+              for (let g = 1; g <= gap; g++) {
+                if (!isFiring[i + g]) {
+                  gapAllowed = false;
+                  break;
+                }
               }
             }
-          }
-          if (gapAllowed) {
-            const dp = rawFrames[i].det;
-            const dn = rawFrames[nextI].det;
-            for (let g = 1; g <= gap; g++) {
-              const a = g / (gap + 1);
-              dets[i + g] = {
-                bbox: [0, 1, 2, 3].map((k) => dp.bbox[k] * (1 - a) + dn.bbox[k] * a),
-                anchor: [0, 1].map((k) => dp.anchor[k] * (1 - a) + dn.anchor[k] * a),
-                bar: [0, 1, 2, 3].map((k) => dp.bar[k] * (1 - a) + dn.bar[k] * a),
-                conf: 0.5,
-                interpolated: true,
-              };
+            if (gapAllowed) {
+              const dp = rawFrames[i].det;
+              const dn = rawFrames[nextI].det;
+              for (let g = 1; g <= gap; g++) {
+                const a = g / (gap + 1);
+                dets[i + g] = {
+                  bbox: [0, 1, 2, 3].map((k) => dp.bbox[k] * (1 - a) + dn.bbox[k] * a),
+                  anchor: [0, 1].map((k) => dp.anchor[k] * (1 - a) + dn.anchor[k] * a),
+                  bar: dp.bar && dn.bar ? [0, 1, 2, 3].map((k) => dp.bar[k] * (1 - a) + dn.bar[k] * a) : null,
+                  conf: 0.5,
+                  interpolated: true,
+                  source: 'healthbar',
+                };
+              }
             }
           }
         }
       }
     }
+  }
 
-    // Smooth contiguous runs of detections
+  // Smooth contiguous runs of detections (preserving detector vs healthbar anchor ratio)
+  if (firstV >= 0) {
     let runStart = -1;
     const flushRun = (start, end) => {
       const len = end - start + 1;
@@ -1020,8 +1597,11 @@ export function buildAimReviewAnalysis({
       const bhS = smoothSeries(bh, 3);
       for (let k = 0; k < len; k++) {
         const d = dets[start + k];
+        const yRatio = (d.source === 'detector' || d.source === 'detector+hb' || d.source === 'propagated')
+          ? DETECTOR_ANCHOR_Y_RATIO
+          : HEALTHBAR_ANCHOR_Y_RATIO;
         d.anchor = [axS[k], ayS[k]];
-        d.bbox = [axS[k] - bwS[k] * 0.5, ayS[k] - bhS[k] * 0.44, bwS[k], bhS[k]];
+        d.bbox = [axS[k] - bwS[k] * 0.5, ayS[k] - bhS[k] * yRatio, bwS[k], bhS[k]];
       }
     };
     for (let i = 0; i <= N; i++) {
@@ -1082,6 +1662,7 @@ export function buildAimReviewAnalysis({
   const frames = [];
   let lastSx = 1;
   let lastDir2D = [1, 0];
+  let detectorFrames = 0;
 
   for (let i = 0; i < N; i++) {
     const rf = rawFrames[i];
@@ -1098,6 +1679,8 @@ export function buildAimReviewAnalysis({
         firing,
         inGate: false,
         target: null,
+        targetSource: 'none',
+        targetBox: null,
         cameraDelta: [Number(dxAim[i].toFixed(2)), Number(dyAim[i].toFixed(2))],
         flowInliers: rf.flowInliers || 0,
         errPx: [0, 0],
@@ -1119,9 +1702,15 @@ export function buildAimReviewAnalysis({
       continue;
     }
 
+    const targetSource = det.source || 'healthbar';
+    if (targetSource === 'detector' || targetSource === 'detector+hb' || targetSource === 'propagated') {
+      detectorFrames++;
+    }
+
     const [px, py] = det.anchor;
     const bw = det.bbox[2];
     const bh = det.bbox[3];
+    const roundedBbox = det.bbox.map((v) => Number(v.toFixed(1)));
     const errPxX = cx - px;
     const errPxYUp = py - cy;
     const eX = errPxX / Math.max(bw * 0.5, 1);
@@ -1167,11 +1756,14 @@ export function buildAimReviewAnalysis({
       firing,
       inGate,
       target: {
-        bbox: det.bbox.map((v) => Number(v.toFixed(1))),
+        bbox: roundedBbox,
         anchor: [Number(px.toFixed(1)), Number(py.toFixed(1))],
-        bar: det.bar.map((v) => Number(v.toFixed(1))),
+        bar: det.bar ? det.bar.map((v) => Number(v.toFixed(1))) : null,
         interpolated: Boolean(det.interpolated),
+        source: targetSource,
       },
+      targetSource,
+      targetBox: roundedBbox,
       cameraDelta: [Number(dxAim[i].toFixed(2)), Number(dyAim[i].toFixed(2))],
       flowInliers: rf.flowInliers || 0,
       errPx: [Number(errPxX.toFixed(1)), Number(errPxYUp.toFixed(1))],
@@ -1251,6 +1843,7 @@ export function buildAimReviewAnalysis({
   const firstActiveFrame = firstV >= 0 ? firstV : (firstFiringFrame >= 0 ? firstFiringFrame : 0);
 
   return {
+    detectorUsed,
     meta: {
       sourceName,
       clipStart: Number(clipStart.toFixed(3)),
@@ -1267,9 +1860,11 @@ export function buildAimReviewAnalysis({
       firingOnly: Boolean(firingOnly),
       firingMode,
       firingSpans,
+      detectorUsed,
     },
     summary: {
-      detectedFrames: validIndices.length,
+      detectedFrames: detectedFrameCount,
+      detectorFrames,
       rawDetectedFrames,
       firingFrames,
       firingTickCount: confirmedTickCount,

@@ -5,11 +5,14 @@ import fs from 'node:fs';
 import {
   AIM_STATES,
   buildAimReviewAnalysis,
+  computeBoxIoU,
   createHudFiringTracker,
   detectContentBounds,
   detectHealthBarInRgba,
   downsampleGray,
   estimateBackgroundFlowGray,
+  postprocessYoloDetections,
+  resolveFiringSchedule,
   rgbaToGray,
 } from '../../../site/aim-review-engine.mjs';
 import { MAX_AIM_REVIEW_SECONDS, resolveAimReviewWindow } from '../../../site/aim-review-extractor.mjs';
@@ -350,6 +353,304 @@ test('buildAimReviewAnalysis suppresses wallhack detections outside firing spans
   assert.equal(audioFallback.frames[40].firing, true);
   assert.ok(audioFallback.frames[40].target);
   assert.equal(audioFallback.frames[65].state, AIM_STATES.NOT_FIRING);
+  // Graceful fallback when detections is omitted
+  assert.equal(audioFallback.detectorUsed, false);
+  assert.equal(audioFallback.summary.detectorFrames, 0);
+  assert.equal(audioFallback.frames[40].targetSource, 'healthbar');
+  assert.deepEqual(audioFallback.frames[40].targetBox, audioFallback.frames[40].target.bbox);
+  assert.equal(audioFallback.frames[65].targetSource, 'none');
+  assert.equal(audioFallback.frames[65].targetBox, null);
+});
+
+test('detectHealthBarInRgba rejects bottom weapon LEDs, top-right killfeed, pink lighting, and borderless red props', () => {
+  const W = 1280;
+  const H = 720;
+
+  // 1. Red weapon ammo LED in bottom HUD (y = 0.84*H = 605) even with dark border
+  const fWeapon = makeSkyFrame(W, H);
+  fillRect(fWeapon, W, H, 610, 603, 56, 8, 22, 24, 28);
+  fillRect(fWeapon, W, H, 614, 605, 22, 4, 225, 30, 35);
+  assert.equal(detectHealthBarInRgba(fWeapon, W, H, null), null, 'should reject bottom weapon HUD red LED');
+
+  // 2. Red killfeed text in top-right (x = 0.72*W = 921, y = 0.12*H = 86)
+  const fKillfeed = makeSkyFrame(W, H);
+  fillRect(fKillfeed, W, H, 910, 84, 60, 8, 22, 24, 28);
+  fillRect(fKillfeed, W, H, 916, 86, 24, 4, 225, 30, 35);
+  assert.equal(detectHealthBarInRgba(fKillfeed, W, H, null), null, 'should reject top-right killfeed');
+
+  // 3. Pink/magenta greenhouse lighting (high B relative to G)
+  const fPink = makeSkyFrame(W, H);
+  fillRect(fPink, W, H, 610, 298, 60, 8, 24, 24, 28);
+  fillRect(fPink, W, H, 620, 300, 22, 4, 200, 62, 108);
+  assert.equal(detectHealthBarInRgba(fPink, W, H, null), null, 'should reject pink/magenta greenhouse lighting');
+
+  // 4. Borderless red map prop on bright background (no dark capsule above/below)
+  const fProp = makeSkyFrame(W, H);
+  fillRect(fProp, W, H, 620, 300, 24, 4, 225, 32, 36);
+  assert.equal(detectHealthBarInRgba(fProp, W, H, null), null, 'should reject borderless red map prop');
+});
+
+test('buildAimReviewAnalysis filters mate-overlapping enemies, fuses detector+hb, and rejects side distractors', () => {
+  const W = 1280;
+  const H = 720;
+  const fps = 30;
+
+  // Frame 0: mate overlaps enemyA (IoU > 0.45, mate.score >= enemy.score * 0.85) -> rejected;
+  //          enemyB near crosshair is kept -> targetSource = 'detector'
+  // Frame 1: two equidistant enemies; hardened healthbar sits directly above enemyC -> boosted as 'detector+hb'
+  // Frame 2: only a far-side distractor (> 0.22*W from crosshair & > 80px jump) -> rejected, propagates instead
+  const rawFrames = [
+    {
+      t: 0 / fps,
+      det: null,
+      detections: [
+        { x: 620, y: 310, w: 40, h: 90, score: 0.80, label: 'enemy' }, // overlapped by mate
+        { x: 622, y: 312, w: 40, h: 88, score: 0.78, label: 'mate' },
+        { x: 675, y: 320, w: 36, h: 80, score: 0.65, label: 'enemy' }, // clean enemy
+      ],
+      dgX: 0,
+      dgY: 0,
+      flowInliers: 28,
+      gunScore: 0.9,
+      hasAudioScore: true,
+    },
+    {
+      t: 1 / fps,
+      det: {
+        bbox: [678, 324, 34, 72],
+        anchor: [695, 356],
+        bar: [666, 308, 58, 4], // directly above enemyC (y=320)
+        conf: 0.95,
+      },
+      detections: [
+        { x: 580, y: 320, w: 36, h: 80, score: 0.72, label: 'enemy' }, // left enemy, no hb
+        { x: 677, y: 320, w: 36, h: 80, score: 0.68, label: 'enemy' }, // right enemy, hb-confirmed!
+      ],
+      dgX: 0,
+      dgY: 0,
+      flowInliers: 28,
+      gunScore: 0.9,
+      hasAudioScore: true,
+    },
+    {
+      t: 2 / fps,
+      det: null,
+      detections: [
+        { x: 260, y: 310, w: 40, h: 80, score: 0.50, label: 'enemy' }, // far-side distractor rock/teammate
+      ],
+      dgX: 0,
+      dgY: 0,
+      flowInliers: 28,
+      gunScore: 0.9,
+      hasAudioScore: true,
+    },
+  ];
+
+  const res = buildAimReviewAnalysis({ rawFrames, width: W, height: H, fps, firingOnly: false });
+  assert.equal(res.detectorUsed, true);
+  assert.equal(res.meta.detectorUsed, true);
+  assert.equal(res.summary.detectorFrames, 3);
+
+  // Frame 0 picked clean enemy (x=675, w=36 -> anchorX=693, anchorY=320 + 0.38*80 = 350.4)
+  assert.equal(res.frames[0].targetSource, 'detector');
+  assert.deepEqual(res.frames[0].targetBox, [675, 320, 36, 80]);
+  assert.ok(Math.abs(res.frames[0].target.anchor[0] - 693) < 0.2);
+  assert.ok(Math.abs(res.frames[0].target.anchor[1] - 350.4) < 0.2);
+
+  // Frame 1 fused with healthbar
+  assert.equal(res.frames[1].targetSource, 'detector+hb');
+  assert.deepEqual(res.frames[1].targetBox, [677, 320, 36, 80]);
+
+  // Frame 2 rejected far-side distractor at x=260 and propagated instead of teleporting >80px
+  assert.equal(res.frames[2].targetSource, 'propagated');
+  assert.ok(Math.abs(res.frames[2].targetBox[0] - 677) < 15, `should not teleport to distractor, got x=${res.frames[2].targetBox[0]}`);
+});
+
+test('buildAimReviewAnalysis propagates across 15Hz strided keyframes via background flow and bridges <=250ms occlusions', () => {
+  const W = 1280;
+  const H = 720;
+  const fps = 30;
+  const rawFrames = [];
+
+  // Enemy starts at x=620, y=310 (w=40, h=90). Camera pans right (+14px/frame => dgX = -14),
+  // enemy is stationary in world so on screen it shifts -14px/frame.
+  // Even frames 0, 2, 4 have detector boxes; odd frames 1, 3 are non-keyframes (detections=null).
+  // Frames 5..8 (4 frames = 133ms <= 250ms) are muzzle-flash occlusion (detections=[]),
+  // Frame 9 re-locks, Frames 10..20 (11 frames = 366ms > 250ms) lose target and must expire to NO_TARGET.
+  for (let i = 0; i < 21; i++) {
+    const screenX = 620 - i * 14;
+    const screenY = 310;
+    let detections = null;
+    if (i === 0 || i === 2 || i === 4 || i === 9) {
+      detections = [{ x: screenX, y: screenY, w: 40, h: 90, score: 0.85, label: 'enemy' }];
+    } else if (i >= 5 && i !== 9) {
+      detections = [];
+    }
+    rawFrames.push({
+      t: i / fps,
+      det: null,
+      detections,
+      dgX: i === 0 ? 0 : -14,
+      dgY: 0,
+      flowInliers: 30,
+      gunScore: 0.85,
+      hasAudioScore: true,
+    });
+  }
+
+  const res = buildAimReviewAnalysis({ rawFrames, width: W, height: H, fps, firingOnly: false });
+  assert.equal(res.detectorUsed, true);
+  assert.equal(res.frames[0].targetSource, 'detector');
+  assert.equal(res.frames[1].targetSource, 'propagated');
+  assert.equal(res.frames[2].targetSource, 'detector');
+  assert.equal(res.frames[3].targetSource, 'propagated');
+  assert.equal(res.frames[5].targetSource, 'propagated');
+  assert.equal(res.frames[8].targetSource, 'propagated');
+  assert.equal(res.frames[9].targetSource, 'detector');
+
+  // Verify flow-guided propagation tracked the -14px/frame shift accurately on non-keyframe 1 and occluded frame 7
+  const expectedX1 = 620 - 1 * 14;
+  const expectedX7 = 620 - 7 * 14;
+  assert.ok(Math.abs(res.frames[1].targetBox[0] - expectedX1) <= 3.0, `frame 1 expected x~${expectedX1}, got ${res.frames[1].targetBox[0]}`);
+  assert.ok(Math.abs(res.frames[7].targetBox[0] - expectedX7) <= 6.0, `frame 7 expected x~${expectedX7}, got ${res.frames[7].targetBox[0]}`);
+
+  // After >250ms occlusion (frame 19 = 10 frames = 333ms after frame 9), track must expire cleanly
+  assert.equal(res.frames[19].targetSource, 'none');
+  assert.equal(res.frames[19].state, AIM_STATES.NO_TARGET);
+  assert.equal(res.frames[19].targetBox, null);
+});
+
+test('createHudFiringTracker rejects reload jumps (0->25) and resolveFiringSchedule filters isolated hud-only noise', () => {
+  const W = 1280;
+  const H = 720;
+
+  const makeReloadFrame = (mode) => {
+    const f = new Uint8ClampedArray(W * H * 4);
+    for (let i = 0; i < f.length; i += 4) {
+      f[i] = 70; f[i + 1] = 80; f[i + 2] = 90; f[i + 3] = 255;
+    }
+    fillRect(f, W, H, W - 260, H - 100, 220, 52, 32, 36, 42);
+    // Static white weapon silhouette
+    fillRect(f, W, H, W - 242, H - 82, 74, 14, 245, 245, 245);
+    fillRect(f, W, H, W - 220, H - 68, 12, 10, 245, 245, 245);
+    const dx = W - 142;
+    const dy = H - 88;
+    if (mode === 'zero_red') {
+      // Low-ammo red single digit "0" on the right half
+      fillRect(f, W, H, dx + 22, dy, 16, 4, 235, 45, 35);
+      fillRect(f, W, H, dx + 22, dy, 4, 26, 235, 45, 35);
+      fillRect(f, W, H, dx + 34, dy, 4, 26, 235, 45, 35);
+      fillRect(f, W, H, dx + 22, dy + 22, 16, 4, 235, 45, 35);
+    } else {
+      // Full-mag white "25" (two digits)
+      fillRect(f, W, H, dx, dy, 16, 4, 248, 248, 248);
+      fillRect(f, W, H, dx + 12, dy, 4, 13, 248, 248, 248);
+      fillRect(f, W, H, dx, dy + 11, 16, 4, 248, 248, 248);
+      fillRect(f, W, H, dx, dy + 11, 4, 15, 248, 248, 248);
+      fillRect(f, W, H, dx, dy + 22, 16, 4, 248, 248, 248);
+      fillRect(f, W, H, dx + 22, dy, 16, 4, 248, 248, 248);
+      fillRect(f, W, H, dx + 22, dy, 4, 13, 248, 248, 248);
+      fillRect(f, W, H, dx + 22, dy + 11, 16, 4, 248, 248, 248);
+      fillRect(f, W, H, dx + 34, dy + 11, 4, 15, 248, 248, 248);
+      fillRect(f, W, H, dx + 22, dy + 22, 16, 4, 248, 248, 248);
+    }
+    return f;
+  };
+
+  const tracker = createHudFiringTracker();
+  const r0 = tracker.update(makeReloadFrame('zero_red'), W, H, 1.00);
+  assert.equal(r0.hudValid, true);
+  assert.equal(r0.ammoTick, false);
+  const r1 = tracker.update(makeReloadFrame('zero_red'), W, H, 1.20);
+  assert.equal(r1.ammoTick, false);
+  // Reload completes 0 -> 25: must be rejected as reloadJump, not ammoTick
+  const r2 = tracker.update(makeReloadFrame('full_25'), W, H, 1.30);
+  assert.equal(r2.ammoTick, false);
+  assert.equal(r2.reloadJump, true);
+
+  // resolveFiringSchedule in hud-only mode drops isolated low-diff noise tick (>0.50s from others) but keeps bursts
+  const hudOnlyFrames = Array.from({ length: 30 }, (_, i) => ({
+    t: i / 30,
+    hudValid: true,
+    hasAudioScore: false,
+    ammoTick: i === 2 || i === 22 || i === 26,
+    ammoDiff: i === 2 ? 0.20 : 0.22,
+    weaponSwap: false,
+  }));
+  const sched = resolveFiringSchedule(hudOnlyFrames, 30);
+  assert.equal(sched.firingMode, 'hud');
+  assert.equal(sched.confirmedTickCount, 2);
+  assert.equal(sched.isFiring[2], 0, 'isolated low-diff noise tick should be suppressed');
+  assert.equal(sched.isFiring[24], 1, 'real burst ticks should remain active');
+});
+
+test('postprocessYoloDetections maps ROI boxes to full-frame coordinates with per-class NMS', () => {
+  // 3 candidate boxes in [1, 6, 3] layout (2 classes: enemy, mate)
+  const numBoxes = 3;
+  const data = new Float32Array(6 * numBoxes);
+  // Box 0: enemy at ROI (320, 320, 40, 80), score 0.88
+  // Box 1: overlapping enemy at ROI (322, 321, 40, 80), score 0.60 -> suppressed by NMS
+  // Box 2: overlapping mate at ROI (321, 320, 40, 80), score 0.75 -> different class, kept!
+  const cx = [320, 322, 321];
+  const cy = [320, 321, 320];
+  const bw = [40, 40, 40];
+  const bh = [80, 80, 80];
+  const c0 = [0.88, 0.60, 0.10];
+  const c1 = [0.05, 0.05, 0.75];
+  for (let i = 0; i < numBoxes; i++) {
+    data[0 * numBoxes + i] = cx[i];
+    data[1 * numBoxes + i] = cy[i];
+    data[2 * numBoxes + i] = bw[i];
+    data[3 * numBoxes + i] = bh[i];
+    data[4 * numBoxes + i] = c0[i];
+    data[5 * numBoxes + i] = c1[i];
+  }
+
+  const dets = postprocessYoloDetections(data, numBoxes, {
+    offsetX: 320,
+    offsetY: 40,
+    frameWidth: 1280,
+    frameHeight: 720,
+  });
+  assert.equal(dets.length, 2);
+  assert.equal(dets[0].label, 'enemy');
+  assert.equal(dets[0].x, 620); // 320 - 20 + 320
+  assert.equal(dets[0].y, 320); // 320 - 40 + 40
+  assert.equal(dets[1].label, 'mate');
+  assert.ok(computeBoxIoU(dets[0], dets[1]) > 0.9);
+});
+
+test('estimateBackgroundFlowGray handles fast 64px flicks (searchR=18) with excludeBox object', () => {
+  const W = 1280;
+  const H = 720;
+  const trueShiftX = -64; // fast 30fps flick (> previous 56px saturation limit)
+  const trueShiftY = 12;
+
+  const makeTextured = (offX, offY) => {
+    // Non-periodic multi-frequency + hash-based texture (avoids periodic aliasing on 64px shifts)
+    const gray = new Uint8Array(W * H);
+    for (let y = 0; y < H; y++) {
+      const wy = y - offY;
+      const by = Math.floor(wy / 12);
+      const row = y * W;
+      for (let x = 0; x < W; x++) {
+        const wx = x - offX;
+        const bx = Math.floor(wx / 12);
+        const h = Math.sin(bx * 127.1 + by * 311.7) * 43758.5453;
+        const cellVal = (h - Math.floor(h)) * 140;
+        const wave = 50 * Math.sin(wx * 0.017 + wy * 0.011) + 35 * Math.cos(wx * 0.007 - wy * 0.019);
+        gray[row + x] = Math.max(0, Math.min(255, Math.round(58 + cellVal + wave)));
+      }
+    }
+    return gray;
+  };
+
+  const g0 = downsampleGray(makeTextured(0, 0), W, H, 4);
+  const g1 = downsampleGray(makeTextured(trueShiftX, trueShiftY), W, H, 4);
+  const flow = estimateBackgroundFlowGray(g0, g1, { x: 600, y: 280, w: 80, h: 160 });
+  assert.ok(flow.inliers >= 10, `expected >= 10 inliers, got ${flow.inliers}`);
+  assert.ok(Math.abs(flow.dgX - trueShiftX) <= 3.0, `expected dgX near ${trueShiftX}, got ${flow.dgX}`);
+  assert.ok(Math.abs(flow.dgY - trueShiftY) <= 3.0, `expected dgY near ${trueShiftY}, got ${flow.dgY}`);
 });
 
 test('aim review integration guards fullscreen/tab-switch/editable keys and streamlines video toolbars', () => {

@@ -327,7 +327,7 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     // Suppress all target overlays on non-firing / no-target frames
     if (!s.target) return;
 
-    const [bx, by, bw, bh] = s.target.bbox;
+    const [bx, by, bw, bh] = Array.isArray(s.targetBox) && s.targetBox.length === 4 ? s.targetBox : s.target.bbox;
     const [ax, ay] = s.target.anchor;
     const rx = bx * sx;
     const ry = by * sy;
@@ -337,13 +337,16 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     const tay = ay * sy;
     const gunBoost = optGunWeight?.checked ? (0.4 + 0.6 * s.gunScore) : 1.0;
     const vc = sm.videoColor;
+    const isPropagated = s.targetSource === 'propagated' || Boolean(s.target.interpolated);
 
     // Target box & hitbox ellipse
     ctx.save();
     ctx.strokeStyle = vc;
     ctx.globalAlpha = s.inGate ? (0.55 + 0.45 * gunBoost) : 0.35;
     ctx.lineWidth = s.state === 'on_target' ? 1.8 : 2.2;
+    if (isPropagated) ctx.setLineDash([4, 3]);
     ctx.strokeRect(rx, ry, rw, rh);
+    ctx.setLineDash([]);
     ctx.beginPath();
     ctx.ellipse(tax, tay, rw * 0.5, rh * 0.5, 0, 0, Math.PI * 2);
     ctx.fillStyle = s.state === 'on_target' ? 'rgba(56,229,137,0.16)' : 'rgba(255,77,94,0.12)';
@@ -952,13 +955,14 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
 
     const truncNote = win.truncated ? ` · ${t('aim_truncated_note', { sec: Math.round(win.end - win.start) })}` : '';
     const modeNote = meta.firingOnly && meta.firingMode !== 'none' ? ` · ${getFiringModeLabel(meta.firingMode)}` : '';
+    const detNote = analysis.detectorUsed ? ` · ${t('aim_detector_badge')}` : '';
     if (elMeta) {
       elMeta.textContent = t('aim_modal_meta', {
         name: meta.sourceName || t('aim_unnamed_source'),
         start: meta.clipStart.toFixed(2),
         end: meta.clipEnd.toFixed(2),
         fps: Math.round(meta.fps),
-      }) + truncNote + modeNote;
+      }) + truncNote + modeNote + detNote;
       elMeta.title = `${elMeta.textContent} · ${t('aim_ephemeral_badge')}`;
     }
 
@@ -1112,12 +1116,14 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
         scoreTimeline,
         firingOnly,
         signal: ctrl.signal,
-        onProgress({ fraction, frameCount }) {
+        onProgress({ phase, fraction, frameCount, totalKeyframes }) {
           if (abortController !== ctrl || !openState) return;
           const pct = Math.max(4, Math.min(100, Math.round(fraction * 100)));
           if (elProgressFill) elProgressFill.style.width = `${pct}%`;
           if (elProgressMeta) {
-            elProgressMeta.textContent = t('aim_loading_progress', { percent: pct, frames: frameCount });
+            elProgressMeta.textContent = phase === 'detecting' && totalKeyframes
+              ? t('aim_loading_detecting', { percent: pct, frames: frameCount, total: totalKeyframes })
+              : t('aim_loading_progress', { percent: pct, frames: frameCount });
           }
         },
       });
@@ -1125,8 +1131,13 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
       if (abortController !== ctrl || !openState) return;
       abortController = null;
 
-      // Release blobs immediately only if zero raw health bars exist anywhere in the clip
-      if (!result.analysis.frames.length || result.analysis.summary.rawDetectedFrames < 3) {
+      // Release blobs immediately only if zero targets exist anywhere in the clip
+      const totalTargets = Math.max(
+        result.analysis.summary.rawDetectedFrames || 0,
+        result.analysis.summary.detectedFrames || 0,
+        result.analysis.summary.detectorFrames || 0,
+      );
+      if (!result.analysis.frames.length || totalTargets < 3) {
         result.previewBlobs.length = 0;
         if (btnShowAll) btnShowAll.hidden = true;
         if (elEmptyTitle) elEmptyTitle.textContent = t('aim_empty_title');

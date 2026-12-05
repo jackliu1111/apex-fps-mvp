@@ -51,3 +51,11 @@ SOFTWARE.
 - **Repository**: [https://github.com/microsoft/onnxruntime](https://github.com/microsoft/onnxruntime)
 - **Copyright**: Copyright (c) Microsoft Corporation
 - **License**: MIT License
+
+---
+
+### 4. apex_enemy_detect (Aim Review Enemy Detection Model)
+- **Project**: `PSImera/apex_enemy_detect` — YOLOv8n (`apex_detect_v8n_v2.1`) quantized to ONNX INT8 for local Aim Review enemy/teammate localization
+- **Repository**: [https://huggingface.co/PSImera/apex_enemy_detect](https://huggingface.co/PSImera/apex_enemy_detect)
+- **Base Architecture**: [Ultralytics YOLOv8](https://github.com/ultralytics/ultralytics) (AGPL-3.0)
+- **License**: MIT License (fine-tuned weights) / AGPL-3.0 (base architecture, compatible with Apex Local Cut's AGPL-3.0 license)

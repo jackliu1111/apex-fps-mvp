@@ -1,0 +1,18 @@
+{
+  "version": "1.0.0",
+  "model": "PSImera apex_enemy_detect YOLOv8n v2.1 (dynamic QUInt8)",
+  "modelFile": "apex-v8n-640-int8.onnx",
+  "sha256": "473b2c2fb67e8c7e2b0cc69263d4a080e8407a1b643fc5caa45e6f9ade578609",
+  "bytes": 3345101,
+  "inputName": "images",
+  "outputName": "output0",
+  "inputSize": 640,
+  "inputShape": [1, 3, 640, 640],
+  "outputShape": [1, 6, 8400],
+  "labels": ["enemy", "mate"],
+  "confThreshold": 0.20,
+  "iouThreshold": 0.45,
+  "source": "https://huggingface.co/PSImera/apex_enemy_detect",
+  "baseArchitecture": "Ultralytics YOLOv8n (AGPL-3.0)",
+  "license": "MIT (weights) / AGPL-3.0 (Ultralytics YOLOv8 base)"
+}
