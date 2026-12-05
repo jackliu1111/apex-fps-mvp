@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="tactical-theme.css">
   <link rel="stylesheet" href="selection-timeline.css">
+  <link rel="stylesheet" href="aim-review.css">
 </head>
 <body>
   <svg class="brand-defs" aria-hidden="true" focusable="false"><defs><g id="brand-icon-path"><path fill-rule="evenodd" d="M400 320H580V220H620V320H800A200 200 0 0 1 1000 520V540H1060A30 30 0 0 1 1090 570V690A30 30 0 0 1 1060 720H1000V780A200 200 0 0 1 800 980H400A200 200 0 0 1 200 780V720H140A30 30 0 0 1 110 690V570A30 30 0 0 1 140 540H200V520A200 200 0 0 1 400 320ZM550 150A50 50 0 1 0 650 150A50 50 0 1 0 550 150ZM360 450H840A90 90 0 0 1 930 540V710A90 90 0 0 1 840 800H360A90 90 0 0 1 270 710V540A90 90 0 0 1 360 450ZM395 565A55 55 0 1 0 505 565A55 55 0 1 0 395 565ZM695 565A55 55 0 1 0 805 565A55 55 0 1 0 695 565ZM480 675H480A18 18 0 0 1 498 693V707A18 18 0 0 1 480 725H480A18 18 0 0 1 462 707V693A18 18 0 0 1 480 675ZM540 650H540A18 18 0 0 1 558 668V732A18 18 0 0 1 540 750H540A18 18 0 0 1 522 732V668A18 18 0 0 1 540 650ZM600 630H600A18 18 0 0 1 618 648V752A18 18 0 0 1 600 770H600A18 18 0 0 1 582 752V648A18 18 0 0 1 600 630ZM660 650H660A18 18 0 0 1 678 668V732A18 18 0 0 1 660 750H660A18 18 0 0 1 642 732V668A18 18 0 0 1 660 650ZM720 675H720A18 18 0 0 1 738 693V707A18 18 0 0 1 720 725H720A18 18 0 0 1 702 707V693A18 18 0 0 1 720 675Z"/></g></defs></svg>
@@ -225,13 +226,12 @@
               <div class="row player-controls">
                 <div class="row player-transport"><button id="play-pause" disabled data-playing="false" title="Play / Pause (Space)" data-i18n-title="play_pause_title" aria-keyshortcuts="Space"><svg class="btn-icon icon-play-state" viewBox="0 0 24 24" aria-hidden="true"><polygon class="icon-play" points="7 5 19 12 7 19 7 5"/><path class="icon-pause" d="M7 5h3.5v14H7Zm6.5 0H17v14h-3.5Z"/></svg><span class="btn-label" data-i18n="play">Play</span></button><button id="play-selection" disabled title="Play from clip start, pause at end (Shift+Space)" data-i18n-title="audition_clip_title" aria-keyshortcuts="Shift+Space"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12M20 6v12"/><polygon points="9 8 16 12 9 16" fill="currentColor" stroke="none"/></svg><span class="btn-label" data-i18n="audition_clip">Audition Clip</span></button></div>
                 <span id="playback-time" class="playback-time"></span>
-                <div class="row candidate-nav"><button id="prev-candidate" class="quiet" disabled title="Previous Clip ([)" data-i18n-title="prev_candidate_title" aria-keyshortcuts="["><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg><span class="btn-label" data-i18n="prev_candidate">Previous Clip</span></button><button id="next-candidate" class="quiet" title="Next Clip (])" data-i18n-title="next_candidate_title" aria-keyshortcuts="]"><span class="btn-label" data-i18n="next_candidate">Next Clip</span><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button></div>
+                <div class="row candidate-nav"><button id="prev-candidate" class="quiet icon-only" disabled title="Previous Clip ([)" aria-label="Previous Clip ([)" data-i18n-title="prev_candidate_title" data-i18n-aria="prev_candidate_title" aria-keyshortcuts="["><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><button id="next-candidate" class="quiet icon-only" title="Next Clip (])" aria-label="Next Clip (])" data-i18n-title="next_candidate_title" data-i18n-aria="next_candidate_title" aria-keyshortcuts="]"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"/></svg></button></div>
                 <div class="player-audio" role="group" aria-label="Audition volume" data-i18n-aria="volume_aria">
                   <button id="player-mute" class="quiet" title="Mute (M)" aria-label="Mute (M)" data-i18n-aria="mute_title" data-i18n-title="mute_title" aria-pressed="false" aria-keyshortcuts="M">
                     <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M11 4 5 9H2v6h3l6 5Z"/><path class="speaker-waves" d="M15 8a6 6 0 0 1 0 8m3-11a10 10 0 0 1 0 14"/><path class="speaker-muted" d="m16 9 6 6m0-6-6 6"/></svg>
                   </button>
                   <input id="player-volume" type="range" min="0" max="1" step="0.01" value="0.5" aria-label="Audition volume" data-i18n-aria="volume_aria" aria-valuetext="50%">
-                  <output id="player-volume-value" for="player-volume">50%</output>
                 </div>
                 <button id="player-fullscreen" class="quiet" title="Fullscreen (F)" aria-label="Fullscreen (F)" data-i18n-title="fullscreen_title" data-i18n-aria="fullscreen_title" aria-keyshortcuts="F">
                   <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -246,26 +246,38 @@
             <div class="timeline-toolbar">
               <div class="timeline-tools-left">
                 <span id="selection-readout" data-i18n="click_to_adjust">Click a predicted candidate below to start adjusting</span>
-                <button id="quick-set-start" class="quiet" disabled title="Set current playhead as clip start (I)" data-i18n-title="quick_set_start_title" aria-keyshortcuts="I"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M10 12h8m-4-4-4 4 4 4"/></svg><span class="btn-label" data-i18n="quick_set_start">Start</span></button>
-                <button id="quick-set-end" class="quiet" disabled title="Set current playhead as clip end (O)" data-i18n-title="quick_set_end_title" aria-keyshortcuts="O"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M14 12H6m4-4 4 4-4 4"/></svg><span class="btn-label" data-i18n="quick_set_end">End</span></button>
                 <button id="toggle-current-clip" disabled title="Toggle whether selected clip is included in export (K)" data-i18n-title="toggle_clip_export_title" aria-keyshortcuts="K" aria-pressed="false"><svg class="btn-icon icon-keep-state" viewBox="0 0 24 24" aria-hidden="true"><path class="icon-keep-on" d="M5 13l4 4L19 7"/><circle class="icon-keep-off" cx="12" cy="12" r="7"/></svg><span class="btn-label" data-i18n="toggle_clip_export">Keep</span></button>
-                <button id="exclude-selection"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="m7 7 10 10"/></svg><span class="btn-label" data-i18n="exclude_btn">Exclude · Del</span></button>
-                <button id="quick-manual" title="Add a 5s manual clip at current playhead (N)" data-i18n-title="quick_manual_title" aria-keyshortcuts="N"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="btn-label" data-i18n="add_manual">Manual</span></button>
-                <button id="undo-selection"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg><span class="btn-label" data-i18n="undo_btn">Undo</span></button>
-                <button id="redo-selection"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg><span class="btn-label" data-i18n="redo_btn">Redo</span></button>
-                <label class="show-excluded-toggle"><input id="show-excluded" type="checkbox"> <span data-i18n="show_excluded">Show excluded</span></label>
+                <button id="aim-review-btn" class="quiet" type="button" disabled title="Analyze selected clip aiming on demand (in-memory only, not saved)" data-i18n-title="aim_review_btn_title"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span class="btn-label" data-i18n="aim_review_btn">Aim Review</span></button>
+                <button id="quick-manual" class="quiet icon-only" title="Add a 5s manual clip at current playhead (N)" aria-label="Add a 5s manual clip at current playhead (N)" data-i18n-title="quick_manual_title" data-i18n-aria="quick_manual_title" aria-keyshortcuts="N"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
+                <div class="timeline-icon-group">
+                  <button id="undo-selection" class="quiet icon-only" title="Undo" aria-label="Undo" data-i18n-title="undo_btn" data-i18n-aria="undo_btn"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg></button>
+                  <button id="redo-selection" class="quiet icon-only" title="Redo" aria-label="Redo" data-i18n-title="redo_btn" data-i18n-aria="redo_btn"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 14 5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg></button>
+                </div>
+                <details id="timeline-more-menu" class="timeline-popover timeline-more-menu">
+                  <summary class="timeline-popover-trigger icon-only" title="More clip actions" aria-label="More clip actions" data-i18n-title="timeline_more_title" data-i18n-aria="timeline_more_title"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg></summary>
+                  <div class="timeline-popover-panel">
+                    <button id="quick-set-start" class="quiet" disabled title="Set current playhead as clip start (I)" data-i18n-title="quick_set_start_title" aria-keyshortcuts="I"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5v14M10 12h8m-4-4-4 4 4 4"/></svg><span class="btn-label" data-i18n="quick_set_start">Start</span></button>
+                    <button id="quick-set-end" class="quiet" disabled title="Set current playhead as clip end (O)" data-i18n-title="quick_set_end_title" aria-keyshortcuts="O"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 5v14M14 12H6m4-4 4 4-4 4"/></svg><span class="btn-label" data-i18n="quick_set_end">End</span></button>
+                    <button id="exclude-selection" class="quiet"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8"/><path d="m7 7 10 10"/></svg><span class="btn-label" data-i18n="exclude_btn">Exclude · Del</span></button>
+                    <label class="show-excluded-toggle"><input id="show-excluded" type="checkbox"> <span data-i18n="show_excluded">Show excluded</span></label>
+                  </div>
+                </details>
               </div>
               <div class="timeline-tools-right">
                 <span id="scope-pill" class="scope-pill"></span>
-                <button id="quick-fit-clip" class="quiet" disabled><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg><span class="btn-label" data-i18n="fit_selection">Fit Clip</span></button>
-                <button id="prediction-zoom-out" class="quiet" aria-label="Zoom out"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6"/></svg><span class="btn-label" data-i18n="zoom_out">Zoom Out</span></button>
-                <button id="prediction-zoom" class="quiet"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/></svg><span class="btn-label" data-i18n="zoom_in">Zoom In</span></button>
-                <button id="source-fit" class="quiet"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg><span class="btn-label" data-i18n="fit_all">Fit All</span></button>
+                <div class="timeline-icon-group">
+                  <button id="prediction-zoom-out" class="quiet icon-only" title="Zoom Out" aria-label="Zoom Out" data-i18n-title="zoom_out" data-i18n-aria="zoom_out"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M8 11h6"/></svg></button>
+                  <button id="prediction-zoom" class="quiet icon-only" title="Zoom In" aria-label="Zoom In" data-i18n-title="zoom_in" data-i18n-aria="zoom_in"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5M11 8v6M8 11h6"/></svg></button>
+                  <button id="quick-fit-clip" class="quiet icon-only" disabled title="Fit Clip" aria-label="Fit Clip" data-i18n-title="fit_selection" data-i18n-aria="fit_selection"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
+                  <button id="source-fit" class="quiet icon-only" title="Fit All" aria-label="Fit All" data-i18n-title="fit_all" data-i18n-aria="fit_all"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h18M7 8l-4 4 4 4M17 8l4 4-4 4"/></svg></button>
+                </div>
+                <details id="timeline-layers-menu" class="timeline-popover timeline-layers-menu">
+                  <summary class="timeline-popover-trigger" title="Sound display groups" aria-label="Sound display groups" data-i18n-title="group_toggles_aria" data-i18n-aria="group_toggles_aria"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m12 3 9 4.5-9 4.5-9-4.5L12 3Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg><span class="btn-label" data-i18n="group_toggles_label">Layers</span></summary>
+                  <div class="timeline-popover-panel timeline-popover-right">
+                    <div id="waveform-group-toggles" class="waveform-group-toggles" role="group" aria-label="Sound display groups" data-i18n-aria="group_toggles_aria"></div>
+                  </div>
+                </details>
               </div>
-            </div>
-            <div class="waveform-group-bar">
-              <span class="group-toggles-label" data-i18n="group_toggles_label">Layers</span>
-              <div id="waveform-group-toggles" class="waveform-group-toggles" role="group" aria-label="Sound display groups" data-i18n-aria="group_toggles_aria"></div>
             </div>
             <div id="source-axis" class="source-axis">
               <canvas id="prediction-wave" height="68" role="img" aria-label="Audio waveform, click to seek; generated progressively with analysis" data-i18n-aria="wave_aria" aria-describedby="waveform-status"></canvas>
@@ -282,7 +294,7 @@
           </div>
           <div class="selection-actions">
             <div class="selection-summary-group"><p id="selection-summary" role="status"></p></div>
-            <div class="selection-export-controls"><label class="field"><span data-i18n="export_format_label">Export format</span><select id="export-format"><option value="mp4">MP4 (H.264 + AAC)</option><option value="webm">WebM (VP8 + Opus)</option></select></label><button id="view-exports" class="quiet" data-i18n="view_exports">View Export Tasks</button><button id="export" class="primary" disabled data-i18n="submit_export" data-i18n-title="export_note" title="Submitting locks the current batch; further edits apply to subsequent batches.">Submit Clips for Export</button></div>
+            <div class="selection-export-controls"><label class="field"><span data-i18n="export_format_label">Export format</span><select id="export-format"><option value="mp4">MP4 (H.264 + AAC)</option><option value="webm">WebM (VP8 + Opus)</option></select></label><button id="export" class="primary" disabled data-i18n="submit_export" data-i18n-title="export_note" title="Submitting locks the current batch; further edits apply to subsequent batches.">Submit Clips for Export</button></div>
           </div>
         </section>
       </div>
@@ -304,6 +316,123 @@
     </section>
     <footer class="workspace-footer"><span data-i18n="footer_tag">Apex Local Cut · Local Video Clipping Workspace</span><span data-i18n="footer_disclaimer">Combat segments are detected from game audio—preview before exporting.</span></footer>
   </main>
+  <div id="aim-review-modal" class="aim-float-window" role="dialog" aria-modal="false" aria-label="Aim Review Floating Window" data-i18n-aria="aim_modal_aria" data-size="compact" hidden>
+    <div class="aim-float-shell">
+      <div class="aim-float-header" data-aim-drag-handle title="Drag to move floating window" data-i18n-title="aim_drag_hint">
+        <div class="aim-header-left">
+          <span class="aim-drag-grip" aria-hidden="true">
+            <svg viewBox="0 0 12 16" width="10" height="14"><circle cx="3" cy="3" r="1.25" fill="currentColor" stroke="none"/><circle cx="9" cy="3" r="1.25" fill="currentColor" stroke="none"/><circle cx="3" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="9" cy="8" r="1.25" fill="currentColor" stroke="none"/><circle cx="3" cy="13" r="1.25" fill="currentColor" stroke="none"/><circle cx="9" cy="13" r="1.25" fill="currentColor" stroke="none"/></svg>
+          </span>
+          <span class="aim-title-icon" aria-hidden="true">
+            <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg>
+          </span>
+          <div class="aim-title-block">
+            <h2 class="aim-modal-title" data-i18n="aim_modal_title">Aim Review</h2>
+            <div class="aim-modal-meta" data-aim-meta></div>
+          </div>
+        </div>
+        <div class="aim-header-right">
+          <div class="aim-kpi-row" data-aim-kpis></div>
+          <label class="aim-firing-toggle" title="Only track and score frames while local weapon is firing" data-i18n-title="aim_firing_only_title">
+            <input type="checkbox" data-aim-opt="firingOnly" checked>
+            <span class="aim-switch-track" aria-hidden="true"></span>
+            <span class="aim-firing-toggle-text" data-i18n="aim_firing_only_label">Firing only</span>
+          </label>
+          <button type="button" class="aim-icon-btn" data-aim-expand aria-label="Expand floating window" data-i18n-aria="aim_expand_aria" title="Expand / Compact">
+            <svg class="aim-icon-expand" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
+            <svg class="aim-icon-compact" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 14h6v6M20 10h-6V4M14 10l7-7M10 14l-7 7"/></svg>
+          </button>
+          <button type="button" class="aim-icon-btn aim-close-btn" data-aim-close aria-label="Close aim review" data-i18n-aria="aim_close_aria" title="Esc">×</button>
+        </div>
+      </div>
+
+      <div class="aim-state-view" data-aim-loading hidden>
+        <h3 class="aim-state-title" data-i18n="aim_loading_title">Analyzing Selected Segment…</h3>
+        <p class="aim-state-desc" data-i18n="aim_loading_desc">Decoding frames locally in memory to detect firing windows, enemy health bars, and camera motion. Nothing is saved to disk.</p>
+        <div class="aim-progress-track"><div class="aim-progress-fill" data-aim-progress-fill></div></div>
+        <div class="aim-progress-meta" data-aim-progress-meta></div>
+        <button type="button" class="aim-btn" data-aim-cancel data-i18n="aim_cancel_btn">Cancel</button>
+      </div>
+
+      <div class="aim-state-view" data-aim-empty hidden>
+        <h3 class="aim-state-title" data-aim-empty-title data-i18n="aim_empty_title">No Apex enemy health bars detected</h3>
+        <p class="aim-state-desc" data-aim-empty-desc data-i18n="aim_empty_desc"></p>
+        <div class="aim-empty-actions">
+          <button type="button" class="aim-btn aim-btn-primary" data-aim-show-all data-i18n="aim_show_all_frames_btn" hidden>Show all frames</button>
+          <button type="button" class="aim-btn" data-aim-empty-close data-i18n="aim_close_btn">Close</button>
+        </div>
+      </div>
+
+      <div class="aim-workspace-body" data-aim-workspace hidden>
+        <div class="aim-upper-grid">
+          <div class="aim-card">
+            <div class="aim-card-head">
+              <div class="aim-card-title"><span class="aim-view-num">1</span><span data-i18n="aim_view1_title">Combat Overlay</span></div>
+              <div class="aim-toggles">
+                <label><input type="checkbox" data-aim-opt="tether" checked> <span data-i18n="aim_opt_tether">Error tether</span></label>
+                <label><input type="checkbox" data-aim-opt="vel" checked> <span data-i18n="aim_opt_vel">Motion vector</span></label>
+                <label><input type="checkbox" data-aim-opt="pip" checked> <span data-i18n="aim_opt_pip">2.5× lock</span></label>
+                <label><input type="checkbox" data-aim-opt="gunWeight" checked> <span data-i18n="aim_opt_gun">Gunshot weight</span></label>
+              </div>
+            </div>
+            <div class="aim-video-stage">
+              <canvas data-aim-stage-canvas></canvas>
+              <div class="aim-live-hud">
+                <div class="aim-state-pill" data-aim-state-pill>--</div>
+                <div class="aim-metric-pill" data-aim-metric-pill></div>
+              </div>
+            </div>
+            <div class="aim-controls">
+              <div class="aim-btn-group">
+                <button type="button" class="aim-btn aim-btn-primary" data-aim-play data-i18n="aim_play_btn">▶ Play</button>
+                <button type="button" class="aim-btn" data-aim-prev data-i18n="aim_prev_frame">◀ -1f</button>
+                <button type="button" class="aim-btn" data-aim-next data-i18n="aim_next_frame">+1f ▶</button>
+                <button type="button" class="aim-btn active" data-aim-loop data-i18n="aim_loop_on">Loop</button>
+              </div>
+              <div class="aim-segmented" role="group" aria-label="Playback speed">
+                <span class="aim-speed-label" data-i18n="aim_speed_label">Speed</span>
+                <button type="button" class="aim-seg-btn" data-aim-speed="0.15">0.15×</button>
+                <button type="button" class="aim-seg-btn active" data-aim-speed="0.25">0.25×</button>
+                <button type="button" class="aim-seg-btn" data-aim-speed="0.5">0.5×</button>
+                <button type="button" class="aim-seg-btn" data-aim-speed="1">1.0×</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="aim-card">
+            <div class="aim-card-head">
+              <div class="aim-card-title"><span class="aim-view-num">2</span><span data-i18n="aim_view2_title">Target Radar</span></div>
+              <div class="aim-segmented" role="group" aria-label="Radar coordinate mode">
+                <button type="button" class="aim-seg-btn" data-aim-radar-mode="aligned2d" title="1" data-i18n="aim_radar_mode_2d">2D Vel</button>
+                <button type="button" class="aim-seg-btn active" data-aim-radar-mode="alignedH" title="2" data-i18n="aim_radar_mode_h">Horizontal</button>
+                <button type="button" class="aim-seg-btn" data-aim-radar-mode="raw" title="3" data-i18n="aim_radar_mode_raw">Raw</button>
+              </div>
+            </div>
+            <div class="aim-radar-wrap">
+              <div class="aim-radar-box"><canvas data-aim-radar-canvas></canvas></div>
+              <div class="aim-radar-desc" data-aim-radar-desc></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="aim-card">
+          <div class="aim-card-head">
+            <div class="aim-card-title"><span class="aim-view-num">3</span><span data-i18n="aim_view3_title">Tracking Curves</span></div>
+            <div class="aim-segmented" role="group" aria-label="Timeline axis">
+              <button type="button" class="aim-seg-btn active" data-aim-axis="y" data-i18n="aim_axis_y">Vertical Y</button>
+              <button type="button" class="aim-seg-btn" data-aim-axis="x" data-i18n="aim_axis_x">Horizontal X</button>
+              <button type="button" class="aim-seg-btn" data-aim-axis="err" data-i18n="aim_axis_err">Offset |e|</button>
+            </div>
+          </div>
+          <div class="aim-timeline-body">
+            <div class="aim-legend-row" data-aim-timeline-legend></div>
+            <div class="aim-timeline-box" data-aim-timeline-box><canvas data-aim-timeline-canvas></canvas></div>
+            <div class="aim-miss-strip" data-aim-miss-strip></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
   <script type="module" src="i18n.js"></script>
   <script type="module" src="app.js"></script>
 </body>
