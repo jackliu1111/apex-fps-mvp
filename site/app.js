@@ -405,7 +405,12 @@ async function importFiles(files, options = {}) {
       if (shouldMarkNew) {
         uxController.markRecordingNew(identity.id, { activeSourceId });
       }
-      await pending;
+      const added = await pending;
+      const failedRecord = Array.isArray(added) ? added.find((rec) => rec?.status === 'failed') : null;
+      if (failedRecord) {
+        if (identity?.id) uxController.clearRecordingNew(identity.id);
+        failures.push(`${file.name}: ${failedRecord.error || t('outcome_failed')}`);
+      }
     } catch (error) {
       if (identity?.id) uxController.clearRecordingNew(identity.id);
       failures.push(`${file.name}: ${errorText(error)}`);
@@ -646,7 +651,13 @@ async function dispatchLibraryAction(id, item) {
     return;
   }
   const record = findLibraryRecord(id, item);
-  await engineBridge.dispatchPrimaryAction({ item, record, action });
+  const result = await engineBridge.dispatchPrimaryAction({ item, record, action });
+  if (result?.kind === 'remove' && result.dispatched) {
+    if (record?.sourceId) bindings.delete(record.sourceId);
+    if (activeSourceId === id) activeSourceId = null;
+    uxController.clearRecordingNew(id);
+    render();
+  }
 }
 
 const libraryView = createRecordingLibraryView({
@@ -734,6 +745,12 @@ function renderPlayer() {
   renderReviewPreview(saved, bound);
 }
 function formatReviewProgressText(saved, activeItem) {
+  const isFailed = activeItem?.status === 'failed' || activeItem?.phase === 'failed';
+  if (isFailed) {
+    return activeItem.error
+      ? t('review_failed_detail', { error: activeItem.error })
+      : t('outcome_failed');
+  }
   if (!saved) return activeItem ? t('review_preparing_source') : t('review_empty_hint');
   const status = activeItem?.status || 'unanalyzed';
   const total = time(saved.duration);
@@ -854,7 +871,10 @@ function renderReview(activeItem = null) {
       toggleBtn.setAttribute('aria-pressed', 'false');
       (toggleBtn.querySelector?.('.btn-label') || toggleBtn).textContent = t('toggle_clip_export');
     }
-    $('player-status').textContent = activeItem ? t('review_preparing_source') : t('player_empty_hint');
+    const isFailed = activeItem?.status === 'failed' || activeItem?.phase === 'failed';
+    $('player-status').textContent = isFailed
+      ? (activeItem.error ? t('review_failed_detail', { error: activeItem.error }) : t('outcome_failed'))
+      : activeItem ? t('review_preparing_source') : t('player_empty_hint');
     selectionTimeline?.render(null);
     return;
   }

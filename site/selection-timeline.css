@@ -458,6 +458,9 @@ body:has(#review-page:not([hidden])) .workspace-status[hidden] {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   min-height: 34px;
   padding: 6px 9px;
   margin: 0 0 2px;
@@ -526,6 +529,8 @@ body:has(#review-page:not([hidden])) .workspace-status[hidden] {
   gap: 5px;
 }
 .clipping-workspace[data-layout="split"] > #analysis-page .library-filename {
+  flex: 0 1 auto;
+  min-width: 0;
   font-size: 13px;
   font-weight: 450;
   line-height: 1.35;
@@ -563,6 +568,10 @@ body:has(#review-page:not([hidden])) .workspace-status[hidden] {
 }
 .clipping-workspace[data-layout="split"] > #analysis-page .library-status-badge[data-status="conformed-coarse"] {
   color: #b45309;
+  font-weight: 600;
+}
+.clipping-workspace[data-layout="split"] > #analysis-page .library-status-badge[data-status="failed"] {
+  color: #dc2626;
   font-weight: 600;
 }
 .clipping-workspace[data-layout="split"] > #analysis-page .library-status-badge[data-status="ready"] {
@@ -1236,6 +1245,8 @@ body:has(#review-page:not([hidden])) .workspace-status[hidden] {
 #review-page .workspace {
   flex: 1 1 0;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
 }
@@ -1244,6 +1255,8 @@ body:has(#review-page:not([hidden])) .workspace-status[hidden] {
 #review-page .player-panel.review-workbench {
   flex: 1 1 0;
   min-height: 0;
+  min-width: 0;
+  max-width: 100%;
   display: flex;
   flex-direction: column;
   padding: 0;
@@ -1742,10 +1755,12 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
   padding: 8px 14px 8px;
   border-top: 1px solid #eceef1;
   background: var(--surface);
+  min-width: 0;
+  max-width: 100%;
 }
 .timeline-toolbar {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 4px 8px;
@@ -1755,7 +1770,7 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
 .timeline-tools-left,
 .timeline-tools-right {
   display: flex;
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   align-items: center;
   gap: 3px;
   min-width: 0;
@@ -1764,7 +1779,8 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
   flex: 1 1 auto;
 }
 .timeline-tools-right {
-  flex: none;
+  flex: 0 1 auto;
+  margin-left: auto;
 }
 @media (max-width: 1200px) {
   .timeline-toolbar {
@@ -1776,6 +1792,7 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
   .timeline-tools-right {
     flex-wrap: wrap;
     justify-content: flex-start;
+    margin-left: 0;
   }
 }
 .timeline-toolbar button {

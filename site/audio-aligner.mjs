@@ -144,7 +144,12 @@ export function selectAnchorRanges({
   stepSeconds = ENVELOPE_STEP_SECONDS,
 }) {
   const liveDurationSec = (liveEnv?.length || 0) * stepSeconds;
-  const effectiveDuration = liveDurationSec > 0 ? Math.min(duration, liveDurationSec) : duration;
+  const liveStartInMaster = (liveStartEpochMs - coarseStartEpochMs) / 1000;
+  const liveEndInMaster = liveStartInMaster + liveDurationSec;
+  const overlapSec = Math.max(0, Math.min(duration, liveEndInMaster) - Math.max(0, liveStartInMaster));
+  const effectiveDuration = overlapSec > 0
+    ? overlapSec
+    : (liveDurationSec > 0 ? Math.min(duration, liveDurationSec) : duration);
   const span = Math.min(
     anchorSeconds,
     duration,
@@ -178,15 +183,54 @@ export function selectAnchorRanges({
 
   const candidates = [];
   const stride = Math.max(1.5, Math.floor(span / 2));
-  const maxStart = Math.max(0, Math.min(duration - span, liveDurationSec > 0 ? Math.max(0, liveDurationSec - span) : duration - span));
-  for (let sec = 0; sec <= maxStart + 1e-6; sec += stride) {
-    const clampedSec = Math.min(sec, maxStart);
+  const maxAnchorStart = Math.max(0, duration - span);
+  const scanMin = liveDurationSec > 0
+    ? Math.max(0, Math.min(maxAnchorStart, liveStartInMaster - COARSE_SEARCH_SECONDS))
+    : 0;
+  const scanMax = liveDurationSec > 0
+    ? Math.max(scanMin, Math.min(maxAnchorStart, liveEndInMaster + COARSE_SEARCH_SECONDS - span))
+    : maxAnchorStart;
+  for (let sec = scanMin; sec <= scanMax + 1e-6; sec += stride) {
+    const clampedSec = Math.min(sec, scanMax);
     const variance = scoreSlice(clampedSec);
     if (variance >= 0) candidates.push({ startSec: clampedSec, spanSec: span, variance });
   }
-  if (!candidates.length) return [{ startSec: 0, spanSec: span, variance: 0 }];
+  if (!candidates.length) {
+    const fallbackStart = Math.max(0, Math.min(maxAnchorStart, Number.isFinite(liveStartInMaster) ? liveStartInMaster : 0));
+    return [{ startSec: fallbackStart, spanSec: span, variance: 0 }];
+  }
   candidates.sort((a, b) => b.variance - a.variance);
   return candidates;
+}
+
+/**
+ * Compute union covered seconds of [start, end] intervals clamped to [0, duration].
+ */
+export function computeCoveredSeconds(intervals, duration) {
+  if (!Array.isArray(intervals) || !intervals.length || !(duration > 0)) return 0;
+  const clamped = [];
+  for (const item of intervals) {
+    const s = Math.max(0, Math.min(duration, Number(item?.start) || 0));
+    const e = Math.max(0, Math.min(duration, Number(item?.end) || 0));
+    if (e > s) clamped.push([s, e]);
+  }
+  if (!clamped.length) return 0;
+  clamped.sort((a, b) => a[0] - b[0]);
+  let covered = 0;
+  let curStart = clamped[0][0];
+  let curEnd = clamped[0][1];
+  for (let i = 1; i < clamped.length; i++) {
+    const [s, e] = clamped[i];
+    if (s <= curEnd + 1e-3) {
+      if (e > curEnd) curEnd = e;
+    } else {
+      covered += curEnd - curStart;
+      curStart = s;
+      curEnd = e;
+    }
+  }
+  covered += curEnd - curStart;
+  return Math.min(duration, covered);
 }
 
 /**
@@ -214,6 +258,10 @@ export function mapLiveHistoryToMaster({
     });
   }
 
+  const coveredSeconds = computeCoveredSeconds(windowScores, duration);
+  const coverageRatio = duration > 0 ? Math.min(1, coveredSeconds / duration) : 0;
+  const isFullCoverage = duration > 0 && coveredSeconds >= duration - Math.min(10, duration * 0.1);
+
   const waveform = createAudioPeaks(duration, trackIndex);
   const env = liveHistory.envPeaks || liveHistory.envRms || [];
   const stepMs = (liveHistory.envStepSeconds || ENVELOPE_STEP_SECONDS) * 1000;
@@ -226,22 +274,47 @@ export function mapLiveHistoryToMaster({
   }
   updateAudioPeakPyramid(waveform, 0, waveform.peaks.length);
 
-  // Map 4-group live scores into a reusable session scoreTimeline for offline review layers.
+  // Map 4-group live scores into a reusable session scoreTimeline for offline review layers,
+  // and map 40 ms per-frame gunshot scores for fine-grained candidate generation.
   const groupCount = DISPLAY_GROUPS.length;
   const frameSeconds = 0.2;
   const totalFrames = Math.max(1, Math.ceil(duration / frameSeconds));
   const groupScores = new Float32Array(totalFrames * groupCount);
   let analyzedFrames = 0;
+
+  const scoreFrameSeconds = 0.04;
+  const totalScoreFrames = Math.max(1, Math.ceil(duration / scoreFrameSeconds));
+  const frameScores = new Float32Array(totalScoreFrames * 2);
+  let hasFrameScores = false;
+
   for (const win of liveHistory.scoreWindows || []) {
     const start = toMediaSec(win.wallStartMs);
     const end = toMediaSec(win.wallEndMs);
     if (end <= 0 || start >= duration) continue;
+    const srcStep = (win.frameSeconds || 0.04) / (1 + driftRate);
+
+    if (win.frameGunshotScores && win.frameGunshotScores.length >= 2) {
+      const srcFrames = Math.floor(win.frameGunshotScores.length / 2);
+      for (let f = 0; f < srcFrames; f++) {
+        // Real audio is right-aligned at the tail of the 10 s buffer, so anchor timestamps from `end`.
+        const t = end - (srcFrames - f) * srcStep;
+        if (t < start - 1e-6 || t < 0 || t >= duration) continue;
+        const dstF = Math.min(totalScoreFrames - 1, Math.floor(t / scoreFrameSeconds));
+        const dstBase = dstF * 2;
+        const srcBase = f * 2;
+        const v0 = win.frameGunshotScores[srcBase] || 0;
+        const v1 = win.frameGunshotScores[srcBase + 1] || 0;
+        if (v0 > frameScores[dstBase]) frameScores[dstBase] = v0;
+        if (v1 > frameScores[dstBase + 1]) frameScores[dstBase + 1] = v1;
+        hasFrameScores = true;
+      }
+    }
+
     if (win.frameGroupScores && win.frameGroupScores.length >= groupCount) {
       const srcFrames = Math.floor(win.frameGroupScores.length / groupCount);
-      const srcStep = win.frameSeconds || 0.04;
       for (let f = 0; f < srcFrames; f++) {
-        const t = start + f * srcStep;
-        if (t < 0 || t >= duration) continue;
+        const t = end - (srcFrames - f) * srcStep;
+        if (t < start - 1e-6 || t < 0 || t >= duration) continue;
         const dstF = Math.min(totalFrames - 1, Math.floor(t / frameSeconds));
         if (dstF + 1 > analyzedFrames) analyzedFrames = dstF + 1;
         const dstBase = dstF * groupCount;
@@ -279,7 +352,17 @@ export function mapLiveHistoryToMaster({
     };
   }
 
-  return { windowScores, waveform, scoreTimeline };
+  return {
+    windowScores,
+    waveform,
+    scoreTimeline,
+    scores: hasFrameScores ? frameScores : null,
+    scoreFrames: hasFrameScores ? totalScoreFrames : 0,
+    frameSeconds: scoreFrameSeconds,
+    coveredSeconds,
+    coverageRatio,
+    isFullCoverage,
+  };
 }
 
 /**

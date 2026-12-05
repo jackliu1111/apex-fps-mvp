@@ -96,7 +96,8 @@ export function createLiveMonitorEngine({
   let inferenceWorker = null;
   let workerBusy = false;
   let inFlightWindow = null;
-  let pendingWindow = null;
+  const MAX_PENDING_WINDOWS = 8;
+  let pendingWindows = [];
   let reqSeq = 0;
 
   function isActiveStatus(s) {
@@ -159,7 +160,20 @@ export function createLiveMonitorEngine({
     }
     workerBusy = false;
     inFlightWindow = null;
-    pendingWindow = null;
+    pendingWindows = [];
+  }
+
+  function failRuntime(message) {
+    if (disposed) return;
+    runToken++;
+    status = LIVE_MONITOR_STATES.ERROR;
+    audioLabel = null;
+    gateActive = false;
+    gateReason = null;
+    pausedAtMs = null;
+    error = message || '模型推理报错';
+    void teardownCapture();
+    emit();
   }
 
   async function ensureModelMeta() {
@@ -186,13 +200,12 @@ export function createLiveMonitorEngine({
   }
 
   function drainPendingWindow() {
-    if (!pendingWindow) return;
+    if (!pendingWindows.length) return;
     if (disposed || !isActiveStatus(status) || gateActive) {
-      pendingWindow = null;
+      pendingWindows = [];
       return;
     }
-    const next = pendingWindow;
-    pendingWindow = null;
+    const next = pendingWindows.shift();
     void dispatchInference(next);
   }
 
@@ -215,9 +228,7 @@ export function createLiveMonitorEngine({
       workerBusy = false;
 
       if (data.type === 'error') {
-        error = data.message || '模型推理报错';
-        emit();
-        drainPendingWindow();
+        failRuntime(data.message || '模型推理报错');
         return;
       }
 
@@ -229,6 +240,8 @@ export function createLiveMonitorEngine({
           const groupCount = DISPLAY_GROUPS.length;
           const frames = spec.framesPerWindow || Math.floor(data.values.length / classCount);
           const gunshotPair = new Array(gunshotIndices.length).fill(0);
+          const gunshotStride = Math.max(2, gunshotIndices.length);
+          const frameGunshotScores = new Float32Array(frames * gunshotStride);
           const peakGroupScores = new Float32Array(groupCount);
           const frameGroupScores = new Float32Array(frames * groupCount);
 
@@ -241,6 +254,7 @@ export function createLiveMonitorEngine({
             }
             for (let c = 0; c < gunshotIndices.length; c++) {
               const v = slice[gunshotIndices[c]] || 0;
+              frameGunshotScores[f * gunshotStride + c] = v;
               if (v > gunshotPair[c]) gunshotPair[c] = v;
             }
           }
@@ -252,6 +266,7 @@ export function createLiveMonitorEngine({
               scores: gunshotPair,
               groupScores: peakGroupScores,
               frameGroupScores,
+              frameGunshotScores,
               frameSeconds: spec.frameSeconds || 0.04,
             });
             inferenceCount++;
@@ -267,17 +282,15 @@ export function createLiveMonitorEngine({
             emit();
           }
         } catch (err) {
-          error = err?.message || String(err);
-          emit();
+          failRuntime(err?.message || String(err));
+          return;
         }
       }
       drainPendingWindow();
     };
     worker.onerror = (event) => {
       if (worker !== inferenceWorker || disposed) return;
-      terminateWorker();
-      error = event?.message || '模型 Worker 异常';
-      emit();
+      failRuntime(event?.message || '模型 Worker 异常');
     };
     return worker;
   }
@@ -313,9 +326,8 @@ export function createLiveMonitorEngine({
         inFlightWindow = null;
         workerBusy = false;
       }
-      if (!disposed) {
-        error = err?.message || String(err);
-        emit();
+      if (!disposed && task.token === runToken) {
+        failRuntime(err?.message || String(err));
       }
     }
   }
@@ -421,7 +433,10 @@ export function createLiveMonitorEngine({
         } else if (data.type === 'window') {
           const hist = history.summary();
           const wallEndMs = Math.max(hist.latestEpochMs, now());
-          const rawStartMs = wallEndMs - spec.windowSeconds * 1000;
+          const coveredSec = Number.isFinite(data.coveredSeconds) && data.coveredSeconds > 0
+            ? Math.min(spec.windowSeconds, data.coveredSeconds)
+            : spec.windowSeconds;
+          const rawStartMs = wallEndMs - coveredSec * 1000;
           const wallStartMs = hist.startEpochMs > 0 ? Math.max(hist.startEpochMs, rawStartMs) : rawStartMs;
           const task = {
             id: null,
@@ -431,12 +446,13 @@ export function createLiveMonitorEngine({
             wallEndMs,
           };
           if (workerBusy) {
-            if (pendingWindow !== null) {
+            if (pendingWindows.length >= MAX_PENDING_WINDOWS) {
+              pendingWindows.shift();
               droppedWindowCount++;
-              pendingWindow = task;
+              pendingWindows.push(task);
               emit();
             } else {
-              pendingWindow = task;
+              pendingWindows.push(task);
             }
           } else {
             void dispatchInference(task);
@@ -477,6 +493,12 @@ export function createLiveMonitorEngine({
     } catch { /* ignore */ }
   }
 
+  function postWorkletReset() {
+    try {
+      workletNode?.port?.postMessage?.({ type: 'reset' });
+    } catch { /* ignore */ }
+  }
+
   function reconcilePlaybackGate({ forceEmit = false } = {}) {
     if (!isActiveStatus(status)) {
       gateActive = false;
@@ -491,14 +513,16 @@ export function createLiveMonitorEngine({
     const changed = nextGate !== gateActive || nextReason !== gateReason || nextStatus !== status;
 
     if (!gateActive && nextGate) {
-      pendingWindow = null;
+      pendingWindows = [];
       pausedAtMs = now();
       postWorkletPause(true);
+      postWorkletReset();
     } else if (gateActive && !nextGate) {
       if (pausedAtMs !== null) {
         history.syncWallClock(now());
         pausedAtMs = null;
       }
+      postWorkletReset();
       postWorkletPause(false);
     }
 

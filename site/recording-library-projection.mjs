@@ -78,6 +78,9 @@ export function projectRecordingStatus(rawStatus, alignment = null) {
   if (status === 'identifying' || status === 'preparing' || status === 'queued' || status === 'analyzing') {
     return 'analyzing';
   }
+  if (status === 'failed' || status === 'error') {
+    return 'failed';
+  }
   if (status === 'conformed-coarse' || status === 'ready-coarse') {
     return 'conformed-coarse';
   }
@@ -95,7 +98,7 @@ function clampPercent(value) {
   return Math.max(0, Math.min(100, Math.round(value)));
 }
 
-function resolveRowActions(status, { canReview = true, canAnalyze = true, canStop = true, canReanalyze = true } = {}) {
+function resolveRowActions(status, { canReview = true, canAnalyze = true, canStop = true, canReanalyze = true, canRemove = false } = {}) {
   if (status === 'ready') {
     return { primaryAction: canReview ? 'review' : null, secondaryAction: null };
   }
@@ -107,6 +110,12 @@ function resolveRowActions(status, { canReview = true, canAnalyze = true, canSto
   }
   if (status === 'analyzing') {
     return { primaryAction: canStop ? 'stop' : null, secondaryAction: null };
+  }
+  if (status === 'failed') {
+    if (!canReview) {
+      return { primaryAction: canRemove ? 'remove' : null, secondaryAction: null };
+    }
+    return { primaryAction: canAnalyze ? 'analyze' : null, secondaryAction: canRemove ? 'remove' : null };
   }
   return { primaryAction: canAnalyze ? 'analyze' : null, secondaryAction: null };
 }
@@ -162,6 +171,7 @@ function buildItem({
   sizeBytes = null,
   rawStatus,
   phase = null,
+  error = null,
   alignment = null,
   processedUntil = 0,
   progressPercent = null,
@@ -171,6 +181,7 @@ function buildItem({
   canAnalyze = true,
   canStop = true,
   canReanalyze = true,
+  canRemove = false,
   selected = false,
   isNew = false,
   intakeSource = null,
@@ -192,7 +203,7 @@ function buildItem({
     percent = 100;
   }
 
-  const actions = resolveRowActions(status, { canReview, canAnalyze, canStop, canReanalyze });
+  const actions = resolveRowActions(status, { canReview, canAnalyze, canStop, canReanalyze, canRemove });
 
   return {
     orderIndex,
@@ -208,6 +219,7 @@ function buildItem({
       sizeText: formatFileSize(size),
       status,
       phase: effectiveAnalysisPhase(rawStatus, phase),
+      error: typeof error === 'string' && error.trim() ? error.trim() : null,
       progressPercent: percent,
       candidateCount: Math.max(0, Math.floor(Number(candidateCount) || 0)),
       exportedCount: Math.max(0, Math.floor(Number(exportedCount) || 0)),
@@ -217,6 +229,7 @@ function buildItem({
       canAnalyze: Boolean(canAnalyze),
       canStop: Boolean(canStop),
       canReanalyze: Boolean(canReanalyze),
+      canRemove: Boolean(canRemove),
       selected: Boolean(selected),
       isNew: Boolean(isNew),
       intakeSource: intakeSource === 'auto' || intakeSource === 'manual' ? intakeSource : null,
@@ -299,6 +312,7 @@ export function projectRecordingLibrary({
         sizeBytes: identity.size ?? record?.file?.size ?? null,
         rawStatus,
         phase: record?.phase,
+        error: record?.error ?? null,
         alignment: record?.alignment ?? saved.alignment ?? null,
         processedUntil,
         candidateCount: countCandidates(saved, record),
@@ -307,6 +321,7 @@ export function projectRecordingLibrary({
         canAnalyze: Boolean(record),
         canStop: Boolean(record),
         canReanalyze: Boolean(record),
+        canRemove: Boolean(record) && !['preparing', 'analyzing'].includes(record?.status),
         selected: saved.id === activeSourceId,
         isNew: isNewId(saved.id),
         intakeSource: resolveIntakeSource(saved.id, saved.intakeSource, record),
@@ -327,14 +342,16 @@ export function projectRecordingLibrary({
         sizeBytes: file.size ?? null,
         phase: record.phase,
         rawStatus: record.status || 'unanalyzed',
+        error: record.error ?? null,
         alignment: record.alignment ?? null,
         processedUntil: record.processedUntil ?? 0,
         candidateCount: countCandidates(null, record),
         exportedCount: 0,
         canReview: false,
-        canAnalyze: true,
+        canAnalyze: record.status !== 'failed',
         canStop: record.status !== 'identifying',
-        canReanalyze: true,
+        canReanalyze: record.status !== 'failed',
+        canRemove: !['identifying', 'preparing', 'analyzing'].includes(record.status),
         selected: key === activeSourceId,
         isNew: isNewId(key),
         intakeSource: resolveIntakeSource(key, null, record),
@@ -359,6 +376,7 @@ export function projectRecordingLibrary({
     coarse: items.filter((item) => item.status === 'conformed-coarse').length,
     analyzing: items.filter((item) => item.status === 'analyzing').length,
     unanalyzed: items.filter((item) => item.status === 'unanalyzed').length,
+    failed: items.filter((item) => item.status === 'failed').length,
   });
 
   return Object.freeze({

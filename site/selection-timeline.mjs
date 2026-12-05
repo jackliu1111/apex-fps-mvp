@@ -306,10 +306,11 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
     $('selection-player-axis').dataset.zoomed = String(targetZoomed);
     $('selection-player-axis').dataset.scopeLabel = canonicalScopeLabel;
     if ($('scope-pill')) $('scope-pill').textContent = scopeLabel;
-    $('selection-overlay').hidden = !clip;
-    if (clip) {
-      const leftPct = Math.max(0, percent(clip.start));
-      const rightPct = Math.min(100, percent(clip.end));
+    const clipVisible = Boolean(clip && clip.end > low && clip.start < high);
+    $('selection-overlay').hidden = !clipVisible;
+    if (clipVisible) {
+      const leftPct = Math.max(0, Math.min(100, percent(clip.start)));
+      const rightPct = Math.max(0, Math.min(100, percent(clip.end)));
       const widthPct = Math.max(0, rightPct - leftPct);
       $('selection-overlay').style.left = `${leftPct}%`;
       $('selection-overlay').style.width = `${widthPct}%`;
@@ -324,6 +325,8 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
         node.setAttribute('aria-valuetext', `${stamp(value)} 秒`);
       }
     } else {
+      $('selection-overlay').style.left = '0%';
+      $('selection-overlay').style.width = '0%';
       delete $('selection-overlay').dataset.compact;
     }
     $('selection-readout').textContent = clip

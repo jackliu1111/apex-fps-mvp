@@ -11,9 +11,7 @@ import { createGroupScorePyramid, updateGroupScorePyramid } from './waveform-lay
 export function candidatesFromScores(record, threshold = record.threshold, frontier = record.frontier) {
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw new Error('阈值须在 0 到 1 之间');
   const events = [];
-  if (record.windowScores) {
-    for (const window of record.windowScores) if (Math.max(...window.scores) > threshold) events.push({ start: window.start, end: window.end });
-  } else if (record.scores) {
+  if (record.scores && (record.scoreFrames ?? (record.scores.length / 2)) > 0) {
     const length = record.scoreFrames ?? (record.scores.length / 2);
     const frameSeconds = record.frameSeconds || 0.04;
     const audioOffset = record.audioOffset ?? 0;
@@ -29,6 +27,8 @@ export function candidatesFromScores(record, threshold = record.threshold, front
         start = null;
       }
     }
+  } else if (record.windowScores) {
+    for (const window of record.windowScores) if (Math.max(...window.scores) > threshold) events.push({ start: window.start, end: window.end });
   }
   // Merge the ranges the user actually sees, including context padding. A future
   // event may reach back by its own padding, so wait for that horizon to settle.
@@ -312,8 +312,16 @@ export function createBrowserAnalysis({
     model: precomputed.model || DEFAULT_MODEL,
     threshold: precomputed.threshold ?? 0.2,
     apply(record) {
-      record.scores = null;
-      record.scoreFrames = 0;
+      if (precomputed.scores && precomputed.scores.length >= 2) {
+        record.scores = precomputed.scores instanceof Float32Array
+          ? new Float32Array(precomputed.scores)
+          : Float32Array.from(precomputed.scores);
+        record.scoreFrames = precomputed.scoreFrames ?? Math.floor(record.scores.length / 2);
+        record.frameSeconds = precomputed.frameSeconds || 0.04;
+      } else {
+        record.scores = null;
+        record.scoreFrames = 0;
+      }
       record.audioDuration = precomputed.audioDuration ?? record.duration;
       record.audioOffset = precomputed.audioOffset ?? 0;
       record.windowScores = Array.isArray(precomputed.windowScores) ? structuredClone(precomputed.windowScores) : [];
@@ -322,6 +330,9 @@ export function createBrowserAnalysis({
       record.modelInfo = precomputed.modelInfo || { model: record.model, scoreType: 'frame', sampleRate: 16000, frameSeconds: 0.04, source: 'live-monitor' };
       record.scoreTimeline = precomputed.scoreTimeline || null;
       record.waveform = precomputed.waveform || createAudioPeaks(record.duration, record.selected);
+      if (Number.isFinite(precomputed.coveredSeconds)) record.coveredSeconds = precomputed.coveredSeconds;
+      if (Number.isFinite(precomputed.coverageRatio)) record.coverageRatio = precomputed.coverageRatio;
+      if (typeof precomputed.isFullCoverage === 'boolean') record.partialCoverage = !precomputed.isFullCoverage;
       onWaveform(record, record.waveform);
       record.candidates = candidatesFromScores(record, record.threshold, Infinity);
     },

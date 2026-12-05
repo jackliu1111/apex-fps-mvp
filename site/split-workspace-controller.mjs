@@ -5,6 +5,22 @@ import { readBoolPref, writeBoolPref } from './pref-storage.mjs';
 
 export function resolveReviewPrimaryAction(item) {
   if (!item || typeof item.status !== 'string') return null;
+  if (item.status === 'failed') {
+    if (!item.canReview) {
+      return Object.freeze({
+        kind: 'remove',
+        labelKey: 'library_action_remove',
+        disabled: item.canRemove === false,
+        tone: 'warning',
+      });
+    }
+    return Object.freeze({
+      kind: 'analyze',
+      labelKey: 'library_action_analyze',
+      disabled: item.canAnalyze === false,
+      tone: 'primary',
+    });
+  }
   if (item.status === 'unanalyzed') {
     return Object.freeze({
       kind: 'analyze',
@@ -37,6 +53,10 @@ export async function dispatchReviewPrimaryAction({ item, record, queue, autoInt
   if (!resolved) return { dispatched: false, kind: null };
   if (resolved.disabled || !record || !queue) {
     return { dispatched: false, kind: resolved.kind };
+  }
+  if (resolved.kind === 'remove') {
+    const ok = typeof queue.remove === 'function' ? queue.remove(record.id) : false;
+    return { dispatched: ok !== false, kind: 'remove' };
   }
   if (resolved.kind === 'stop') {
     const ok = await queue.stop(record.id);
