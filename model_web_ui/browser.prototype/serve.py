@@ -25,6 +25,13 @@ MODEL_ASSETS = {
     'EfficientSED 模型': ('efficientsed/model.json', 'efficientsed/fmn10-tf256.onnx', 'efficientsed/frontend.json'),
 }
 
+OPTIONAL_MODEL_ASSETS = {
+    'Aim Review 敌人检测模型（可选，缺失时自动回退血条定位）': (
+        'aim-detector/model.json',
+        'aim-detector/apex-v8n-640-int8.onnx',
+    ),
+}
+
 
 LAB_MODEL_ASSETS = {
     'EfficientSED 实验模型': MODEL_ASSETS['EfficientSED 模型'],
@@ -42,8 +49,18 @@ def missing_assets(assets, model_assets=MODEL_ASSETS):
 def report_assets(assets, stream, model_assets=MODEL_ASSETS):
     """Explain missing assets at startup instead of leaving only an HTTP 404 in the page."""
     missing = missing_assets(assets, model_assets)
+    optional_missing = [
+        (group, name)
+        for group, names in OPTIONAL_MODEL_ASSETS.items()
+        for name in names
+        if not (assets / name).is_file()
+    ]
     if not missing:
         print('资产检查：浏览器运行库与模型资产齐全', file=stream)
+        if optional_missing:
+            print('提示：以下可选资产缺失，对应增强功能将自动回退基础模式：', file=stream)
+            for group, name in optional_missing:
+                print(f'  - {assets / name}（{group}）', file=stream)
         return missing
     print('资产检查：以下文件缺失，页面仍可打开，但对应分析会报「模型清单无法读取（HTTP 404）」或缺少权重/前处理文件：', file=stream)
     for group, name in missing:

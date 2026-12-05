@@ -7,14 +7,135 @@ import {
   detectHealthBarInRgba,
   downsampleGray,
   estimateBackgroundFlowGray,
+  resolveFiringSchedule,
   rgbaToGray,
 } from './aim-review-engine.mjs';
+import {
+  DEFAULT_DETECTOR_INPUT_SIZE,
+  computeCenterCropSpec,
+} from './aim-detector-postprocess.mjs';
 
 export const MAX_AIM_REVIEW_SECONDS = 12;
 const MAX_ANALYZE_FPS = 60;
 const ANALYZE_MAX_WIDTH = 1280;
 const PREVIEW_MAX_WIDTH = 960;
 const PREVIEW_JPEG_QUALITY = 0.8;
+const DETECTOR_CROP_JPEG_QUALITY = 0.88;
+const DETECTOR_TARGET_HZ = 15;
+const DETECTOR_FIRING_PAD_SEC = 0.25;
+const DETECTOR_MAX_KEYFRAMES = 120;
+
+let sharedDetectorClient = null;
+let sharedDetectorFailed = false;
+
+function getAimDetectorClient() {
+  if (sharedDetectorFailed || typeof Worker === 'undefined') return null;
+  if (sharedDetectorClient) return sharedDetectorClient;
+
+  let worker;
+  try {
+    worker = new Worker(new URL('./aim-detector-worker.mjs', import.meta.url), { type: 'module' });
+  } catch {
+    sharedDetectorFailed = true;
+    return null;
+  }
+
+  let nextReqId = 1;
+  const pending = new Map();
+
+  const rejectAll = (err) => {
+    for (const entry of pending.values()) {
+      entry.reject(err);
+    }
+    pending.clear();
+  };
+
+  worker.onmessage = ({ data }) => {
+    if (!data || typeof data !== 'object') return;
+    const entry = pending.get(data.id);
+    if (!entry) return;
+    pending.delete(data.id);
+    if (data.type === 'error') {
+      entry.reject(new Error(data.message || 'Aim detector worker error'));
+    } else {
+      entry.resolve(data);
+    }
+  };
+
+  worker.onerror = (event) => {
+    sharedDetectorFailed = true;
+    sharedDetectorClient = null;
+    rejectAll(new Error(event?.message || 'Aim detector worker failed'));
+    try { worker.terminate(); } catch {}
+  };
+
+  const request = (payload, transfer = [], signal = null) => new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+      return;
+    }
+    const id = nextReqId++;
+    const onAbort = () => {
+      pending.delete(id);
+      reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+    };
+    if (signal) signal.addEventListener('abort', onAbort, { once: true });
+    pending.set(id, {
+      resolve: (val) => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      reject: (err) => {
+        if (signal) signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    });
+    try {
+      worker.postMessage({ ...payload, id }, transfer);
+    } catch (err) {
+      if (signal) signal.removeEventListener('abort', onAbort);
+      pending.delete(id);
+      reject(err);
+    }
+  });
+
+  let readyPromise = null;
+  sharedDetectorClient = {
+    init(signal = null) {
+      if (!readyPromise) {
+        readyPromise = request({ type: 'init' }, [], null).catch((err) => {
+          readyPromise = null;
+          sharedDetectorFailed = true;
+          sharedDetectorClient = null;
+          try { worker.terminate(); } catch {}
+          throw err;
+        });
+      }
+      if (!signal) return readyPromise;
+      return new Promise((resolve, reject) => {
+        if (signal.aborted) {
+          reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+          return;
+        }
+        const onAbort = () => reject(signal.reason || new DOMException('Aborted', 'AbortError'));
+        signal.addEventListener('abort', onAbort, { once: true });
+        readyPromise.then(
+          (res) => { signal.removeEventListener('abort', onAbort); resolve(res); },
+          (err) => { signal.removeEventListener('abort', onAbort); reject(err); },
+        );
+      });
+    },
+    detect(rgbaBuffer, cropSpec, inputSize, signal = null) {
+      return request(
+        { type: 'detect', rgbaBuffer, cropSpec, inputSize },
+        [rgbaBuffer],
+        signal,
+      );
+    },
+  };
+
+  return sharedDetectorClient;
+}
 
 /**
  * Clamp a selected clip [start, end] to at most MAX_AIM_REVIEW_SECONDS.
@@ -61,10 +182,49 @@ function createWorkCanvas(width, height) {
   throw new Error('Canvas API is unavailable in this environment');
 }
 
+function selectDetectorKeyframes(rawFrames, cropBlobs, { firingSpans, firingMode, firingOnly, fps }) {
+  const N = rawFrames.length;
+  if (!N) return [];
+
+  const gateByFiring = Boolean(firingOnly) && firingMode !== 'none' && firingSpans.length > 0;
+  const candidates = [];
+
+  for (let i = 0; i < N; i++) {
+    if (!cropBlobs[i]) continue;
+    if (!gateByFiring) {
+      candidates.push(i);
+      continue;
+    }
+    const t = rawFrames[i].t;
+    let inWindow = false;
+    for (let s = 0; s < firingSpans.length; s++) {
+      const span = firingSpans[s];
+      if (t >= span.sourceStart - DETECTOR_FIRING_PAD_SEC && t <= span.sourceEnd + DETECTOR_FIRING_PAD_SEC) {
+        inWindow = true;
+        break;
+      }
+    }
+    if (inWindow) candidates.push(i);
+  }
+
+  // Cap total keyframes for bounded browser latency on very long ungated/continuous bursts
+  if (candidates.length <= DETECTOR_MAX_KEYFRAMES) {
+    return candidates;
+  }
+  const step = candidates.length / DETECTOR_MAX_KEYFRAMES;
+  const thinned = [];
+  for (let k = 0; k < DETECTOR_MAX_KEYFRAMES; k++) {
+    thinned.push(candidates[Math.min(candidates.length - 1, Math.floor(k * step))]);
+  }
+  return thinned;
+}
+
 /**
- * Stream-decode the selected range [start, end] via Mediabunny, run V1 health-bar localization
- * and background optical flow frame-by-frame (releasing each decoded frame immediately),
- * and return an ephemeral in-memory AimReviewSession (analysis + compact JPEG preview blobs).
+ * Two-pass Aim Review extractor:
+ * - Pass 1: Stream-decode via Mediabunny, run HUD firing tracker, hardened health-bar detection,
+ *   background optical flow, and retain compact 640x640 center-crop Blobs at ~15Hz.
+ * - Pass 2: Run local ONNX enemy/mate detector in a Web Worker ONLY on firing-span keyframes
+ *   (±0.25s lead/tail), with automatic fallback to health-bar-only mode if detector is unavailable.
  */
 export async function extractAimReviewSession({
   MB,
@@ -90,8 +250,15 @@ export async function extractAimReviewSession({
   const releaseUrgent = acquirePreviewUrgent();
   let input = null;
   let iterator = null;
+  const cropBlobs = [];
 
   try {
+    // Kick off detector worker warmup in parallel with video decode
+    const detectorClient = getAimDetectorClient();
+    const detectorInitPromise = detectorClient
+      ? detectorClient.init(null).catch(() => null)
+      : Promise.resolve(null);
+
     const readSource = createMediaReadSource({ MB, file, priority: 'preview' });
     input = new MB.Input({ source: readSource, formats: MB.ALL_FORMATS });
     const video = await input.getPrimaryVideoTrack();
@@ -112,6 +279,11 @@ export async function extractAimReviewSession({
     const previewCanvas = createWorkCanvas(previewW, previewH);
     const previewCtx = previewCanvas.getContext('2d');
 
+    const inputSize = DEFAULT_DETECTOR_INPUT_SIZE;
+    const cropSpec = computeCenterCropSpec(analyzeW, analyzeH, inputSize);
+    const cropCanvas = detectorClient ? createWorkCanvas(inputSize, inputSize) : null;
+    const cropCtx = cropCanvas ? cropCanvas.getContext('2d', { willReadFrequently: true }) : null;
+
     const sink = new MB.CanvasSink(video, {
       width: analyzeW,
       height: analyzeH,
@@ -126,7 +298,9 @@ export async function extractAimReviewSession({
     const rawFrames = [];
     const previewBlobs = [];
     const minFrameGap = 1 / (MAX_ANALYZE_FPS + 2);
+    const minCropGap = 1 / (DETECTOR_TARGET_HZ + 0.5);
     let lastAcceptedTime = -Infinity;
+    let lastCropTime = -Infinity;
     let prevDownGray = null;
     let prevBarCenter = null;
     let missedStreak = 0;
@@ -209,9 +383,34 @@ export async function extractAimReviewSession({
       const blob = await canvasToJpegBlob(previewCanvas, PREVIEW_JPEG_QUALITY);
       signal?.throwIfAborted();
 
+      // Retain compact 1:1 640x640 center-crop Blob at ~15Hz for Pass 2 detector inference
+      let cropBlob = null;
+      if (cropCtx && (relSourceTime - lastCropTime >= minCropGap)) {
+        lastCropTime = relSourceTime;
+        if (cropSpec.dstX > 0 || cropSpec.dstY > 0) {
+          cropCtx.fillStyle = 'rgb(114, 114, 114)';
+          cropCtx.fillRect(0, 0, inputSize, inputSize);
+        }
+        cropCtx.drawImage(
+          analyzeCanvas,
+          cropSpec.cropX,
+          cropSpec.cropY,
+          cropSpec.cropW,
+          cropSpec.cropH,
+          cropSpec.dstX,
+          cropSpec.dstY,
+          cropSpec.dstW,
+          cropSpec.dstH,
+        );
+        cropBlob = await canvasToJpegBlob(cropCanvas, DETECTOR_CROP_JPEG_QUALITY);
+        signal?.throwIfAborted();
+      }
+      cropBlobs.push(cropBlob);
+
       rawFrames.push({
         t: relSourceTime,
         det,
+        detections: null,
         dgX,
         dgY,
         flowInliers,
@@ -223,9 +422,10 @@ export async function extractAimReviewSession({
       });
       previewBlobs.push(blob);
 
-      const frac = Math.max(0, Math.min(0.96, (relSourceTime - win.start) / Math.max(0.01, win.end - win.start)));
+      const decodeFrac = Math.max(0, Math.min(1, (relSourceTime - win.start) / Math.max(0.01, win.end - win.start)));
+      const overallFrac = detectorClient ? decodeFrac * 0.62 : decodeFrac * 0.96;
       if (rawFrames.length % 2 === 0) {
-        onProgress({ phase: 'analyzing', fraction: frac, frameCount: rawFrames.length });
+        onProgress({ phase: 'analyzing', fraction: overallFrac, frameCount: rawFrames.length });
         // Yield briefly so UI progress & Cancel stay responsive
         await new Promise((resolve) => setTimeout(resolve, 0));
       }
@@ -238,6 +438,56 @@ export async function extractAimReviewSession({
       const span = rawFrames[rawFrames.length - 1].t - rawFrames[0].t;
       if (span > 0.05) {
         estFps = Math.max(10, Math.min(120, (rawFrames.length - 1) / span));
+      }
+    }
+
+    // Pass 2: Firing-gated strided ONNX enemy detection in Web Worker (graceful fallback on error)
+    if (detectorClient && cropCtx && rawFrames.length > 0) {
+      const ready = await detectorInitPromise;
+      signal?.throwIfAborted();
+
+      if (ready) {
+        const { firingSpans, firingMode } = resolveFiringSchedule(rawFrames, estFps);
+        const keyframes = selectDetectorKeyframes(rawFrames, cropBlobs, {
+          firingSpans,
+          firingMode,
+          firingOnly,
+          fps: estFps,
+        });
+
+        const totalKf = keyframes.length;
+        if (totalKf > 0) {
+          onProgress({ phase: 'detecting', fraction: 0.64, frameCount: 0, totalKeyframes: totalKf });
+          try {
+            for (let k = 0; k < totalKf; k++) {
+              signal?.throwIfAborted();
+              const frameIdx = keyframes[k];
+              const blob = cropBlobs[frameIdx];
+              if (!blob) continue;
+
+              const bmp = await createImageBitmap(blob);
+              try {
+                cropCtx.drawImage(bmp, 0, 0, inputSize, inputSize);
+              } finally {
+                try { bmp.close?.(); } catch {}
+              }
+              const cropImg = cropCtx.getImageData(0, 0, inputSize, inputSize);
+              const res = await detectorClient.detect(cropImg.data.buffer, cropSpec, inputSize, signal);
+              rawFrames[frameIdx].detections = Array.isArray(res?.detections) ? res.detections : [];
+
+              const detFrac = 0.64 + 0.33 * ((k + 1) / totalKf);
+              onProgress({
+                phase: 'detecting',
+                fraction: detFrac,
+                frameCount: k + 1,
+                totalKeyframes: totalKf,
+              });
+            }
+          } catch (err) {
+            if (err?.name === 'AbortError' || signal?.aborted) throw err;
+            // Graceful fallback: keep any completed detections or fall back to health-bar tracking
+          }
+        }
       }
     }
 
@@ -267,6 +517,7 @@ export async function extractAimReviewSession({
       window: win,
     };
   } finally {
+    cropBlobs.length = 0;
     try { await iterator?.return?.(); } catch {}
     try { input?.dispose?.(); } catch {}
     releaseUrgent();
