@@ -60,6 +60,30 @@ function formatIdentityMeta(item, showSize) {
   return parts.join(' · ');
 }
 
+export function formatRecordingDetail(item, {
+  translate = defaultTranslate,
+  showSize = true,
+} = {}) {
+  if (!item) return null;
+  const intakeSource = item.intakeSource === 'auto' || item.intakeSource === 'manual'
+    ? item.intakeSource
+    : '';
+  return {
+    id: item.id || '',
+    filename: item.filename || '',
+    status: item.status || '',
+    phase: item.phase || '',
+    statusLabel: formatStatusLabel(item, translate),
+    intakeSource,
+    intakeSourceLabel: intakeSource
+      ? translate(intakeSource === 'auto' ? 'intake_source_auto' : 'intake_source_manual')
+      : '',
+    metaText: formatIdentityMeta(item, showSize),
+    summaryText: formatSummaryLabel(item, translate),
+    error: item.error || '',
+  };
+}
+
 function formatWatchButton(watchDirectory, translate) {
   if (watchDirectory.status === 'needs-permission') return translate('library_watch_restore');
   return watchDirectory.name ? translate('library_watch_change') : translate('library_watch_choose');
@@ -332,12 +356,12 @@ export function createRecordingLibraryView({
     row.dataset.new = String(Boolean(item.isNew));
     row.dataset.intakeSource = item.intakeSource || '';
     row.classList.toggle('is-selected', Boolean(item.selected));
-    const statusLabel = formatStatusLabel(item, translate);
+    const detail = formatRecordingDetail(item, { translate, showSize });
     if (!showActions) {
       row.setAttribute('aria-selected', String(Boolean(item.selected)));
-      const rowTitle = item.error ? `${item.filename} — ${item.error}` : item.filename;
+      const rowTitle = detail.error ? `${detail.filename} — ${detail.error}` : detail.filename;
       if (row.title !== rowTitle) row.title = rowTitle;
-      const ariaParts = [item.filename, item.recordedTimeText, statusLabel, item.error].filter(Boolean);
+      const ariaParts = [detail.filename, item.recordedTimeText, detail.statusLabel, detail.error].filter(Boolean);
       row.setAttribute('aria-label', ariaParts.join(' · '));
     }
 
@@ -356,20 +380,20 @@ export function createRecordingLibraryView({
     }
     const { filename, newBadge, meta, statusBadge, summaryText, actionsRefs, railRefs } = row._refs;
 
-    setText(filename, item.filename);
-    if (filename.title !== item.filename) filename.title = item.filename;
+    setText(filename, detail.filename);
+    if (filename.title !== detail.filename) filename.title = detail.filename;
 
     newBadge.hidden = !item.isNew;
     if (item.isNew) setText(newBadge, translate('library_new_badge'));
 
-    setText(meta, formatIdentityMeta(item, showSize));
+    setText(meta, detail.metaText);
 
-    statusBadge.dataset.status = item.status;
-    statusBadge.dataset.phase = item.phase;
-    statusBadge.title = item.error || '';
-    setText(statusBadge, statusLabel);
+    statusBadge.dataset.status = detail.status;
+    statusBadge.dataset.phase = detail.phase;
+    statusBadge.title = detail.error;
+    setText(statusBadge, detail.statusLabel);
 
-    setText(summaryText, formatSummaryLabel(item, translate));
+    setText(summaryText, detail.summaryText);
 
     if (railRefs) {
       railRefs.railDot.dataset.status = item.status;
@@ -473,6 +497,11 @@ export function createRecordingLibraryView({
     }
   }
 
+  function getItem(id) {
+    if (!id) return null;
+    return rowsById.get(String(id))?._item || null;
+  }
+
   function dispose() {
     for (const row of rowsById.values()) row.remove();
     rowsById.clear();
@@ -482,5 +511,137 @@ export function createRecordingLibraryView({
     if (topbarContainer) topbarContainer.replaceChildren();
   }
 
-  return { render, dispose };
+  return { render, dispose, getItem };
+}
+
+export function createLibraryRowHoverCard({
+  listContainer = null,
+  cardNode = null,
+  titleNode = null,
+  statusNode = null,
+  sourceNode = null,
+  metaNode = null,
+  summaryNode = null,
+  getItemById = () => null,
+  isVisible = () => true,
+  getAnchorPanelRect = null,
+  getViewportSize = () => ({ width: globalThis.window?.innerWidth || 0, height: globalThis.window?.innerHeight || 0 }),
+  translate = defaultTranslate,
+  showSize = false,
+} = {}) {
+  let activeRow = null;
+  let activeSourceId = null;
+
+  function hide() {
+    activeRow = null;
+    activeSourceId = null;
+    if (cardNode) cardNode.hidden = true;
+  }
+
+  function applyDetail(detail) {
+    if (titleNode) titleNode.textContent = detail.filename;
+    if (statusNode) {
+      statusNode.textContent = detail.statusLabel;
+      statusNode.dataset.status = detail.status;
+    }
+    if (sourceNode) {
+      if (detail.intakeSource) {
+        sourceNode.hidden = false;
+        sourceNode.dataset.intakeSource = detail.intakeSource;
+        sourceNode.textContent = detail.intakeSourceLabel;
+      } else {
+        sourceNode.hidden = true;
+        sourceNode.dataset.intakeSource = '';
+        sourceNode.textContent = '';
+      }
+    }
+    if (metaNode) metaNode.textContent = detail.metaText;
+    if (summaryNode) summaryNode.textContent = detail.summaryText;
+  }
+
+  function positionCard(row) {
+    if (!cardNode || !row?.getBoundingClientRect) return;
+    const rowRect = row.getBoundingClientRect();
+    const panelRect = (typeof getAnchorPanelRect === 'function' ? getAnchorPanelRect(row) : null) || rowRect;
+    const cardRect = cardNode.getBoundingClientRect();
+    const viewport = getViewportSize() || { width: 0, height: 0 };
+    const left = Math.min(viewport.width - cardRect.width - 12, Math.max(12, panelRect.right + 8));
+    const top = Math.min(viewport.height - cardRect.height - 12, Math.max(62, rowRect.top - 6));
+    cardNode.style.left = `${Math.round(left)}px`;
+    cardNode.style.top = `${Math.round(top)}px`;
+  }
+
+  function showForRow(row) {
+    if (!cardNode || !row) return;
+    if (typeof isVisible === 'function' && !isVisible()) {
+      hide();
+      return;
+    }
+    const sourceId = row.dataset?.sourceId || '';
+    const item = sourceId ? getItemById(sourceId) : null;
+    const detail = formatRecordingDetail(item, { translate, showSize });
+    if (!detail || !detail.filename) {
+      hide();
+      return;
+    }
+    activeRow = row;
+    activeSourceId = sourceId;
+    applyDetail(detail);
+    cardNode.hidden = false;
+    positionCard(row);
+  }
+
+  function refresh() {
+    if (!cardNode || cardNode.hidden || !activeSourceId) return;
+    if (typeof isVisible === 'function' && !isVisible()) {
+      hide();
+      return;
+    }
+    const item = getItemById(activeSourceId);
+    const detail = formatRecordingDetail(item, { translate, showSize });
+    if (!detail || !detail.filename) {
+      hide();
+      return;
+    }
+    applyDetail(detail);
+    if (activeRow) positionCard(activeRow);
+  }
+
+  function findRow(target) {
+    return target?.closest?.('[data-source-id]') || null;
+  }
+
+  const onPointerOver = (event) => {
+    const row = findRow(event?.target);
+    if (row && row !== activeRow) showForRow(row);
+  };
+  const onPointerLeave = () => {
+    hide();
+  };
+  const onFocusIn = (event) => {
+    const row = findRow(event?.target);
+    if (row) showForRow(row);
+  };
+  const onFocusOut = (event) => {
+    if (!listContainer?.contains?.(event?.relatedTarget)) hide();
+  };
+
+  if (listContainer?.addEventListener) {
+    listContainer.addEventListener('pointerover', onPointerOver);
+    listContainer.addEventListener('pointerleave', onPointerLeave);
+    listContainer.addEventListener('focusin', onFocusIn);
+    listContainer.addEventListener('focusout', onFocusOut);
+  }
+
+  function dispose() {
+    hide();
+    if (listContainer?.removeEventListener) {
+      listContainer.removeEventListener('pointerover', onPointerOver);
+      listContainer.removeEventListener('pointerleave', onPointerLeave);
+      listContainer.removeEventListener('focusin', onFocusIn);
+      listContainer.removeEventListener('focusout', onFocusOut);
+    }
+  }
+
+  return { showForRow, refresh, hide, dispose };
 }
