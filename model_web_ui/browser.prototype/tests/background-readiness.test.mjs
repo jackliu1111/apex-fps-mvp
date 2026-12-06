@@ -1250,6 +1250,106 @@ test('Slice 5 E2E: visibility-return handles 0-candidate ready recording cleanly
   assert.equal(readyNotifier.unseenCount, 1);
 });
 
+test('Issue #69 regression: collapsed sidebar watch dot exposes restore label and restores saved handle read-only without opening directory picker', async (t) => {
+  const idb = createFakeIndexedDB();
+  const store = createWatchDirStore({ indexedDB: idb });
+  const savedHandle = createFakeWatchHandle('Apex Captures', {
+    permission: 'prompt',
+    onRequestPermission: async () => 'granted',
+  });
+  const otherHandle = createFakeWatchHandle('Unexpected New Folder', { permission: 'granted' });
+  await store.save(savedHandle);
+
+  let pickerCalls = 0;
+  const session = createMinimalBridge({
+    watchDirStore: store,
+    showDirectoryPicker: async () => {
+      pickerCalls++;
+      return otherHandle;
+    },
+  });
+  t.after(() => session.dispose());
+
+  const startup = await restorePersistedWatchDirectory({ store, engineBridge: session.bridge });
+  assert.equal(startup.outcome, 'needs-permission');
+  assert.equal(session.bridge.watchDirState.status, 'needs-permission');
+
+  const byId = new Map();
+  const makeNode = (tag, id) => {
+    const node = {
+      tagName: tag.toUpperCase(),
+      id,
+      textContent: '',
+      title: '',
+      hidden: false,
+      disabled: false,
+      dataset: {},
+      attributes: {},
+      onclick: null,
+      setAttribute(k, v) { this.attributes[k] = String(v); },
+      getAttribute(k) { return Object.hasOwn(this.attributes, k) ? this.attributes[k] : null; },
+      click() { if (!this.disabled && typeof this.onclick === 'function') this.onclick({ target: this, stopPropagation() {} }); },
+    };
+    byId.set(id, node);
+    return node;
+  };
+  makeNode('div', 'library-topbar');
+  makeNode('div', 'sidebar-watch-dir');
+  makeNode('button', 'sidebar-watch-btn');
+  makeNode('span', 'sidebar-watch-value');
+  makeNode('button', 'sidebar-watch-restore-cta');
+
+  const translate = (key, params = {}) => {
+    let text = translations.zh[key] || translations.en[key] || key;
+    for (const [k, v] of Object.entries(params)) text = text.replaceAll(`{${k}}`, String(v));
+    return text;
+  };
+
+  let pendingAction = null;
+  let collapsed = true;
+  const controls = createLibraryIntakeControls({
+    doc: {
+      getElementById: (id) => byId.get(id) || null,
+      addEventListener() {},
+      removeEventListener() {},
+    },
+    translate,
+    onChooseWatchDir: () => { pendingAction = session.bridge.chooseWatchDirectory(); },
+    onRestoreWatchDir: () => { pendingAction = session.bridge.restoreWatchDirectory(); },
+  });
+  const unsub = session.bridge.subscribe((state) => controls.render(state, { collapsed }));
+  t.after(() => {
+    unsub();
+    controls.dispose();
+  });
+
+  controls.render(session.bridge.getState(), { collapsed });
+
+  const watchBtn = byId.get('sidebar-watch-btn');
+  const expectedRestoreLabel = translate('topbar_watch_restore_title', { name: 'Apex Captures' });
+  assert.equal(watchBtn.title, expectedRestoreLabel);
+  assert.equal(watchBtn.getAttribute('aria-label'), expectedRestoreLabel);
+
+  watchBtn.click();
+  await pendingAction;
+
+  assert.equal(pickerCalls, 0, 'Collapsed sidebar restore must not open directory picker');
+  assert.deepEqual(savedHandle.requests, [{ mode: 'read' }], 'Collapsed sidebar restore must request read-only permission on saved handle');
+  assert.equal(session.bridge.watchDirState.status, 'watching');
+  assert.equal(session.bridge.watchDirState.name, 'Apex Captures');
+  assert.equal(byId.get('sidebar-watch-dir').dataset.watchStatus, 'watching');
+  assert.equal(byId.get('library-topbar').dataset.watchStatus, 'watching');
+
+  // app.js wires uxController.sidebarCollapsed into libraryIntakeControls.render()
+  const appSource = readFileSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../../site/app.js'), 'utf8');
+  assert.match(
+    appSource,
+    /libraryIntakeControls\?\.render\(getEffectiveSessionState\(\),\s*\{[\s\S]{0,120}collapsed:\s*uxController\.sidebarCollapsed/,
+    'app.js must forward uxController.sidebarCollapsed to libraryIntakeControls.render()',
+  );
+});
+
+
 
 
 

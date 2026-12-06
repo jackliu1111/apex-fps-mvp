@@ -74,6 +74,8 @@ export function createLibraryIntakeControls({
 
   let popoverOpen = false;
   let currentWatchStatus = 'unset';
+  let currentNeedsRestore = false;
+  let sidebarCollapsed = false;
 
   function setPopoverOpen(open) {
     const next = Boolean(open);
@@ -108,6 +110,8 @@ export function createLibraryIntakeControls({
       event?.stopPropagation?.();
       if (currentWatchStatus === 'watching') {
         setPopoverOpen(!popoverOpen);
+      } else if (currentNeedsRestore && sidebarCollapsed) {
+        invokeRestore();
       } else {
         invokeChoose();
       }
@@ -179,9 +183,12 @@ export function createLibraryIntakeControls({
   doc?.addEventListener?.('click', onDocumentClick);
   doc?.addEventListener?.('keydown', onDocumentKeydown);
 
-  function render(state = {}, { hidden = false } = {}) {
+  function render(state = {}, { hidden = false, collapsed } = {}) {
     if (root) root.hidden = Boolean(hidden);
     if (hidden && popoverOpen) closePopover();
+    sidebarCollapsed = collapsed !== undefined
+      ? Boolean(collapsed)
+      : byId('clipping-workspace')?.dataset?.sidebarCollapsed === 'true';
 
     const watch = state.watchDirectory || { status: 'unset', name: null, canChoose: true, autoAnalyzeUncovered: false };
     const live = state.liveMonitor || { status: 'off', active: false, canToggle: false };
@@ -190,6 +197,7 @@ export function createLibraryIntakeControls({
     currentWatchStatus = watchStatus;
     const isWatching = watchStatus === 'watching';
     const needsRestore = watchStatus === 'needs-permission' && Boolean(watch.name);
+    currentNeedsRestore = needsRestore;
     const hasWatchName = Boolean(watch.name);
 
     const liveStatus = live.status || 'off';
