@@ -1,6 +1,10 @@
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.mkv', '.mov', '.webm']);
 const TEMP_SUFFIXES = ['.tmp', '.part', '.crdownload', '.incomplete'];
 
+function isPermissionError(error) {
+  return error?.name === 'NotAllowedError' || error?.name === 'SecurityError';
+}
+
 export function isCandidateVideoName(name) {
   if (!name || name.startsWith('.')) return false;
   const lower = name.toLowerCase();
@@ -21,6 +25,7 @@ export function createDirectoryWatcher({
   probeFile,
   onStatus = () => {},
   onReady = () => {},
+  onPermissionLost = () => {},
   onError = () => {},
   now = () => Date.now(),
 } = {}) {
@@ -46,9 +51,26 @@ export function createDirectoryWatcher({
   // distinguish a later write. Equal or future-dated timestamps need a subsequent metadata change.
   const writtenDuringWatch = (file, startedAt) => file.lastModified > startedAt && file.lastModified <= now();
 
+  function handlePermissionLost(error) {
+    clearInterval(timer);
+    timer = null;
+    session = { handle: null, startedAt: session.startedAt, tracked: new Map(session.tracked) };
+    onPermissionLost(error);
+    emit();
+    onError(error);
+  }
+
   async function scanOnce(current) {
     const { handle: directoryHandle, baseline, startedAt, tracked } = current;
     try {
+      if (typeof directoryHandle.queryPermission === 'function') {
+        const permission = await directoryHandle.queryPermission({ mode: 'read' });
+        if (session !== current) return;
+        if (permission !== 'granted') {
+          handlePermissionLost(new DOMException('录像监听目录缺少只读权限', 'NotAllowedError'));
+          return;
+        }
+      }
       const seen = new Set();
       for await (const [name, handle] of directoryHandle.entries()) {
         if (session !== current) return;
@@ -182,7 +204,12 @@ export function createDirectoryWatcher({
         }
       }
     } catch (error) {
-      if (session === current) onError(error);
+      if (session !== current) return;
+      if (isPermissionError(error)) {
+        handlePermissionLost(error);
+      } else {
+        onError(error);
+      }
     }
   }
 
