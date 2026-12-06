@@ -5,6 +5,8 @@
  */
 
 export const DEFAULT_DETECTOR_INPUT_SIZE = 640;
+// Conservative cutoff in 1:1 analysis pixels: eight cells at the finest 8px detector stride.
+export const SMALL_BODY_HEIGHT_PX = 64;
 export const DEFAULT_DETECTOR_LABELS = Object.freeze(['enemy', 'mate']);
 
 /**
@@ -13,15 +15,19 @@ export const DEFAULT_DETECTOR_LABELS = Object.freeze(['enemy', 'mate']);
  * extracts a native 1:1 pixel 640x640 square centered on the crosshair with zero downscaling.
  * When a dimension is smaller than inputSize, centers it inside the inputSize canvas (letterbox pad 114).
  */
-export function computeCenterCropSpec(frameWidth, frameHeight, inputSize = DEFAULT_DETECTOR_INPUT_SIZE) {
+export function computeCenterCropSpec(frameWidth, frameHeight, inputSize = DEFAULT_DETECTOR_INPUT_SIZE, bounds = null) {
   const fw = Math.max(1, Math.round(frameWidth));
   const fh = Math.max(1, Math.round(frameHeight));
   const sz = Math.max(32, Math.round(inputSize));
 
-  const cropW = Math.min(fw, sz);
-  const cropH = Math.min(fh, sz);
-  const cropX = Math.floor((fw - cropW) * 0.5);
-  const cropY = Math.floor((fh - cropH) * 0.5);
+  const left = bounds?.left ?? 0;
+  const top = bounds?.top ?? 0;
+  const viewWidth = (bounds?.right ?? fw) - left;
+  const viewHeight = (bounds?.bottom ?? fh) - top;
+  const cropW = Math.min(viewWidth, sz);
+  const cropH = Math.min(viewHeight, sz);
+  const cropX = left + Math.floor((viewWidth - cropW) * 0.5);
+  const cropY = top + Math.floor((viewHeight - cropH) * 0.5);
 
   // Place centered inside inputSize x inputSize (1:1 pixels, no scaling)
   const dstW = cropW;
@@ -44,6 +50,37 @@ export function computeCenterCropSpec(frameWidth, frameHeight, inputSize = DEFAU
     scaleX: cropW / dstW,
     scaleY: cropH / dstH,
   };
+}
+
+/** The detail pass samples only the center half of the model image. Map it back to frame pixels. */
+export function getDetailCropSpec(spec) {
+  const size = spec.inputSize;
+  const inset = Math.floor(size / 4);
+  return {
+    ...spec, cropX: spec.cropX + (inset - spec.dstX) * spec.scaleX,
+    cropY: spec.cropY + (inset - spec.dstY) * spec.scaleY, dstX: 0, dstY: 0,
+    cropW: size * spec.scaleX / 2, cropH: size * spec.scaleY / 2,
+    dstW: size, dstH: size, scaleX: spec.scaleX / 2, scaleY: spec.scaleY / 2,
+  };
+}
+
+/** Upsample the middle half of a prepared detector input for a second small-target pass. */
+export function createDetailCrop(rgba, spec) {
+  const size = spec.inputSize;
+  const inset = Math.floor(size / 4);
+  const pixels = new Uint8ClampedArray(size * size * 4);
+  for (let y = 0; y < size; y++) {
+    const row = (inset + (y >> 1)) * size + inset;
+    for (let x = 0; x < size; x++) {
+      const src = (row + (x >> 1)) * 4;
+      const dst = (y * size + x) * 4;
+      pixels[dst] = rgba[src];
+      pixels[dst + 1] = rgba[src + 1];
+      pixels[dst + 2] = rgba[src + 2];
+      pixels[dst + 3] = 255;
+    }
+  }
+  return { rgba: pixels, cropSpec: getDetailCropSpec(spec) };
 }
 
 /**
@@ -80,6 +117,67 @@ export function computeBoxIoU(a, b) {
   const inter = iw * ih;
   const union = a.w * a.h + b.w * b.h - inter;
   return union > 1e-6 ? inter / union : 0;
+}
+
+function insideDetailCrop(box, detailSpec) {
+  return box.x >= detailSpec.cropX && box.y >= detailSpec.cropY &&
+    box.x + box.w <= detailSpec.cropX + detailSpec.cropW &&
+    box.y + box.h <= detailSpec.cropY + detailSpec.cropH;
+}
+
+export function needsSmallBodyConfirmation(body, midpoint, detailSpec) {
+  return body.label === 'enemy' && body.h < SMALL_BODY_HEIGHT_PX &&
+    (midpoint || body.score >= 0.80) && insideDetailCrop(body, detailSpec);
+}
+
+function containsBoxCenter(a, b) {
+  const x = b.x + b.w * 0.5;
+  const y = b.y + b.h * 0.5;
+  return x >= a.x && x <= a.x + a.w && y >= a.y && y <= a.y + a.h;
+}
+
+function competesForSameBody(a, b) {
+  const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x);
+  const h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+  if (w <= 0 || h <= 0) return false;
+  const overlap = w * h;
+  const areaA = a.w * a.h;
+  const areaB = b.w * b.h;
+  if (overlap >= 0.50 * Math.min(areaA, areaB)) return true;
+  return overlap >= 0.20 * (areaA + areaB - overlap) &&
+    (containsBoxCenter(a, b) || containsBoxCenter(b, a));
+}
+
+function uniqueDetailMatch(body, normal, detail) {
+  const matches = detail.filter(d => d.label === 'enemy' && computeBoxIoU(body, d) >= 0.50);
+  if (matches.length !== 1) return null;
+  const paired = matches[0];
+  const competes = d => d.label === 'enemy' &&
+    (competesForSameBody(body, d) || competesForSameBody(paired, d));
+  if (normal.some(d => d !== body && competes(d)) || detail.some(d => d !== paired && competes(d))) return null;
+  return paired;
+}
+
+/** A single, mutually unique match in full-frame coordinates, with no overlapping teammate at either scale. */
+export function confirmSmallBodyDetections(normal, detail, midpoint, detailSpec) {
+  const mates = [...normal, ...detail].filter(d => d.label === 'mate' && d.score >= 0.20);
+  return normal.map(body => {
+    if (!needsSmallBodyConfirmation(body, midpoint, detailSpec)) return body;
+    const other = uniqueDetailMatch(body, normal, detail);
+    if (!other || !insideDetailCrop(other, detailSpec)) return body;
+    if (mates.some(m => computeBoxIoU(body, m) >= 0.20 || computeBoxIoU(other, m) >= 0.20)) return body;
+    return { ...body, crossScaleConfirmed: true };
+  });
+}
+
+/** Recheck only earlier positives whose crop geometry and teammate checks already passed. */
+export function revalidateSmallBodyConfirmations(normal, detail = []) {
+  return normal.map(body => {
+    if (body.crossScaleConfirmed !== true || uniqueDetailMatch(body, normal, detail)) return body;
+    const corrected = { ...body };
+    delete corrected.crossScaleConfirmed;
+    return corrected;
+  });
 }
 
 /**

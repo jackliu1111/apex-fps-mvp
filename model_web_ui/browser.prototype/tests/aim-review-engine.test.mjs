@@ -17,6 +17,28 @@ import {
 } from '../../../site/aim-review-engine.mjs';
 import { MAX_AIM_REVIEW_SECONDS, resolveAimReviewWindow } from '../../../site/aim-review-extractor.mjs';
 
+import { getAimMagnifierView } from '../../../site/aim-review-modal.mjs';
+
+test('magnifier holds 2.5x across target loss and stage resizing', () => {
+  const meta = { width: 1280, height: 720, crosshair: [542, 318] };
+  const target = { anchor: [460, 290] };
+  for (const w of [360, 960]) {
+    for (const frame of [{ inGate: true, target }, { inGate: false, target }, { inGate: false, target: null }]) {
+      const view = getAimMagnifierView(meta, frame, w, w * 9 / 16);
+      assert.deepEqual([view.ax, view.ay], frame.inGate ? target.anchor : meta.crosshair);
+      assert.equal(view.locked, frame.inGate);
+      assert.ok(Math.abs(view.pipSize / view.srcCropOrig / (w / meta.width) - 2.5) < 1e-9);
+      assert.equal(view.sx0 + view.srcCropOrig / 2, view.ax);
+      assert.equal(view.sy0 + view.srcCropOrig / 2, view.ay);
+      const manual = getAimMagnifierView(meta, frame, w, w * 9 / 16, [210, 160]);
+      assert.equal(manual.locked, false);
+      assert.equal(manual.sx0 + manual.srcCropOrig / 2, 210);
+      assert.equal(manual.sy0 + manual.srcCropOrig / 2, 160);
+      assert.equal(manual.srcCropOrig, view.srcCropOrig);
+    }
+  }
+});
+
 function makeSkyFrame(width, height) {
   const rgba = new Uint8ClampedArray(width * height * 4);
   for (let y = 0; y < height; y++) {
@@ -160,6 +182,7 @@ test('buildAimReviewAnalysis preserves drift-free identity and classifies lag co
         bar: [px - 30, py - 42, 60, 4],
         conf: 1,
       },
+      detections: [{ x: px - 15, y: py - 60 * 0.38, w: 30, h: 60, score: 0.9, label: 'enemy' }],
       dgX: i === 0 ? 0 : -7,
       dgY: 0,
       flowInliers: 24,
@@ -674,7 +697,10 @@ test('aim review integration guards fullscreen/tab-switch/editable keys and stre
 
   // Merge-readiness guards: fullscreen exit, tab-switch close, editable target keydown guard
   assert.ok(appJs.includes("if (layout !== 'split') aimReviewModal?.close();"), 'close Aim Review when leaving split view');
-  assert.ok(appJs.includes('document.exitFullscreen'), 'exit fullscreen before opening Aim Review');
+  const openHandler = appJs.slice(appJs.indexOf("$('aim-review-btn').onclick"), appJs.indexOf('player.pause();', appJs.indexOf("$('aim-review-btn').onclick")));
+  assert.ok(openHandler.includes('exitFullscreen'), 'exit fullscreen before opening Aim Review');
+  assert.match(html, /id="aim-review-modal"[^>]+data-size="compact"/);
+  assert.match(html, /data-aim-opt="pip" checked/);
   assert.ok(modalJs.includes("input, select, textarea"), 'non-modal Aim Review ignores editable form targets');
 
   // i18n parity for timeline_more_title
@@ -684,3 +710,162 @@ test('aim review integration guards fullscreen/tab-switch/editable keys and stre
   assert.ok(zhBlock.includes('timeline_more_title:'), 'zh timeline_more_title present');
 });
 
+
+test('overshoot requires a camera crossing on a supported continuous track', () => {
+  const run = (offsets, cameraStep) => buildAimReviewAnalysis({
+    width: 1280, height: 720, fps: 30, firingOnly: false,
+    rawFrames: offsets.map((offset, i) => ({
+      t: i / 30, dgX: -cameraStep, dgY: 0, flowInliers: 20,
+      detections: [{ label: 'enemy', score: 0.9, x: 630 - offset, y: 340, w: 20, h: 50 }],
+    })),
+  });
+  const offsets = [-22, -22, -19, -14, -8, 0, 9, 16, 22, 23, 24, 24];
+  const crossed = run(offsets, 6);
+  assert.equal(crossed.missSegments.filter(s => s.type === AIM_STATES.OVERSHOOT).length, 1);
+  assert.ok(!run(offsets, 0).frames.some(f => f.state === AIM_STATES.OVERSHOOT), 'target alone crossed the reticle');
+  assert.ok(!run(offsets.map(x => Math.abs(x) + 12), 6).frames.some(f => f.state === AIM_STATES.OVERSHOOT));
+});
+
+test('a lone box and trailing predictions do not score; two observations can support the gap', () => {
+  const box = { x: 630, y: 336, w: 20, h: 30, score: 0.9, label: 'enemy' };
+  const rawFrames = [[box], null, [box], null, [], null].map((detections, i) => ({
+    t: i / 30, dgX: 0, dgY: 0, detections, flowInliers: 18,
+  }));
+  const params = { rawFrames, width: 1280, height: 720, fps: 30, firingOnly: false };
+  const result = buildAimReviewAnalysis(params);
+  assert.deepEqual(result.frames.map(f => f.inGate), [true, true, true, false, false, false]);
+  assert.equal(result.frames[1].state, AIM_STATES.ON_TARGET, 'lower body is still inside the box');
+  assert.equal(result.frames[3].state, AIM_STATES.UNCERTAIN);
+  rawFrames[2].detections = [];
+  assert.equal(buildAimReviewAnalysis(params).summary.gatedFrames, 0);
+});
+
+test('automatic lag needs a recently followed target and stops when another enemy explains the reticle', () => {
+  function simulate(startOffset, rivalStart = Infinity) {
+    const rawFrames = Array.from({ length: 24 }, (_, i) => {
+      const primary = { x: 628 - startOffset - Math.max(0, i - 3) * 4, y: 342, w: 24, h: 54, score: 0.9, label: 'enemy' };
+      const detections = [primary];
+      if (i >= rivalStart) detections.push({ ...primary, x: 632, score: 0.8 });
+      return { t: i / 60, detections, dgX: 2, dgY: 0, flowInliers: 25 };
+    });
+    return buildAimReviewAnalysis({ rawFrames, width: 1280, height: 720, fps: 60, firingOnly: false });
+  }
+  const followed = simulate(0);
+  const switched = simulate(0, 12);
+  const distant = simulate(60);
+  assert.ok(followed.frames[10].state === AIM_STATES.LAG && followed.frames[14].state === AIM_STATES.LAG);
+  assert.equal(switched.frames[10].state, AIM_STATES.LAG);
+  assert.ok(switched.frames.slice(12).every(f => f.state === AIM_STATES.RIGHT && f.target?.supported));
+  assert.ok(distant.frames.every(f => f.state !== AIM_STATES.LAG), 'a moving person continuously outside the reticle is a positional observation');
+});
+
+test('asymmetric margins move the review crosshair into the game viewport', () => {
+  const data = buildAimReviewAnalysis({ width: 1280, height: 720, fps: 60, rawFrames: [],
+    contentBounds: { left: 0, top: 0, right: 1084, bottom: 636 } });
+  assert.deepEqual(data.meta.crosshair, [542, 318]);
+});
+
+test('automatic targets need compatible body extents before observations can confirm each other', () => {
+  const run = (sizes) => buildAimReviewAnalysis({
+    width: 1280, height: 720, fps: 30, firingOnly: false,
+    rawFrames: sizes.map((size, i) => ({
+      t: i / 30, dgX: 0, dgY: 0, flowInliers: 20,
+      detections: size ? [{ label: 'enemy', score: 0.9, w: size[0], h: size[1],
+        x: 638 + i - size[0] / 2, y: 360 - size[1] / 2 }] : null,
+    })),
+  }).frames.map(frame => frame.target?.supported);
+
+  // Same center, high scores, but the detector switched from the optic to the body.
+  assert.deepEqual(run([[90, 84], [56, 62], null, [26, 38], [28, 39]]),
+    [false, false, false, true, true]);
+  // A runner becomes wider and shorter as they crouch. The next keyframe confirms the gap.
+  assert.deepEqual(run([[40, 84], null, [49, 62], [48, 65]]), [true, true, true, true]);
+});
+
+test('an isolated direct enemy under the crosshair can be boxed without scoring or extending the track', () => {
+  const enemy = { x: 607.2, y: 336.2, w: 26.5, h: 40.4, crossScaleConfirmed: true, score: 0.8671, label: 'enemy' };
+  const empty = [];
+  const analyze = (detections) => buildAimReviewAnalysis({
+    rawFrames: [empty, detections, null, empty].map((ds, index) => ({ t: index / 30, detections: ds })),
+    width: 1280, height: 720, fps: 30, firingOnly: false,
+    contentBounds: { left: 0, right: 1267, top: 0, bottom: 713 },
+  });
+  const analysis = analyze([enemy]);
+  assert.deepEqual(analysis.frames[1].singleFrameBody.bbox, [enemy.x, enemy.y, enemy.w, enemy.h]);
+  assert.equal(analysis.frames[1].target?.supported, false);
+  assert.equal(analysis.summary.gatedFrames, 0);
+  assert.equal(analysis.missSegments.length, 0);
+  for (const i of [0, 2, 3]) assert.ok(!analysis.frames[i].singleFrameBody);
+  for (const candidates of [
+    [{ ...enemy, score: 0.42 }], [{ ...enemy, x: 500 }], [{ ...enemy, crossScaleConfirmed: false }],
+    [enemy, { ...enemy, label: 'mate', score: 0.5 }],
+    [enemy, { ...enemy, w: 40, score: 0.45 }],
+    [{ ...enemy, w: 60, h: 35 }],
+  ]) {
+    assert.ok(!analyze(candidates).frames[1].singleFrameBody);
+  }
+});
+
+
+test('a confirmed midpoint locates a body in that image without validating the neighboring frame', () => {
+  const enemy = { x: 626, y: 350, w: 18, h: 32, score: 0.90, label: 'enemy' };
+  const analyze = (confirmed) => buildAimReviewAnalysis({
+    rawFrames: [
+      { t: 0, detectorMidpoint: true, detections: [{ ...enemy, crossScaleConfirmed: confirmed }] },
+      { t: 1 / 30, detections: [enemy] }, { t: 2 / 30, detections: [] },
+    ], width: 1280, height: 720, fps: 30, firingOnly: false,
+  });
+  const weak = analyze(false), confirmed = analyze(true);
+  assert.ok(!weak.frames[0].singleFrameBody);
+  assert.deepEqual(confirmed.frames[0].singleFrameBody?.bbox, [626, 350, 18, 32]);
+  assert.ok(!confirmed.frames[1].singleFrameBody);
+  assert.equal(confirmed.summary.gatedFrames, 0);
+  assert.deepEqual(confirmed.summary, weak.summary);
+});
+
+test('extra midpoint hits and misses preserve established tracks and diagnoses', () => {
+  const enemy = { x: 620, y: 329, w: 36, h: 78, score: 0.94, label: 'enemy' };
+  const rawFrames = [[enemy], null, [enemy], null, [enemy]].map((detections, i) =>
+    ({ t: i / 30, detections, dgX: 0, dgY: 0, flowInliers: 20 }));
+  const run = frames => buildAimReviewAnalysis({ rawFrames: frames, width: 1280, height: 720, fps: 30, firingOnly: false });
+  const base = run(rawFrames);
+  const enriched = run(rawFrames.map((f, i) => i === 1 || i === 3
+    ? { ...f, detectorMidpoint: true, detections: i === 1 ? [] : [{ ...enemy, x: 570 }] } : f));
+  assert.ok(base.frames.every(f => f.target?.supported));
+  assert.deepEqual(enriched.frames, base.frames);
+  assert.deepEqual(enriched.summary, base.summary);
+  assert.deepEqual(enriched.missSegments, base.missSegments);
+});
+
+test('a lone ammo change at a weapon switch cannot identify a single-frame opponent', () => {
+  const body = { x: 586, y: 281, w: 95, h: 135, score: 0.96, label: 'enemy' };
+  const run = (ticks, swap, firingOnly) => buildAimReviewAnalysis({
+    width: 1280, height: 720, fps: 30, firingOnly,
+    rawFrames: Array.from({ length: 20 }, (_, i) => ({
+      t: i / 30, hudValid: true, hasAudioScore: true, gunScore: 0.4,
+      ammoTick: ticks.includes(i), weaponSwap: i === swap,
+      detections: i === 9 ? [body] : i % 2 === 0 ? [] : null,
+    })),
+  }).frames[9];
+  for (const firingOnly of [true, false]) {
+    const ambiguous = run([9], 10, firingOnly);
+    assert.ok(ambiguous.firing);
+    assert.ok(!ambiguous.singleFrameBody);
+    assert.ok(run([9], -1, firingOnly).singleFrameBody);
+    assert.ok(run([6, 9], 10, firingOnly).singleFrameBody);
+  }
+});
+
+test('a new direct body at the reticle stays visible when an unsupported prediction follows the previous enemy', () => {
+  const first = { x: 695, y: 398, w: 37, h: 37, score: 0.95, label: 'enemy' };
+  const next = { x: 557, y: 161, w: 114, h: 257, score: 0.94, label: 'enemy' };
+  const result = buildAimReviewAnalysis({
+    rawFrames: [[first], [first], [next], []].map((detections, i) => ({ t: i / 30, detections })),
+    width: 1280, height: 720, fps: 30, firingOnly: false,
+  });
+  const frame = result.frames[2];
+  assert.equal(frame.targetSource, 'propagated');
+  assert.equal(frame.inGate, false);
+  assert.deepEqual(frame.singleFrameBody.bbox, [557, 161, 114, 257]);
+  assert.ok(!result.frames[3].singleFrameBody);
+});

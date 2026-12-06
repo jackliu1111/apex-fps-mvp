@@ -7,6 +7,7 @@ import {
   classAwareNms,
   computeBoxIoU,
   computeCenterCropSpec,
+  createDetailCrop,
   decodeYoloDetections,
   rgbaToNchwFloat32,
 } from '../../../site/aim-detector-postprocess.mjs';
@@ -29,6 +30,18 @@ test('computeCenterCropSpec extracts 1:1 native center crop on 1280x720 and pads
   assert.equal(small.cropH, 360);
   assert.equal(small.dstX, 0);
   assert.equal(small.dstY, 140);
+});
+
+test('detail pass preserves the center of a padded, off-center game viewport', () => {
+  const spec = computeCenterCropSpec(100, 80, 32, { left: 6, right: 66, top: 12, bottom: 36 });
+  const input = new Uint8ClampedArray(32 * 32 * 4);
+  input[(8 * 32 + 8) * 4] = 201;
+  const { rgba, cropSpec } = createDetailCrop(input, spec);
+  assert.equal(rgba[0], 201);
+  assert.equal(rgba[(32 + 1) * 4], 201);
+  assert.equal(rgba[2 * 4], 0);
+  const [box] = decodeYoloDetections(new Float32Array([16, 16, 8, 16, 0.9, 0]), [1, 6, 1], { cropSpec });
+  assert.deepEqual([box.x, box.y, box.w, box.h], [34, 20, 4, 8]);
 });
 
 test('rgbaToNchwFloat32 packs planar normalized RGB channels', () => {
