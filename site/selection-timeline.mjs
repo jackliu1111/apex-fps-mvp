@@ -474,11 +474,13 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
       if ($('prediction-zoom-out')) $('prediction-zoom-out').disabled = true;
       if ($('prediction-zoom')) $('prediction-zoom').disabled = true;
       if ($('exclude-selection')) $('exclude-selection').disabled = true;
+      if ($('show-excluded')) $('show-excluded').disabled = true;
       if ($('undo-selection')) $('undo-selection').disabled = true;
       if ($('redo-selection')) $('redo-selection').disabled = true;
       return;
     }
     if ($('overview')) $('overview').disabled = false;
+    if ($('show-excluded')) $('show-excluded').disabled = false;
     const [low, high] = windowFor(source);
     if (sourceId !== source.id) {
       stopTransition(false);
