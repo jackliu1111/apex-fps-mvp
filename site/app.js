@@ -11,6 +11,7 @@ import {
   resolveRecordingShortcutTarget,
   resolveDrawerEscape,
   canAcceptWorkspaceDrop,
+  syncReviewToolbarEmptyState,
 } from './split-workspace-controller.mjs';
 import {
   isWorkspacePreview,
@@ -871,24 +872,13 @@ function renderReview(activeItem = null) {
     if ($('new-candidates')) $('new-candidates').textContent = '';
     $('selection-summary').textContent = '';
     $('playback-time').textContent = '';
-    $('export').disabled = true;
+    syncReviewToolbarEmptyState($, { hasSource: false });
     $('export').textContent = t('submit_export');
     const playPauseEmptyBtn = $('play-pause');
-    playPauseEmptyBtn.disabled = true;
     playPauseEmptyBtn.dataset.playing = 'false';
     (playPauseEmptyBtn.querySelector?.('.btn-label') || playPauseEmptyBtn).textContent = t('play');
-    $('play-selection').disabled = true;
-    if ($('aim-review-btn')) $('aim-review-btn').disabled = true;
-    $('prev-candidate').disabled = true;
-    $('next-candidate').disabled = true;
-    if ($('player-fullscreen')) $('player-fullscreen').disabled = true;
-    if ($('quick-manual')) $('quick-manual').disabled = true;
-    if ($('quick-set-start')) $('quick-set-start').disabled = true;
-    if ($('quick-set-end')) $('quick-set-end').disabled = true;
-    if ($('quick-fit-clip')) $('quick-fit-clip').disabled = true;
     const toggleBtn = $('toggle-current-clip');
     if (toggleBtn) {
-      toggleBtn.disabled = true;
       toggleBtn.setAttribute('aria-pressed', 'false');
       (toggleBtn.querySelector?.('.btn-label') || toggleBtn).textContent = t('toggle_clip_export');
     }
@@ -899,7 +889,7 @@ function renderReview(activeItem = null) {
     selectionTimeline?.render(null);
     return;
   }
-  if ($('quick-manual')) $('quick-manual').disabled = false;
+  syncReviewToolbarEmptyState($, { hasSource: true });
   const record = bindings.get(saved.id), selected = saved.clips.filter((clip) => clip.selected && !clip.provisional);
   const added = saved.clips.filter((clip) => !clip.provisional && !clip.excluded).length - (seenCandidates.get(saved.id) || 0);
   if ($('new-candidates')) $('new-candidates').textContent = added > 0 ? t('new_candidates_badge', { count: added }) : '';
@@ -1333,6 +1323,11 @@ document.addEventListener('pointerdown', (event) => {
     if (!menu.contains(event.target)) menu.open = false;
   }
 });
+for (const menu of document.querySelectorAll('details.timeline-popover')) {
+  menu.addEventListener('toggle', () => {
+    if (menu.dataset.disabled === 'true' && menu.open) menu.open = false;
+  });
+}
 $('player-mute').onclick = () => player.toggleMute();
 $('player-volume').oninput = () => {
   player.setVolume(Number($('player-volume').value));

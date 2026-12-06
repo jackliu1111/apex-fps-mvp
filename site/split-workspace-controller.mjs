@@ -581,3 +581,70 @@ export function canAcceptWorkspaceDrop({
 } = {}) {
   return Boolean(hasFiles) && page === 'clipping';
 }
+
+const REVIEW_TOOLBAR_ALL_CONTROL_IDS = Object.freeze([
+  'overview',
+  'play-pause',
+  'play-selection',
+  'prev-candidate',
+  'next-candidate',
+  'player-mute',
+  'player-volume',
+  'player-fullscreen',
+  'toggle-current-clip',
+  'aim-review-btn',
+  'quick-manual',
+  'undo-selection',
+  'redo-selection',
+  'quick-set-start',
+  'quick-set-end',
+  'exclude-selection',
+  'show-excluded',
+  'prediction-zoom-out',
+  'prediction-zoom',
+  'quick-fit-clip',
+  'source-fit',
+  'export-format',
+  'export',
+]);
+
+const REVIEW_TOOLBAR_LOADED_DEFAULT_ENABLED_IDS = Object.freeze([
+  'player-mute',
+  'player-volume',
+  'quick-manual',
+  'show-excluded',
+  'export-format',
+]);
+
+const REVIEW_TOOLBAR_POPOVER_IDS = Object.freeze([
+  'timeline-more-menu',
+  'timeline-layers-menu',
+]);
+
+export function syncReviewToolbarEmptyState(getById, { hasSource = false } = {}) {
+  if (typeof getById !== 'function') return;
+  const loaded = Boolean(hasSource);
+  if (!loaded) {
+    for (const id of REVIEW_TOOLBAR_ALL_CONTROL_IDS) {
+      const node = getById(id);
+      if (node) node.disabled = true;
+    }
+  } else {
+    for (const id of REVIEW_TOOLBAR_LOADED_DEFAULT_ENABLED_IDS) {
+      const node = getById(id);
+      if (node) node.disabled = false;
+    }
+  }
+  for (const id of REVIEW_TOOLBAR_POPOVER_IDS) {
+    const details = getById(id);
+    if (!details) continue;
+    if (!loaded) details.open = false;
+    if (details.dataset) details.dataset.disabled = String(!loaded);
+    const summary = details.querySelector?.('summary');
+    if (summary) {
+      summary.setAttribute?.('aria-disabled', String(!loaded));
+      if (!loaded) summary.setAttribute?.('tabindex', '-1');
+      else summary.removeAttribute?.('tabindex');
+    }
+  }
+}
