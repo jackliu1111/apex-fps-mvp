@@ -283,10 +283,13 @@ export function createWorkspaceEngineBridge({
     }
   });
 
+  let cascadeStopPromise = null;
   function cascadeStopLiveIfActive() {
     if (disposed) return;
-    if (buildLiveState().active) {
-      void stopLiveMonitor().catch(() => {});
+    if (buildLiveState().active && !cascadeStopPromise) {
+      cascadeStopPromise = stopLiveMonitor()
+        .catch(() => {})
+        .finally(() => { cascadeStopPromise = null; });
     }
   }
 
@@ -300,6 +303,11 @@ export function createWorkspaceEngineBridge({
       if (base) watchDirName = base;
     } else {
       lastHeartbeatPollMs = 0;
+      if (raw.status === AUTO_INTAKE_STATES.NEEDS_PERMISSION && watchDirHandle) {
+        watchDirName = watchDirName || extractBasename(watchDirHandle?.name || '') || null;
+        watchDirRestorePending = Boolean(watchDirName);
+        watchDirStatusOverride = watchDirRestorePending ? 'needs-permission' : null;
+      }
       cascadeStopLiveIfActive();
     }
     emit();
@@ -497,7 +505,9 @@ export function createWorkspaceEngineBridge({
 
   async function pollWatchDirectory() {
     if (disposed) return null;
-    return autoIntake.pollNow();
+    const result = await autoIntake.pollNow();
+    if (cascadeStopPromise) await cascadeStopPromise;
+    return result;
   }
 
   function registerExportedFilename(name) {

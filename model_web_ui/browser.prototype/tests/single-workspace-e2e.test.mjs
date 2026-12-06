@@ -1194,3 +1194,116 @@ test('Sidebar intake controls drive real engineBridge watch-dir & live-monitor s
   assert.equal(byId.get('sidebar-popover-live-status').textContent, '未开启');
   assert.equal(byId.get('sidebar-live-pill').hidden, true);
 });
+
+test('Watch directory permission revocation during polling stops system audio capture, surfaces sidebar restore state while preserving handle, and allows resuming live analysis after restore (#68)', async (t) => {
+  for (const revokeMode of ['queryPermission', 'entriesNotAllowed']) {
+    await t.test(revokeMode, async (t) => {
+      const nowRef = { value: 1_700_000_000_000 };
+      const harness = createSingleWorkspaceHarness({ nowRef });
+      const { doc, byId } = createSidebarIntakeFakeDom();
+      const translate = (key, params = {}) => {
+        let text = translations.zh[key] || translations.en[key] || key;
+        for (const [k, v] of Object.entries(params)) text = text.replaceAll(`{${k}}`, String(v));
+        return text;
+      };
+
+      const controls = createLibraryIntakeControls({
+        doc,
+        translate,
+        onToggleLive: () => harness.bridge.toggleLiveMonitor(),
+        onToggleAutoAnalyze: (enabled) => harness.bridge.setAutoAnalyzeUncovered(enabled),
+        onChooseWatchDir: () => harness.bridge.chooseWatchDirectory(),
+        onRestoreWatchDir: () => harness.bridge.restoreWatchDirectory(),
+        onStopWatchDir: () => harness.bridge.stopWatchingDirectory(),
+      });
+      const unsub = harness.bridge.subscribe((state) => controls.render(state));
+      t.after(async () => {
+        unsub();
+        controls.dispose();
+        await harness.dispose();
+      });
+
+      let permission = 'granted';
+      let entriesBlocked = false;
+      const requestCalls = [];
+      const watchDir = {
+        name: '/Users/alice/Movies/Apex OBS/',
+        async queryPermission({ mode } = {}) {
+          return mode === 'read' ? permission : 'denied';
+        },
+        async requestPermission({ mode } = {}) {
+          requestCalls.push({ mode });
+          if (mode === 'read') {
+            permission = 'granted';
+            entriesBlocked = false;
+            return 'granted';
+          }
+          return 'denied';
+        },
+        async *entries() {
+          if (entriesBlocked) {
+            throw new DOMException('Permission revoked', 'NotAllowedError');
+          }
+        },
+      };
+
+      harness.setPickerResult(watchDir);
+      await harness.bridge.chooseWatchDirectory();
+      await harness.bridge.startLiveMonitor();
+      controls.render(harness.bridge.getState());
+
+      assert.equal(harness.bridge.watchDirState.status, 'watching');
+      assert.equal(harness.bridge.getState().liveMonitor.status, 'listening');
+      assert.equal(byId.get('sidebar-watch-dir').dataset.watchStatus, 'watching');
+      assert.equal(byId.get('sidebar-watch-dir').dataset.liveStatus, 'listening');
+
+      const firstAudioTrack = harness.audioHw.activeStreams[0].audioTracks[0];
+      assert.equal(firstAudioTrack.stoppedCount, 0);
+      assert.equal(firstAudioTrack.readyState, 'live');
+
+      // Revoke read-only permission after both watching and live audio analysis have started
+      if (revokeMode === 'queryPermission') {
+        permission = 'prompt';
+      } else {
+        entriesBlocked = true;
+      }
+
+      // Next poll must stop watching and cascade-stop system audio capture
+      await harness.bridge.pollWatchDirectory();
+
+      assert.equal(firstAudioTrack.stoppedCount, 1, 'System audio track stop() must be called on permission loss');
+      assert.equal(firstAudioTrack.readyState, 'ended');
+      assert.equal(harness.bridge.getState().liveMonitor.status, 'off');
+      assert.equal(harness.bridge.getState().liveMonitor.active, false);
+      assert.equal(harness.bridge.watchDirState.watching, false);
+      assert.equal(harness.bridge.watchDirState.status, 'needs-permission');
+      assert.equal(harness.bridge.watchDirState.needsRestore, true);
+      assert.equal(harness.bridge.watchDirState.name, 'Apex OBS');
+      assert.equal(harness.bridge.getWatchDirectoryHandle(), watchDir, 'Original directory handle must be preserved');
+
+      // Sidebar reflects needs-permission & stopped live audio state
+      assert.equal(byId.get('sidebar-watch-dir').dataset.watchStatus, 'needs-permission');
+      assert.equal(byId.get('sidebar-watch-dir').dataset.liveStatus, 'off');
+      assert.equal(byId.get('sidebar-watch-restore-cta').hidden, false);
+      assert.equal(byId.get('sidebar-popover-watch-status').dataset.watchStatus, 'needs-permission');
+      assert.equal(byId.get('sidebar-popover-watch-status').textContent, translations.zh.library_watch_status_needs_permission);
+      assert.equal(byId.get('sidebar-popover-watch-restore').hidden, false);
+      assert.equal(byId.get('sidebar-live-pill').hidden, true);
+      assert.equal(byId.get('sidebar-live-toggle').disabled, true);
+
+      // Restore read-only permission on the preserved handle -> resumes watching and allows re-enabling Live Audio Analysis
+      await harness.bridge.restoreWatchDirectory();
+      assert.deepEqual(requestCalls.at(-1), { mode: 'read' });
+      assert.equal(harness.bridge.watchDirState.status, 'watching');
+      assert.equal(harness.bridge.watchDirState.needsRestore, false);
+      assert.equal(byId.get('sidebar-watch-dir').dataset.watchStatus, 'watching');
+      assert.equal(byId.get('sidebar-watch-restore-cta').hidden, true);
+      assert.equal(byId.get('sidebar-live-toggle').disabled, false);
+
+      await harness.bridge.startLiveMonitor();
+      assert.equal(harness.bridge.getState().liveMonitor.status, 'listening');
+      assert.equal(byId.get('sidebar-watch-dir').dataset.liveStatus, 'listening');
+      assert.equal(byId.get('sidebar-live-pill').hidden, false);
+    });
+  }
+});
