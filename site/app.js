@@ -1075,7 +1075,10 @@ function render() {
       forceStandaloneLibrary: libraryPreview,
     });
     uxController.handleLayoutChange(layout);
-    libraryIntakeControls?.render(getEffectiveSessionState(), { hidden: layout !== 'split' });
+    libraryIntakeControls?.render(getEffectiveSessionState(), {
+      hidden: layout !== 'split',
+      collapsed: uxController.sidebarCollapsed,
+    });
 
     $('exports-section').hidden = layout !== 'exports';
     if (clippingWorkspace) {
