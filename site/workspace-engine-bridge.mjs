@@ -306,7 +306,7 @@ export function createWorkspaceEngineBridge({
       if (raw.status === AUTO_INTAKE_STATES.NEEDS_PERMISSION && watchDirHandle) {
         watchDirName = watchDirName || extractBasename(watchDirHandle?.name || '') || null;
         watchDirRestorePending = Boolean(watchDirName);
-        watchDirStatusOverride = watchDirRestorePending ? 'needs-permission' : null;
+        watchDirStatusOverride = watchDirRestorePending ? AUTO_INTAKE_STATES.NEEDS_PERMISSION : null;
       }
       cascadeStopLiveIfActive();
     }

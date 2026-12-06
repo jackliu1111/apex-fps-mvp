@@ -1,7 +1,7 @@
 const VIDEO_EXTENSIONS = new Set(['.mp4', '.mkv', '.mov', '.webm']);
 const TEMP_SUFFIXES = ['.tmp', '.part', '.crdownload', '.incomplete'];
 
-function isPermissionError(error) {
+export function isPermissionError(error) {
   return error?.name === 'NotAllowedError' || error?.name === 'SecurityError';
 }
 

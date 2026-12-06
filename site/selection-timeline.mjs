@@ -9,6 +9,33 @@ import {
   resolveWaveColor as resolveWaveColorFromCanvas,
 } from './waveform-renderer.mjs';
 import { getLang, t } from './i18n.js';
+import { resolveReviewToolbarState } from './split-workspace-controller.mjs';
+
+export function syncReviewToolbarEmptyState(getById, { hasSource = false } = {}) {
+  if (typeof getById !== 'function') return null;
+  const state = resolveReviewToolbarState({ hasSource });
+  for (const id of state.disabledControlIds) {
+    const node = getById(id);
+    if (node) node.disabled = true;
+  }
+  for (const id of state.enabledControlIds) {
+    const node = getById(id);
+    if (node) node.disabled = false;
+  }
+  for (const id of state.popoverIds) {
+    const details = getById(id);
+    if (!details) continue;
+    if (state.popoversDisabled) details.open = false;
+    if (details.dataset) details.dataset.disabled = String(state.popoversDisabled);
+    const summary = details.querySelector?.('summary');
+    if (summary) {
+      summary.setAttribute?.('aria-disabled', String(state.popoversDisabled));
+      if (state.popoversDisabled) summary.setAttribute?.('tabindex', '-1');
+      else summary.removeAttribute?.('tabindex');
+    }
+  }
+  return state;
+}
 
 export function selectionWindow(duration, { start, end }) {
   const length = Math.min(duration, (end - start) * 3);

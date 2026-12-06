@@ -11,14 +11,13 @@ import {
   resolveRecordingShortcutTarget,
   resolveDrawerEscape,
   canAcceptWorkspaceDrop,
-  syncReviewToolbarEmptyState,
 } from './split-workspace-controller.mjs';
 import {
   isWorkspacePreview,
   mountSplitWorkspacePreview,
   renderWorkspacePreviewCanvas,
 } from './split-workspace-preview.mjs';
-import { createSelectionTimeline, selectionWindow } from './selection-timeline.mjs';
+import { createSelectionTimeline, selectionWindow, syncReviewToolbarEmptyState } from './selection-timeline.mjs';
 import { batchSummary, justCompleted, taskFeedback, createFrameSignal } from './task-feedback.mjs';
 import * as MB from '/assets/vendor/mediabunny.mjs';
 import { createReviewWorkspace } from './review-workspace.mjs';

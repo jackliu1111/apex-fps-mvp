@@ -621,30 +621,13 @@ const REVIEW_TOOLBAR_POPOVER_IDS = Object.freeze([
   'timeline-layers-menu',
 ]);
 
-export function syncReviewToolbarEmptyState(getById, { hasSource = false } = {}) {
-  if (typeof getById !== 'function') return;
+export function resolveReviewToolbarState({ hasSource = false } = {}) {
   const loaded = Boolean(hasSource);
-  if (!loaded) {
-    for (const id of REVIEW_TOOLBAR_ALL_CONTROL_IDS) {
-      const node = getById(id);
-      if (node) node.disabled = true;
-    }
-  } else {
-    for (const id of REVIEW_TOOLBAR_LOADED_DEFAULT_ENABLED_IDS) {
-      const node = getById(id);
-      if (node) node.disabled = false;
-    }
-  }
-  for (const id of REVIEW_TOOLBAR_POPOVER_IDS) {
-    const details = getById(id);
-    if (!details) continue;
-    if (!loaded) details.open = false;
-    if (details.dataset) details.dataset.disabled = String(!loaded);
-    const summary = details.querySelector?.('summary');
-    if (summary) {
-      summary.setAttribute?.('aria-disabled', String(!loaded));
-      if (!loaded) summary.setAttribute?.('tabindex', '-1');
-      else summary.removeAttribute?.('tabindex');
-    }
-  }
+  return Object.freeze({
+    hasSource: loaded,
+    disabledControlIds: loaded ? Object.freeze([]) : REVIEW_TOOLBAR_ALL_CONTROL_IDS,
+    enabledControlIds: loaded ? REVIEW_TOOLBAR_LOADED_DEFAULT_ENABLED_IDS : Object.freeze([]),
+    popoverIds: REVIEW_TOOLBAR_POPOVER_IDS,
+    popoversDisabled: !loaded,
+  });
 }

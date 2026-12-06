@@ -15,8 +15,9 @@ import {
   resolveRecordingShortcutTarget,
   resolveDrawerEscape,
   canAcceptWorkspaceDrop,
-  syncReviewToolbarEmptyState,
+  resolveReviewToolbarState,
 } from '../../../site/split-workspace-controller.mjs';
+import { createSelectionTimeline, syncReviewToolbarEmptyState } from '../../../site/selection-timeline.mjs';
 import { projectRecordingLibrary } from '../../../site/recording-library-projection.mjs';
 import { createRecordingLibraryView } from '../../../site/recording-library-view.mjs';
 import { createReviewWorkspace } from '../../../site/review-workspace.mjs';
@@ -708,7 +709,27 @@ test('sidebar library empty state and row origin distinguish Watch Folder auto-i
   assert.equal(listContainer.children[1].dataset.intakeSource, 'manual');
 });
 
-test('#70: syncReviewToolbarEmptyState disables all review toolbar controls when empty and re-enables applicable controls after first recording import', () => {
+test('#70: resolveReviewToolbarState and syncReviewToolbarEmptyState disable all review toolbar controls when empty and re-enable applicable controls after first recording import', () => {
+  const emptyDescriptor = resolveReviewToolbarState({ hasSource: false });
+  assert.equal(emptyDescriptor.hasSource, false);
+  assert.equal(emptyDescriptor.popoversDisabled, true);
+  assert.equal(emptyDescriptor.enabledControlIds.length, 0);
+  assert.ok(emptyDescriptor.disabledControlIds.includes('play-pause'));
+  assert.ok(emptyDescriptor.disabledControlIds.includes('export'));
+  assert.deepEqual(emptyDescriptor.popoverIds, ['timeline-more-menu', 'timeline-layers-menu']);
+
+  const loadedDescriptor = resolveReviewToolbarState({ hasSource: true });
+  assert.equal(loadedDescriptor.hasSource, true);
+  assert.equal(loadedDescriptor.popoversDisabled, false);
+  assert.equal(loadedDescriptor.disabledControlIds.length, 0);
+  assert.deepEqual(loadedDescriptor.enabledControlIds, [
+    'player-mute',
+    'player-volume',
+    'quick-manual',
+    'show-excluded',
+    'export-format',
+  ]);
+
   const nodes = new Map();
   function makeControl(id, { disabled = false } = {}) {
     const node = { id, disabled, dataset: {}, attrs: new Map() };
@@ -869,21 +890,69 @@ test('#70: empty library keeps disabled review toolbar visible alongside welcome
   assert.match(timelineJs, /if\s*\(\$\('show-excluded'\)\)\s*\$\('show-excluded'\)\.disabled\s*=\s*false/);
 });
 
-test('#70: empty library first open transitions cleanly on first recording import and enables applicable review operations', () => {
+test('#70: empty library first open transitions cleanly on first recording import via selectionTimeline.render(null) -> render(source) and enables applicable review operations', () => {
   const workspace = createReviewWorkspace();
   const nodes = new Map();
   const makeEl = (id, { disabled = false } = {}) => {
-    const el = { id, disabled, dataset: {}, open: false, attrs: new Map() };
+    const attrs = new Map();
     const summary = {
       attrs: new Map(),
       setAttribute(name, val) { this.attrs.set(name, String(val)); },
       getAttribute(name) { return this.attrs.get(name) ?? null; },
       removeAttribute(name) { this.attrs.delete(name); },
     };
-    el.querySelector = (sel) => (sel === 'summary' ? summary : null);
-    el._summary = summary;
+    const classSet = new Set();
+    const el = {
+      id,
+      disabled,
+      hidden: false,
+      open: false,
+      value: 0,
+      max: 1,
+      textContent: '',
+      style: {},
+      dataset: {},
+      children: [],
+      classList: {
+        add(...names) { for (const n of names) if (n) classSet.add(n); },
+        remove(...names) { for (const n of names) classSet.delete(n); },
+        toggle(name, force) {
+          const on = force === undefined ? !classSet.has(name) : Boolean(force);
+          if (on) classSet.add(name); else classSet.delete(name);
+          return on;
+        },
+        contains(name) { return classSet.has(name); },
+      },
+      setAttribute(name, val) { attrs.set(name, String(val)); },
+      getAttribute(name) { return attrs.get(name) ?? null; },
+      removeAttribute(name) { attrs.delete(name); },
+      replaceChildren(...items) {
+        this.children = items;
+        this.textContent = items.map((item) => item?.textContent || '').join('');
+      },
+      insertBefore(node, ref) {
+        const existing = this.children.indexOf(node);
+        if (existing >= 0) this.children.splice(existing, 1);
+        const index = ref ? this.children.indexOf(ref) : -1;
+        if (index >= 0) this.children.splice(index, 0, node);
+        else this.children.push(node);
+        node.nextElementSibling = this.children[this.children.indexOf(node) + 1] || null;
+      },
+      append(...items) { this.children.push(...items); },
+      getBoundingClientRect() { return { x: 0, left: 0, top: 0, width: 800, height: 48 }; },
+      getContext() { return { clearRect() {}, fillRect() {}, beginPath() {}, moveTo() {}, lineTo() {}, stroke() {}, save() {}, restore() {}, scale() {}, setTransform() {} }; },
+      addEventListener() {},
+      removeEventListener() {},
+      focus() {},
+      querySelector(sel) { return sel === 'summary' ? summary : null; },
+      _summary: summary,
+    };
     nodes.set(id, el);
     return el;
+  };
+  const getById = (id) => {
+    if (!nodes.has(id)) makeEl(id);
+    return nodes.get(id);
   };
   for (const id of [
     'overview', 'play-pause', 'play-selection', 'prev-candidate', 'next-candidate',
@@ -895,63 +964,131 @@ test('#70: empty library first open transitions cleanly on first recording impor
   ]) {
     makeEl(id);
   }
-  const getById = (id) => nodes.get(id) || null;
 
-  // Step 1: Empty library first open
-  const emptySnapshot = projectRecordingLibrary({ items: [] });
-  assert.equal(emptySnapshot.items.length, 0);
-  syncReviewToolbarEmptyState(getById, { hasSource: false });
-  assert.equal(nodes.get('play-pause').disabled, true);
-  assert.equal(nodes.get('quick-manual').disabled, true);
-  assert.equal(nodes.get('export-format').disabled, true);
-  assert.equal(nodes.get('export').disabled, true);
-  assert.equal(nodes.get('timeline-more-menu').dataset.disabled, 'true');
-  assert.equal(nodes.get('timeline-layers-menu').dataset.disabled, 'true');
+  const prevDoc = globalThis.document;
+  const prevWin = globalThis.window;
+  const prevRaf = globalThis.requestAnimationFrame;
+  const prevCaf = globalThis.cancelAnimationFrame;
+  globalThis.document = {
+    getElementById: getById,
+    createElement: (tag) => makeEl(`__${tag}_${nodes.size}`),
+    querySelector: () => null,
+    activeElement: null,
+  };
+  globalThis.window = {
+    devicePixelRatio: 1,
+    addEventListener() {},
+    removeEventListener() {},
+  };
+  globalThis.requestAnimationFrame = () => 1;
+  globalThis.cancelAnimationFrame = () => {};
 
-  // Step 2: First recording imported into workspace with candidate clips
-  const sourceId = 'first-match';
-  workspace.addSource({
-    id: sourceId,
-    name: 'first-match.mp4',
-    size: 1024,
-    lastModified: 1700000000000,
-    fingerprint: 'fp-first-match',
-    fingerprintVersion: 1,
-    duration: 120,
-  });
-  workspace.publishCandidates(sourceId, [
-    { start: 10, end: 18 },
-    { start: 45, end: 52 },
-  ]);
-  const loadedSource = workspace.getSource(sourceId);
-  const populatedSnapshot = projectRecordingLibrary({
-    items: [{
+  let activeSourceId = null;
+  try {
+    const selectionTimeline = createSelectionTimeline({
+      MB: null,
+      workspace,
+      getSource: () => (activeSourceId ? workspace.getSource(activeSourceId) : null),
+      getRecord: () => null,
+      selectRange: () => {},
+      seek: () => {},
+      pause: () => {},
+      isPlayerBusy: () => false,
+      report: (err) => { throw err; },
+    });
+
+    // Step 1: Empty library first open (syncReviewToolbarEmptyState + selectionTimeline.render(null))
+    const emptySnapshot = projectRecordingLibrary({ items: [] });
+    assert.equal(emptySnapshot.items.length, 0);
+    syncReviewToolbarEmptyState(getById, { hasSource: false });
+    selectionTimeline.render(null);
+    for (const id of [
+      'overview', 'play-pause', 'quick-manual', 'show-excluded', 'export-format', 'export',
+      'source-fit', 'prediction-zoom-out', 'prediction-zoom', 'exclude-selection',
+      'undo-selection', 'redo-selection',
+    ]) {
+      assert.equal(nodes.get(id).disabled, true, `Expected #${id} disabled on empty render(null)`);
+    }
+    assert.equal(nodes.get('timeline-more-menu').dataset.disabled, 'true');
+    assert.equal(nodes.get('timeline-layers-menu').dataset.disabled, 'true');
+
+    // Step 2: First recording imported into workspace with candidate clips
+    const sourceId = 'first-match';
+    workspace.addSource({
       id: sourceId,
-      filename: 'first-match.mp4',
-      recordedAtMs: 1700000000000,
-      durationSeconds: 120,
-      status: 'ready',
-      candidateCount: loadedSource.clips.length,
-    }],
-    activeSourceId: sourceId,
-  });
-  assert.equal(populatedSnapshot.items.length, 1);
-  assert.equal(populatedSnapshot.items[0].id, sourceId);
+      name: 'first-match.mp4',
+      size: 1024,
+      lastModified: 1700000000000,
+      fingerprint: 'fp-first-match',
+      fingerprintVersion: 1,
+      duration: 120,
+    });
+    workspace.publishCandidates(sourceId, [
+      { start: 10, end: 18 },
+      { start: 45, end: 52 },
+    ]);
+    activeSourceId = sourceId;
+    const loadedSource = workspace.getSource(sourceId);
+    const firstClip = loadedSource.clips[0];
+    workspace.setReview(sourceId, { selectedClipId: firstClip.id });
+    const activeLoadedSource = workspace.getSource(sourceId);
 
-  syncReviewToolbarEmptyState(getById, { hasSource: true });
-  assert.equal(nodes.get('player-mute').disabled, false);
-  assert.equal(nodes.get('player-volume').disabled, false);
-  assert.equal(nodes.get('quick-manual').disabled, false);
-  assert.equal(nodes.get('show-excluded').disabled, false);
-  assert.equal(nodes.get('export-format').disabled, false);
-  assert.equal(nodes.get('timeline-more-menu').dataset.disabled, 'false');
-  assert.equal(nodes.get('timeline-layers-menu').dataset.disabled, 'false');
+    const populatedSnapshot = projectRecordingLibrary({
+      items: [{
+        id: sourceId,
+        filename: 'first-match.mp4',
+        recordedAtMs: 1700000000000,
+        durationSeconds: 120,
+        status: 'ready',
+        candidateCount: activeLoadedSource.clips.length,
+      }],
+      activeSourceId: sourceId,
+    });
+    assert.equal(populatedSnapshot.items.length, 1);
+    assert.equal(populatedSnapshot.items[0].id, sourceId);
 
-  // Verify review operations work on the newly imported recording
-  const firstClip = loadedSource.clips[0];
-  workspace.choose(sourceId, firstClip.id, !firstClip.selected);
-  assert.equal(workspace.getSource(sourceId).clips[0].selected, !firstClip.selected);
-  workspace.addManual(sourceId, { start: 60, end: 65 });
-  assert.equal(workspace.getSource(sourceId).clips.length, 3);
-  assert.equal(workspace.getSource(sourceId).canUndo, true);
+    syncReviewToolbarEmptyState(getById, { hasSource: true });
+    selectionTimeline.render(activeLoadedSource);
+
+    // Always-ready toolbar controls and popovers become enabled
+    for (const id of ['player-mute', 'player-volume', 'quick-manual', 'show-excluded', 'export-format']) {
+      assert.equal(nodes.get(id).disabled, false, `Expected #${id} enabled after first recording import`);
+    }
+    assert.equal(nodes.get('timeline-more-menu').dataset.disabled, 'false');
+    assert.equal(nodes.get('timeline-layers-menu').dataset.disabled, 'false');
+
+    // Timeline-gated controls become enabled once render(source) runs
+    assert.equal(nodes.get('overview').disabled, false, 'Expected #overview enabled after render(source)');
+    assert.equal(nodes.get('prediction-zoom').disabled, false, 'Expected #prediction-zoom enabled after render(source)');
+    assert.equal(nodes.get('exclude-selection').disabled, false, 'Expected #exclude-selection enabled with active clip');
+    assert.equal(nodes.get('source-fit').disabled, true, 'Full-view #source-fit stays disabled until zoomed');
+
+    // Zooming in enables #source-fit and #prediction-zoom-out; review edits enable #undo-selection
+    workspace.setReview(sourceId, { zoomStart: 5, zoomEnd: 25 });
+    workspace.choose(sourceId, firstClip.id, !firstClip.selected);
+    assert.equal(workspace.getSource(sourceId).clips[0].selected, !firstClip.selected);
+    workspace.addManual(sourceId, { start: 60, end: 65 });
+    const editedSource = workspace.getSource(sourceId);
+    assert.equal(editedSource.clips.length, 3);
+    assert.equal(editedSource.canUndo, true);
+    selectionTimeline.render(editedSource);
+    assert.equal(nodes.get('source-fit').disabled, false, 'Expected #source-fit enabled when zoomed');
+    assert.equal(nodes.get('prediction-zoom-out').disabled, false, 'Expected #prediction-zoom-out enabled when zoomed');
+    assert.equal(nodes.get('undo-selection').disabled, false, 'Expected #undo-selection enabled after edit');
+
+    // Step 3: Transitioning back to empty disables timeline & toolbar controls cleanly
+    activeSourceId = null;
+    syncReviewToolbarEmptyState(getById, { hasSource: false });
+    selectionTimeline.render(null);
+    assert.equal(nodes.get('overview').disabled, true);
+    assert.equal(nodes.get('prediction-zoom').disabled, true);
+    assert.equal(nodes.get('exclude-selection').disabled, true);
+    assert.equal(nodes.get('undo-selection').disabled, true);
+    assert.equal(nodes.get('show-excluded').disabled, true);
+  } finally {
+    globalThis.document = prevDoc;
+    globalThis.window = prevWin;
+    globalThis.requestAnimationFrame = prevRaf;
+    globalThis.cancelAnimationFrame = prevCaf;
+  }
 });

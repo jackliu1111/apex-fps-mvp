@@ -571,40 +571,34 @@ export function createLibraryRowHoverCard({
     cardNode.style.top = `${Math.round(top)}px`;
   }
 
-  function showForRow(row) {
-    if (!cardNode || !row) return;
+  function renderForSource(row, sourceId) {
     if (typeof isVisible === 'function' && !isVisible()) {
       hide();
-      return;
+      return false;
     }
-    const sourceId = row.dataset?.sourceId || '';
     const item = sourceId ? getItemById(sourceId) : null;
     const detail = formatRecordingDetail(item, { translate, showSize });
     if (!detail || !detail.filename) {
       hide();
-      return;
+      return false;
     }
-    activeRow = row;
-    activeSourceId = sourceId;
     applyDetail(detail);
     cardNode.hidden = false;
-    positionCard(row);
+    if (row) positionCard(row);
+    return true;
+  }
+
+  function showForRow(row) {
+    if (!cardNode || !row) return;
+    const sourceId = row.dataset?.sourceId || '';
+    if (!renderForSource(row, sourceId)) return;
+    activeRow = row;
+    activeSourceId = sourceId;
   }
 
   function refresh() {
     if (!cardNode || cardNode.hidden || !activeSourceId) return;
-    if (typeof isVisible === 'function' && !isVisible()) {
-      hide();
-      return;
-    }
-    const item = getItemById(activeSourceId);
-    const detail = formatRecordingDetail(item, { translate, showSize });
-    if (!detail || !detail.filename) {
-      hide();
-      return;
-    }
-    applyDetail(detail);
-    if (activeRow) positionCard(activeRow);
+    renderForSource(activeRow, activeSourceId);
   }
 
   function findRow(target) {
