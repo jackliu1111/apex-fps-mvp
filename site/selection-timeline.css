@@ -717,9 +717,31 @@ body:has(#review-page:not([hidden])) .workspace-status[hidden] {
   overflow: hidden;
 }
 
-/* Initial Minimal Welcome Stage (No Video/Timeline Controls Shown When Empty) */
+/* Empty Review Stage (ADR 0011: concise empty prompt + disabled review toolbar) */
 #review-page[data-empty="true"] > .workspace {
+  flex: 0 0 auto;
+  border-top: 1px solid var(--border);
+}
+#review-page[data-empty="true"] .player-panel.review-workbench,
+#review-page[data-empty="true"] .player-frame {
+  flex: 0 0 auto;
+}
+#review-page[data-empty="true"] .player-frame {
+  margin-top: 0;
+}
+#review-page[data-empty="true"] .player-stage,
+#review-page[data-empty="true"] #source-axis,
+#review-page[data-empty="true"] .axis-meta-row,
+#review-page[data-empty="true"] #selection-readout {
   display: none;
+}
+#review-page[data-empty="true"] .player-overview-bar {
+  opacity: 0.55;
+  cursor: not-allowed;
+  pointer-events: none;
+}
+#review-page[data-empty="true"] .timeline-toolbar {
+  margin-bottom: 0;
 }
 @media (min-width: 901px) {
   #review-page[data-empty="true"] > .review-heading {
@@ -1545,6 +1567,7 @@ body:has(#review-page:not([hidden])) .workspace-status[hidden] {
 #player-fullscreen .icon-fs-exit, #player-fullscreen[data-fullscreen="true"] .icon-fs-enter { display: none; }
 #player-fullscreen[data-fullscreen="true"] .icon-fs-exit { display: block; }
 #player-volume { width: 76px; min-width: 0; margin: 0; accent-color: var(--accent); cursor: pointer; }
+#player-volume:disabled { opacity: 0.45; cursor: not-allowed; }
 #player-volume-value { min-width: 4ch; color: var(--muted); font-size: 12px; text-align: right; }
 #review-page .playback-time {
   margin-inline: auto;
@@ -1916,6 +1939,14 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
   background: #f4f4f5;
   border-color: #a1a1aa;
   color: var(--text);
+}
+.timeline-popover[data-disabled="true"] > .timeline-popover-trigger {
+  pointer-events: none;
+  color: #a1a1aa;
+  border-color: #eceef1;
+  background: var(--ground);
+  opacity: 0.7;
+  cursor: not-allowed;
 }
 .timeline-popover-panel {
   position: absolute;
@@ -2544,6 +2575,12 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
   padding: 3px 10px;
   border-radius: 8px;
   font-size: 13px;
+}
+#review-page #export-format:disabled {
+  color: #a1a1aa;
+  background: var(--ground);
+  border-color: #eceef1;
+  cursor: not-allowed;
 }
 #review-page #view-exports {
   margin: 0;

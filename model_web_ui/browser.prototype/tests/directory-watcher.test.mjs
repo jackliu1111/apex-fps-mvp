@@ -281,3 +281,65 @@ test('an incomplete recording that exhausted its probes gets a fresh retry budge
   for (let i = 0; i < 3; i++) await watcher.pollNow();
   assert.deepEqual(ready, ['long.mkv']);
 });
+
+test('stops watching and reports permission loss when read permission is revoked during polling', async (t) => {
+  for (const mode of ['queryPermission', 'entriesNotAllowed', 'entriesSecurity']) {
+    await t.test(mode, async (t) => {
+      let permission = 'granted';
+      let revokeEntries = false;
+      let entriesCalls = 0;
+      const permissionLost = [];
+      const errors = [];
+      const statuses = [];
+
+      const dir = {
+        name: 'Apex OBS',
+        ...(mode === 'queryPermission'
+          ? { async queryPermission({ mode: permMode } = {}) { return permMode === 'read' ? permission : 'denied'; } }
+          : {}),
+        async *entries() {
+          entriesCalls++;
+          if (revokeEntries) {
+            const errName = mode === 'entriesSecurity' ? 'SecurityError' : 'NotAllowedError';
+            throw new DOMException('Permission revoked', errName);
+          }
+        },
+      };
+
+      const watcher = createDirectoryWatcher({
+        pollIntervalMs: 60_000,
+        onStatus(next) { statuses.push(next); },
+        onPermissionLost(err) { permissionLost.push(err); },
+        onError(err) { errors.push(err); },
+      });
+      t.after(() => watcher.stop());
+
+      await watcher.start(dir);
+      assert.equal(watcher.state.watching, true);
+      const baselineCalls = entriesCalls;
+
+      // Revoke permission after watching has started
+      if (mode === 'queryPermission') {
+        permission = 'prompt';
+      } else {
+        revokeEntries = true;
+      }
+
+      const afterPoll = await watcher.pollNow();
+      assert.equal(afterPoll.watching, false, 'Watcher must stop when read permission is revoked');
+      assert.equal(watcher.state.watching, false);
+      assert.equal(permissionLost.length, 1, 'onPermissionLost must be called once');
+      assert.match(permissionLost[0]?.name || '', /NotAllowedError|SecurityError/);
+      assert.equal(errors.length, 1);
+      assert.equal(statuses.at(-1)?.watching, false);
+
+      // Subsequent polls must be no-ops once stopped
+      const callsAfterRevoke = entriesCalls;
+      await watcher.pollNow();
+      assert.equal(entriesCalls, callsAfterRevoke);
+      if (mode === 'queryPermission') {
+        assert.equal(entriesCalls, baselineCalls, 'queryPermission check must stop before reading entries');
+      }
+    });
+  }
+});
