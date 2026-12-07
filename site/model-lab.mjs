@@ -8,6 +8,12 @@ import { DISPLAY_GROUPS, createDisplayGrouping } from './lab-display-groups.mjs'
 
 const $ = id => document.getElementById(id);
 const time = n => `${Math.floor(n / 60).toString().padStart(2, '0')}:${(n % 60).toFixed(2).padStart(5, '0')}`;
+const formatBytes = bytes => {
+  if (!Number.isFinite(bytes) || bytes < 0) return '0 MiB';
+  if (bytes >= 1024 ** 3) return `${(bytes / 1024 ** 3).toFixed(2)} GiB`;
+  if (bytes >= 1024 ** 2) return `${(bytes / 1024 ** 2).toFixed(1)} MiB`;
+  return `${Math.max(1, Math.round(bytes / 1024))} KiB`;
+};
 const color = id => DISPLAY_GROUPS[id].color;
 let file, rootDirectory, runDirectory, scoresDirectory, run, statistics, overview, overviewCounts, binFrames;
 let busy = false, controller, worker, requestId = 0, pending = new Map(), selectedTime = 0;
@@ -63,14 +69,14 @@ function addOverview(block) {
 }
 function parameters() {
   const threshold = Number($('threshold').value), temperature = Number($('temperature').value);
-  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1 || !Number.isFinite(temperature) || temperature <= 0) throw new Error('阈值须在 0–1，温度须大于 0');
+  if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1 || !Number.isFinite(temperature) || temperature <= 0) throw new Error('阈值须在 0 至 1 之间，温度须大于 0');
   return { threshold, temperature };
 }
 function drawTimeline() {
   if (!run || !overview) return;
   const { threshold, temperature } = parameters();
   const canvas = $('timeline'), ctx = canvas.getContext('2d'), c = DISPLAY_GROUPS.length, bins = overviewCounts.length;
-  ctx.fillStyle = '#edf0f4'; ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#f5f6f8'; ctx.fillRect(0, 0, canvas.width, canvas.height);
   for (let bin = 0; bin < bins; bin++) {
     if (!overviewCounts[bin]) continue;
     const scores = overview.slice(bin * c, (bin + 1) * c).map(v => v / overviewCounts[bin]);
@@ -83,7 +89,7 @@ function drawTimeline() {
       y += h;
     }
   }
-  ctx.fillStyle = '#172c40'; ctx.fillRect(selectedTime / run.analysisDuration * canvas.width, 0, 1.5, canvas.height);
+  ctx.fillStyle = '#18181b'; ctx.fillRect(selectedTime / run.analysisDuration * canvas.width, 0, 1.5, canvas.height);
   $('end-time').textContent = time(run.analysisDuration);
   $('legend').replaceChildren(...DISPLAY_GROUPS.map((group, id) => {
     const span = document.createElement('span'), swatch = document.createElement('i'); swatch.className = 'swatch'; swatch.style.background = color(id);
@@ -146,9 +152,9 @@ async function setFile(selected) {
     $('stats').replaceChildren(); $('frame-scores').textContent = '已切换录像，等待分析';
     $('legend').replaceChildren(); $('details').textContent = ''; $('stats-note').textContent = '未分析';
     const canvas = $('timeline'); canvas.getContext('2d').clearRect(0, 0, canvas.width, canvas.height);
-    $('end-time').textContent = '—'; $('progress').value = 0;
+    $('end-time').textContent = '--:--'; $('progress').value = 0;
   }
-  $('filename').textContent = `${file.name} · ${(file.size / 1024 ** 3).toFixed(2)} GiB`;
+  $('filename').textContent = `${file.name} · ${formatBytes(file.size)}`;
   await player.load({ file }); $('play').disabled = false; controls();
 }
 async function analyze() {
