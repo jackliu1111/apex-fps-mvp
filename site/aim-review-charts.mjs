@@ -95,18 +95,18 @@ export function renderAimRadar({
   [1, 2, 3].forEach((r) => {
     ctx.beginPath();
     ctx.arc(cx, cy, r * unitPx, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(113, 113, 122, 0.22)';
+    ctx.strokeStyle = 'rgba(82, 82, 91, 0.34)';
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = '#71717a';
-    ctx.font = '10px "Inter", -apple-system, sans-serif';
+    ctx.fillStyle = '#52525b';
+    ctx.font = '500 11px "Inter", -apple-system, sans-serif';
     ctx.fillText(`${r}×`, cx + r * unitPx + 3, cy - 3);
   });
 
   // Crosshair axes
-  ctx.strokeStyle = 'rgba(113, 113, 122, 0.24)';
+  ctx.strokeStyle = 'rgba(82, 82, 91, 0.32)';
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(10, cy); ctx.lineTo(w - 10, cy);

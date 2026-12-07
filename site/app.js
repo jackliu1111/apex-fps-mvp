@@ -1,6 +1,6 @@
 import { preview, mountReviewPreview, renderReviewPreview } from './review-preview.mjs';
 import { projectRecordingLibrary, extractBasename } from './recording-library-projection.mjs';
-import { createRecordingLibraryView } from './recording-library-view.mjs';
+import { createRecordingLibraryView, createLibraryRowHoverCard } from './recording-library-view.mjs';
 import { isLibraryPreview, mountLibraryPreview } from './recording-library-preview.mjs';
 import {
   resolveReviewPrimaryAction,
@@ -17,7 +17,7 @@ import {
   mountSplitWorkspacePreview,
   renderWorkspacePreviewCanvas,
 } from './split-workspace-preview.mjs';
-import { createSelectionTimeline, selectionWindow } from './selection-timeline.mjs';
+import { createSelectionTimeline, selectionWindow, syncReviewToolbarEmptyState } from './selection-timeline.mjs';
 import { batchSummary, justCompleted, taskFeedback, createFrameSignal } from './task-feedback.mjs';
 import * as MB from '/assets/vendor/mediabunny.mjs';
 import { createReviewWorkspace } from './review-workspace.mjs';
@@ -871,24 +871,13 @@ function renderReview(activeItem = null) {
     if ($('new-candidates')) $('new-candidates').textContent = '';
     $('selection-summary').textContent = '';
     $('playback-time').textContent = '';
-    $('export').disabled = true;
+    syncReviewToolbarEmptyState($, { hasSource: false });
     $('export').textContent = t('submit_export');
     const playPauseEmptyBtn = $('play-pause');
-    playPauseEmptyBtn.disabled = true;
     playPauseEmptyBtn.dataset.playing = 'false';
     (playPauseEmptyBtn.querySelector?.('.btn-label') || playPauseEmptyBtn).textContent = t('play');
-    $('play-selection').disabled = true;
-    if ($('aim-review-btn')) $('aim-review-btn').disabled = true;
-    $('prev-candidate').disabled = true;
-    $('next-candidate').disabled = true;
-    if ($('player-fullscreen')) $('player-fullscreen').disabled = true;
-    if ($('quick-manual')) $('quick-manual').disabled = true;
-    if ($('quick-set-start')) $('quick-set-start').disabled = true;
-    if ($('quick-set-end')) $('quick-set-end').disabled = true;
-    if ($('quick-fit-clip')) $('quick-fit-clip').disabled = true;
     const toggleBtn = $('toggle-current-clip');
     if (toggleBtn) {
-      toggleBtn.disabled = true;
       toggleBtn.setAttribute('aria-pressed', 'false');
       (toggleBtn.querySelector?.('.btn-label') || toggleBtn).textContent = t('toggle_clip_export');
     }
@@ -899,11 +888,12 @@ function renderReview(activeItem = null) {
     selectionTimeline?.render(null);
     return;
   }
-  if ($('quick-manual')) $('quick-manual').disabled = false;
+  syncReviewToolbarEmptyState($, { hasSource: true });
   const record = bindings.get(saved.id), selected = saved.clips.filter((clip) => clip.selected && !clip.provisional);
   const added = saved.clips.filter((clip) => !clip.provisional && !clip.excluded).length - (seenCandidates.get(saved.id) || 0);
   if ($('new-candidates')) $('new-candidates').textContent = added > 0 ? t('new_candidates_badge', { count: added }) : '';
-  const selectionSummary = t('selection_summary_text', { count: selected.length, duration: selected.reduce((total, clip) => total + clip.end - clip.start, 0).toFixed(2), unexported: saved.hasUnexportedChanges ? t('unexported_changes_tag') : '' });
+  const summaryKey = selected.length === 1 ? 'selection_summary_one' : 'selection_summary_text';
+  const selectionSummary = t(summaryKey, { count: selected.length, duration: selected.reduce((total, clip) => total + clip.end - clip.start, 0).toFixed(2), unexported: saved.hasUnexportedChanges ? t('unexported_changes_tag') : '' });
   if ($('selection-summary').textContent !== selectionSummary) $('selection-summary').textContent = selectionSummary;
   $('export').disabled = !selected.length || !record?.file;
   $('export').textContent = t('submit_export');
@@ -1075,7 +1065,10 @@ function render() {
       forceStandaloneLibrary: libraryPreview,
     });
     uxController.handleLayoutChange(layout);
-    libraryIntakeControls?.render(getEffectiveSessionState(), { hidden: layout !== 'split' });
+    libraryIntakeControls?.render(getEffectiveSessionState(), {
+      hidden: layout !== 'split',
+      collapsed: uxController.sidebarCollapsed,
+    });
 
     $('exports-section').hidden = layout !== 'exports';
     if (clippingWorkspace) {
@@ -1144,7 +1137,9 @@ function render() {
     }
 
     if (layout !== 'split' || uxController.sidebarCollapsed) {
-      hideLibraryRowHoverCard();
+      libraryRowHoverCard?.hide();
+    } else {
+      libraryRowHoverCard?.refresh();
     }
     renderWorkspaceUxChrome(latestLibrarySnapshot, layout);
     renderReadyToast();
@@ -1185,87 +1180,31 @@ if ($('welcome-standby-import-btn')) {
 }
 
 // Floating detail hover card for single-line desktop sidebar recording rows
-const rowHoverCard = $('library-row-hover-card');
-const rowHoverTitle = $('library-hover-title');
-const rowHoverStatus = $('library-hover-status');
-const rowHoverSource = $('library-hover-source');
-const rowHoverMeta = $('library-hover-meta');
-const rowHoverSummary = $('library-hover-summary');
-let hoveredLibraryRow = null;
-
-function hideLibraryRowHoverCard() {
-  hoveredLibraryRow = null;
-  if (rowHoverCard) rowHoverCard.hidden = true;
-}
-
-function showLibraryRowHoverCard(row) {
-  if (!rowHoverCard || !row) return;
-  const workspaceEl = $('clipping-workspace');
-  if (
-    !workspaceEl
-    || workspaceEl.hidden
-    || workspaceEl.dataset.layout !== 'split'
-    || workspaceEl.dataset.sidebarCollapsed === 'true'
-    || window.innerWidth <= 900
-  ) {
-    hideLibraryRowHoverCard();
-    return;
-  }
-  const title = row.querySelector('.library-filename')?.textContent || row.title || '';
-  if (!title) {
-    hideLibraryRowHoverCard();
-    return;
-  }
-  hoveredLibraryRow = row;
-  const statusEl = row.querySelector('.library-status-badge');
-  const metaText = row.querySelector('.library-meta')?.textContent || '';
-  const summaryText = row.querySelector('.library-summary-text')?.textContent || '';
-  if (rowHoverTitle) rowHoverTitle.textContent = title;
-  if (rowHoverStatus) {
-    rowHoverStatus.textContent = statusEl?.textContent || '';
-    rowHoverStatus.dataset.status = statusEl?.dataset.status || row.dataset.status || '';
-  }
-  if (rowHoverSource) {
-    const origin = row.dataset.intakeSource || '';
-    if (origin === 'auto' || origin === 'manual') {
-      rowHoverSource.hidden = false;
-      rowHoverSource.dataset.intakeSource = origin;
-      rowHoverSource.textContent = t(origin === 'auto' ? 'intake_source_auto' : 'intake_source_manual');
-    } else {
-      rowHoverSource.hidden = true;
-      rowHoverSource.dataset.intakeSource = '';
-      rowHoverSource.textContent = '';
-    }
-  }
-  if (rowHoverMeta) rowHoverMeta.textContent = metaText;
-  if (rowHoverSummary) rowHoverSummary.textContent = summaryText;
-
-  rowHoverCard.hidden = false;
-  const rowRect = row.getBoundingClientRect();
-  const panelRect = document.querySelector('#analysis-page .queue-panel')?.getBoundingClientRect() || rowRect;
-  const cardRect = rowHoverCard.getBoundingClientRect();
-  const left = Math.min(window.innerWidth - cardRect.width - 12, Math.max(12, panelRect.right + 8));
-  const top = Math.min(window.innerHeight - cardRect.height - 12, Math.max(62, rowRect.top - 6));
-  rowHoverCard.style.left = `${Math.round(left)}px`;
-  rowHoverCard.style.top = `${Math.round(top)}px`;
-}
-
-if ($('queue')) {
-  $('queue').addEventListener('pointerover', (event) => {
-    const row = event.target?.closest?.('.file.library-row');
-    if (row && row !== hoveredLibraryRow) showLibraryRowHoverCard(row);
-  });
-  $('queue').addEventListener('pointerleave', hideLibraryRowHoverCard);
-  $('queue').addEventListener('focusin', (event) => {
-    const row = event.target?.closest?.('.file.library-row');
-    if (row) showLibraryRowHoverCard(row);
-  });
-  $('queue').addEventListener('focusout', (event) => {
-    if (!$('queue')?.contains(event.relatedTarget)) hideLibraryRowHoverCard();
-  });
-}
-$('drop-zone')?.addEventListener('scroll', hideLibraryRowHoverCard, { passive: true });
-window.addEventListener('resize', hideLibraryRowHoverCard);
+const libraryRowHoverCard = createLibraryRowHoverCard({
+  listContainer: $('queue'),
+  cardNode: $('library-row-hover-card'),
+  titleNode: $('library-hover-title'),
+  statusNode: $('library-hover-status'),
+  sourceNode: $('library-hover-source'),
+  metaNode: $('library-hover-meta'),
+  summaryNode: $('library-hover-summary'),
+  getItemById: (id) => libraryView.getItem(id),
+  isVisible: () => {
+    const workspaceEl = $('clipping-workspace');
+    return Boolean(
+      workspaceEl
+      && !workspaceEl.hidden
+      && workspaceEl.dataset.layout === 'split'
+      && workspaceEl.dataset.sidebarCollapsed !== 'true'
+      && window.innerWidth > 900,
+    );
+  },
+  getAnchorPanelRect: () => document.querySelector('#analysis-page .queue-panel')?.getBoundingClientRect() || null,
+  translate: t,
+  showSize: false,
+});
+$('drop-zone')?.addEventListener('scroll', () => libraryRowHoverCard.hide(), { passive: true });
+window.addEventListener('resize', () => libraryRowHoverCard.hide());
 $('drop-zone').addEventListener('click', (event) => {
   if (event.target.closest('button')) return;
   const emptyEl = event.target.closest('.empty');
@@ -1384,6 +1323,11 @@ document.addEventListener('pointerdown', (event) => {
     if (!menu.contains(event.target)) menu.open = false;
   }
 });
+for (const menu of document.querySelectorAll('details.timeline-popover')) {
+  menu.addEventListener('toggle', () => {
+    if (menu.dataset.disabled === 'true' && menu.open) menu.open = false;
+  });
+}
 $('player-mute').onclick = () => player.toggleMute();
 $('player-volume').oninput = () => {
   player.setVolume(Number($('player-volume').value));

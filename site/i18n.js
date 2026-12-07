@@ -31,7 +31,7 @@ export const translations = {
     empty_drop_desc: 'Click here or "Import Videos" to choose local files manually.',
     empty_drop_types: 'Supports MP4, MKV, WebM, MOV, etc.',
     empty_watching_title: 'Waiting for new recordings',
-    empty_watching_desc: 'Watching “{name}” — new files auto-appear, no manual import needed.',
+    empty_watching_desc: 'Watching "{name}". New files auto-appear with no manual import needed.',
     empty_restore_title: 'Watch folder needs restore',
     empty_restore_desc: 'Click “Restore Watch” above for auto-intake, or drop videos here.',
 
@@ -51,7 +51,7 @@ export const translations = {
     intake_popover_aria: 'Auto-intake settings',
     intake_popover_heading: 'Auto-Intake Settings',
     topbar_watch_choose_title: 'Choose read-only Watch Folder for auto-intake (no manual import needed)',
-    topbar_watch_active_title: 'Watching “{name}” — new recordings auto-enter library, no manual import needed (click for settings)',
+    topbar_watch_active_title: 'Watching "{name}". New recordings auto-enter library with no manual import needed (click for settings)',
     topbar_watch_restore_title: 'Restore read-only access to Watch Folder: {name}',
     topbar_watch_restore_cta: 'Restore Watch',
     intake_mode_manual_tag: 'Manual',
@@ -162,13 +162,13 @@ export const translations = {
     library_action_remove: 'Remove',
     review_empty_hint: 'Start auto-intake or import videos in the left library',
     welcome_greeting: 'Ready to clip your next highlight?',
-    welcome_subtitle: 'Choose how match recordings enter your workspace—automatic folder watch or manual import.',
+    welcome_subtitle: 'Choose how match recordings enter your workspace: automatic folder watch or manual import.',
     welcome_auto_title: 'Watch Recording Folder',
     welcome_auto_badge: 'No manual import',
     welcome_auto_desc: 'Grant read-only access once to your OBS / NVIDIA capture folder. New recordings appear automatically after you stop recording.',
     welcome_watch_cta: 'Choose Watch Folder',
     welcome_watch_restore_cta: 'Restore Watch · {name}',
-    welcome_watch_restore_desc: 'Browser refreshed — click below to resume automatic intake from “{name}” without re-selecting.',
+    welcome_watch_restore_desc: 'Browser refreshed. Click below to resume automatic intake from "{name}" without re-selecting.',
     welcome_manual_title: 'Import Local Videos',
     welcome_manual_badge: 'Manual · one-time',
     welcome_manual_desc: 'Pick or drag-and-drop existing MP4 / MKV recordings directly. No folder binding required.',
@@ -267,7 +267,7 @@ export const translations = {
     output_dir_hint: 'Please choose an output folder on first export; subsequent batches in this session will reuse it.',
     output_dir_next: 'Output folder for upcoming batches: {name}',
     footer_tag: 'Apex Local Cut · Local Video Clipping Workspace',
-    footer_disclaimer: 'Combat segments are detected from game audio—preview before exporting.',
+    footer_disclaimer: 'Combat segments are detected from game audio. Preview before exporting.',
 
     // Ephemeral Aim Review Floating Window (Triple-View)
     aim_review_btn: 'Aim Review',
@@ -345,7 +345,7 @@ export const translations = {
     aim_show_all_frames_btn: 'Show all frames',
     aim_error_title: 'Unable to analyze this segment',
     aim_close_btn: 'Close',
-    aim_modal_meta: '{name} · {start}s – {end}s · {fps}fps',
+    aim_modal_meta: '{name} · {start}s to {end}s · {fps}fps',
     aim_unnamed_source: 'Clip',
     aim_truncated_note: '{sec}s window',
     aim_kpi_on_target: 'Crosshair in box',
@@ -442,6 +442,7 @@ export const translations = {
     frame_text: 'frame',
 
     new_candidates_badge: '+{count} new',
+    selection_summary_one: '1 clip selected · {duration}s total{unexported}',
     selection_summary_text: '{count} clips selected · {duration}s total{unexported}',
     unexported_changes_tag: ' · Unexported selections pending',
 
@@ -841,7 +842,7 @@ export const translations = {
     aim_show_all_frames_btn: '查看全部帧（含未开火）',
     aim_error_title: '无法分析当前选片',
     aim_close_btn: '关闭',
-    aim_modal_meta: '{name} · {start}s – {end}s · {fps}fps',
+    aim_modal_meta: '{name} · {start}s 至 {end}s · {fps}fps',
     aim_unnamed_source: '当前选片',
     aim_truncated_note: '{sec}s 窗口',
     aim_kpi_on_target: '准星在框内占比',
@@ -938,6 +939,7 @@ export const translations = {
     frame_text: '画面',
 
     new_candidates_badge: '新增 {count} 段',
+    selection_summary_one: '已选 1 段 · 共 {duration} 秒{unexported}',
     selection_summary_text: '已选 {count} 段 · 共 {duration} 秒{unexported}',
     unexported_changes_tag: ' · 有选片尚未提交导出',
 

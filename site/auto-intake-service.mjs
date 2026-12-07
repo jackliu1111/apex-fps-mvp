@@ -1,4 +1,4 @@
-import { createDirectoryWatcher } from './directory-watcher.mjs';
+import { createDirectoryWatcher, isPermissionError } from './directory-watcher.mjs';
 import { probeRecordingFile } from './recording-probe.mjs';
 import { alignRecordingToLiveSession, extractMasterEnvelopeSlice } from './audio-aligner.mjs';
 import { createMediaReadSource } from './media-read-source.mjs';
@@ -6,9 +6,12 @@ import { identifyFile } from './media-identity.mjs';
 import { DEFAULT_MODEL } from './model-registry.mjs';
 import { chooseAudioTracks } from './browser-analysis.mjs';
 
+const MISSING_WATCH_PERMISSION_MESSAGE = '录像监听目录缺少只读权限';
+
 export const AUTO_INTAKE_STATES = Object.freeze({
   IDLE: 'idle',
   WATCHING: 'watching',
+  NEEDS_PERMISSION: 'needs-permission',
   ERROR: 'error',
 });
 
@@ -55,6 +58,7 @@ export function createAutoIntakeService({
   stableDurationMs = pollIntervalMs * stablePollsRequired,
   now = () => Date.now(),
   onIntake = () => {},
+  onPermissionLost = () => {},
   onError = () => {},
   resolveExistingRecord = null,
   beforeImport = null,
@@ -401,12 +405,24 @@ export function createAutoIntakeService({
     onStatus(next) {
       watcherState = next;
       if (!disposed) {
-        status = next.watching ? AUTO_INTAKE_STATES.WATCHING : AUTO_INTAKE_STATES.IDLE;
+        if (next.watching) {
+          status = AUTO_INTAKE_STATES.WATCHING;
+        } else if (status !== AUTO_INTAKE_STATES.NEEDS_PERMISSION) {
+          status = AUTO_INTAKE_STATES.IDLE;
+        }
         emit();
       }
     },
     async onReady(readyItem) {
       await handleReady(readyItem);
+    },
+    onPermissionLost(err) {
+      if (disposed) return;
+      watcherState = { ...watcherState, watching: false, directoryName: null };
+      status = AUTO_INTAKE_STATES.NEEDS_PERMISSION;
+      error = err?.message || String(err);
+      onPermissionLost(err);
+      emit();
     },
     onError(err) {
       reportError(err);
@@ -420,7 +436,7 @@ export function createAutoIntakeService({
       permission = await dirHandle.requestPermission({ mode: 'read' });
     }
     if (permission !== 'granted') {
-      throw new Error('录像监听目录缺少只读权限');
+      throw new Error(MISSING_WATCH_PERMISSION_MESSAGE);
     }
   }
 
@@ -430,7 +446,23 @@ export function createAutoIntakeService({
     try {
       await ensureReadOnlyPermission(dirHandle, options);
       error = null;
-      await watcher.start(dirHandle);
+      try {
+        await watcher.start(dirHandle);
+      } catch (startErr) {
+        if (
+          options.requestPermission
+          && isPermissionError(startErr)
+          && typeof dirHandle.requestPermission === 'function'
+        ) {
+          const permission = await dirHandle.requestPermission({ mode: 'read' });
+          if (permission !== 'granted') {
+            throw new Error(MISSING_WATCH_PERMISSION_MESSAGE);
+          }
+          await watcher.start(dirHandle);
+        } else {
+          throw startErr;
+        }
+      }
       return snapshot();
     } catch (err) {
       status = watcherState.watching ? AUTO_INTAKE_STATES.WATCHING : AUTO_INTAKE_STATES.ERROR;

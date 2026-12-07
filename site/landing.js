@@ -1,9 +1,14 @@
 (function () {
-  const TRACK_PX_PER_SEC = 84;
   const WAVE_PATTERN = [
     16, 22, 28, 74, 94, 86, 48, 24, 18, 20, 24, 30,
     26, 34, 82, 98, 90, 68, 32, 20, 18, 22, 28, 36,
     44, 84, 96, 78, 42, 26, 20, 24
+  ];
+
+  const BUILTIN_CLIPS = [
+    { id: 1, start: 1.0, end: 4.2, score: 0.92, keep: true, labelZh: '近距连射交火', labelEn: 'Close-range burst' },
+    { id: 2, start: 5.2, end: 9.1, score: 0.96, keep: true, labelZh: '连续枪声候选', labelEn: 'Sustained firefight' },
+    { id: 3, start: 10.4, end: 13.2, score: 0.78, keep: false, labelZh: '换弹与远处枪声', labelEn: 'Reload and distant shots' }
   ];
 
   const state = {
@@ -11,37 +16,39 @@
     duration: 14.12,
     currentTime: 0,
     playing: true,
-    hasRealVideo: true,
+    isCustomVideo: false,
     auditionEnd: null,
     objectUrl: null,
     isDraggingReel: false,
     lastFrameTs: performance.now(),
-    clips: [
-      { id: 1, start: 1.0, end: 4.2, score: 0.92, keep: true, labelZh: 'G7 侦察枪近距连射', labelEn: 'G7 Scout Burst' },
-      { id: 2, start: 5.2, end: 9.1, score: 0.96, keep: true, labelZh: '红甲交火 · 连续枪声候选', labelEn: 'Close Combat Volley' },
-      { id: 3, start: 10.4, end: 13.2, score: 0.78, keep: false, labelZh: '换弹与远处零星枪声', labelEn: 'Distant Gunfire' }
-    ]
+    clips: BUILTIN_CLIPS.map((c) => ({ ...c })),
+    customFilmstripRev: 0
   };
 
   const els = {
+    header: document.getElementById('site-header'),
     video: document.getElementById('hud-video'),
-    canvas: document.getElementById('hud-sim-canvas'),
     viewport: document.getElementById('hud-viewport'),
     filename: document.getElementById('hud-filename'),
-    sourceBadge: document.getElementById('hud-source-badge'),
-    candidatePill: document.getElementById('hud-candidate-pill'),
     playBtn: document.getElementById('hud-play-btn'),
     muteBtn: document.getElementById('hud-mute-btn'),
     auditionBtn: document.getElementById('hud-audition-btn'),
     timecode: document.getElementById('hud-timecode'),
-    meterFill: document.getElementById('hud-meter-fill'),
-    scoreVal: document.getElementById('hud-score-val'),
+    demoView: document.getElementById('demo-candidates-view'),
+    customView: document.getElementById('custom-video-view'),
+    resetDemoBtn: document.getElementById('reset-demo-btn'),
+    customFilename: document.getElementById('custom-fact-filename'),
+    customDuration: document.getElementById('custom-fact-duration'),
+    customResolution: document.getElementById('custom-fact-resolution'),
     clipsList: document.getElementById('hud-clips-list'),
     clipCount: document.getElementById('hud-clip-count'),
+    reelTitle: document.getElementById('reel-title'),
+    reelLegend: document.getElementById('reel-legend'),
     reelViewport: document.getElementById('game-reel-viewport'),
     reelTrack: document.getElementById('game-reel-track'),
     reelRuler: document.getElementById('reel-ruler'),
     reelFilmstrip: document.getElementById('reel-filmstrip'),
+    reelCustomStrip: document.getElementById('reel-custom-strip'),
     reelCandidates: document.getElementById('reel-candidates'),
     reelWaveform: document.getElementById('reel-waveform'),
     loadVideoBtn: document.getElementById('hero-load-video'),
@@ -53,210 +60,286 @@
 
   const I18N = {
     zh: {
-      page_title: 'Apex Local Cut · 像素动漫风本地游戏录像快剪入口',
-      brand_tag: 'LOCAL EDITION',
-      nav_preview: '实机与游戏轴',
-      nav_walkthrough: '工作台演示',
+      page_title: 'Apex Local Cut · 浏览器本地游戏录像选片与快剪',
+      nav_preview: '实机预览',
+      nav_walkthrough: '操作流程',
       nav_compare: '本地 vs 云端',
-      nav_features: '核心优势',
+      nav_features: '核心能力',
       nav_lab: '模型实验室',
-      nav_cta: '▶ 打开选片工作台',
-      hero_badge: 'PIXEL ANIME SHOWCASE · 100% 浏览器本地推理 · 零上传',
-      hero_title: '导入整局 Apex 录像，<br>自动定位<span class="accent-pink">交火片段</span>并<span class="accent-blue">快速切出成片</span>',
-      hero_desc: '无需上传几十 GB 的原视频 · 浏览器本地识别交火音频 · 时间轴预览微调后直接导出到本地文件夹',
-      hero_primary_cta: '▶ 立即进入选片工作台',
-      hero_try_local: '📁 拖入/选择你的本地录像预览',
-      hero_secondary_cta: '🎬 观看 38s 全流程实录',
-      format_local: '✓ 录像全程留在本机',
-      format_theme: '✦ 快捷键帧级微调 (I / O / Space)',
-      hud_source_demo: 'SIMULATION MODE',
-      hud_source_real: 'REAL APEX FOOTAGE',
-      hud_status: '● EfficientSED 40ms 步距',
-      hud_view_badge: '当前视角 · 实机原片',
-      hud_audition_btn: '🎧 试听当前候选',
-      hud_score_label: '枪声预测分数',
-      hud_clips_title: '枪声候选片段',
-      hud_clips_note: '自动围绕枪声候选事件前后保留区间，点击卡片立即跳转复核，勾选决定是否加入导出批次：',
-      hud_drop_hint: '💡 支持把你电脑里的任意 .mp4 / .mkv / .mov 拖进左侧播放器实时预览，或直接进入正式工作区完整分析',
-      hud_open_full: '▶ 进入完整工作区开始剪辑 →',
-      reel_title: '滚动游戏录像轴 · 关键帧抽样 + 枪声预测声波联动',
-      layer_gunshot: '枪声候选',
-      layer_select: '选片范围',
-      layer_wave: '原片声波',
-      reel_hint: '（点击或拖拽时间轴任意位置可寻道）',
-      hud_keep: '✓ 保留选片',
-      hud_skip: '× 排除片段',
-      walk_title: '真实工作台全流程：从拖入长录像到成片落盘',
-      walk_sub: '从拖入本地录屏、试听微调切点到批量导出成片，全程在浏览器本地完成',
-      click_to_jump: '点击跳转演示 ↗',
-      wstep1_title: '导入整场录像，后台边扫边出候选',
-      wstep1_desc: '支持一次拖入多场 MP4 / MKV / MOV 录像自动排队。无需确认音轨，模型在后台流式解码并逐步浮现枪声候选片段。',
-      wstep2_title: '点击候选自动放大 3 倍邻域，双轴精调切点',
-      wstep2_desc: '点击任意候选区间，时间轴平滑聚焦至该片段约 3 倍视野；拖动左右手柄或按 I / O 键精确微调，按 Shift+Space 单独试听选片。',
-      wstep3_title: '锁定导出批次，流式直写本地文件夹',
-      wstep3_desc: '无需等待整场分析结束即可提前提交导出批次。通过浏览器原生目录授权，独立成片逐个直接写入你的硬盘目录。',
-      comp_title: '吸收 FragCut 的快剪直觉，同时解决本地大文件痛点',
-      comp_sub: '云端剪辑工具适合在线直播链接，而针对本机录制的几十 GB 高码率原盘，纯本地架构拥有天然优势',
-      comp_cloud_tag: '传统云端 AI 剪辑站',
-      comp_cloud_title: '上传等待久 · 切点黑盒难微调',
-      comp_cloud_1: '❌ 动辄 10GB~30GB 的本地录屏需耗费数十分钟上传云端',
-      comp_cloud_2: '❌ 免费额度受限，长对局或高频录屏受时长与排队限制',
-      comp_cloud_3: '❌ 自动切片往往掐头去尾，缺少原片全局声波与上下文对照',
-      comp_cloud_4: '❌ 生成十几个片段后需要逐个点击下载，文件管理繁琐',
-      comp_local_tag: 'APEX LOCAL CUT · 本机工作台',
-      comp_local_title: '零上传秒开 · 声画双轴自由掌控',
-      comp_local_1: '✅ 0 字节上传：流式分块读取本地硬盘原片，几秒内直接开始分析',
-      comp_local_2: '✅ 边扫边看：首个枪声候选出现即可进入复核，分析与选片并行推进',
-      comp_local_3: '✅ 5 组声音图层 + 原片抽样帧：枪声、人声、脚步、音乐分层可视，0.1s 级裁边',
-      comp_local_4: '✅ 原生目录直写：一次授权输出文件夹，批量成片自动落盘保存',
-      features_title: '专为 FPS 玩家与创作者打磨的选片细节',
-      feat1_title: '零上传，流式读取超大原录像',
-      feat1_desc: '采用按需分块解复用与 WebCodecs 硬件加速解码，不把整份视频读入内存，几小时的 1080p/4K 录像也能稳定处理。',
-      feat2_title: 'EfficientSED 40ms 逐帧枪声检测',
-      feat2_desc: '围绕枪声候选事件自动保留前后 5 秒缓冲并连锁合并相邻交火，40ms 逐帧精度定位交火起止。',
-      feat3_title: '勾选与排除解耦，调参不丢进度',
-      feat3_desc: '人工裁边、保留勾选与显式排除独立记录（支持 Ctrl/Cmd+Z 撤销重做）。即使重新调整检测阈值，你的手动决定也完好无损。',
-      feat4_title: '保留原画规格，批量直写本地目录',
-      feat4_desc: '默认沿用原视频分辨率与帧率导出 MP4（H.264 + AAC）或 WebM；中途取消导出也会完整保留已写入磁盘的成片。',
-      cta_title: '准备好从下一场 Apex 录像里挑出精彩交火了吗？',
-      cta_desc: '无需注册账号、无需安装客户端、无需上传视频，点击下方按钮立即进入浅色选片工作台。',
-      cta_button: '▶ 立即进入选片工作台',
-      cta_lab: '🔬 打开模型实验室',
-      footer_disclaimer: '· 基于游戏音频自动识别交火区间，导出前请预览确认。',
-      footer_workspace: '选片工作台',
+      nav_cta: '打开工作区',
+      hero_title: '导入整局 Apex 录像，自动标出<span class="title-accent">交火片段</span>并本地直出',
+      hero_desc: '无需上传数十 GB 原盘，浏览器本地识别枪声、预览微调切点并批量写入本地文件夹。',
+      hero_primary_cta: '进入本地选片工作区',
+      hero_try_local: '预览本地录像',
+      drop_veil: '松开以预览你的本地录像',
+      hud_audition_btn: '试听当前候选',
+      hud_clips_title: '示例枪声候选',
+      hud_clips_note: '以下为内置 14 秒实机样本的预设候选区间。点击跳转复核，或切换是否加入导出：',
+      hud_drop_hint: '支持拖入任意 MP4 / MKV / MOV 预览画面，或进入工作区执行完整识别',
+      hud_open_full: '打开本地选片工作区',
+      custom_preview_title: '本地录像快速预览',
+      custom_reset_demo: '恢复内置样本',
+      custom_fact_file: '文件',
+      custom_fact_duration: '时长',
+      custom_fact_resolution: '画面规格',
+      custom_preview_note: '展示页仅做本机播放与抽帧预览，不运行音频模型，也不会伪造识别结果。进入本地选片工作区即可对这段录像执行完整 EfficientSED 枪声识别与裁切导出。',
+      custom_open_workspace: '在本地选片工作区分析这段录像',
+      reel_title: '样本关键帧与枪声波形预览',
+      reel_title_custom: '本地录像抽样帧时间轴（未运行音频识别）',
+      layer_gunshot: '枪声峰值',
+      layer_select: '候选选区',
+      layer_wave: '音频波形',
+      reel_hint: '点击或拖拽时间轴任意位置寻道',
+      hud_keep: '保留',
+      hud_skip: '已排除',
+      keep_count: '{keep} / {total} 保留',
+      walk_title: '从拖入整局录像到成片写入硬盘',
+      walk_sub: '完整操作实录：本地流式扫描、时间轴微调切点、批量直写指定文件夹。',
+      wstep1_title: '导入整场录像，边分析边浮现候选',
+      wstep1_desc: '支持一次拖入多场 MP4、MKV、MOV 录像排队，后台流式解码并逐步浮现枪声候选，无需等整片扫完。',
+      wstep2_title: '自动放大选片邻域，快捷键精调切点',
+      wstep2_desc: '点击候选自动聚焦至约 3 倍视野；拖动两端手柄或按 I / O 微调起止，按 Shift + Space 单独试听选片。',
+      wstep3_title: '锁定导出批次，独立成片直写本地目录',
+      wstep3_desc: '无需等分析结束即可先导出已选片段。通过浏览器原生目录授权，成片逐个直接落盘，不触发重复下载弹窗。',
+      comp_title: '几十 GB 的高码率游戏原盘，为什么更适合本机剪辑',
+      comp_sub: '云端工具擅长处理在线直播链接，而本地录制的大体积原片在浏览器本机处理更有优势。',
+      comp_cloud_title: '传统云端 AI 剪辑站',
+      comp_cloud_1: '10 GB 至 30 GB 本地录屏需要数十分钟上传云端',
+      comp_cloud_2: '长对局或高频录屏常受免费时长与服务器排队限制',
+      comp_cloud_3: '黑盒自动切片容易掐头去尾，缺少原片声波上下文',
+      comp_cloud_4: '导出十几个片段后需逐个点击下载，整理繁琐',
+      comp_local_title: 'Apex Local Cut 本地选片工作区',
+      comp_local_1: '<strong>0 字节上传</strong>：流式分块读取本机原片，几秒内开始分析',
+      comp_local_2: '<strong>边扫边看</strong>：首个枪声候选出现即可进入复核，无需死等',
+      comp_local_3: '<strong>4 组声音图层与悬停参考帧</strong>：枪声、语音、音乐、冲击分层可视，0.1 秒级微调',
+      comp_local_4: '<strong>原生目录直写</strong>：一次授权输出文件夹，批量成片自动落盘',
+      features_title: '为长局录像复核打磨的核心细节',
+      feat1_title: '大体积原盘秒开，录像全程留在本机',
+      feat1_desc: '按需分块解复用并结合 WebCodecs 解码，无需将几十 GB 视频整体读入内存，低配电脑也能稳定处理长对局。',
+      feat2_title: '自动标出交火起止，减少手动拉条时间',
+      feat2_desc: '基于本地声音模型逐帧识别枪声并连锁合并相邻交火，前后自动留出缓冲，同时在单行时间轴展示 4 组声音预测。',
+      feat3_title: '勾选与排除独立记录，调整参数不丢进度',
+      feat3_desc: '手动裁边、保留勾选与显式排除互不干扰，支持 100 步撤销重做；重新调整检测阈值后人工决定依然完整保留。',
+      feat4_title: '沿用原画规格导出，中途取消不丢已存成片',
+      feat4_desc: '默认按原片分辨率与帧率导出 MP4 或 WebM；批量导出期间可继续复核，中途取消时已写入硬盘的片段完好保留。',
+      cta_title: '从下一场录像里快速挑出精彩交火',
+      cta_desc: '无需注册账号，无需安装客户端，打开浏览器即可开始本地选片与导出。',
+      cta_button: '进入本地选片工作区',
+      footer_disclaimer: '基于游戏音频自动识别交火候选，导出前请预览确认。',
+      footer_workspace: '本地选片工作区',
       footer_lab: '模型实验室'
     },
     en: {
-      page_title: 'Apex Local Cut · Pixel-Anime Local Gameplay Clipping Portal',
-      brand_tag: 'LOCAL EDITION',
-      nav_preview: 'Live HUD & Reel',
+      page_title: 'Apex Local Cut · Local Browser Gameplay Clipping Workspace',
+      nav_preview: 'Live preview',
       nav_walkthrough: 'Walkthrough',
-      nav_compare: 'Local vs Cloud',
-      nav_features: 'Core Features',
+      nav_compare: 'Local vs cloud',
+      nav_features: 'Capabilities',
       nav_lab: 'Model Lab',
-      nav_cta: '▶ Open Workspace',
-      hero_badge: 'PIXEL ANIME SHOWCASE · 100% ON-DEVICE INFERENCE · ZERO UPLOAD',
-      hero_title: 'Import Full Apex Matches,<br>Auto-Locate <span class="accent-pink">Combat Clips</span> &amp; <span class="accent-blue">Export Fast</span>',
-      hero_desc: 'No multi-GB cloud uploads · On-device combat audio detection · Trim on the timeline and save clips straight to disk',
-      hero_primary_cta: '▶ Launch Clipping Workspace',
-      hero_try_local: '📁 Preview Your Local Recording',
-      hero_secondary_cta: '🎬 Watch 38s Full Walkthrough',
-      format_local: '✓ Footage Stays on Device',
-      format_theme: '✦ Keyboard Quick Trim (I / O / Space)',
-      hud_source_demo: 'SIMULATION MODE',
-      hud_source_real: 'REAL APEX FOOTAGE',
-      hud_status: '● EfficientSED 40ms Step',
-      hud_view_badge: 'Current View · Real Source',
-      hud_audition_btn: '🎧 Audition Candidate',
-      hud_score_label: 'Gunshot Score',
-      hud_clips_title: 'Candidate Clips',
-      hud_clips_note: 'Automatically padded around gunshot candidate events. Click a slot to seek, or toggle Keep/Skip for export:',
-      hud_drop_hint: '💡 Drag any local .mp4 / .mkv / .mov onto the player to preview live, or launch the full workspace below',
-      hud_open_full: '▶ Open Full Workspace →',
-      reel_title: 'Scrolling Game Axis · Keyframe Filmstrip + Gunshot Prediction Wave',
-      layer_gunshot: 'Gunshot Peak',
-      layer_select: 'Selected Range',
-      layer_wave: 'Source Waveform',
-      reel_hint: '(Click or drag anywhere on the reel to scrub)',
-      hud_keep: '✓ KEEP CLIP',
-      hud_skip: '× EXCLUDED',
-      walk_title: 'Real Workbench Walkthrough: From Import to Disk Export',
-      walk_sub: 'From dropping local recordings to fine-tuning cut points and batch exporting—everything runs locally in your browser',
-      click_to_jump: 'Jump to scene ↗',
-      wstep1_title: 'Drop Full Match Recordings, Review While Analyzing',
-      wstep1_desc: 'Queue multiple MP4 / MKV / MOV files at once. Gunshot candidates appear progressively as the model scans in the background.',
-      wstep2_title: 'Auto-Zoom 3x Neighborhood & Trim on Dual Timeline',
-      wstep2_desc: 'Click any candidate to zoom into a 3x context window. Drag handles or press I / O to fine-tune, and Shift+Space to audition.',
-      wstep3_title: 'Lock Batch & Stream Directly to Local Folder',
-      wstep3_desc: 'Submit export batches before analysis finishes. Standalone clips write straight to your chosen disk folder via native directory access.',
-      comp_title: 'FragCut-Style Speed, Built for Multi-GB Local Recordings',
-      comp_sub: 'Cloud clippers work well for short stream links, while on-device processing wins for massive raw gameplay files',
-      comp_cloud_tag: 'Cloud AI Clippers',
-      comp_cloud_title: 'Slow Uploads · Rigid Black-Box Cuts',
-      comp_cloud_1: '❌ Uploading 10GB–30GB local recordings takes tens of minutes',
-      comp_cloud_2: '❌ Strict free-tier quotas and server queue wait times',
-      comp_cloud_3: '❌ Auto-cuts often clip too early or late without full waveform context',
-      comp_cloud_4: '❌ Tedious one-by-one browser downloads for a dozen clips',
-      comp_local_tag: 'APEX LOCAL CUT · ON-DEVICE',
-      comp_local_title: 'Zero Upload · Full Timeline Control',
-      comp_local_1: '✅ 0 Bytes Uploaded: Stream local files directly in seconds',
-      comp_local_2: '✅ Review Immediately: Inspect early candidates while analysis runs',
-      comp_local_3: '✅ 5 Audio Layers + Filmstrip: Gunshot, speech, footsteps & 0.1s trim',
-      comp_local_4: '✅ Direct Folder Write: Batch save standalone clips straight to disk',
-      features_title: 'Engineered for FPS Players & Creators',
-      feat1_title: 'Zero Upload, Chunked Local Streaming',
-      feat1_desc: 'Demuxes and decodes on demand via WebCodecs without loading entire multi-gigabyte files into memory.',
-      feat2_title: 'EfficientSED 40ms Frame-Level Detection',
-      feat2_desc: 'Pads 5s before/after gunshot events and chains nearby combat with 40ms frame-level precision.',
-      feat3_title: 'Decoupled Keep & Exclude Decisions',
-      feat3_desc: 'Manual trims, keep checkboxes, and exclusions persist across threshold recomputation with 100-step undo/redo.',
-      feat4_title: 'Original Resolution Direct Folder Export',
-      feat4_desc: 'Exports MP4 (H.264 + AAC) or WebM at native resolution and frame rate; cancelling keeps already-saved clips intact.',
-      cta_title: 'Ready to cut your next Apex Legends recording?',
-      cta_desc: 'No account, no installer, no cloud upload. Open the light clipping workspace right in your browser.',
-      cta_button: '▶ Open Clipping Workspace',
-      cta_lab: '🔬 Open Model Lab',
-      footer_disclaimer: '· Combat segments are detected from game audio—preview before exporting.',
-      footer_workspace: 'Workspace',
+      nav_cta: 'Open workspace',
+      hero_title: 'Drop full Apex matches, locate <span class="title-accent">gunfight clips</span> and export locally',
+      hero_desc: 'Skip multi-GB uploads. Detect combat audio in your browser, fine-tune cuts on the timeline, and save straight to disk.',
+      hero_primary_cta: 'Open Local Clipping Workspace',
+      hero_try_local: 'Preview local video',
+      drop_veil: 'Release to preview your local recording',
+      hud_audition_btn: 'Audition clip',
+      hud_clips_title: 'Sample gunshot candidates',
+      hud_clips_note: 'Preset intervals for the built-in 14s sample clip. Click a row to seek or toggle export inclusion:',
+      hud_drop_hint: 'Drop any local MP4 / MKV / MOV to preview playback, or launch the workspace for full analysis',
+      hud_open_full: 'Open Local Clipping Workspace',
+      custom_preview_title: 'Local video preview',
+      custom_reset_demo: 'Restore built-in sample',
+      custom_fact_file: 'File',
+      custom_fact_duration: 'Duration',
+      custom_fact_resolution: 'Resolution',
+      custom_preview_note: 'This portal previews local playback and frame thumbnails only, without running audio inference or fabricating detections. Open the workspace to run full EfficientSED gunshot detection and export.',
+      custom_open_workspace: 'Analyze this recording in Workspace',
+      reel_title: 'Sample keyframes and gunshot waveform',
+      reel_title_custom: 'Local video frame strip (audio detection runs in Workspace)',
+      layer_gunshot: 'Gunshot peak',
+      layer_select: 'Candidate span',
+      layer_wave: 'Audio waveform',
+      reel_hint: 'Click or drag anywhere on the timeline to scrub',
+      hud_keep: 'Keep',
+      hud_skip: 'Excluded',
+      keep_count: '{keep} / {total} kept',
+      walk_title: 'From full match recording to saved clips on disk',
+      walk_sub: 'Real session walkthrough: stream locally, fine-tune cut points, and write batches straight to a folder.',
+      wstep1_title: 'Queue full matches and review while scanning',
+      wstep1_desc: 'Drop multiple MP4, MKV, or MOV recordings at once. Gunshot candidates appear progressively while analysis runs in the background.',
+      wstep2_title: 'Auto-zoom clip context and trim with shortcuts',
+      wstep2_desc: 'Click any candidate to zoom into a 3x context window. Drag handles or press I and O to trim, and Shift + Space to audition.',
+      wstep3_title: 'Lock an export batch and write straight to disk',
+      wstep3_desc: 'Submit export batches before scanning finishes. Standalone clips write directly to your chosen folder via native directory access.',
+      comp_title: 'Why multi-GB match captures belong on your own machine',
+      comp_sub: 'Cloud clippers fit short stream links, while local browser processing handles huge raw recordings without waiting.',
+      comp_cloud_title: 'Cloud AI clippers',
+      comp_cloud_1: 'Uploading 10 GB to 30 GB local recordings takes tens of minutes',
+      comp_cloud_2: 'Long sessions hit free-tier quotas and server queues',
+      comp_cloud_3: 'Black-box auto-cuts clip too early or late without waveform context',
+      comp_cloud_4: 'Dozens of clips require repetitive one-by-one browser downloads',
+      comp_local_title: 'Apex Local Cut workspace',
+      comp_local_1: '<strong>0 bytes uploaded</strong>: stream local files in chunks and start in seconds',
+      comp_local_2: '<strong>Review immediately</strong>: inspect early candidates while analysis runs',
+      comp_local_3: '<strong>4 audio layers and hover frames</strong>: gunshot, speech, music, and impact with 0.1s trim',
+      comp_local_4: '<strong>Direct folder write</strong>: grant folder access once and save every clip to disk',
+      features_title: 'Built for fast review of long gameplay sessions',
+      feat1_title: 'Open huge recordings fast with zero uploads',
+      feat1_desc: 'Chunked demuxing and WebCodecs decoding avoid loading multi-gigabyte files into RAM, keeping long sessions responsive.',
+      feat2_title: 'Pinpoint combat spans without scrubbing hours of footage',
+      feat2_desc: 'On-device audio inference detects gunshot frames, pads context, merges nearby bursts, and overlays 4 sound groups on one track.',
+      feat3_title: 'Keep and exclude decisions survive threshold tuning',
+      feat3_desc: 'Manual trims, keep toggles, and exclusions stay separate with 100-step undo and redo even after recomputing thresholds.',
+      feat4_title: 'Export at source quality and keep saved files on cancel',
+      feat4_desc: 'Exports MP4 or WebM at original resolution and frame rate. Cancelling mid-batch preserves every clip already written to disk.',
+      cta_title: 'Ready to cut your next Apex recording?',
+      cta_desc: 'No account, no installer, and no cloud upload. Start reviewing locally in your browser.',
+      cta_button: 'Open Local Clipping Workspace',
+      footer_disclaimer: 'Combat candidates are detected from game audio. Preview before exporting.',
+      footer_workspace: 'Clipping Workspace',
       footer_lab: 'Model Lab'
     }
   };
 
   function formatTime(sec) {
-    const clamped = Math.max(0, sec);
+    const clamped = Math.max(0, Number.isFinite(sec) ? sec : 0);
     const mins = Math.floor(clamped / 60);
     const rem = clamped % 60;
-    const mStr = String(mins).padStart(2, '0');
-    const sStr = rem.toFixed(1).padStart(4, '0');
-    return `${mStr}:${sStr}`;
+    return `${String(mins).padStart(2, '0')}:${rem.toFixed(1).padStart(4, '0')}`;
+  }
+
+  function updateHeaderScroll() {
+    if (!els.header) return;
+    els.header.classList.toggle('is-scrolled', window.scrollY > 8);
+  }
+
+  function syncMuteIcon() {
+    if (!els.muteBtn || !els.video) return;
+    els.muteBtn.dataset.muted = els.video.muted ? 'true' : 'false';
+  }
+
+  function syncModeUI() {
+    const dict = I18N[state.lang];
+    const custom = state.isCustomVideo;
+    if (els.demoView) els.demoView.hidden = custom;
+    if (els.customView) els.customView.hidden = !custom;
+    if (els.auditionBtn) els.auditionBtn.hidden = custom;
+    if (els.reelLegend) els.reelLegend.hidden = custom;
+    if (els.reelTitle) els.reelTitle.textContent = custom ? dict.reel_title_custom : dict.reel_title;
+    if (els.reelFilmstrip) els.reelFilmstrip.hidden = custom;
+    if (els.reelCustomStrip) els.reelCustomStrip.hidden = !custom;
+    if (els.reelCandidates) els.reelCandidates.hidden = custom;
+    if (els.reelWaveform) els.reelWaveform.hidden = custom;
   }
 
   function buildReel() {
     if (!els.reelTrack) return;
     const vpWidth = els.reelViewport ? els.reelViewport.clientWidth : 1100;
-    const totalWidth = Math.max(vpWidth + 460, Math.round(state.duration * 116));
+    const totalWidth = state.isCustomVideo
+      ? Math.max(vpWidth, 320)
+      : Math.max(vpWidth + 320, Math.round(state.duration * 100));
     els.reelTrack.style.width = `${totalWidth}px`;
 
-    if (els.reelFilmstrip) {
+    if (!state.isCustomVideo && els.reelFilmstrip) {
       els.reelFilmstrip.style.backgroundSize = `${totalWidth}px 100%`;
     }
 
     els.reelRuler.innerHTML = '';
-    const stepSec = state.duration > 60 ? 10 : 2;
-    for (let t = 0; t <= state.duration; t += stepSec) {
+    const dur = Math.max(0.1, state.duration);
+    const tickCount = Math.max(4, Math.min(10, Math.floor(totalWidth / 120)));
+    const stepSec = dur / tickCount;
+    for (let i = 0; i <= tickCount; i++) {
+      const t = i === tickCount ? dur : i * stepSec;
       const tick = document.createElement('div');
       tick.className = 'reel-tick';
-      tick.style.left = `${(t / state.duration) * 100}%`;
+      tick.style.left = `${(t / dur) * 100}%`;
+      if (i === tickCount) {
+        tick.style.transform = 'translateX(calc(-100% - 6px))';
+      }
       tick.textContent = formatTime(t);
       els.reelRuler.appendChild(tick);
     }
 
     els.reelCandidates.innerHTML = '';
+    els.reelWaveform.innerHTML = '';
+    if (state.isCustomVideo) return;
+
     state.clips.forEach((clip) => {
       const block = document.createElement('div');
       block.className = 'reel-candidate-block' + (clip.keep ? '' : ' is-excluded');
       block.dataset.clipId = String(clip.id);
-      const leftPct = (clip.start / state.duration) * 100;
-      const widthPct = Math.max(3, ((clip.end - clip.start) / state.duration) * 100);
+      const leftPct = (clip.start / dur) * 100;
+      const widthPct = Math.max(3, ((clip.end - clip.start) / dur) * 100);
       block.style.left = `${leftPct}%`;
       block.style.width = `${widthPct}%`;
-      const badge = document.createElement('span');
-      badge.textContent = `#0${clip.id} · ${clip.score.toFixed(2)}`;
-      block.appendChild(badge);
       els.reelCandidates.appendChild(block);
     });
 
-    els.reelWaveform.innerHTML = '';
     const barCount = Math.max(64, Math.round(totalWidth / 9));
     for (let i = 0; i < barCount; i++) {
-      const t = (i / barCount) * state.duration;
+      const t = (i / barCount) * dur;
       const base = WAVE_PATTERN[i % WAVE_PATTERN.length];
       const inClip = state.clips.find((c) => t >= c.start && t <= c.end);
-      const pct = inClip ? Math.min(98, Math.max(58, base + 24)) : Math.min(40, base);
+      const pct = inClip ? Math.min(96, Math.max(54, base + 22)) : Math.min(38, base);
       const bar = document.createElement('div');
       bar.className = 'reel-bar' + (inClip && pct >= 70 ? ' is-hot' : pct >= 42 ? ' is-mid' : '');
       bar.style.height = `${pct}%`;
       els.reelWaveform.appendChild(bar);
+    }
+  }
+
+  async function extractCustomFilmstrip(url, duration) {
+    const canvas = els.reelCustomStrip;
+    if (!canvas || !Number.isFinite(duration) || duration <= 0) return;
+    const rev = ++state.customFilmstripRev;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const width = Math.max(320, els.reelViewport?.clientWidth || 1000);
+    const height = 84;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.scale(dpr, dpr);
+    ctx.fillStyle = '#eceef2';
+    ctx.fillRect(0, 0, width, height);
+
+    const frameCount = Math.max(4, Math.min(10, Math.round(width / 120)));
+    const tileW = width / frameCount;
+
+    const probe = document.createElement('video');
+    probe.muted = true;
+    probe.playsInline = true;
+    probe.preload = 'auto';
+    probe.src = url;
+
+    try {
+      await new Promise((resolve, reject) => {
+        probe.addEventListener('loadeddata', resolve, { once: true });
+        probe.addEventListener('error', reject, { once: true });
+      });
+      for (let i = 0; i < frameCount; i++) {
+        if (rev !== state.customFilmstripRev || !state.isCustomVideo) return;
+        const target = Math.min(Math.max(0, duration - 0.04), ((i + 0.5) / frameCount) * duration);
+        await new Promise((resolve) => {
+          const done = () => resolve();
+          probe.addEventListener('seeked', done, { once: true });
+          probe.currentTime = target;
+          setTimeout(done, 450);
+        });
+        if (rev !== state.customFilmstripRev || !state.isCustomVideo) return;
+        ctx.drawImage(probe, i * tileW, 0, tileW, height);
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.lineWidth = 1;
+        ctx.beginPath();
+        ctx.moveTo(i * tileW, 0);
+        ctx.lineTo(i * tileW, height);
+        ctx.stroke();
+      }
+    } catch {
+      // Leave clean neutral scrub surface if browser codec cannot seek offscreen probe
+    } finally {
+      probe.removeAttribute('src');
+      probe.load();
     }
   }
 
@@ -266,7 +349,9 @@
     els.clipsList.innerHTML = '';
     if (els.clipCount) {
       const keepCount = state.clips.filter((c) => c.keep).length;
-      els.clipCount.textContent = `${keepCount}/${state.clips.length} KEEP`;
+      els.clipCount.textContent = dict.keep_count
+        .replace('{keep}', String(keepCount))
+        .replace('{total}', String(state.clips.length));
     }
 
     state.clips.forEach((clip) => {
@@ -279,12 +364,11 @@
 
       const title = document.createElement('span');
       title.className = 'hud-clip-title';
-      title.textContent = `#0${clip.id} · ${formatTime(clip.start)} – ${formatTime(clip.end)}`;
+      title.textContent = `#0${clip.id} · ${formatTime(clip.start)} - ${formatTime(clip.end)}`;
 
       const sub = document.createElement('span');
       sub.className = 'hud-clip-sub';
-      const label = state.lang === 'zh' ? clip.labelZh : clip.labelEn;
-      sub.textContent = `${label} · SCORE ${clip.score.toFixed(2)}`;
+      sub.textContent = state.lang === 'zh' ? clip.labelZh : clip.labelEn;
 
       meta.appendChild(title);
       meta.appendChild(sub);
@@ -311,46 +395,46 @@
   }
 
   function seekTo(sec) {
-    const target = Math.max(0, Math.min(state.duration - 0.05, sec));
+    const target = Math.max(0, Math.min(Math.max(0, state.duration - 0.05), sec));
     state.currentTime = target;
-    if (state.hasRealVideo && els.video && els.video.readyState >= 1) {
+    if (els.video && els.video.readyState >= 1) {
       els.video.currentTime = target;
     }
   }
 
-  function recomputeDefaultClips(duration) {
-    const d = Math.max(6, duration);
-    state.clips = [
-      { id: 1, start: +(d * 0.07).toFixed(1), end: +(d * 0.30).toFixed(1), score: 0.92, keep: true, labelZh: 'G7 侦察枪近距连射', labelEn: 'G7 Scout Burst' },
-      { id: 2, start: +(d * 0.37).toFixed(1), end: +(d * 0.64).toFixed(1), score: 0.96, keep: true, labelZh: '红甲交火 · 连续枪声候选', labelEn: 'Close Combat Volley' },
-      { id: 3, start: +(d * 0.74).toFixed(1), end: +(d * 0.93).toFixed(1), score: 0.78, keep: false, labelZh: '换弹与远处零星枪声', labelEn: 'Distant Gunfire' }
-    ];
-  }
-
-  function loadVideoSrc(url, name, isBuiltIn) {
+  function loadVideoSrc(url, name, isCustom) {
     if (state.objectUrl && state.objectUrl !== url) {
       URL.revokeObjectURL(state.objectUrl);
       state.objectUrl = null;
     }
-    if (!isBuiltIn) {
+    if (isCustom) {
       state.objectUrl = url;
     }
+    state.isCustomVideo = isCustom;
+    state.auditionEnd = null;
+    state.customFilmstripRev++;
+    syncModeUI();
 
     els.video.src = url;
-    els.video.classList.add('is-active');
-    if (els.canvas) els.canvas.classList.add('is-hidden');
-    state.hasRealVideo = true;
-
     if (els.filename) els.filename.textContent = name;
-    if (els.sourceBadge) {
-      els.sourceBadge.textContent = I18N[state.lang].hud_source_real;
-    }
+    if (isCustom && els.customFilename) els.customFilename.textContent = name;
 
     els.video.addEventListener('loadedmetadata', function onMeta() {
       els.video.removeEventListener('loadedmetadata', onMeta);
       if (Number.isFinite(els.video.duration) && els.video.duration > 0) {
         state.duration = els.video.duration;
-        recomputeDefaultClips(state.duration);
+      }
+      if (isCustom) {
+        if (els.customDuration) els.customDuration.textContent = `${formatTime(state.duration)} (${state.duration.toFixed(1)}s)`;
+        if (els.customResolution) {
+          els.customResolution.textContent = els.video.videoWidth && els.video.videoHeight
+            ? `${els.video.videoWidth} × ${els.video.videoHeight}`
+            : '--';
+        }
+        buildReel();
+        extractCustomFilmstrip(url, state.duration);
+      } else {
+        state.clips = BUILTIN_CLIPS.map((c) => ({ ...c }));
         renderClipsList();
         buildReel();
       }
@@ -360,59 +444,34 @@
     });
   }
 
-  async function tryLoadServerDemo() {
-    if (els.video && els.video.readyState >= 1 && Number.isFinite(els.video.duration) && els.video.duration > 0) {
-      state.duration = els.video.duration;
-      recomputeDefaultClips(state.duration);
-      renderClipsList();
-      buildReel();
-    } else if (els.video) {
-      els.video.addEventListener('loadedmetadata', () => {
-        if (Number.isFinite(els.video.duration) && els.video.duration > 0) {
-          state.duration = els.video.duration;
-          recomputeDefaultClips(state.duration);
-          renderClipsList();
-          buildReel();
-        }
-      }, { once: true });
-    }
-
-    try {
-      const res = await fetch('/demo/manifest.json', { cache: 'no-store' });
-      if (!res.ok) return;
-      const manifest = await res.json();
-      loadVideoSrc('/demo/recording.mp4', manifest.name || 'demo_recording.mp4', true);
-    } catch {
-      // Built-in demo-apex-clip.mp4 is already loaded
-    }
-  }
-
   function tick(ts) {
     const dt = Math.min(0.1, (ts - state.lastFrameTs) / 1000);
     state.lastFrameTs = ts;
 
-    if (state.hasRealVideo && els.video && els.video.readyState >= 2) {
+    if (els.video && els.video.readyState >= 2) {
       state.currentTime = els.video.currentTime;
-      if (els.video.duration) state.duration = els.video.duration;
-      if (state.auditionEnd !== null && state.currentTime >= state.auditionEnd) {
+      if (Number.isFinite(els.video.duration) && els.video.duration > 0) {
+        state.duration = els.video.duration;
+      }
+      if (!state.isCustomVideo && state.auditionEnd !== null && state.currentTime >= state.auditionEnd) {
         state.auditionEnd = null;
         els.video.pause();
         state.playing = false;
         if (els.playBtn) els.playBtn.textContent = '▶';
       }
     } else if (state.playing) {
-      state.currentTime = (state.currentTime + dt) % state.duration;
+      state.currentTime = (state.currentTime + dt) % Math.max(0.1, state.duration);
     }
 
     if (els.timecode) {
       els.timecode.textContent = `${formatTime(state.currentTime)} / ${formatTime(state.duration)}`;
     }
 
-    // Scroll game timeline reel smoothly while keeping track flush within viewport bounds
     if (els.reelViewport && els.reelTrack) {
       const vpWidth = els.reelViewport.clientWidth;
-      const trackWidth = Math.max(vpWidth + 320, els.reelTrack.clientWidth || 1280);
-      const px = (state.currentTime / state.duration) * trackWidth;
+      const trackWidth = Math.max(vpWidth, els.reelTrack.clientWidth || vpWidth);
+      const frac = state.duration > 0 ? Math.max(0, Math.min(1, state.currentTime / state.duration)) : 0;
+      const px = frac * trackWidth;
       const minTranslate = vpWidth - trackWidth;
       const translateX = Math.max(minTranslate, Math.min(0, vpWidth * 0.5 - px));
       const headPx = px + translateX;
@@ -423,29 +482,17 @@
       }
     }
 
-    // Active candidate highlight & gunshot score meter
-    const activeClip = state.clips.find((c) => state.currentTime >= c.start && state.currentTime <= c.end);
-    if (els.candidatePill) {
-      els.candidatePill.textContent = activeClip ? `CANDIDATE #0${activeClip.id}` : 'SCANNING AUDIO';
-      els.candidatePill.classList.toggle('is-hot', Boolean(activeClip));
+    if (!state.isCustomVideo) {
+      const activeClip = state.clips.find((c) => state.currentTime >= c.start && state.currentTime <= c.end);
+      document.querySelectorAll('.hud-clip-item').forEach((el) => {
+        const isPlaying = activeClip && Number(el.dataset.clipId) === activeClip.id;
+        el.classList.toggle('is-playing', Boolean(isPlaying));
+      });
+      document.querySelectorAll('.reel-candidate-block').forEach((el) => {
+        const isActive = activeClip && Number(el.dataset.clipId) === activeClip.id;
+        el.classList.toggle('is-active', Boolean(isActive));
+      });
     }
-
-    const baseWave = 0.18 + 0.12 * Math.sin(state.currentTime * 5.5);
-    const liveScore = activeClip
-      ? Math.min(0.99, activeClip.score - 0.05 + 0.05 * Math.abs(Math.sin(state.currentTime * 11)))
-      : Math.max(0.06, baseWave);
-
-    if (els.meterFill) els.meterFill.style.width = `${Math.round(liveScore * 100)}%`;
-    if (els.scoreVal) els.scoreVal.textContent = liveScore.toFixed(2);
-
-    document.querySelectorAll('.hud-clip-item').forEach((el) => {
-      const isPlaying = activeClip && Number(el.dataset.clipId) === activeClip.id;
-      el.classList.toggle('is-playing', Boolean(isPlaying));
-    });
-    document.querySelectorAll('.reel-candidate-block').forEach((el) => {
-      const isActive = activeClip && Number(el.dataset.clipId) === activeClip.id;
-      el.classList.toggle('is-active', Boolean(isActive));
-    });
 
     requestAnimationFrame(tick);
   }
@@ -454,8 +501,8 @@
     if (!els.reelViewport || !els.reelTrack) return;
     const rect = els.reelViewport.getBoundingClientRect();
     const vpWidth = els.reelViewport.clientWidth;
-    const trackWidth = els.reelTrack.clientWidth || 1280;
-    const currentPx = (state.currentTime / state.duration) * trackWidth;
+    const trackWidth = Math.max(vpWidth, els.reelTrack.clientWidth || vpWidth);
+    const currentPx = (state.currentTime / Math.max(0.1, state.duration)) * trackWidth;
     const minTranslate = vpWidth - trackWidth;
     const translateX = Math.max(minTranslate, Math.min(0, vpWidth * 0.5 - currentPx));
     const localX = clientX - rect.left;
@@ -465,12 +512,15 @@
   }
 
   function bindEvents() {
+    window.addEventListener('scroll', updateHeaderScroll, { passive: true });
+    window.addEventListener('resize', () => buildReel());
+
     if (els.playBtn) {
       els.playBtn.addEventListener('click', () => {
         state.auditionEnd = null;
         state.playing = !state.playing;
         els.playBtn.textContent = state.playing ? '❚❚' : '▶';
-        if (state.hasRealVideo && els.video) {
+        if (els.video) {
           if (state.playing) els.video.play().catch(() => {});
           else els.video.pause();
         }
@@ -480,19 +530,20 @@
     if (els.muteBtn && els.video) {
       els.muteBtn.addEventListener('click', () => {
         els.video.muted = !els.video.muted;
-        els.muteBtn.textContent = els.video.muted ? '🔇' : '🔊';
+        syncMuteIcon();
       });
     }
 
     if (els.auditionBtn) {
       els.auditionBtn.addEventListener('click', () => {
+        if (state.isCustomVideo) return;
         const active = state.clips.find((c) => state.currentTime >= c.start && state.currentTime <= c.end) || state.clips[0];
         if (!active) return;
         state.auditionEnd = active.end;
         seekTo(active.start);
         state.playing = true;
         if (els.playBtn) els.playBtn.textContent = '❚❚';
-        if (state.hasRealVideo && els.video) els.video.play().catch(() => {});
+        if (els.video) els.video.play().catch(() => {});
       });
     }
 
@@ -502,8 +553,7 @@
         scrubFromClientX(e.clientX);
       });
       window.addEventListener('pointermove', (e) => {
-        if (!state.isDraggingReel) return;
-        scrubFromClientX(e.clientX);
+        if (state.isDraggingReel) scrubFromClientX(e.clientX);
       });
       window.addEventListener('pointerup', () => {
         state.isDraggingReel = false;
@@ -515,9 +565,15 @@
       els.fileInput.addEventListener('change', (e) => {
         const file = e.target.files && e.target.files[0];
         if (file) {
-          const url = URL.createObjectURL(file);
-          loadVideoSrc(url, file.name, false);
+          loadVideoSrc(URL.createObjectURL(file), file.name, true);
         }
+      });
+    }
+
+    if (els.resetDemoBtn) {
+      els.resetDemoBtn.addEventListener('click', () => {
+        if (els.fileInput) els.fileInput.value = '';
+        loadVideoSrc('demo-apex-clip.mp4', 'demo-apex-clip.mp4', false);
       });
     }
 
@@ -534,20 +590,26 @@
         els.viewport.classList.remove('is-dragover');
         const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
         if (file) {
-          const url = URL.createObjectURL(file);
-          loadVideoSrc(url, file.name, false);
+          loadVideoSrc(URL.createObjectURL(file), file.name, true);
         }
       });
     }
 
     if (els.walkSteps && els.walkVideo) {
+      const activateStep = (step) => {
+        els.walkSteps.forEach((s) => s.classList.remove('is-active'));
+        step.classList.add('is-active');
+        const sec = Number(step.dataset.seek || 0);
+        els.walkVideo.currentTime = sec;
+        els.walkVideo.play().catch(() => {});
+      };
       els.walkSteps.forEach((step) => {
-        step.addEventListener('click', () => {
-          els.walkSteps.forEach((s) => s.classList.remove('is-active'));
-          step.classList.add('is-active');
-          const sec = Number(step.dataset.seek || 0);
-          els.walkVideo.currentTime = sec;
-          els.walkVideo.play().catch(() => {});
+        step.addEventListener('click', () => activateStep(step));
+        step.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault();
+            activateStep(step);
+          }
         });
       });
     }
@@ -571,18 +633,33 @@
       const key = el.getAttribute('data-i18n-html');
       if (dict[key]) el.innerHTML = dict[key];
     });
-    if (els.sourceBadge) {
-      els.sourceBadge.textContent = state.hasRealVideo ? dict.hud_source_real : dict.hud_source_demo;
-    }
     if (els.langToggle) {
       els.langToggle.textContent = lang === 'zh' ? 'EN' : '中文';
     }
+    syncModeUI();
     renderClipsList();
   }
 
+  syncMuteIcon();
+  syncModeUI();
   renderClipsList();
   buildReel();
   bindEvents();
-  tryLoadServerDemo();
+  updateHeaderScroll();
+
+  if (els.video) {
+    if (els.video.readyState >= 1 && Number.isFinite(els.video.duration) && els.video.duration > 0) {
+      state.duration = els.video.duration;
+      buildReel();
+    } else {
+      els.video.addEventListener('loadedmetadata', () => {
+        if (!state.isCustomVideo && Number.isFinite(els.video.duration) && els.video.duration > 0) {
+          state.duration = els.video.duration;
+          buildReel();
+        }
+      }, { once: true });
+    }
+  }
+
   requestAnimationFrame(tick);
 })();

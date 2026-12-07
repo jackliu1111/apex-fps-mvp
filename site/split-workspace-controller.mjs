@@ -581,3 +581,53 @@ export function canAcceptWorkspaceDrop({
 } = {}) {
   return Boolean(hasFiles) && page === 'clipping';
 }
+
+const REVIEW_TOOLBAR_ALL_CONTROL_IDS = Object.freeze([
+  'overview',
+  'play-pause',
+  'play-selection',
+  'prev-candidate',
+  'next-candidate',
+  'player-mute',
+  'player-volume',
+  'player-fullscreen',
+  'toggle-current-clip',
+  'aim-review-btn',
+  'quick-manual',
+  'undo-selection',
+  'redo-selection',
+  'quick-set-start',
+  'quick-set-end',
+  'exclude-selection',
+  'show-excluded',
+  'prediction-zoom-out',
+  'prediction-zoom',
+  'quick-fit-clip',
+  'source-fit',
+  'export-format',
+  'export',
+]);
+
+const REVIEW_TOOLBAR_LOADED_DEFAULT_ENABLED_IDS = Object.freeze([
+  'player-mute',
+  'player-volume',
+  'quick-manual',
+  'show-excluded',
+  'export-format',
+]);
+
+const REVIEW_TOOLBAR_POPOVER_IDS = Object.freeze([
+  'timeline-more-menu',
+  'timeline-layers-menu',
+]);
+
+export function resolveReviewToolbarState({ hasSource = false } = {}) {
+  const loaded = Boolean(hasSource);
+  return Object.freeze({
+    hasSource: loaded,
+    disabledControlIds: loaded ? Object.freeze([]) : REVIEW_TOOLBAR_ALL_CONTROL_IDS,
+    enabledControlIds: loaded ? REVIEW_TOOLBAR_LOADED_DEFAULT_ENABLED_IDS : Object.freeze([]),
+    popoverIds: REVIEW_TOOLBAR_POPOVER_IDS,
+    popoversDisabled: !loaded,
+  });
+}
