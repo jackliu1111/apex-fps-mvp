@@ -1,20 +1,21 @@
 /* Ephemeral Aim Review Floating Window — Monochrome Pure-White Rounded Workbench (in-memory only) */
 .aim-float-window {
   position: fixed;
-  top: 62px;
+  top: 56px;
   left: 50%;
   transform: translateX(-50%);
   z-index: 1120;
   width: min(1040px, calc(100vw - 36px));
   max-width: calc(100vw - 16px);
-  max-height: calc(100vh - 76px);
+  max-height: calc(100dvh - 72px);
   display: flex;
   flex-direction: column;
   pointer-events: auto;
 }
 .aim-float-window[data-size="expanded"] {
+  top: 18px;
   width: min(1360px, calc(100vw - 28px));
-  max-height: calc(100vh - 48px);
+  max-height: calc(100dvh - 36px);
 }
 .aim-float-window[data-positioned="true"] {
   transform: none;
@@ -47,12 +48,12 @@
   backdrop-filter: blur(18px);
   -webkit-backdrop-filter: blur(18px);
   color: var(--text, #18181b);
-  border: 1px solid var(--border, #e5e7eb);
+  border: 1px solid rgba(15, 23, 42, 0.12);
   border-radius: 16px;
   box-shadow:
-    0 20px 54px rgba(15, 23, 42, 0.16),
-    0 4px 16px rgba(15, 23, 42, 0.06),
-    0 0 0 1px rgba(255, 255, 255, 0.65) inset;
+    0 24px 64px rgba(15, 23, 42, 0.22),
+    0 6px 20px rgba(15, 23, 42, 0.08),
+    0 0 0 1px rgba(255, 255, 255, 0.72) inset;
   display: flex;
   flex-direction: column;
   overflow: hidden;

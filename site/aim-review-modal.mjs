@@ -526,24 +526,24 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
       ctx.beginPath();
       ctx.arc(cx, cy, r * unitPx, 0, Math.PI * 2);
       if (r === 1) {
-        ctx.fillStyle = 'rgba(22, 163, 74, 0.09)';
+        ctx.fillStyle = 'rgba(22, 163, 74, 0.1)';
         ctx.fill();
-        ctx.strokeStyle = 'rgba(22, 163, 74, 0.62)';
+        ctx.strokeStyle = 'rgba(22, 163, 74, 0.68)';
         ctx.lineWidth = 1.5;
       } else {
-        ctx.strokeStyle = 'rgba(113, 113, 122, 0.22)';
+        ctx.strokeStyle = 'rgba(82, 82, 91, 0.34)';
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 4]);
       }
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = '#71717a';
-      ctx.font = '10px "Inter", -apple-system, sans-serif';
+      ctx.fillStyle = '#52525b';
+      ctx.font = '500 11px "Inter", -apple-system, sans-serif';
       ctx.fillText(`${r}×`, cx + r * unitPx + 3, cy - 3);
     });
 
     // Crosshair axes
-    ctx.strokeStyle = 'rgba(113, 113, 122, 0.24)';
+    ctx.strokeStyle = 'rgba(82, 82, 91, 0.32)';
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(10, cy); ctx.lineTo(w - 10, cy);

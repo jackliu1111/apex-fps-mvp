@@ -61,7 +61,7 @@
             <div class="sidebar-intake-zone">
               <div class="sidebar-primary-bar">
                 <div class="row queue-heading-actions">
-                  <button id="import-files" class="primary" disabled title="Import Videos" data-i18n-title="import_files"><svg class="import-files-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M12 9v6m-3-3 3-3 3 3"/></svg><span class="import-files-label" data-i18n="import_files">Import Videos</span><span class="import-files-mode-tag" data-i18n="intake_mode_manual_tag">Manual</span></button>
+                  <button id="import-files" class="primary" disabled title="Import Videos" data-i18n-title="import_files"><svg class="import-files-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2.5"/><path d="M12 9v6m-3-3 3-3 3 3"/></svg><span class="import-files-label" data-i18n="import_files">Import Videos</span></button>
                 </div>
                 <button id="sidebar-collapse-toggle" class="quiet sidebar-collapse-toggle" type="button" aria-expanded="true" aria-controls="queue" title="Collapse library sidebar" aria-label="Collapse library sidebar" data-i18n-title="sidebar_collapse_title" data-i18n-aria="sidebar_collapse_title"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M9 4v16"/></svg></button>
                 <button id="library-drawer-close" class="quiet library-drawer-close" type="button" title="Close recording library" aria-label="Close recording library" data-i18n-title="drawer_close_title" data-i18n-aria="drawer_close_title"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>
@@ -161,13 +161,12 @@
             <svg class="welcome-mark" viewBox="60 0 1080 1080" aria-hidden="true"><rect class="brand-lens" x="270" y="450" width="660" height="350" rx="90"/><use class="brand-body" href="#brand-icon-path"/></svg>
           </div>
           <h2 id="welcome-greeting" class="welcome-greeting" data-i18n="welcome_greeting">Ready to clip your next highlight?</h2>
-          <p id="welcome-subtitle" class="welcome-subtitle" data-i18n="welcome_subtitle">Choose how match recordings enter your workspace—automatic folder watch or manual import.</p>
+          <p id="welcome-subtitle" class="welcome-subtitle" data-i18n="welcome_subtitle">Choose how match recordings enter your workspace: automatic folder watch or manual import.</p>
           <div id="welcome-methods" class="welcome-methods">
             <article id="welcome-watch-card" class="welcome-method-card welcome-method-auto">
               <div class="welcome-method-head">
                 <span class="welcome-method-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7Z"/><path d="M14.5 11.5a3 3 0 0 1 0 4.2M17 9.8a5.4 5.4 0 0 1 0 7.6"/></svg></span>
                 <strong class="welcome-method-title" data-i18n="welcome_auto_title">Watch Recording Folder</strong>
-                <span class="welcome-method-badge welcome-method-badge-auto" data-i18n="welcome_auto_badge">No manual import</span>
               </div>
               <p id="welcome-watch-desc" class="welcome-method-desc" data-i18n="welcome_auto_desc">Grant read-only access once to your OBS / NVIDIA capture folder. New recordings appear automatically after you stop recording.</p>
               <button id="welcome-watch-btn" class="welcome-method-cta" type="button">
@@ -179,7 +178,6 @@
               <div class="welcome-method-head">
                 <span class="welcome-method-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 4v16M17 4v16M3 9h4m10 0h4M3 15h4m10 0h4"/></svg></span>
                 <strong class="welcome-method-title" data-i18n="welcome_manual_title">Import Local Videos</strong>
-                <span class="welcome-method-badge welcome-method-badge-manual" data-i18n="welcome_manual_badge">Manual · one-time</span>
               </div>
               <p class="welcome-method-desc" data-i18n="welcome_manual_desc">Pick or drag-and-drop existing MP4 / MKV recordings directly. No folder binding required.</p>
               <button id="welcome-import-btn" class="welcome-method-cta welcome-method-cta-primary" type="button">
@@ -314,7 +312,7 @@
       <p id="output-directory" class="muted" data-i18n="output_dir_hint">Please choose an output folder on first export; subsequent batches in this session will reuse it.</p>
       <div id="export-batches"></div>
     </section>
-    <footer class="workspace-footer"><span data-i18n="footer_tag">Apex Local Cut · Local Video Clipping Workspace</span><span data-i18n="footer_disclaimer">Combat segments are detected from game audio—preview before exporting.</span></footer>
+    <footer class="workspace-footer"><span data-i18n="footer_tag">Apex Local Cut · Local Video Clipping Workspace</span><span data-i18n="footer_disclaimer">Combat segments are detected from game audio. Preview before exporting.</span></footer>
   </main>
   <div id="aim-review-modal" class="aim-float-window" role="dialog" aria-modal="false" aria-label="Aim Review Floating Window" data-i18n-aria="aim_modal_aria" data-size="compact" hidden>
     <div class="aim-float-shell">
@@ -367,7 +365,7 @@
         <div class="aim-upper-grid">
           <div class="aim-card">
             <div class="aim-card-head">
-              <div class="aim-card-title"><span class="aim-view-num">1</span><span data-i18n="aim_view1_title">Combat Overlay</span></div>
+              <div class="aim-card-title"><span data-i18n="aim_view1_title">Combat Overlay</span></div>
               <div class="aim-toggles">
                 <label><input type="checkbox" data-aim-opt="tether" checked> <span data-i18n="aim_opt_tether">Error tether</span></label>
                 <label><input type="checkbox" data-aim-opt="vel" checked> <span data-i18n="aim_opt_vel">Motion vector</span></label>
@@ -401,7 +399,7 @@
 
           <div class="aim-card">
             <div class="aim-card-head">
-              <div class="aim-card-title"><span class="aim-view-num">2</span><span data-i18n="aim_view2_title">Target Radar</span></div>
+              <div class="aim-card-title"><span data-i18n="aim_view2_title">Target Radar</span></div>
               <div class="aim-segmented" role="group" aria-label="Radar coordinate mode">
                 <button type="button" class="aim-seg-btn" data-aim-radar-mode="aligned2d" title="1" data-i18n="aim_radar_mode_2d">2D Vel</button>
                 <button type="button" class="aim-seg-btn active" data-aim-radar-mode="alignedH" title="2" data-i18n="aim_radar_mode_h">Horizontal</button>
@@ -417,7 +415,7 @@
 
         <div class="aim-card">
           <div class="aim-card-head">
-            <div class="aim-card-title"><span class="aim-view-num">3</span><span data-i18n="aim_view3_title">Tracking Curves</span></div>
+            <div class="aim-card-title"><span data-i18n="aim_view3_title">Tracking Curves</span></div>
             <div class="aim-segmented" role="group" aria-label="Timeline axis">
               <button type="button" class="aim-seg-btn active" data-aim-axis="y" data-i18n="aim_axis_y">Vertical Y</button>
               <button type="button" class="aim-seg-btn" data-aim-axis="x" data-i18n="aim_axis_x">Horizontal X</button>
