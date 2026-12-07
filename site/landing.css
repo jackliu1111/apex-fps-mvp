@@ -1,38 +1,39 @@
-/* Apex Local Cut Portal — Refined Light Pixel-Anime Aesthetic
-   Combines crisp pixel-anime craft (dot-matrix canvas, 2px ink frames, hard offset shadows, tactile press, playful pink/blue/green accents)
-   with our clean layout structure, unobstructed 16:9 stage, 3-size typography discipline, and responsive hygiene. */
+/* Apex Local Cut Portal — Vibrant Light Pixel-Anime Arcade Aesthetic
+   Deep anime indigo lineart (#1a1b33), manga sky-grid canvas (#f6f8ff), crisp 8-bit pixel window chrome,
+   sakura-pink / sky-cyan / star-gold / mint accents, stepped tactile pixel press, and clean 3-size typography. */
 :root {
   color-scheme: light;
-  --ground: #f7f8fa;
-  --ground-tint: #eef2f8;
+  --ground: #f6f8ff;
+  --ground-tint: #ebf1ff;
   --surface: #ffffff;
-  --surface-low: #f3f4f6;
-  --well: #f5f6f8;
-  --border: #d4d4d8;
-  --ink: #18181b;
-  --ink-soft: #27272a;
-  --muted: #52525b;
+  --surface-low: #eef2ff;
+  --well: #f2f5fc;
+  --border: #cbd5e1;
+  --ink: #1a1b33;
+  --ink-soft: #2b2d52;
+  --muted: #474a66;
 
-  /* Pixel-Anime Palette Accents */
-  --pa-pink: #e11d48;
-  --pa-pink-soft: #ffe4e6;
+  /* Vibrant Pixel-Anime Palette */
+  --pa-pink: #ff2e63;
+  --pa-pink-soft: #ffe4ec;
   --pa-blue: #2563eb;
-  --pa-blue-bright: #3b82f6;
+  --pa-cyan: #38bdf8;
   --pa-blue-soft: #dbeafe;
   --pa-gold: #b45309;
+  --pa-gold-bright: #fbbf24;
   --pa-gold-soft: #fef3c7;
-  --pa-green: #15803d;
-  --pa-green-soft: #dcfce7;
-  --gunshot: #dc3b26;
-  --wave: #7b8391;
-  --impact: #cf922c;
+  --pa-green: #059669;
+  --pa-green-bright: #34d399;
+  --pa-green-soft: #d1fae5;
+  --gunshot: #ff3355;
+  --wave: #64748b;
+  --impact: #f59e0b;
 
   /* Strict 3-size body scale below hero (plus hero H1 & navbar wordmark) */
   --text-heading: clamp(24px, 2.5vw, 30px);
   --text-body: 15px;
   --text-sm: 13px;
 
-  --ease: cubic-bezier(0.22, 1, 0.36, 1);
   --font-sans: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --font-pixel: "JetBrains Mono", "SF Mono", "Menlo", "Monaco", "Consolas", "PingFang SC", "Microsoft YaHei", monospace;
 }
@@ -55,12 +56,12 @@ body {
   line-height: 1.6;
   font-variant-numeric: tabular-nums;
   background-color: var(--ground);
-  /* Signature pixel dot-matrix & drafting grid texture */
+  /* Crisp Japanese manga-grid + pixel dot-matrix canvas */
   background-image:
-    radial-gradient(rgba(24, 24, 27, 0.09) 1px, transparent 1px),
-    linear-gradient(to right, rgba(24, 24, 27, 0.028) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(24, 24, 27, 0.028) 1px, transparent 1px);
-  background-size: 20px 20px, 80px 80px, 80px 80px;
+    radial-gradient(rgba(37, 99, 235, 0.16) 1px, transparent 1px),
+    linear-gradient(to right, rgba(37, 99, 235, 0.045) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(37, 99, 235, 0.045) 1px, transparent 1px);
+  background-size: 16px 16px, 64px 64px, 64px 64px;
   -webkit-font-smoothing: antialiased;
   overflow-x: hidden;
 }
@@ -83,7 +84,7 @@ button {
 button:focus-visible,
 a:focus-visible,
 [tabindex]:focus-visible {
-  outline: 2px solid var(--pa-blue-bright);
+  outline: 2px solid var(--pa-pink);
   outline-offset: 2px;
 }
 
@@ -93,7 +94,7 @@ a:focus-visible,
 }
 
 /* ==========================================================================
-   Header — Seamless at y = 0, crisp ink rule & frosted white on scroll
+   Header — Seamless Sky Bleed at y = 0, Indigo Pixel Bar on Scroll
    ========================================================================== */
 .site-header {
   position: sticky;
@@ -101,15 +102,15 @@ a:focus-visible,
   z-index: 60;
   background: transparent;
   border-bottom: 2px solid transparent;
-  transition: background-color 160ms var(--ease), border-color 160ms var(--ease), box-shadow 160ms var(--ease);
+  transition: background-color 140ms ease-out, border-color 140ms ease-out, box-shadow 140ms ease-out;
 }
 
 .site-header.is-scrolled {
-  background: rgba(255, 255, 255, 0.92);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
   border-bottom-color: var(--ink);
-  box-shadow: 0 4px 0 rgba(24, 24, 27, 0.06);
+  box-shadow: 0 4px 0 rgba(26, 27, 51, 0.08);
 }
 
 .header-inner {
@@ -136,39 +137,41 @@ a:focus-visible,
 .brand-mark {
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 32px;
+  height: 32px;
   background: var(--ink);
   color: #ffffff;
   border: 2px solid var(--ink);
-  box-shadow: 2px 2px 0 var(--pa-blue-bright);
+  box-shadow: 3px 3px 0 var(--pa-cyan), inset 0 2px 0 rgba(255, 255, 255, 0.2);
   flex-shrink: 0;
 }
 
 .brand-mark svg {
-  width: 21px;
-  height: 21px;
+  width: 22px;
+  height: 22px;
 }
 
 .nav-links {
   display: flex;
   align-items: center;
-  gap: 24px;
+  gap: 22px;
+  font-family: var(--font-pixel);
   font-size: var(--text-sm);
-  font-weight: 600;
+  font-weight: 700;
   color: var(--muted);
   white-space: nowrap;
 }
 
 .nav-links a {
-  padding: 2px 0;
+  padding: 3px 4px;
   border-bottom: 2px solid transparent;
-  transition: color 140ms var(--ease), border-color 140ms var(--ease);
+  transition: color 120ms ease-out, border-color 120ms ease-out, background-color 120ms ease-out;
 }
 
 .nav-links a:hover {
-  color: var(--pa-blue);
-  border-bottom-color: var(--pa-blue);
+  color: var(--pa-pink);
+  border-bottom-color: var(--pa-pink);
+  background: rgba(255, 228, 236, 0.5);
 }
 
 .header-actions {
@@ -179,7 +182,7 @@ a:focus-visible,
   flex-shrink: 0;
 }
 
-/* Tactile Pixel-Anime Buttons */
+/* Tactile 8-Bit Arcade Buttons (Stepped Pixel Press + Top Bevel) */
 .icon-btn,
 .quiet-btn {
   display: inline-flex;
@@ -189,11 +192,11 @@ a:focus-visible,
   background: var(--surface);
   color: var(--ink);
   border: 2px solid var(--ink);
-  box-shadow: 2px 2px 0 var(--ink);
+  box-shadow: 2px 2px 0 var(--ink), inset 0 -2px 0 rgba(26, 27, 51, 0.08);
   font-family: var(--font-pixel);
   font-size: var(--text-sm);
   font-weight: 700;
-  transition: transform 120ms var(--ease), box-shadow 120ms var(--ease), background-color 140ms var(--ease);
+  transition: transform 90ms steps(2), box-shadow 90ms steps(2), background-color 120ms ease-out;
 }
 
 .icon-btn {
@@ -212,7 +215,7 @@ a:focus-visible,
 
 .icon-btn:hover,
 .quiet-btn:hover {
-  background: var(--pa-blue-soft);
+  background: var(--pa-gold-soft);
   transform: translate(-1px, -1px);
   box-shadow: 3px 3px 0 var(--ink);
 }
@@ -227,40 +230,48 @@ a:focus-visible,
   display: inline-flex;
   align-items: center;
   justify-content: center;
+  gap: 8px;
   height: 36px;
   padding: 0 16px;
   background: var(--ink);
   color: #ffffff;
   border: 2px solid var(--ink);
-  box-shadow: 4px 4px 0 var(--pa-blue-bright);
+  box-shadow: 4px 4px 0 var(--pa-cyan), inset 0 2px 0 rgba(255, 255, 255, 0.22);
   font-family: var(--font-pixel);
   font-size: var(--text-sm);
   font-weight: 700;
   white-space: nowrap;
-  transition: transform 120ms var(--ease), box-shadow 120ms var(--ease), background-color 140ms var(--ease);
+  transition: transform 90ms steps(2), box-shadow 90ms steps(2), background-color 120ms ease-out;
 }
 
 .primary-btn:hover {
   background: var(--ink-soft);
   color: #ffffff;
   transform: translate(-2px, -2px);
-  box-shadow: 6px 6px 0 var(--pa-pink);
+  box-shadow: 6px 6px 0 var(--pa-pink), inset 0 2px 0 rgba(255, 255, 255, 0.26);
 }
 
 .primary-btn:active {
   transform: translate(2px, 2px);
-  box-shadow: 2px 2px 0 var(--pa-blue-bright);
+  box-shadow: 2px 2px 0 var(--pa-gold-bright);
 }
 
 .primary-btn--lg {
-  height: 44px;
+  height: 46px;
   padding: 0 24px;
   font-size: var(--text-body);
 }
 
+.primary-btn--lg::before {
+  content: "▶";
+  color: var(--pa-gold-bright);
+  font-size: var(--text-sm);
+  line-height: 1;
+}
+
 .primary-btn--full {
   width: 100%;
-  height: 38px;
+  height: 40px;
 }
 
 .text-link {
@@ -271,7 +282,7 @@ a:focus-visible,
   font-size: var(--text-sm);
   font-weight: 700;
   color: var(--pa-blue);
-  transition: color 140ms var(--ease);
+  transition: color 120ms ease-out;
 }
 
 .text-link:hover {
@@ -279,25 +290,45 @@ a:focus-visible,
 }
 
 /* ==========================================================================
-   Hero — Seamless Pixel-Grid Canvas + Monumental Centered Headline
+   Hero — Anime Pastel Sky Horizon + Halftone + 8-Bit Sparkles
    ========================================================================== */
 .hero {
+  position: relative;
   margin-top: -64px;
-  padding: 96px 0 44px;
+  padding: 96px 0 46px;
   background:
-    radial-gradient(ellipse 72% 40% at 50% 0%, rgba(59, 130, 246, 0.1) 0%, rgba(225, 29, 72, 0.04) 45%, rgba(247, 248, 250, 0) 75%);
+    radial-gradient(ellipse 80% 48% at 50% 0%, rgba(56, 189, 248, 0.22) 0%, rgba(255, 46, 99, 0.08) 44%, rgba(246, 248, 255, 0) 76%),
+    linear-gradient(180deg, #e8f1ff 0%, rgba(246, 248, 255, 0) 48%);
 }
 
 .hero-center {
+  position: relative;
   text-align: center;
   max-width: 880px;
+}
+
+.px-sparkle {
+  position: absolute;
+  top: 8px;
+  width: 34px;
+  height: 34px;
+  pointer-events: none;
+}
+
+.px-sparkle--left {
+  left: -10px;
+}
+
+.px-sparkle--right {
+  right: -10px;
+  top: 22px;
 }
 
 .hero-title {
   margin: 0;
   font-size: clamp(30px, 4.3vw, 50px);
   font-weight: 850;
-  line-height: 1.18;
+  line-height: 1.2;
   letter-spacing: -0.025em;
   color: var(--ink);
   text-wrap: balance;
@@ -305,19 +336,20 @@ a:focus-visible,
 
 .title-accent {
   display: inline-block;
-  padding: 0 10px 2px;
-  margin: 0 4px;
+  padding: 1px 11px 3px;
+  margin: 0 11px 0 6px;
   color: var(--pa-pink);
   background: var(--pa-pink-soft);
   border: 2px solid var(--ink);
-  box-shadow: 4px 4px 0 var(--ink);
+  box-shadow: 3px 3px 0 var(--pa-gold-bright), 5px 5px 0 var(--ink);
 }
 
 .hero-desc {
   margin: 16px auto 24px;
-  max-width: 58ch;
+  max-width: 64ch;
   font-size: var(--text-body);
   color: var(--muted);
+  text-wrap: balance;
 }
 
 .hero-cta {
@@ -326,7 +358,7 @@ a:focus-visible,
 }
 
 /* ==========================================================================
-   Wide Interactive Pixel-Anime NLE Stage (Unobstructed 16:9 Frame)
+   Pixel-Anime Window Chrome & Wide Interactive Gameplay Stage
    ========================================================================== */
 .showcase-wrap {
   margin-top: 28px;
@@ -337,18 +369,79 @@ a:focus-visible,
   background: var(--surface);
   border: 2px solid var(--ink);
   box-shadow: 6px 6px 0 var(--ink);
-  padding: 16px;
+  overflow: hidden;
 }
 
-.workbench-shell::after {
+.px-window-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 14px;
+  background: var(--ink);
+  color: #ffffff;
+  border-bottom: 2px solid var(--ink);
+  box-shadow: inset 0 2px 0 rgba(255, 255, 255, 0.14);
+  position: relative;
+}
+
+.px-window-bar::after {
   content: "";
   position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 6px;
-  height: 6px;
-  background: var(--pa-pink);
-  pointer-events: none;
+  left: 0;
+  right: 0;
+  bottom: -2px;
+  height: 3px;
+  background: linear-gradient(90deg, var(--pa-pink) 0 33%, var(--pa-gold-bright) 33% 66%, var(--pa-cyan) 66% 100%);
+}
+
+.px-window-gems {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.px-gem {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid #ffffff;
+}
+
+.px-gem--pink { background: #ff4d7d; }
+.px-gem--gold { background: var(--pa-gold-bright); }
+.px-gem--mint { background: var(--pa-green-bright); }
+
+.px-window-label {
+  font-family: var(--font-pixel);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #f4f6ff;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.px-window-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 12px;
+}
+
+.px-window-bars span {
+  display: block;
+  width: 4px;
+  background: var(--pa-cyan);
+}
+
+.px-window-bars span:nth-child(1) { height: 6px; background: var(--pa-pink); }
+.px-window-bars span:nth-child(2) { height: 12px; background: var(--pa-gold-bright); }
+.px-window-bars span:nth-child(3) { height: 8px; background: var(--pa-cyan); }
+.px-window-bars span:nth-child(4) { height: 10px; background: var(--pa-green-bright); }
+
+.workbench-body {
+  padding: 16px;
 }
 
 .workbench-stage {
@@ -370,6 +463,7 @@ a:focus-visible,
   aspect-ratio: 16 / 9;
   background: #141619;
   border: 2px solid var(--ink);
+  box-shadow: 4px 4px 0 rgba(26, 27, 51, 0.14);
   overflow: hidden;
 }
 
@@ -388,29 +482,29 @@ a:focus-visible,
   display: flex;
   align-items: center;
   justify-content: center;
-  border: 3px dashed var(--pa-blue-bright);
-  background: rgba(24, 24, 27, 0.78);
+  border: 3px dashed var(--pa-cyan);
+  background: rgba(26, 27, 51, 0.82);
   color: #ffffff;
   font-family: var(--font-pixel);
   font-size: var(--text-body);
   font-weight: 700;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 150ms var(--ease);
+  transition: opacity 140ms ease-out;
 }
 
 .player-stage.is-dragover .drop-veil {
   opacity: 1;
 }
 
-/* Clean Light Pixel Transport Dock BELOW Video Frame (Zero HUD Occlusion) */
+/* Clean Pixel Arcade Transport Dock BELOW Video Frame (Zero HUD Occlusion) */
 .player-dock {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
   flex-wrap: wrap;
-  padding: 10px 0 0;
+  padding: 12px 0 0;
 }
 
 .dock-left,
@@ -437,12 +531,12 @@ a:focus-visible,
   font-size: var(--text-sm);
   font-weight: 700;
   white-space: nowrap;
-  transition: transform 110ms var(--ease), box-shadow 110ms var(--ease), background-color 140ms var(--ease), color 140ms var(--ease);
+  transition: transform 90ms steps(2), box-shadow 90ms steps(2), background-color 120ms ease-out, color 120ms ease-out;
 }
 
 .dock-btn:hover {
-  background: var(--pa-blue-soft);
-  color: var(--pa-blue);
+  background: var(--pa-pink-soft);
+  color: var(--pa-pink);
   transform: translate(-1px, -1px);
   box-shadow: 3px 3px 0 var(--ink);
 }
@@ -456,22 +550,29 @@ a:focus-visible,
   background: var(--ink);
   color: #ffffff;
   padding: 0 13px;
+  box-shadow: 2px 2px 0 var(--pa-cyan);
 }
 
 .dock-btn--ink:hover {
   background: var(--ink-soft);
-  color: #ffffff;
-  box-shadow: 3px 3px 0 var(--pa-blue-bright);
+  color: var(--pa-gold-bright);
+  box-shadow: 3px 3px 0 var(--pa-pink);
+}
+
+.dock-btn--sky {
+  background: var(--pa-blue-soft);
+  color: var(--pa-blue);
+}
+
+.dock-btn--sky:hover {
+  background: #bfdbfe;
+  color: var(--ink);
 }
 
 .dock-btn svg {
-  width: 16px;
-  height: 16px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  width: 15px;
+  height: 15px;
+  display: block;
 }
 
 #hud-mute-btn[data-muted="true"] .mute-waves,
@@ -492,13 +593,13 @@ a:focus-visible,
   font-family: var(--font-pixel);
   font-size: var(--text-sm);
   color: var(--muted);
-  max-width: 200px;
+  max-width: 195px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-/* Right Column: Clean Hairline-Divided Candidate List / Honest Local Preview */
+/* Right Column: Pixel RPG Menu Candidate List / Honest Local Preview */
 .inspector-column {
   display: flex;
   flex-direction: column;
@@ -532,7 +633,7 @@ a:focus-visible,
   font-family: var(--font-pixel);
   font-size: var(--text-sm);
   font-weight: 700;
-  color: var(--pa-blue);
+  color: var(--pa-pink);
   white-space: nowrap;
 }
 
@@ -546,28 +647,35 @@ a:focus-visible,
 .clip-list {
   display: flex;
   flex-direction: column;
-  border-top: 1.5px solid var(--border);
+  border-top: 2px solid var(--ink);
 }
 
 .hud-clip-item {
+  position: relative;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 10px 8px;
+  padding: 10px 8px 10px 12px;
   border-bottom: 1.5px solid var(--border);
-  border-left: 3px solid transparent;
+  border-left: 4px solid transparent;
   cursor: pointer;
-  transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
 
 .hud-clip-item:hover {
   background: var(--ground);
+  border-left-color: var(--pa-cyan);
 }
 
 .hud-clip-item.is-playing {
   background: var(--pa-blue-soft);
   border-left-color: var(--pa-blue);
+}
+
+.hud-clip-item.is-playing .hud-clip-title::before {
+  content: "▶ ";
+  color: var(--pa-pink);
 }
 
 .hud-clip-meta {
@@ -597,14 +705,14 @@ a:focus-visible,
   flex-shrink: 0;
   height: 28px;
   padding: 0 10px;
-  border: 1.5px solid var(--ink);
+  border: 2px solid var(--ink);
   background: var(--surface);
   font-family: var(--font-pixel);
   font-size: var(--text-sm);
   font-weight: 700;
   color: var(--muted);
-  box-shadow: 2px 2px 0 rgba(24, 24, 27, 0.16);
-  transition: background-color 140ms var(--ease), color 140ms var(--ease), transform 110ms var(--ease);
+  box-shadow: 2px 2px 0 var(--ink);
+  transition: background-color 120ms ease-out, color 120ms ease-out, transform 90ms steps(2), box-shadow 90ms steps(2);
 }
 
 .hud-clip-tag--keep {
@@ -615,12 +723,13 @@ a:focus-visible,
 .hud-clip-tag:hover {
   color: var(--ink);
   transform: translate(-1px, -1px);
+  box-shadow: 3px 3px 0 var(--ink);
 }
 
 .media-facts {
   margin: 0;
   padding: 12px 0;
-  border-top: 1.5px solid var(--border);
+  border-top: 2px solid var(--ink);
   border-bottom: 1.5px solid var(--border);
   display: flex;
   flex-direction: column;
@@ -652,8 +761,8 @@ a:focus-visible,
 
 .inspector-footer {
   margin-top: auto;
-  padding-top: 10px;
-  border-top: 1.5px dashed var(--border);
+  padding-top: 12px;
+  border-top: 2px dashed var(--border);
   display: flex;
   flex-direction: column;
   gap: 10px;
@@ -710,7 +819,7 @@ a:focus-visible,
 }
 
 .swatch--gunshot { background: var(--gunshot); }
-.swatch--select { background: var(--pa-blue-bright); }
+.swatch--select { background: var(--pa-cyan); }
 .swatch--wave { background: var(--wave); }
 
 .timeline-hint {
@@ -733,11 +842,23 @@ a:focus-visible,
   bottom: 0;
   left: 0;
   width: 2px;
-  background: var(--ink);
-  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.85);
+  background: var(--pa-pink);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.9);
   transform: translateX(-50%);
   z-index: 8;
   pointer-events: none;
+}
+
+.game-reel-playhead::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 10px;
+  height: 6px;
+  background: var(--pa-pink);
+  border: 1.5px solid var(--ink);
 }
 
 .game-reel-track {
@@ -754,7 +875,7 @@ a:focus-visible,
   left: 0;
   right: 0;
   height: 22px;
-  background: #ebedf0;
+  background: #e6ecfb;
   border-bottom: 1.5px solid var(--border);
   z-index: 3;
 }
@@ -763,7 +884,7 @@ a:focus-visible,
   position: absolute;
   top: 0;
   height: 100%;
-  border-left: 1px solid #a1a1aa;
+  border-left: 1px solid #94a3b8;
   padding-left: 5px;
   font-family: var(--font-pixel);
   font-size: var(--text-sm);
@@ -782,7 +903,7 @@ a:focus-visible,
   background-image: url("demo-filmstrip.jpg");
   background-repeat: repeat-x;
   background-size: auto 100%;
-  opacity: 0.92;
+  opacity: 0.94;
   border-bottom: 1px solid var(--border);
   z-index: 1;
 }
@@ -811,23 +932,23 @@ a:focus-visible,
   position: absolute;
   top: 0;
   bottom: 0;
-  background: rgba(59, 130, 246, 0.16);
-  border-left: 2.5px solid var(--pa-blue-bright);
-  border-right: 2.5px solid var(--pa-blue-bright);
-  border-top: 2px solid var(--pa-blue-bright);
-  border-bottom: 2px solid var(--pa-blue-bright);
-  transition: background-color 140ms var(--ease);
+  background: rgba(56, 189, 248, 0.18);
+  border-left: 2.5px solid var(--pa-blue);
+  border-right: 2.5px solid var(--pa-blue);
+  border-top: 2px solid var(--pa-blue);
+  border-bottom: 2px solid var(--pa-blue);
+  transition: background-color 140ms ease-out;
 }
 
 .reel-candidate-block.is-excluded {
-  background: rgba(113, 113, 122, 0.12);
-  border-color: #9ca3af;
+  background: rgba(100, 116, 139, 0.14);
+  border-color: #94a3b8;
   border-style: dashed;
 }
 
 .reel-candidate-block.is-active {
-  background: rgba(59, 130, 246, 0.24);
-  border-color: var(--pa-blue);
+  background: rgba(56, 189, 248, 0.28);
+  border-color: var(--pa-pink);
 }
 
 .reel-waveform {
@@ -836,7 +957,7 @@ a:focus-visible,
   right: 0;
   bottom: 0;
   height: 44px;
-  background: rgba(245, 246, 248, 0.96);
+  background: rgba(242, 245, 252, 0.96);
   display: flex;
   align-items: flex-end;
   gap: 2px;
@@ -859,19 +980,37 @@ a:focus-visible,
 }
 
 /* ==========================================================================
-   Below-the-Fold Sections — Pixel-Anime Frames with Clean Hairline Interiors
+   Below-the-Fold Sections — Manga Pixel Ribbon + Arcade Windows
    ========================================================================== */
 .section {
   padding: 68px 0;
 }
 
 .section--tinted {
+  position: relative;
   background-color: var(--ground-tint);
   background-image:
-    radial-gradient(rgba(24, 24, 27, 0.08) 1px, transparent 1px);
-  background-size: 20px 20px;
+    radial-gradient(rgba(37, 99, 235, 0.16) 1px, transparent 1px);
+  background-size: 16px 16px;
   border-top: 2px solid var(--ink);
   border-bottom: 2px solid var(--ink);
+}
+
+.section--tinted::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 4px;
+  background: repeating-linear-gradient(
+    90deg,
+    var(--pa-pink) 0 16px,
+    var(--pa-gold-bright) 16px 32px,
+    var(--pa-cyan) 32px 48px,
+    var(--pa-green-bright) 48px 64px
+  );
+  border-bottom: 1.5px solid var(--ink);
 }
 
 .section-head {
@@ -923,7 +1062,7 @@ a:focus-visible,
   padding: 0;
   background: var(--surface);
   border: 2px solid var(--ink);
-  box-shadow: 5px 5px 0 var(--ink);
+  box-shadow: 6px 6px 0 var(--pa-cyan);
 }
 
 .walk-step {
@@ -931,7 +1070,7 @@ a:focus-visible,
   border-bottom: 1.5px solid var(--border);
   border-left: 4px solid transparent;
   cursor: pointer;
-  transition: background-color 140ms var(--ease), border-color 140ms var(--ease);
+  transition: background-color 120ms ease-out, border-color 120ms ease-out;
 }
 
 .walk-step:last-child {
@@ -940,11 +1079,12 @@ a:focus-visible,
 
 .walk-step:hover {
   background: var(--ground);
+  border-left-color: var(--pa-gold-bright);
 }
 
 .walk-step.is-active {
   background: var(--pa-blue-soft);
-  border-left-color: var(--pa-blue);
+  border-left-color: var(--pa-pink);
 }
 
 .walk-step-top {
@@ -954,11 +1094,18 @@ a:focus-visible,
   margin-bottom: 6px;
   font-family: var(--font-pixel);
   font-size: var(--text-sm);
-  font-weight: 700;
+  font-weight: 800;
   color: var(--muted);
 }
 
-.walk-step.is-active .walk-step-index,
+.walk-step.is-active .walk-step-index {
+  color: var(--pa-pink);
+}
+
+.walk-step.is-active .walk-step-index::before {
+  content: "▶ ";
+}
+
 .walk-step.is-active .walk-step-time {
   color: var(--pa-blue);
 }
@@ -981,7 +1128,7 @@ a:focus-visible,
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   border: 2px solid var(--ink);
-  box-shadow: 6px 6px 0 var(--pa-blue);
+  box-shadow: 6px 6px 0 var(--pa-pink);
   background: var(--surface);
 }
 
@@ -991,28 +1138,19 @@ a:focus-visible,
 }
 
 .compare-col--cloud {
-  background: #fafafa;
+  background: #f8f9fc;
   border-right: 2px solid var(--ink);
 }
 
 .compare-col--local {
   background: var(--surface);
-}
-
-.compare-col--local::after {
-  content: "";
-  position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 6px;
-  height: 6px;
-  background: var(--pa-pink);
+  box-shadow: inset 0 4px 0 var(--pa-cyan);
 }
 
 .compare-col h3 {
   margin: 0 0 18px;
   padding-bottom: 12px;
-  border-bottom: 1.5px solid var(--border);
+  border-bottom: 2px solid var(--border);
   font-size: var(--text-body);
   font-weight: 800;
   color: var(--ink);
@@ -1044,26 +1182,21 @@ a:focus-visible,
 }
 
 .cmp-icon {
-  width: 18px;
-  height: 18px;
-  margin-top: 3px;
+  width: 16px;
+  height: 16px;
+  margin-top: 4px;
   flex-shrink: 0;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2.2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 .cmp-icon--muted {
-  color: #9ca3af;
+  color: #94a3b8;
 }
 
 .cmp-icon--accent {
   color: var(--pa-green);
 }
 
-/* Core Capabilities — Unified Pixel Frame with Hairline 2x2 Grid */
+/* Core Capabilities — Unified Pixel Frame with 16x16 Pixel-Art Icons */
 .features-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1090,13 +1223,13 @@ a:focus-visible,
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 38px;
-  height: 38px;
+  width: 42px;
+  height: 42px;
   margin-bottom: 14px;
   background: var(--pa-blue-soft);
   color: var(--pa-blue);
   border: 2px solid var(--ink);
-  box-shadow: 2px 2px 0 var(--ink);
+  box-shadow: 3px 3px 0 var(--ink);
 }
 
 .feature-item:nth-child(2) .feature-icon {
@@ -1115,13 +1248,9 @@ a:focus-visible,
 }
 
 .feature-icon svg {
-  width: 19px;
-  height: 19px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 2;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  width: 22px;
+  height: 22px;
+  display: block;
 }
 
 .feature-item h3 {
@@ -1138,29 +1267,39 @@ a:focus-visible,
   max-width: 52ch;
 }
 
-/* Closing CTA */
+/* Closing CTA — Anime Pastel Sky-to-Sakura Pixel Card */
 .cta-section {
   padding-top: 20px;
-  padding-bottom: 80px;
+  padding-bottom: 84px;
 }
 
 .cta-box {
   position: relative;
   text-align: center;
-  padding: 46px 28px;
-  background: linear-gradient(135deg, #ffffff 0%, #eff6ff 100%);
+  padding: 48px 28px;
+  background:
+    radial-gradient(rgba(37, 99, 235, 0.1) 1px, transparent 1px),
+    linear-gradient(135deg, #ffffff 0%, #e7f0ff 56%, #ffeaf2 100%);
+  background-size: 14px 14px, 100% 100%;
   border: 2px solid var(--ink);
-  box-shadow: 6px 6px 0 var(--pa-blue-bright);
+  box-shadow: 6px 6px 0 var(--pa-pink);
 }
 
-.cta-box::after {
-  content: "";
+.cta-sparkle {
   position: absolute;
-  top: 7px;
-  right: 7px;
-  width: 6px;
-  height: 6px;
-  background: var(--pa-pink);
+  width: 22px;
+  height: 22px;
+  pointer-events: none;
+}
+
+.cta-sparkle--tl {
+  top: 14px;
+  left: 16px;
+}
+
+.cta-sparkle--br {
+  bottom: 14px;
+  right: 16px;
 }
 
 .cta-box h2 {
@@ -1210,18 +1349,20 @@ a:focus-visible,
 .footer-links {
   display: flex;
   gap: 20px;
+  font-family: var(--font-pixel);
   font-weight: 700;
 }
 
 .footer-links a:hover {
-  color: var(--pa-blue);
+  color: var(--pa-pink);
 }
 
 /* ==========================================================================
    Responsive Breakpoints
    ========================================================================== */
 @media (max-width: 960px) {
-  .nav-links {
+  .nav-links,
+  .px-sparkle {
     display: none;
   }
 
@@ -1275,13 +1416,15 @@ a:focus-visible,
   .brand-mark {
     width: 26px;
     height: 26px;
+    box-shadow: 2px 2px 0 var(--pa-cyan);
   }
 
   .header-actions {
     gap: 7px;
   }
 
-  .github-link {
+  .github-link,
+  .px-window-bars {
     display: none;
   }
 
@@ -1293,7 +1436,7 @@ a:focus-visible,
   .nav-cta {
     height: 32px;
     padding: 0 12px;
-    box-shadow: 3px 3px 0 var(--pa-blue-bright);
+    box-shadow: 3px 3px 0 var(--pa-cyan);
   }
 
   .hero {
@@ -1302,8 +1445,11 @@ a:focus-visible,
   }
 
   .workbench-shell {
-    padding: 12px;
     box-shadow: 4px 4px 0 var(--ink);
+  }
+
+  .workbench-body {
+    padding: 12px;
   }
 
   .dock-filename {
@@ -1320,7 +1466,7 @@ a:focus-visible,
   }
 
   .cta-box {
-    padding: 32px 20px;
+    padding: 34px 20px;
   }
 }
 
