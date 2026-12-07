@@ -1,0 +1,68 @@
+name: Deploy to Tencent Cloud
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-tencent-main
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Deploy main to Tencent Cloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify static server and required assets
+        run: |
+          set -euo pipefail
+          test -f site/index.html
+          python3 -m py_compile model_web_ui/browser.prototype/serve.py
+          python3 -c "import sys; sys.path.insert(0, 'model_web_ui/browser.prototype'); import serve; missing = serve.missing_assets(serve.DEFAULT_ASSETS); assert not missing, missing; print('Assets OK')"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+
+      - name: Run unit tests (advisory)
+        continue-on-error: true
+        run: node --test model_web_ui/browser.prototype/tests/*.test.mjs
+
+      - name: Trigger Tencent Cloud deploy via restricted SSH key
+        env:
+          DEPLOY_HOST: ${{ secrets.TENCENT_DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.TENCENT_DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.TENCENT_DEPLOY_SSH_KEY }}
+          DEPLOY_KNOWN_HOSTS: ${{ secrets.TENCENT_DEPLOY_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$DEPLOY_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$DEPLOY_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+          ssh \
+            -T \
+            -i ~/.ssh/deploy_key \
+            -o IdentitiesOnly=yes \
+            -o BatchMode=yes \
+            -o ConnectTimeout=15 \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile=~/.ssh/known_hosts \
+            "${DEPLOY_USER}@${DEPLOY_HOST}"
+
+      - name: Verify public endpoint
+        run: |
+          set -euo pipefail
+          headers="$(curl -fsSI --max-time 15 https://www.fpslocalcut.top/)"
+          printf '%s\n' "$headers" | grep -qi '^cross-origin-opener-policy: *same-origin'
+          printf '%s\n' "$headers" | grep -qi '^cross-origin-embedder-policy: *require-corp'
+          curl -fsS --max-time 15 https://www.fpslocalcut.top/assets/efficientsed/model.json >/dev/null
+          echo "Public endpoint https://www.fpslocalcut.top/ verified."
