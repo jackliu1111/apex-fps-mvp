@@ -1,0 +1,50 @@
+[data-aim-trajectory] {
+  min-width: 0;
+  padding: 8px 10px;
+  color: #344356;
+  font-size: 11px;
+}
+.aim-trajectory-tools, .aim-trajectory-key {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.aim-trajectory-tools { justify-content: space-between; margin-bottom: 6px; }
+.aim-trajectory-key span::before {
+  content: '';
+  display: inline-block;
+  width: 16px;
+  margin-right: 4px;
+  vertical-align: middle;
+  border-top: 2px solid #14746b;
+}
+.aim-trajectory-key .aim-trajectory-estimated::before { border-top: 2px dashed #99621b; }
+[data-aim-trajectory] svg {
+  display: block;
+  width: 100%;
+  height: 210px;
+  background: #f8fafb;
+  border-radius: 7px;
+}
+[data-aim-trajectory] svg path { fill: none; }
+[data-aim-trajectory] svg text { fill: #475567; stroke: none; font-size: 10px; }
+.aim-trajectory-grid { stroke: #e0e6eb; }
+.aim-trajectory-axis { stroke: #8d9ba7; }
+.aim-trajectory-center { stroke: #9ba8b6; stroke-dasharray: 3 4; }
+.aim-trajectory-slice { fill: #357aba09; stroke: #6b98bd; stroke-dasharray: 3 4; }
+.aim-trajectory-measure-line, .aim-trajectory-points { stroke: #14746b; stroke-width: 1.8; }
+.aim-trajectory-points { stroke-width: 3; stroke-linecap: round; }
+.aim-trajectory-estimate-line { stroke: #99621b; stroke-width: 1.6; stroke-dasharray: 3 2; }
+.aim-trajectory-marker { stroke: #152e45; stroke-width: 2; fill: #fff; }
+.aim-trajectory-marker.estimated { stroke: #99621b; stroke-dasharray: 3 1; }
+.aim-trajectory-readout { margin: 6px 0 2px; font-variant-numeric: tabular-nums; }
+.aim-trajectory-caption { color: #586677; line-height: 1.45; }
+.aim-trajectory-empty {
+  padding: 16px 12px;
+  border-radius: 7px;
+  background: #f8fafb;
+  line-height: 1.5;
+}
+.aim-trajectory-empty strong { font-size: 13px; }
+.aim-trajectory-empty p { margin: 4px 0 0; color: #586677; }

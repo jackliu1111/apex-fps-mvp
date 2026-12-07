@@ -13,6 +13,10 @@ import {
 import {
   DEFAULT_DETECTOR_INPUT_SIZE,
   computeCenterCropSpec,
+  createDetailCrop,
+  confirmSmallBodyDetections,
+  getDetailCropSpec,
+  needsSmallBodyConfirmation,
 } from './aim-detector-postprocess.mjs';
 
 export const MAX_AIM_REVIEW_SECONDS = 12;
@@ -24,6 +28,8 @@ const DETECTOR_CROP_JPEG_QUALITY = 0.88;
 const DETECTOR_TARGET_HZ = 15;
 const DETECTOR_FIRING_PAD_SEC = 0.25;
 const DETECTOR_MAX_KEYFRAMES = 120;
+const DETECTOR_MAX_EXTRA_FIRING_FRAMES = 30;
+const DETECTOR_MAX_DETAIL_PASSES = 30;
 
 let sharedDetectorClient = null;
 let sharedDetectorFailed = false;
@@ -182,47 +188,176 @@ function createWorkCanvas(width, height) {
   throw new Error('Canvas API is unavailable in this environment');
 }
 
-function selectDetectorKeyframes(rawFrames, cropBlobs, { firingSpans, firingMode, firingOnly, fps }) {
-  const N = rawFrames.length;
-  if (!N) return [];
+// Keep the ordinary cadence independent of extra firing observations.
+export function createDetectorCropCadence() {
+  const regularGap = 1 / (DETECTOR_TARGET_HZ + 0.5);
+  let lastRegular = -Infinity;
+  let hasMidpoint = false;
+  return (t) => {
+    if (t - lastRegular >= regularGap) {
+      lastRegular = t;
+      hasMidpoint = false;
+      return 'regular';
+    }
+    if (!hasMidpoint && t - lastRegular >= regularGap * 0.5) {
+      hasMidpoint = true;
+      return 'midpoint';
+    }
+    return null;
+  };
+}
 
-  const gateByFiring = Boolean(firingOnly) && firingMode !== 'none' && firingSpans.length > 0;
-  const candidates = [];
+function thinEvenly(indices, count) {
+  if (indices.length <= count) return indices;
+  if (!count) return [];
+  // Keep the legacy rounding order for long ordinary windows.
+  const step = indices.length / count;
+  return Array.from({ length: count }, (_, k) => indices[Math.floor(k * step)]);
+}
 
-  for (let i = 0; i < N; i++) {
-    if (!cropBlobs[i]) continue;
-    if (!gateByFiring) {
-      candidates.push(i);
+export function selectDetectorKeyframes(rawFrames, cropBlobs, { firingSpans, firingMode, firingOnly, isFiring }) {
+  const fireKnown = firingMode !== 'none' && firingSpans.length > 0;
+  const regular = [];
+  const extra = [];
+
+  for (let i = 0; i < rawFrames.length; i++) {
+    const crop = cropBlobs[i];
+    if (!crop) continue;
+    if (crop.cadence === 'midpoint') {
+      if (fireKnown && isFiring[i]) extra.push(i);
       continue;
     }
     const t = rawFrames[i].t;
-    let inWindow = false;
-    for (let s = 0; s < firingSpans.length; s++) {
-      const span = firingSpans[s];
-      if (t >= span.sourceStart - DETECTOR_FIRING_PAD_SEC && t <= span.sourceEnd + DETECTOR_FIRING_PAD_SEC) {
-        inWindow = true;
-        break;
-      }
+    if (!firingOnly || !fireKnown || firingSpans.some(span =>
+      t >= span.sourceStart - DETECTOR_FIRING_PAD_SEC && t <= span.sourceEnd + DETECTOR_FIRING_PAD_SEC)) {
+      regular.push(i);
     }
-    if (inWindow) candidates.push(i);
   }
 
-  // Cap total keyframes for bounded browser latency on very long ungated/continuous bursts
-  if (candidates.length <= DETECTOR_MAX_KEYFRAMES) {
-    return candidates;
+  const base = thinEvenly(regular, DETECTOR_MAX_KEYFRAMES);
+  const spare = Math.min(DETECTOR_MAX_EXTRA_FIRING_FRAMES, DETECTOR_MAX_KEYFRAMES - base.length);
+  return base.concat(thinEvenly(extra, spare)).sort((a, b) => a - b);
+}
+
+// The original 15 Hz lane owns its detail searches. A midpoint cannot move its
+// 120 ms clock or consume one of its 30 slots.
+export function canSearchRegularFrame(frame, firing, lastSearch, detailPasses) {
+  return !frame.detectorMidpoint && firing && detailPasses < DETECTOR_MAX_DETAIL_PASSES &&
+    frame.t - lastSearch >= 0.12;
+}
+
+export function selectDetectorConfirmations(rawFrames, cropBlobs, keyframes, isFiring, remaining) {
+  const verify = [];
+  for (const i of keyframes) {
+    const frame = rawFrames[i];
+    // A search result came from the enlarged crop alone. Never verify it by
+    // running the same enlarged crop again.
+    if (!isFiring[i] || !Array.isArray(frame.detections) || Array.isArray(frame.detailDetections)) continue;
+    const roi = getDetailCropSpec(cropBlobs[i].spec);
+    if (frame.detections.some(d => needsSmallBodyConfirmation(d, frame.detectorMidpoint, roi))) verify.push(i);
   }
-  const step = candidates.length / DETECTOR_MAX_KEYFRAMES;
-  const thinned = [];
-  for (let k = 0; k < DETECTOR_MAX_KEYFRAMES; k++) {
-    thinned.push(candidates[Math.min(candidates.length - 1, Math.floor(k * step))]);
+  return thinEvenly(verify, remaining);
+}
+
+async function readDetectorCrop(blob, ctx, size) {
+  const bitmap = await createImageBitmap(blob);
+  try {
+    ctx.drawImage(bitmap, 0, 0, size, size);
+  } finally {
+    bitmap.close?.();
   }
-  return thinned;
+  return ctx.getImageData(0, 0, size, size).data;
+}
+
+/**
+ * Run ONNX detection (plus firing-gated detail search & small-body confirmation)
+ * over the selected keyframes. Shared by initial Pass 2 and on-demand backfill.
+ */
+async function runDetectorPass({
+  rawFrames,
+  cropBlobs,
+  keyframes,
+  isFiring,
+  detectorClient,
+  cropCtx,
+  inputSize,
+  onProgress = () => {},
+  signal = null,
+}) {
+  const totalKf = keyframes.length;
+  if (!totalKf) return 0;
+
+  onProgress({ phase: 'detecting', fraction: 0.64, frameCount: 0, totalKeyframes: totalKf });
+  let detailPasses = 0;
+  let lastSearch = -Infinity;
+  const regular = keyframes.filter(i => cropBlobs[i]?.cadence !== 'midpoint');
+  const midpoints = keyframes.filter(i => cropBlobs[i]?.cadence === 'midpoint');
+  const sampleOrder = regular.concat(midpoints);
+  let completed = 0;
+
+  for (let k = 0; k < sampleOrder.length; k++) {
+    signal?.throwIfAborted();
+    const i = sampleOrder[k];
+    const frame = rawFrames[i];
+    const entry = cropBlobs[i];
+    if (!entry) continue;
+    const { blob, spec, cadence } = entry;
+    const rgba = await readDetectorCrop(blob, cropCtx, inputSize);
+    if (cadence === 'midpoint') frame.detectorMidpoint = true;
+    const trySearch = canSearchRegularFrame(frame, isFiring[i], lastSearch, detailPasses);
+    const pixels = trySearch ? rgba.slice() : rgba;
+    const result = await detectorClient.detect(pixels.buffer, spec, inputSize, signal);
+    frame.detections = result.detections ?? [];
+    completed++;
+    if (trySearch && !frame.detections.some(d => d.label === 'enemy')) {
+      const detail = createDetailCrop(rgba, spec);
+      const retry = await detectorClient.detect(detail.rgba.buffer, detail.cropSpec, inputSize, signal);
+      frame.detailDetections = retry.detections ?? [];
+      frame.detections.push(...frame.detailDetections);
+      lastSearch = frame.t;
+      detailPasses++;
+    }
+    onProgress({
+      phase: 'detecting',
+      fraction: 0.64 + 0.25 * (k + 1) / totalKf,
+      frameCount: k + 1,
+      totalKeyframes: totalKf,
+      detailPasses,
+    });
+  }
+
+  const checks = selectDetectorConfirmations(rawFrames, cropBlobs, keyframes, isFiring,
+    DETECTOR_MAX_DETAIL_PASSES - detailPasses);
+  for (let k = 0; k < checks.length; k++) {
+    signal?.throwIfAborted();
+    const i = checks[k];
+    const entry = cropBlobs[i];
+    if (!entry) continue;
+    const { blob, spec } = entry;
+    const rgba = await readDetectorCrop(blob, cropCtx, inputSize);
+    const detail = createDetailCrop(rgba, spec);
+    const result = await detectorClient.detect(detail.rgba.buffer, detail.cropSpec, inputSize, signal);
+    const frame = rawFrames[i];
+    frame.detailDetections = result.detections ?? [];
+    frame.detections = confirmSmallBodyDetections(frame.detections, frame.detailDetections,
+      frame.detectorMidpoint, detail.cropSpec);
+    detailPasses++;
+    onProgress({
+      phase: 'detecting',
+      fraction: 0.89 + 0.08 * (k + 1) / checks.length,
+      frameCount: totalKf,
+      totalKeyframes: totalKf,
+      detailPasses,
+    });
+  }
+
+  return completed;
 }
 
 /**
  * Two-pass Aim Review extractor:
  * - Pass 1: Stream-decode via Mediabunny, run HUD firing tracker, hardened health-bar detection,
- *   background optical flow, and retain compact 640x640 center-crop Blobs at ~15Hz.
+ *   background optical flow, and retain up to two compact 640x640 crops per ~67ms.
  * - Pass 2: Run local ONNX enemy/mate detector in a Web Worker ONLY on firing-span keyframes
  *   (±0.25s lead/tail), with automatic fallback to health-bar-only mode if detector is unavailable.
  */
@@ -280,7 +415,7 @@ export async function extractAimReviewSession({
     const previewCtx = previewCanvas.getContext('2d');
 
     const inputSize = DEFAULT_DETECTOR_INPUT_SIZE;
-    const cropSpec = computeCenterCropSpec(analyzeW, analyzeH, inputSize);
+    let cropSpec;
     const cropCanvas = detectorClient ? createWorkCanvas(inputSize, inputSize) : null;
     const cropCtx = cropCanvas ? cropCanvas.getContext('2d', { willReadFrequently: true }) : null;
 
@@ -298,9 +433,8 @@ export async function extractAimReviewSession({
     const rawFrames = [];
     const previewBlobs = [];
     const minFrameGap = 1 / (MAX_ANALYZE_FPS + 2);
-    const minCropGap = 1 / (DETECTOR_TARGET_HZ + 0.5);
+    const cropCadence = createDetectorCropCadence();
     let lastAcceptedTime = -Infinity;
-    let lastCropTime = -Infinity;
     let prevDownGray = null;
     let prevBarCenter = null;
     let missedStreak = 0;
@@ -332,12 +466,14 @@ export async function extractAimReviewSession({
           const nextTop = Math.min(contentBounds.top, b.top);
           const nextBottom = Math.max(contentBounds.bottom, b.bottom);
           contentBounds = {
+            left: Math.min(contentBounds.left, b.left),
             right: Math.max(contentBounds.right, b.right),
             top: nextTop,
             bottom: nextBottom,
             height: Math.max(1, nextBottom - nextTop),
           };
         }
+        cropSpec = computeCenterCropSpec(analyzeW, analyzeH, inputSize, contentBounds);
       }
 
       const hud = hudTracker.update(rgba, analyzeW, analyzeH, relSourceTime, contentBounds);
@@ -383,10 +519,10 @@ export async function extractAimReviewSession({
       const blob = await canvasToJpegBlob(previewCanvas, PREVIEW_JPEG_QUALITY);
       signal?.throwIfAborted();
 
-      // Retain compact 1:1 640x640 center-crop Blob at ~15Hz for Pass 2 detector inference
+      // Both cadences use the same native analysis pixels and crop JPEG quality.
       let cropBlob = null;
-      if (cropCtx && (relSourceTime - lastCropTime >= minCropGap)) {
-        lastCropTime = relSourceTime;
+      const cadence = cropCadence(relSourceTime);
+      if (cropCtx && cadence) {
         if (cropSpec.dstX > 0 || cropSpec.dstY > 0) {
           cropCtx.fillStyle = 'rgb(114, 114, 114)';
           cropCtx.fillRect(0, 0, inputSize, inputSize);
@@ -405,7 +541,7 @@ export async function extractAimReviewSession({
         cropBlob = await canvasToJpegBlob(cropCanvas, DETECTOR_CROP_JPEG_QUALITY);
         signal?.throwIfAborted();
       }
-      cropBlobs.push(cropBlob);
+      cropBlobs.push(cropBlob ? { blob: cropBlob, spec: cropSpec, cadence } : null);
 
       rawFrames.push({
         t: relSourceTime,
@@ -442,59 +578,107 @@ export async function extractAimReviewSession({
     }
 
     // Pass 2: Firing-gated strided ONNX enemy detection in Web Worker (graceful fallback on error)
+    let backfillCrops = null;
+    let cachedSchedule = null;
+    let detectedRegularCount = 0;
+
     if (detectorClient && cropCtx && rawFrames.length > 0) {
       const ready = await detectorInitPromise;
       signal?.throwIfAborted();
 
       if (ready) {
-        const { firingSpans, firingMode } = resolveFiringSchedule(rawFrames, estFps);
+        const { firingSpans, firingMode, isFiring } = resolveFiringSchedule(rawFrames, estFps);
+        cachedSchedule = { firingSpans, firingMode, isFiring };
         const keyframes = selectDetectorKeyframes(rawFrames, cropBlobs, {
           firingSpans,
           firingMode,
           firingOnly,
-          fps: estFps,
+          isFiring,
         });
 
-        const totalKf = keyframes.length;
-        if (totalKf > 0) {
-          onProgress({ phase: 'detecting', fraction: 0.64, frameCount: 0, totalKeyframes: totalKf });
+        if (keyframes.length > 0) {
           try {
-            for (let k = 0; k < totalKf; k++) {
-              signal?.throwIfAborted();
-              const frameIdx = keyframes[k];
-              const blob = cropBlobs[frameIdx];
-              if (!blob) continue;
-
-              const bmp = await createImageBitmap(blob);
-              try {
-                cropCtx.drawImage(bmp, 0, 0, inputSize, inputSize);
-              } finally {
-                try { bmp.close?.(); } catch {}
-              }
-              const cropImg = cropCtx.getImageData(0, 0, inputSize, inputSize);
-              const res = await detectorClient.detect(cropImg.data.buffer, cropSpec, inputSize, signal);
-              rawFrames[frameIdx].detections = Array.isArray(res?.detections) ? res.detections : [];
-
-              const detFrac = 0.64 + 0.33 * ((k + 1) / totalKf);
-              onProgress({
-                phase: 'detecting',
-                fraction: detFrac,
-                frameCount: k + 1,
-                totalKeyframes: totalKf,
-              });
-            }
+            await runDetectorPass({
+              rawFrames,
+              cropBlobs,
+              keyframes,
+              isFiring,
+              detectorClient,
+              cropCtx,
+              inputSize,
+              onProgress,
+              signal,
+            });
+            detectedRegularCount = keyframes.filter(i => cropBlobs[i]?.cadence !== 'midpoint').length;
           } catch (err) {
             if (err?.name === 'AbortError' || signal?.aborted) throw err;
             // Graceful fallback: keep any completed detections or fall back to health-bar tracking
           }
         }
+
+        // Retain only un-detected regular crops so toggling "Firing only" OFF later
+        // can backfill AI enemy detection on non-firing frames without re-decoding video.
+        if (firingOnly && detectedRegularCount < DETECTOR_MAX_KEYFRAMES) {
+          const retained = new Array(rawFrames.length).fill(null);
+          let pendingCount = 0;
+          for (let i = 0; i < cropBlobs.length; i++) {
+            const entry = cropBlobs[i];
+            if (entry && entry.cadence === 'regular' && rawFrames[i].detections === null) {
+              retained[i] = entry;
+              pendingCount++;
+            }
+          }
+          if (pendingCount > 0) backfillCrops = retained;
+        }
       }
     }
+
+    const releaseDetectorCrops = () => {
+      if (backfillCrops) {
+        backfillCrops.length = 0;
+        backfillCrops = null;
+      }
+    };
+
+    const hasPendingBackfill = () => Boolean(backfillCrops && detectorClient && cropCtx);
+
+    const detectRemainingFrames = async ({ signal: backfillSignal = null, onProgress: onBackfillProgress = () => {} } = {}) => {
+      if (!backfillCrops || !detectorClient || !cropCtx || !cachedSchedule) return 0;
+      const budget = Math.max(0, DETECTOR_MAX_KEYFRAMES - detectedRegularCount);
+      if (!budget) {
+        releaseDetectorCrops();
+        return 0;
+      }
+      const candidates = [];
+      for (let i = 0; i < backfillCrops.length; i++) {
+        if (backfillCrops[i] && rawFrames[i].detections === null) candidates.push(i);
+      }
+      const remaining = thinEvenly(candidates, budget);
+      if (!remaining.length) {
+        releaseDetectorCrops();
+        return 0;
+      }
+      const added = await runDetectorPass({
+        rawFrames,
+        cropBlobs: backfillCrops,
+        keyframes: remaining,
+        isFiring: cachedSchedule.isFiring,
+        detectorClient,
+        cropCtx,
+        inputSize,
+        onProgress: onBackfillProgress,
+        signal: backfillSignal,
+      });
+      detectedRegularCount += added;
+      releaseDetectorCrops();
+      return added;
+    };
 
     const rawInput = {
       rawFrames,
       width: analyzeW,
       height: analyzeH,
+      contentBounds,
       fps: estFps,
       clipStart: win.start,
       clipEnd: win.end,
@@ -515,6 +699,9 @@ export async function extractAimReviewSession({
       previewWidth: previewW,
       previewHeight: previewH,
       window: win,
+      hasPendingBackfill,
+      detectRemainingFrames,
+      releaseDetectorCrops,
     };
   } finally {
     cropBlobs.length = 0;

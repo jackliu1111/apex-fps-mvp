@@ -11,6 +11,9 @@
  *    contiguous miss-segment classification, and reload-safe HUD firing detection.
  */
 
+import { buildManualAimTrack } from './aim-review-pick.mjs';
+import { SMALL_BODY_HEIGHT_PX } from './aim-detector-postprocess.mjs';
+
 export const AIM_STATES = Object.freeze({
   ON_TARGET: 'on_target',
   LAG: 'lag',
@@ -19,6 +22,9 @@ export const AIM_STATES = Object.freeze({
   AIM_LOW: 'aim_low',
   OFF_GATE: 'off_gate',
   NO_TARGET: 'no_target',
+  UNCERTAIN: 'uncertain',
+  LEFT: 'left',
+  RIGHT: 'right',
   NOT_FIRING: 'not_firing',
 });
 
@@ -622,6 +628,16 @@ export function detectContentBounds(rgba, width, height) {
     }
   }
 
+  let left = 0;
+  for (let x = 0; x < width * 0.35; x++) {
+    let active = false;
+    for (let y = yStart; y < yEnd; y += 6) {
+      const p = (y * width + x) * 4;
+      if (rgba[p] + rgba[p + 1] + rgba[p + 2] > 18) { active = true; break; }
+    }
+    if (active) { left = x; break; }
+  }
+
   let bottom = height;
   const minBottom = Math.floor(height * 0.72);
   const xStart = Math.floor(width * 0.15);
@@ -659,7 +675,7 @@ export function detectContentBounds(rgba, width, height) {
   }
 
   const contentHeight = Math.max(120, bottom - top);
-  return { right, top, bottom, height: contentHeight };
+  return { left, right, top, bottom, height: contentHeight };
 }
 
 /**
@@ -1198,6 +1214,10 @@ function filterEnemyDetections(detections, width, height) {
   return filtered;
 }
 
+function hasSufficientBodyDetail(d) {
+  return d.h >= SMALL_BODY_HEIGHT_PX || d.crossScaleConfirmed === true;
+}
+
 /** Check whether a hardened healthbar lies directly above the upper edge of an enemy box. */
 function doesHealthbarConfirmBox(hbDet, box, scale) {
   if (!hbDet || !hbDet.bar || !box) return false;
@@ -1213,14 +1233,22 @@ function doesHealthbarConfirmBox(hbDet, box, scale) {
   return barBot >= boxTop - maxAbove && barBot <= boxTop + maxBelow;
 }
 
+// A direct observation can locate one body on this image without establishing a track.
+function isUnambiguousReticleObservation(body, detections, cx, cy) {
+  const coversReticle = d => cx >= d.x && cx <= d.x + d.w && cy >= d.y && cy <= d.y + d.h;
+  // A repeatable measurement at two scales can use the strong target-switch confidence.
+  const minScore = body.crossScaleConfirmed ? 0.55 : 0.80;
+  if (body.score < minScore || body.h <= body.w || !hasSufficientBodyDetail(body) || !coversReticle(body)) return false;
+  return !detections.some(d => d !== body && d && d.score >= 0.20 &&
+    (coversReticle(d) || (d.label === 'mate' && computeBoxIoU(body, d) >= 0.20)));
+}
+
 /**
  * Resolve per-frame targets using detector + hardened healthbar hybrid fusion,
  * optical-flow-guided inter-frame propagation across strided keyframes, and short occlusion bridging.
  */
-function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gateByFiring }) {
+function resolveHybridTargets({ rawFrames, width, height, cx, cy, safeFps, isFiring, gateByFiring }) {
   const N = rawFrames.length;
-  const cx = width * 0.5;
-  const cy = height * 0.5;
   const scale = height / 720;
   const maxPropSec = 0.25;
   const maxJumpPx = 80 * scale;
@@ -1229,6 +1257,7 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
   let rawDetectedFrames = 0;
 
   // Track state for forward flow-guided propagation & re-lock gating
+  let nextTrackId = 0;
   let track = null; // { bbox: [x,y,w,h], anchor: [ax,ay], vxWorld, vyWorld, missedFrames, missedSec, lastKeyIdx, predAtFrame }
   const predSnapshots = new Array(N).fill(null);
   const keyLockIndices = [];
@@ -1249,6 +1278,7 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
       rawDetectedFrames++;
     }
 
+    if (rf.weaponSwap || (i > 0 && rf.t - rawFrames[i - 1].t > maxPropSec)) track = null;
     if (gateByFiring && !isFiring[i]) {
       track = null;
       continue;
@@ -1291,7 +1321,11 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
         const distCrosshair = Math.hypot(candAnchor[0] - cx, candAnchor[1] - cy);
         const hbMatch = doesHealthbarConfirmBox(hbDet, cand, scale);
 
+        let isContinuous = false;
         if (!track) {
+          // Tiny unsupported boxes on the foreground weapon are common during ADS.
+          if (!hbMatch && cand.h < 0.06 * height && cand.y - cy > 1.25 * cand.h
+            && Math.abs(candAnchor[0] - cx) < width * 0.15) continue;
           // Cold acquisition: reject far-side distractors
           const maxColdDist = hbMatch
             ? width * 0.26
@@ -1302,13 +1336,13 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
         } else {
           const iou = computeBoxIoU(candBox, predBox);
           const distPred = Math.hypot(candAnchor[0] - predAnchor[0], candAnchor[1] - predAnchor[1]);
-          const contDistLim = Math.max(72 * scale, Math.hypot(predBox[2], predBox[3]) * 0.85);
-          const isContinuous = iou >= 0.15 || distPred <= contDistLim;
+          const contDistLim = Math.max(12 * scale, Math.min(predBox[3], cand.h) * 0.55);
+          isContinuous = iou >= 0.15 || distPred <= contDistLim;
           if (!isContinuous) {
             // Anti-teleport gate: reject >80px jump unless it's a clear high-conf target switch onto crosshair
             const allowSwitch = distPred <= maxJumpPx
               ? distCrosshair <= width * 0.20
-              : (distCrosshair < width * 0.12 && (cand.score >= 0.55 || hbMatch) && prevDistCrosshair > width * 0.18);
+              : (distCrosshair < width * 0.12 && (cand.score >= 0.55 || hbMatch) && (prevDistCrosshair > width * 0.18 || (track.missedFrames > 0 && distCrosshair < prevDistCrosshair)));
             if (!allowSwitch) continue;
           }
         }
@@ -1325,14 +1359,16 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
 
         if (score > bestScore) {
           bestScore = score;
-          bestCand = { cand, candBox, candAnchor, hbMatch };
+          bestCand = { cand, candBox, candAnchor, hbMatch, isContinuous };
         }
       }
 
       if (bestCand) {
-        const { cand, candBox, candAnchor, hbMatch } = bestCand;
+        const { cand, candBox, candAnchor, hbMatch, isContinuous } = bestCand;
+        const trackId = isContinuous ? track.id : ++nextTrackId;
         const source = hbMatch ? 'detector+hb' : 'detector';
         chosen = {
+          trackId,
           bbox: candBox,
           anchor: candAnchor,
           bar: hbMatch && hbDet ? hbDet.bar : null,
@@ -1344,7 +1380,7 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
         // Update world-space velocity estimate smoothly when continuous with prior track
         let vxWorld = 0;
         let vyWorld = 0;
-        if (track) {
+        if (isContinuous) {
           const jumpDist = Math.hypot(candAnchor[0] - predAnchor[0], candAnchor[1] - predAnchor[1]);
           if (jumpDist <= maxJumpPx) {
             const rawVx = (candAnchor[0] - track.anchor[0]) - dgX;
@@ -1354,6 +1390,7 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
           }
         }
         track = {
+          id: trackId,
           bbox: candBox,
           anchor: candAnchor,
           vxWorld,
@@ -1389,6 +1426,7 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
         }
         const propAnchor = boxToAnchor(propBox, DETECTOR_ANCHOR_Y_RATIO);
         chosen = {
+          trackId: track.id,
           bbox: propBox,
           anchor: propAnchor,
           bar: propBar,
@@ -1411,7 +1449,7 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
     // 3. Long-range hardened healthbar fallback when detector & propagation have no target
     if (!chosen && hbDet) {
       const distCrosshair = Math.hypot(hbDet.anchor[0] - cx, hbDet.anchor[1] - cy);
-      if (distCrosshair <= width * 0.24) {
+      if (distCrosshair <= Math.min(width * 0.24, Math.max(hbDet.bbox[3] * 1.5, width * 0.06))) {
         chosen = {
           bbox: hbDet.bbox.slice(),
           anchor: hbDet.anchor.slice(),
@@ -1432,15 +1470,27 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
     const a = keyLockIndices[k];
     const b = keyLockIndices[k + 1];
     const gap = b - a - 1;
+    if (dets[a].trackId !== dets[b].trackId) continue;
+    // Remove translation before comparing body extents: a pose can get wider and shorter.
+    // If under two thirds of either footprint agrees, the pair cannot validate the box size.
+    const [, , widthA, heightA] = dets[a].bbox;
+    const [, , widthB, heightB] = dets[b].bbox;
+    const sharedArea = Math.min(widthA, widthB) * Math.min(heightA, heightB);
+    const supported = rawFrames[b].t - rawFrames[a].t <= 0.155
+      && sharedArea >= (2 / 3) * Math.max(widthA * heightA, widthB * heightB)
+      && [dets[a], dets[b]].every(d => d.conf >= 0.35 || d.source === 'detector+hb');
+    if (gap === 0 && supported) dets[a].supported = dets[b].supported = true;
     if (gap <= 0) continue;
-    let allPropagated = true;
+    let canInterpolate = true;
     for (let g = 1; g <= gap; g++) {
-      if (!dets[a + g] || dets[a + g].source !== 'propagated') {
-        allPropagated = false;
+      const index = a + g;
+      // A sampled frame without a matching enemy is an observed break in the track.
+      if (Array.isArray(rawFrames[index].detections) || dets[index]?.source !== 'propagated') {
+        canInterpolate = false;
         break;
       }
     }
-    if (!allPropagated || !predSnapshots[b]) continue;
+    if (!canInterpolate || !predSnapshots[b]) continue;
     const predEnd = predSnapshots[b].bbox;
     const actualEnd = dets[b].bbox;
     const endErrDist = Math.hypot(
@@ -1448,9 +1498,13 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
       (actualEnd[1] + actualEnd[3] * 0.5) - (predEnd[1] + predEnd[3] * 0.5),
     );
     if (endErrDist > maxJumpPx) continue;
+    // Only score interpolation supported by nearby observations at both ends.
+    const confirmedGap = supported && endErrDist <= Math.max(12 * scale, Math.min(actualEnd[3], predEnd[3]) * 0.55);
+    if (confirmedGap) dets[a].supported = dets[b].supported = true;
     for (let g = 1; g <= gap; g++) {
       const frac = g / (gap + 1);
       const d = dets[a + g];
+      d.supported = confirmedGap;
       const nextBox = [
         d.bbox[0] + (actualEnd[0] - predEnd[0]) * frac,
         d.bbox[1] + (actualEnd[1] - predEnd[1]) * frac,
@@ -1463,6 +1517,94 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
   }
 
   return { dets, rawDetectedFrames };
+}
+
+/** Whether the target position can be shown, independently of eligibility for aim scoring. */
+export function hasAimVisualEvidence(frame) {
+  return Boolean(frame?.target && (frame.target.supported ?? frame.inGate));
+}
+
+export function isAimDiagnosis(state) {
+  return state === AIM_STATES.OVERSHOOT || state === AIM_STATES.LAG
+    || state === AIM_STATES.AIM_HIGH || state === AIM_STATES.AIM_LOW;
+}
+
+function hasCompetingAimTarget(rawFrame, targetBox, width, height, cx, cy) {
+  if (!rawFrame.detections || rawFrame.detections.length < 2) return false;
+  const [x, y, w, h] = targetBox;
+  const distanceTo = (left, top, bw, bh) => Math.hypot(
+    Math.max(0, left - cx, cx - left - bw), Math.max(0, top - cy, cy - top - bh));
+  const distance = distanceTo(x, y, w, h);
+  if (!distance) return false;
+  return filterEnemyDetections(rawFrame.detections, width, height).some(other => {
+    if (other.score < 0.35 || computeBoxIoU(targetBox, other) > 0.1) return false;
+    const rivalDistance = distanceTo(other.x, other.y, other.w, other.h);
+    return rivalDistance < 1.5 * other.w && rivalDistance + Math.min(w, other.w) / 2 < distance;
+  });
+}
+
+// Positional offsets become overshoot only after crossing the same target with
+// measurable camera motion in the crossing direction and staying beyond its box.
+function classifyHorizontalMotion(frames, rawFrames, width, height, cx, cy) {
+  let lastOutside = null;
+  let crossing = null;
+  let directionSince = null;
+  let previousDirection = 0;
+  let nearFrames = 0;
+  let lastEngaged = -Infinity;
+  for (let i = 0; i < frames.length; i++) {
+    const f = frames[i];
+    const prev = frames[i - 1];
+    const competing = f.inGate && hasCompetingAimTarget(rawFrames[i], f.targetBox, width, height, cx, cy);
+    if (!f.inGate || !prev?.inGate || f.target.trackId !== prev.target.trackId || competing) {
+      lastOutside = crossing = directionSince = null;
+      previousDirection = 0;
+      nearFrames = 0;
+      lastEngaged = -Infinity;
+    }
+    if (!f.inGate || competing) continue;
+    const ex = f.errNorm[0];
+    const side = Math.sign(ex);
+    const direction = f.flowInliers >= 4 && Math.abs(f.velTarget[0]) > width * 0.03
+      ? Math.sign(f.velTarget[0]) : 0;
+    if (direction !== previousDirection || directionSince === null) directionSince = f.t;
+    previousDirection = direction;
+
+    // An offset alone cannot identify the intended opponent. Require recent contact
+    // with this body or camera motion following closely alongside it before attributing an error.
+    const [, top, , boxHeight] = f.targetBox;
+    const following = direction && Math.sign(f.velAim[0]) === direction && Math.abs(f.velAim[0]) > width * 0.03;
+    const near = cy >= top && cy <= top + boxHeight && (Math.abs(ex) <= 1 || (following && Math.abs(ex) <= 2));
+    nearFrames = near ? nearFrames + 1 : 0;
+    if (nearFrames >= 2) lastEngaged = f.t;
+    if (f.t - lastEngaged > 0.25) {
+      crossing = null;
+      // Preserve an approach into a crossing, without converting this frame into a diagnosis.
+      lastOutside = f.state === AIM_STATES.LEFT || f.state === AIM_STATES.RIGHT ? f : lastOutside;
+      continue;
+    }
+
+    if (f.state !== AIM_STATES.LEFT && f.state !== AIM_STATES.RIGHT) {
+      crossing = null;
+      if (f.state !== AIM_STATES.ON_TARGET) lastOutside = null;
+      continue;
+    }
+    if (lastOutside && Math.sign(lastOutside.errNorm[0]) !== side) {
+      const cameraTravel = side * (f.unwrapped.xAim - lastOutside.unwrapped.xAim);
+      crossing = f.t - lastOutside.t <= 0.35 && cameraTravel >= Math.max(2, f.targetBox[2] * 0.35)
+        && f.flowInliers >= 4 ? { start: i } : null;
+    }
+    if (crossing && f.t - frames[crossing.start].t >= 0.045) {
+      // Credit the onset only after the displacement persisted.
+      if (frames[crossing.start].state !== AIM_STATES.OVERSHOOT) {
+        for (let j = crossing.start; j < i; j++) frames[j].state = AIM_STATES.OVERSHOOT;
+      }
+      f.state = AIM_STATES.OVERSHOOT;
+    } else if (!crossing && direction === -side && f.t - directionSince >= 0.09) {
+      f.state = AIM_STATES.LAG;
+    }
+    lastOutside = f;
+  }
 }
 
 /**
@@ -1478,25 +1620,31 @@ function resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gat
  * @param {number} [params.clipEnd]
  * @param {string} [params.sourceName='']
  * @param {boolean} [params.firingOnly=true]
+ * @param {{frame: number, point: number[]}|null} [params.manualTarget]
  */
 export function buildAimReviewAnalysis({
   rawFrames,
   width,
   height,
   fps,
+  contentBounds = null,
   clipStart = 0,
   clipEnd = null,
   sourceName = '',
   firingOnly = true,
+  manualTarget = null,
 }) {
   const N = rawFrames.length;
   const safeFps = fps > 0 ? fps : 60;
-  const cx = width * 0.5;
-  const cy = height * 0.5;
+  const cx = ((contentBounds?.left ?? 0) + (contentBounds?.right ?? width)) / 2;
+  const cy = ((contentBounds?.top ?? 0) + (contentBounds?.bottom ?? height)) / 2;
 
   const { isFiring, firingMode, firingSpans, confirmedTickCount } = resolveFiringSchedule(rawFrames, safeFps);
   const gateByFiring = Boolean(firingOnly) && firingMode !== 'none';
-  const detectorUsed = rawFrames.some((rf) => Array.isArray(rf.detections));
+  // Extra observations are for locating a body in a single image. Feeding them to the
+  // tracker would let an empty midpoint break an established track or a lone box extend it.
+  const trackFrames = rawFrames.map(frame => frame.detectorMidpoint ? { ...frame, detections: null } : frame);
+  const detectorUsed = trackFrames.some((rf) => Array.isArray(rf.detections));
 
   let firingFrames = 0;
   for (let i = 0; i < N; i++) {
@@ -1509,11 +1657,14 @@ export function buildAimReviewAnalysis({
   let firstV = -1;
   let lastV = -1;
 
-  if (detectorUsed) {
-    const hybrid = resolveHybridTargets({ rawFrames, width, height, safeFps, isFiring, gateByFiring });
+  if (manualTarget || detectorUsed) {
+    const hybrid = manualTarget
+      ? buildManualAimTrack(trackFrames, manualTarget, i => filterEnemyDetections(trackFrames[i].detections, width, height))
+      : resolveHybridTargets({ rawFrames: trackFrames, width, height, cx, cy, safeFps, isFiring, gateByFiring });
     dets = hybrid.dets;
     rawDetectedFrames = hybrid.rawDetectedFrames;
     for (let i = 0; i < N; i++) {
+      if (manualTarget && gateByFiring && !isFiring[i]) dets[i] = null;
       if (dets[i]) {
         if (firstV < 0) firstV = i;
         lastV = i;
@@ -1605,12 +1756,12 @@ export function buildAimReviewAnalysis({
       }
     };
     for (let i = 0; i <= N; i++) {
-      if (i < N && dets[i]) {
-        if (runStart < 0) runStart = i;
-      } else if (runStart >= 0) {
+      if (runStart >= 0 && (!dets[i] || dets[i].trackId !== dets[runStart].trackId
+        || Boolean(dets[i].supported) !== Boolean(dets[runStart].supported))) {
         flushRun(runStart, i - 1);
         runStart = -1;
       }
+      if (dets[i] && runStart < 0) runStart = i;
     }
   }
 
@@ -1634,7 +1785,7 @@ export function buildAimReviewAnalysis({
       const [px, py] = dets[i].anchor;
       xTgt[i] = xAim[i] - (cx - px);
       yTgt[i] = yAim[i] - (cy - py);
-      if (i > 0 && dets[i - 1]) {
+      if (i > 0 && dets[i - 1] && dets[i - 1].trackId === dets[i].trackId) {
         dxTgt[i] = xTgt[i] - xTgt[i - 1];
         dyTgt[i] = yTgt[i] - yTgt[i - 1];
       }
@@ -1717,8 +1868,9 @@ export function buildAimReviewAnalysis({
     const eY = errPxYUp / Math.max(bh * 0.5, 1);
 
     const distScreen = Math.hypot(errPxX, errPxYUp);
-    const inGate = distScreen < width * 0.26 && Math.abs(eX) < 9.5 && Math.abs(eY) < 6.5;
+    const nearTarget = distScreen < width * 0.26 && Math.abs(eX) < 9.5 && Math.abs(eY) < 6.5;
 
+    const inGate = nearTarget && Boolean(det.supported);
     const vtx = vxTgtS[i];
     const vtyUp = -vyTgtS[i];
     const vax = vxAimS[i];
@@ -1736,16 +1888,20 @@ export function buildAimReviewAnalysis({
     const eAlong2D = eX * ux + eY * uy;
     const eCross2D = -eX * uy + eY * ux;
 
-    const ellipseR = Math.hypot(eX, eY);
+    // A visible lower torso or leg can be inside the box but below the chest anchor.
+    const above = cy < det.bbox[1];
+    const below = cy > det.bbox[1] + bh;
     let state;
-    if (!inGate) {
+    if (!nearTarget) {
       state = AIM_STATES.OFF_GATE;
-    } else if (ellipseR <= 1.1) {
+    } else if (!inGate) {
+      state = AIM_STATES.UNCERTAIN;
+    } else if (Math.abs(eX) <= 1 && !above && !below) {
       state = AIM_STATES.ON_TARGET;
-    } else if (Math.abs(eY) > Math.abs(eX) * 1.15) {
-      state = eY > 0 ? AIM_STATES.AIM_HIGH : AIM_STATES.AIM_LOW;
+    } else if ((above || below) && Math.abs(eY) > Math.abs(eX)) {
+      state = above ? AIM_STATES.AIM_HIGH : AIM_STATES.AIM_LOW;
     } else {
-      state = eParH < 0 ? AIM_STATES.LAG : AIM_STATES.OVERSHOOT;
+      state = eX < 0 ? AIM_STATES.LEFT : AIM_STATES.RIGHT;
     }
 
     frames.push({
@@ -1756,6 +1912,8 @@ export function buildAimReviewAnalysis({
       firing,
       inGate,
       target: {
+        trackId: det.trackId ?? null,
+        supported: Boolean(det.supported),
         bbox: roundedBbox,
         anchor: [Number(px.toFixed(1)), Number(py.toFixed(1))],
         bar: det.bar ? det.bar.map((v) => Number(v.toFixed(1))) : null,
@@ -1784,20 +1942,44 @@ export function buildAimReviewAnalysis({
     });
   }
 
+  // An unsupported prediction from an old track must not displace a direct body on this image.
+  // Keep the observation outside the track so it cannot change trajectories, velocity or scoring.
+  if (!manualTarget) {
+    // The ammo display can change just before the HUD reports a weapon switch. A lone
+    // tick at that boundary is insufficient to identify a person under the reticle as the opponent.
+    const swapOnlySpans = firingMode.startsWith('hud') ? firingSpans.filter(({startFrame, endFrame}) => {
+      if (!rawFrames[endFrame].ammoTick || !rawFrames[endFrame + 1]?.weaponSwap) return false;
+      for (let i = startFrame; i < endFrame; i++) {
+        if (rawFrames[i].ammoTick) return false;
+      }
+      return true;
+    }) : [];
+    for (let i = 0; i < N; i++) {
+      const frame = frames[i];
+      const detections = rawFrames[i].detections;
+      if (hasAimVisualEvidence(frame) || !detections?.length || (gateByFiring && !frame.firing)) continue;
+      if (swapOnlySpans.some(span => i >= span.startFrame && i <= span.endFrame)) continue;
+      const body = filterEnemyDetections(detections, width, height)
+        .find(d => isUnambiguousReticleObservation(d, detections, cx, cy));
+      if (body) {
+        const bbox = [body.x, body.y, body.w, body.h];
+        frame.singleFrameBody = { bbox, anchor: boxToAnchor(bbox) };
+      }
+    }
+  }
+
+  classifyHorizontalMotion(frames, trackFrames, width, height, cx, cy);
+
   // Aggregate contiguous miss segments (min ~60ms)
   const minSegFrames = Math.max(2, Math.round(safeFps * 0.06));
   const missSegments = [];
   let cur = null;
   for (let i = 0; i < frames.length; i++) {
     const f = frames[i];
-    const isMiss = f.inGate
-      && f.state !== AIM_STATES.ON_TARGET
-      && f.state !== AIM_STATES.NO_TARGET
-      && f.state !== AIM_STATES.NOT_FIRING
-      && f.state !== AIM_STATES.OFF_GATE;
+    const isMiss = isAimDiagnosis(f.state);
     if (isMiss) {
       const rErr = Math.hypot(f.errNorm[0], f.errNorm[1]);
-      if (!cur || cur.type !== f.state) {
+      if (!cur || cur.type !== f.state || frames[i - 1].target.trackId !== f.target.trackId) {
         if (cur && (cur.endFrame - cur.startFrame + 1) >= minSegFrames) missSegments.push(cur);
         cur = {
           startFrame: f.frame,
@@ -1861,6 +2043,7 @@ export function buildAimReviewAnalysis({
       firingMode,
       firingSpans,
       detectorUsed,
+      manualTarget,
     },
     summary: {
       detectedFrames: detectedFrameCount,

@@ -1,12 +1,40 @@
 import { t } from './i18n.js';
-import { buildAimReviewAnalysis } from './aim-review-engine.mjs';
+import { buildAimReviewAnalysis, hasAimVisualEvidence, isAimDiagnosis } from './aim-review-engine.mjs';
 import { extractAimReviewSession } from './aim-review-extractor.mjs';
+import { createAimReviewTrajectory } from './aim-review-trajectory.mjs';
+import { createAimPickController } from './aim-review-pick.mjs';
+import {
+  drawArrow,
+  renderAimRadar,
+  renderAimTimeline,
+  syncCanvasSize,
+} from './aim-review-charts.mjs';
 
 const MAX_BITMAP_CACHE = 12;
+const AIM_SOURCE_LABELS = {
+  detector: 'aim_src_detector', 'detector+hb': 'aim_src_fused',
+  healthbar: 'aim_src_bar', propagated: 'aim_src_tracked',
+};
+
+export function getAimMagnifierView(meta, frame, stageWidth, stageHeight, manualPoint = null) {
+  const locked = !manualPoint && hasAimVisualEvidence(frame);
+  const [ax, ay] = manualPoint ?? (locked ? frame.target.anchor : meta.crosshair);
+  const pipSize = Math.min(184, stageWidth * 0.36, stageHeight * 0.55, Math.max(122, Math.round(stageWidth * 0.23)));
+  const srcCropOrig = Math.min(meta.width, meta.height, pipSize * meta.width / (2.5 * stageWidth));
+  const sx0 = Math.max(0, Math.min(meta.width - srcCropOrig, ax - srcCropOrig / 2));
+  const sy0 = Math.max(0, Math.min(meta.height - srcCropOrig, ay - srcCropOrig / 2));
+  return { locked, ax, ay, pipSize, srcCropOrig, sx0, sy0 };
+}
 
 function getStateMeta(state) {
   switch (state) {
     case 'on_target':  return { label: t('aim_state_on_target'),  short: t('aim_short_on_target'),  color: '#16a34a', videoColor: '#38e589', idle: false };
+    case 'uncertain':  return { label: t('aim_state_uncertain'), short: t('aim_state_uncertain'), color: '#71717a', videoColor: '#cbd5e1', idle: true };
+    case 'left':
+    case 'right': {
+      const label = t(state === 'left' ? 'aim_radar_raw_left' : 'aim_radar_raw_right');
+      return { label, short: label, color: '#475569', videoColor: '#93c5fd', idle: false };
+    }
     case 'lag':        return { label: t('aim_state_lag'),        short: t('aim_short_lag'),        color: '#dc2626', videoColor: '#ff4d5e', idle: false };
     case 'overshoot':  return { label: t('aim_state_overshoot'),  short: t('aim_short_overshoot'),  color: '#ea580c', videoColor: '#ff9f43', idle: false };
     case 'aim_high':   return { label: t('aim_state_aim_high'),   short: t('aim_short_aim_high'),   color: '#9333ea', videoColor: '#d67bff', idle: false };
@@ -24,39 +52,6 @@ function getFiringModeLabel(mode) {
     case 'audio':     return t('aim_firing_mode_audio');
     default:          return t('aim_firing_mode_none');
   }
-}
-
-function drawArrow(ctx, x1, y1, x2, y2, color, lw) {
-  const head = 7;
-  const ang = Math.atan2(y2 - y1, x2 - x1);
-  ctx.save();
-  ctx.strokeStyle = color;
-  ctx.fillStyle = color;
-  ctx.lineWidth = lw;
-  ctx.beginPath();
-  ctx.moveTo(x1, y1);
-  ctx.lineTo(x2, y2);
-  ctx.stroke();
-  ctx.beginPath();
-  ctx.moveTo(x2, y2);
-  ctx.lineTo(x2 - head * Math.cos(ang - Math.PI / 6), y2 - head * Math.sin(ang - Math.PI / 6));
-  ctx.lineTo(x2 - head * Math.cos(ang + Math.PI / 6), y2 - head * Math.sin(ang + Math.PI / 6));
-  ctx.closePath();
-  ctx.fill();
-  ctx.restore();
-}
-
-function syncCanvasSize(canvas, cssW, cssH) {
-  const dpr = Math.max(1, Math.min(window.devicePixelRatio || 1, 2));
-  const w = Math.max(1, Math.round(cssW * dpr));
-  const h = Math.max(1, Math.round(cssH * dpr));
-  if (canvas.width !== w || canvas.height !== h) {
-    canvas.width = w;
-    canvas.height = h;
-  }
-  const ctx = canvas.getContext('2d');
-  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  return { w: cssW, h: cssH, ctx };
 }
 
 /**
@@ -82,6 +77,11 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
   const radarCanvas = $('[data-aim-radar-canvas]');
   const timelineCanvas = $('[data-aim-timeline-canvas]');
   const timelineBox = $('[data-aim-timeline-box]');
+  const scrub = $('[data-aim-scrub]');
+  const diagnosis = $('[data-aim-diagnosis]');
+  const trajectoryPanel = $('[data-aim-trajectory]');
+  const radarPanel = $('[data-aim-radar-panel]');
+  const trajectory = createAimReviewTrajectory(trajectoryPanel, t);
 
   const elStatePill = $('[data-aim-state-pill]');
   const elMetricPill = $('[data-aim-metric-pill]');
@@ -93,7 +93,6 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
   const btnClose = $('[data-aim-close]');
   const btnCancel = $('[data-aim-cancel]');
   const btnEmptyClose = $('[data-aim-empty-close]');
-  const btnShowAll = $('[data-aim-show-all]');
   const btnPlay = $('[data-aim-play]');
   const btnPrev = $('[data-aim-prev]');
   const btnNext = $('[data-aim-next]');
@@ -108,12 +107,15 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
   let openState = false;
   let activeKey = null;
   let abortController = null;
+  let backfillAbortController = null;
   let session = null; // { analysis, rawInput, previewBlobs, previewWidth, previewHeight, window }
-  let bitmapCache = new Map(); // frameIdx -> ImageBitmap (LRU)
+  const bitmapCache = new Map(); // frameIdx -> ImageBitmap (LRU)
+  const pendingBitmaps = new Map();
   let chipEntries = [];
 
   let firingOnly = optFiringOnly ? Boolean(optFiringOnly.checked) : true;
-  let expanded = false;
+  let showDiagnosis = Boolean(diagnosis?.open);
+  let expanded = root.dataset.size === 'expanded';
   let curFrame = 0;
   let playing = false;
   let playbackSpeed = 0.25;
@@ -125,6 +127,53 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
   let playAnchorVideoSec = 0;
   let draggingTimeline = false;
   let renderToken = 0;
+  let reviewMode = 'assisted';
+  let spatialView = '3d';
+  const pick = createAimPickController({
+    root, stageCanvas, t, getSession: () => session, getFrame: () => curFrame,
+    canPick: () => reviewMode === 'assisted', pause: stopPlayback,
+    redraw: () => renderFrame(curFrame), onChange: recomputeAnalysisForFiringToggle,
+  });
+
+  function displayMark(frame) {
+    if (frame.singleFrameBody) {
+      const label = t('aim_single_frame_body');
+      return { label, short: label, idle: true, color: '#176a83', videoColor: '#6ae4ff' };
+    }
+    if (showDiagnosis) return getStateMeta(frame.state);
+    const visible = hasAimVisualEvidence(frame);
+    const label = t(visible ? 'aim_track_visible' : frame.state === 'not_firing' ? 'aim_state_not_firing' : 'aim_track_gap');
+    return { label, short: label, idle: !visible, color: '#176a83', videoColor: '#6ae4ff' };
+  }
+
+  function setShowDiagnosis(next) {
+    showDiagnosis = Boolean(next);
+    if (diagnosis && diagnosis.open !== showDiagnosis) diagnosis.open = showDiagnosis;
+  }
+
+  function setMode(mode) {
+    reviewMode = mode;
+    root.dataset.reviewMode = mode;
+    if (mode === 'clean') pick.disarm();
+    for (const btn of root.querySelectorAll('[data-aim-mode]')) {
+      const active = btn.dataset.aimMode === mode;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    if (session) renderFrame(curFrame);
+  }
+
+  function setSpatialView(view) {
+    spatialView = view;
+    if (trajectoryPanel) trajectoryPanel.hidden = view !== '3d';
+    if (radarPanel) radarPanel.hidden = view !== '2d';
+    for (const btn of root.querySelectorAll('[data-aim-spatial]')) {
+      const active = btn.dataset.aimSpatial === view;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-pressed', String(active));
+    }
+    if (session) renderFrame(curFrame);
+  }
 
   // Floating window drag state
   let dragState = null;
@@ -159,6 +208,7 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     if (btnExpand) {
       const lbl = expanded ? t('aim_compact_aria') : t('aim_expand_aria');
       btnExpand.setAttribute('aria-label', lbl);
+      btnExpand.setAttribute('aria-pressed', String(expanded));
       btnExpand.title = lbl;
     }
   }
@@ -168,6 +218,7 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
       try { bmp.close?.(); } catch {}
     }
     bitmapCache.clear();
+    pendingBitmaps.clear();
   }
 
   function stopPlayback() {
@@ -219,7 +270,6 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     if (timelineAxis === 'err') {
       elTimelineLegend.innerHTML = `
         <span class="aim-legend-item"><span class="aim-swatch aim-swatch-err"></span> ${t('aim_legend_err_curve')}</span>
-        <span class="aim-legend-item"><span class="aim-swatch aim-swatch-thresh"></span> ${t('aim_legend_err_thresh')}</span>
         ${firingItem}
         <span class="aim-legend-item"><span class="aim-swatch aim-swatch-gun"></span> ${t('aim_legend_gun_bars')}</span>
       `;
@@ -228,8 +278,8 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
       elTimelineLegend.innerHTML = `
         <span class="aim-legend-item"><span class="aim-swatch aim-swatch-target"></span> ${t('aim_legend_target_curve', { axis: axisLabel })}</span>
         <span class="aim-legend-item"><span class="aim-swatch aim-swatch-aim"></span> ${t('aim_legend_aim_curve')}</span>
-        <span class="aim-legend-item"><span class="aim-swatch aim-swatch-miss-area"></span> ${t('aim_legend_miss_area')}</span>
-        <span class="aim-legend-item"><span class="aim-swatch aim-swatch-hit-area"></span> ${t('aim_legend_hit_area')}</span>
+        ${showDiagnosis ? `<span class="aim-legend-item"><span class="aim-swatch aim-swatch-miss-area"></span> ${t('aim_legend_miss_area')}</span>
+        <span class="aim-legend-item"><span class="aim-swatch aim-swatch-hit-area"></span> ${t('aim_legend_hit_area')}</span>` : ''}
         ${firingItem}
         <span class="aim-legend-item"><span class="aim-swatch aim-swatch-gun"></span> ${t('aim_legend_gun_bars')}</span>
       `;
@@ -244,21 +294,27 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
       bitmapCache.set(idx, bmp);
       return bmp;
     }
-    const blob = session.previewBlobs[idx];
+    const owner = session;
+    const blob = owner.previewBlobs[idx];
     if (!blob) return null;
-    const bmp = await createImageBitmap(blob);
-    if (!session || !openState) {
-      try { bmp.close?.(); } catch {}
-      return null;
-    }
-    bitmapCache.set(idx, bmp);
-    while (bitmapCache.size > MAX_BITMAP_CACHE) {
-      const oldestKey = bitmapCache.keys().next().value;
-      const oldBmp = bitmapCache.get(oldestKey);
-      bitmapCache.delete(oldestKey);
-      try { oldBmp?.close?.(); } catch {}
-    }
-    return bmp;
+    if (pendingBitmaps.has(idx)) return pendingBitmaps.get(idx);
+    const loading = createImageBitmap(blob).then(bmp => {
+      if (session !== owner || !openState) {
+        bmp.close();
+        return null;
+      }
+      bitmapCache.set(idx, bmp);
+      if (bitmapCache.size > MAX_BITMAP_CACHE) {
+        const oldestKey = bitmapCache.keys().next().value;
+        bitmapCache.get(oldestKey).close();
+        bitmapCache.delete(oldestKey);
+      }
+      return bmp;
+    }).finally(() => {
+      if (pendingBitmaps.get(idx) === loading) pendingBitmaps.delete(idx);
+    });
+    pendingBitmaps.set(idx, loading);
+    return loading;
   }
 
   function renderStageWithBitmap(idx, bmp) {
@@ -275,7 +331,12 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     const DATA = session.analysis;
     const s = DATA.frames[idx];
     if (!s) return;
-    const sm = getStateMeta(s.state);
+    if (reviewMode === 'clean') {
+      elMetricPill.textContent = t('aim_frame_time', { frame: String(idx).padStart(3, '0'), time: s.sourceTime.toFixed(2) });
+      return;
+    }
+    const manualPoint = bmp ? pick.referencePointAt(idx) : null;
+    const sm = manualPoint ? getStateMeta('uncertain') : displayMark(s);
     const sx = w / DATA.meta.width;
     const sy = h / DATA.meta.height;
     const cx = DATA.meta.crosshair[0] * sx;
@@ -283,7 +344,8 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     const isIdle = sm.idle || !s.target;
 
     if (elStatePill) {
-      elStatePill.textContent = sm.label;
+      const sourceLabel = hasAimVisualEvidence(s) && AIM_SOURCE_LABELS[s.targetSource] ? t(AIM_SOURCE_LABELS[s.targetSource]) : '';
+      elStatePill.textContent = manualPoint ? t('aim_pick_reference') : sourceLabel ? `${sm.label} · ${sourceLabel}` : sm.label;
       elStatePill.dataset.idle = String(isIdle);
       if (isIdle) {
         elStatePill.style.color = '';
@@ -294,7 +356,9 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
       }
     }
     if (elMetricPill) {
-      if (isIdle) {
+      if (!showDiagnosis) {
+        elMetricPill.textContent = t('aim_frame_time', { frame: String(idx).padStart(3, '0'), time: s.sourceTime.toFixed(2) });
+      } else if (isIdle) {
         elMetricPill.textContent = t('aim_live_metric_idle', {
           frame: String(idx).padStart(3, '0'),
           time: s.sourceTime.toFixed(2),
@@ -324,8 +388,19 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     ctx.stroke();
     ctx.restore();
 
-    // Suppress all target overlays on non-firing / no-target frames
-    if (!s.target) return;
+    pick.paint(ctx, idx, w, h, Boolean(bmp), optTether?.checked);
+    if (manualPoint || !hasAimVisualEvidence(s) || pick.armed) {
+      if (bmp && !manualPoint && !pick.armed && s.singleFrameBody) {
+        const [x, y, width, height] = s.singleFrameBody.bbox;
+        ctx.save();
+        ctx.strokeStyle = sm.videoColor;
+        ctx.lineWidth = 1.8;
+        ctx.strokeRect(x * sx, y * sy, width * sx, height * sy);
+        ctx.restore();
+      }
+      drawMagnifier(idx, bmp, w, h, ctx, manualPoint);
+      return;
+    }
 
     const [bx, by, bw, bh] = Array.isArray(s.targetBox) && s.targetBox.length === 4 ? s.targetBox : s.target.bbox;
     const [ax, ay] = s.target.anchor;
@@ -339,18 +414,17 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     const vc = sm.videoColor;
     const isPropagated = s.targetSource === 'propagated' || Boolean(s.target.interpolated);
 
-    // Target box & hitbox ellipse
+    // Use the same body box as the spatial classification.
     ctx.save();
     ctx.strokeStyle = vc;
-    ctx.globalAlpha = s.inGate ? (0.55 + 0.45 * gunBoost) : 0.35;
+    ctx.globalAlpha = 0.55 + 0.45 * gunBoost;
     ctx.lineWidth = s.state === 'on_target' ? 1.8 : 2.2;
     if (isPropagated) ctx.setLineDash([4, 3]);
     ctx.strokeRect(rx, ry, rw, rh);
-    ctx.setLineDash([]);
-    ctx.beginPath();
-    ctx.ellipse(tax, tay, rw * 0.5, rh * 0.5, 0, 0, Math.PI * 2);
-    ctx.fillStyle = s.state === 'on_target' ? 'rgba(56,229,137,0.16)' : 'rgba(255,77,94,0.12)';
-    ctx.fill();
+    ctx.fillStyle = vc;
+    ctx.globalAlpha = 0.10;
+    ctx.fillRect(rx, ry, rw, rh);
+    ctx.globalAlpha = 1;
     ctx.fillStyle = vc;
     ctx.beginPath();
     ctx.arc(tax, tay, 3.2, 0, Math.PI * 2);
@@ -359,8 +433,8 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
 
     // Error tether
     const errMag = Math.hypot(s.errNorm[0], s.errNorm[1]);
-    if (optTether?.checked && s.inGate) {
-      const isMiss = s.state !== 'on_target';
+    if (optTether?.checked) {
+      const isMiss = showDiagnosis && isAimDiagnosis(s.state);
       ctx.save();
       ctx.strokeStyle = vc;
       ctx.lineWidth = isMiss ? (2.0 + 2.0 * gunBoost) : 1.2;
@@ -401,42 +475,46 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
       }
     }
 
-    // Target-Stabilized 2.5x Zoom PiP
-    if (optPip?.checked && bmp) {
-      const pipSize = Math.min(184, Math.max(122, Math.round(w * 0.23)));
-      const pad = 10;
-      const px0 = w - pipSize - pad;
-      const py0 = pad;
+    drawMagnifier(idx, bmp, w, h, ctx);
+  }
 
-      const srcCropOrig = Math.round(DATA.meta.height * 0.305);
-      let sx0 = ax - srcCropOrig * 0.5;
-      let sy0 = ay - srcCropOrig * 0.5;
-      sx0 = Math.max(0, Math.min(DATA.meta.width - srcCropOrig, sx0));
-      sy0 = Math.max(0, Math.min(DATA.meta.height - srcCropOrig, sy0));
+  function drawMagnifier(idx, bmp, w, h, ctx, manualPoint = null) {
+    if (!optPip?.checked || !bmp || pick.armed) return;
+    const DATA = session.analysis;
+    const s = DATA.frames[idx];
+    const { locked, ax, ay, pipSize, srcCropOrig, sx0, sy0 } = getAimMagnifierView(DATA.meta, s, w, h, manualPoint);
+    const vc = manualPoint ? '#facc15' : displayMark(s).videoColor;
+    const pad = 10;
+    const px0 = w - pipSize - pad;
+    const py0 = pad;
 
-      const bmpScaleX = bmp.width / DATA.meta.width;
-      const bmpScaleY = bmp.height / DATA.meta.height;
+    const bmpScaleX = bmp.width / DATA.meta.width;
+    const bmpScaleY = bmp.height / DATA.meta.height;
 
-      ctx.save();
-      ctx.fillStyle = '#141619';
-      ctx.fillRect(px0 - 2, py0 - 2, pipSize + 4, pipSize + 4);
-      ctx.beginPath();
-      ctx.rect(px0, py0, pipSize, pipSize);
-      ctx.clip();
+    ctx.save();
+    ctx.fillStyle = '#141619';
+    ctx.fillRect(px0 - 2, py0 - 2, pipSize + 4, pipSize + 4);
+    ctx.beginPath();
+    ctx.rect(px0, py0, pipSize, pipSize);
+    ctx.clip();
 
-      ctx.drawImage(
-        bmp,
-        sx0 * bmpScaleX,
-        sy0 * bmpScaleY,
-        srcCropOrig * bmpScaleX,
-        srcCropOrig * bmpScaleY,
-        px0,
-        py0,
-        pipSize,
-        pipSize,
-      );
+    ctx.drawImage(
+      bmp,
+      sx0 * bmpScaleX,
+      sy0 * bmpScaleY,
+      srcCropOrig * bmpScaleX,
+      srcCropOrig * bmpScaleY,
+      px0,
+      py0,
+      pipSize,
+      pipSize,
+    );
 
-      const zoom = pipSize / srcCropOrig;
+    const zoom = pipSize / srcCropOrig;
+    const pTax = px0 + (ax - sx0) * zoom;
+    const pTay = py0 + (ay - sy0) * zoom;
+    if (locked) {
+      const [bx, by, bw, bh] = s.target.bbox;
       const pbx = px0 + (bx - sx0) * zoom;
       const pby = py0 + (by - sy0) * zoom;
       ctx.strokeStyle = vc;
@@ -444,14 +522,12 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
       ctx.strokeRect(pbx, pby, bw * zoom, bh * zoom);
 
       const trailFrames = Math.max(12, Math.round(DATA.meta.fps * 0.35));
-      const pTax = px0 + (ax - sx0) * zoom;
-      const pTay = py0 + (ay - sy0) * zoom;
-      for (let k = Math.max(0, idx - trailFrames); k < idx; k++) {
+      for (let k = idx - 1; k >= Math.max(0, idx - trailFrames); k--) {
         const f0 = DATA.frames[k];
         const f1 = DATA.frames[k + 1];
-        if (!f0.target || !f1.target || !f1.inGate) continue;
+        if (!hasAimVisualEvidence(f0) || !hasAimVisualEvidence(f1) || f0.target.trackId !== s.target.trackId) break;
         const frac = (k - (idx - trailFrames)) / trailFrames;
-        const c = getStateMeta(f1.state).videoColor;
+        const c = displayMark(f1).videoColor;
         ctx.strokeStyle = c;
         ctx.globalAlpha = 0.16 + 0.78 * frac;
         ctx.lineWidth = 1.5 + 1.8 * frac;
@@ -460,453 +536,100 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
         ctx.lineTo(pTax + f1.errPx[0] * zoom, pTay - f1.errPx[1] * zoom);
         ctx.stroke();
       }
-      ctx.globalAlpha = 1;
-
-      const pCx = px0 + (DATA.meta.crosshair[0] - sx0) * zoom;
-      const pCy = py0 + (DATA.meta.crosshair[1] - sy0) * zoom;
-      ctx.strokeStyle = vc;
-      ctx.lineWidth = 1.8;
-      ctx.beginPath();
-      ctx.moveTo(pTax, pTay);
-      ctx.lineTo(pCx, pCy);
-      ctx.stroke();
-
-      ctx.strokeStyle = '#ffffff';
-      ctx.fillStyle = vc;
-      ctx.lineWidth = 1.5;
-      ctx.beginPath();
-      ctx.arc(pCx, pCy, 4.2, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.stroke();
-
-      ctx.fillStyle = 'rgba(20, 22, 25, 0.78)';
-      ctx.fillRect(px0, py0, pipSize, 20);
-      ctx.fillStyle = '#f4f4f5';
-      ctx.font = '600 10.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
-      ctx.fillText(t('aim_pip_label'), px0 + 6, py0 + 13.5);
-      ctx.restore();
-
-      ctx.strokeStyle = vc;
-      ctx.lineWidth = 1.6;
-      ctx.strokeRect(px0, py0, pipSize, pipSize);
     }
-  }
+    ctx.globalAlpha = 1;
 
-  function getRadarCoords(sample) {
-    if (radarMode === 'aligned2d') return sample.errAligned2D;
-    if (radarMode === 'alignedH') return sample.errAlignedH;
-    return sample.errNorm;
+    if (manualPoint) {
+      ctx.strokeStyle = vc;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(pTax, pTay, 6, 0, 2 * Math.PI);
+      ctx.stroke();
+    }
+    const pCx = px0 + (DATA.meta.crosshair[0] - sx0) * zoom;
+    const pCy = py0 + (DATA.meta.crosshair[1] - sy0) * zoom;
+    ctx.strokeStyle = vc;
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(pTax, pTay);
+    ctx.lineTo(pCx, pCy);
+    if (locked && optTether?.checked) ctx.stroke();
+
+    ctx.strokeStyle = '#ffffff';
+    ctx.fillStyle = vc;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(pCx, pCy, 4.2, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = 'rgba(20, 22, 25, 0.78)';
+    ctx.fillRect(px0, py0, pipSize, 20);
+    ctx.fillStyle = '#f4f4f5';
+    ctx.font = '600 10.5px "Inter", -apple-system, BlinkMacSystemFont, sans-serif';
+    const label = manualPoint ? 'aim_pip_manual' : locked ? 'aim_pip_label' : 'aim_pip_crosshair';
+    ctx.fillText(t(label), px0 + 6, py0 + 13.5);
+    ctx.restore();
+
+    ctx.strokeStyle = vc;
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(px0, py0, pipSize, pipSize);
   }
 
   function renderRadar(idx) {
     if (!session || !radarCanvas) return;
-    const rect = radarCanvas.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
-    const { w, h, ctx } = syncCanvasSize(radarCanvas, rect.width, rect.height);
-    ctx.clearRect(0, 0, w, h);
-
-    const DATA = session.analysis;
-    const cx = w * 0.5;
-    const cy = h * 0.5;
-    const maxUnits = 3.8;
-    const unitPx = (Math.min(w, h) * 0.43) / maxUnits;
-    const toX = (u) => cx + Math.max(-maxUnits, Math.min(maxUnits, u)) * unitPx;
-    const toY = (v) => cy - Math.max(-maxUnits, Math.min(maxUnits, v)) * unitPx;
-
-    // Subtle directional quadrant washes on light #f8f9fb well
-    if (radarMode !== 'raw') {
-      ctx.fillStyle = 'rgba(220, 38, 38, 0.045)';
-      ctx.fillRect(0, 0, cx, h);
-      ctx.fillStyle = 'rgba(234, 88, 12, 0.04)';
-      ctx.fillRect(cx, 0, w - cx, h);
-    }
-
-    // Concentric hitbox rings
-    [1, 2, 3].forEach((r) => {
-      ctx.beginPath();
-      ctx.arc(cx, cy, r * unitPx, 0, Math.PI * 2);
-      if (r === 1) {
-        ctx.fillStyle = 'rgba(22, 163, 74, 0.1)';
-        ctx.fill();
-        ctx.strokeStyle = 'rgba(22, 163, 74, 0.68)';
-        ctx.lineWidth = 1.5;
-      } else {
-        ctx.strokeStyle = 'rgba(82, 82, 91, 0.34)';
-        ctx.lineWidth = 1;
-        ctx.setLineDash([4, 4]);
-      }
-      ctx.stroke();
-      ctx.setLineDash([]);
-      ctx.fillStyle = '#52525b';
-      ctx.font = '500 11px "Inter", -apple-system, sans-serif';
-      ctx.fillText(`${r}×`, cx + r * unitPx + 3, cy - 3);
+    renderAimRadar({
+      canvas: radarCanvas,
+      analysis: session.analysis,
+      idx,
+      radarMode,
+      gunWeight: Boolean(optGunWeight?.checked),
+      displayMark,
+      t,
     });
-
-    // Crosshair axes
-    ctx.strokeStyle = 'rgba(82, 82, 91, 0.32)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(10, cy); ctx.lineTo(w - 10, cy);
-    ctx.moveTo(cx, 10); ctx.lineTo(cx, h - 10);
-    ctx.stroke();
-
-    // Stylized target silhouette
-    ctx.save();
-    ctx.fillStyle = 'rgba(22, 163, 74, 0.16)';
-    ctx.strokeStyle = 'rgba(22, 163, 74, 0.55)';
-    ctx.lineWidth = 1.2;
-    ctx.beginPath();
-    ctx.arc(cx, cy - unitPx * 0.58, unitPx * 0.24, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.stroke();
-    ctx.beginPath();
-    if (typeof ctx.roundRect === 'function') {
-      ctx.roundRect(cx - unitPx * 0.45, cy - unitPx * 0.28, unitPx * 0.9, unitPx * 1.05, 6);
-    } else {
-      ctx.rect(cx - unitPx * 0.45, cy - unitPx * 0.28, unitPx * 0.9, unitPx * 1.05);
-    }
-    ctx.fill();
-    ctx.stroke();
-    ctx.restore();
-
-    if (radarMode !== 'raw') {
-      drawArrow(ctx, cx + 10, h - 18, cx + 60, h - 18, '#0284c7', 1.9);
-      ctx.fillStyle = '#0284c7';
-      ctx.font = '600 10.5px "Inter", -apple-system, sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillText(t('aim_radar_motion_dir'), cx + 4, h - 14);
-      ctx.textAlign = 'left';
-    }
-
-    ctx.font = '600 10.5px "Inter", -apple-system, sans-serif';
-    if (radarMode === 'aligned2d') {
-      ctx.fillStyle = '#dc2626';
-      ctx.fillText(t('aim_radar_2d_left'), 10, 18);
-      ctx.fillStyle = '#ea580c';
-      ctx.textAlign = 'right';
-      ctx.fillText(t('aim_radar_2d_right'), w - 10, 18);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#71717a';
-      ctx.fillText(t('aim_radar_2d_top'), cx, 33);
-      ctx.fillText(t('aim_radar_2d_bot'), cx, h - 32);
-      ctx.textAlign = 'left';
-    } else if (radarMode === 'alignedH') {
-      ctx.fillStyle = '#dc2626';
-      ctx.fillText(t('aim_radar_h_left'), 10, 18);
-      ctx.fillStyle = '#ea580c';
-      ctx.textAlign = 'right';
-      ctx.fillText(t('aim_radar_h_right'), w - 10, 18);
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#9333ea';
-      ctx.fillText(t('aim_radar_h_top'), cx, 33);
-      ctx.fillStyle = '#0284c7';
-      ctx.fillText(t('aim_radar_h_bot'), cx, h - 32);
-      ctx.textAlign = 'left';
-    } else {
-      ctx.fillStyle = '#52525b';
-      ctx.fillText(t('aim_radar_raw_left'), 10, 18);
-      ctx.textAlign = 'right';
-      ctx.fillText(t('aim_radar_raw_right'), w - 10, 18);
-      ctx.textAlign = 'center';
-      ctx.fillText(t('aim_radar_raw_top'), cx, 33);
-      ctx.fillText(t('aim_radar_raw_bot'), cx, h - 12);
-      ctx.textAlign = 'left';
-    }
-
-    // Ghost scatter of active gated frames only
-    for (let i = 0; i < DATA.frames.length; i++) {
-      const f = DATA.frames[i];
-      if (!f.inGate || !f.target) continue;
-      const [u, v] = getRadarCoords(f);
-      ctx.fillStyle = getStateMeta(f.state).color;
-      ctx.globalAlpha = optGunWeight?.checked ? (0.12 + 0.28 * f.gunScore) : 0.22;
-      ctx.beginPath();
-      ctx.arc(toX(u), toY(v), 2.3 + (optGunWeight?.checked ? f.gunScore * 1.2 : 0), 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    // 0.55s comet trail (active frames only)
-    const trailLen = Math.max(15, Math.round(DATA.meta.fps * 0.55));
-    const startK = Math.max(0, idx - trailLen);
-    for (let k = startK; k < idx; k++) {
-      const f0 = DATA.frames[k];
-      const f1 = DATA.frames[k + 1];
-      if (!f0.inGate || !f1.inGate || !f0.target || !f1.target) continue;
-      const [u0, v0] = getRadarCoords(f0);
-      const [u1, v1] = getRadarCoords(f1);
-      const frac = (k - startK + 1) / trailLen;
-      const gw = optGunWeight?.checked ? (0.45 + 0.55 * f1.gunScore) : 1.0;
-      ctx.strokeStyle = getStateMeta(f1.state).color;
-      ctx.globalAlpha = (0.16 + 0.84 * frac) * gw;
-      ctx.lineWidth = (1.5 + 2.6 * frac) * (0.75 + 0.35 * gw);
-      ctx.beginPath();
-      ctx.moveTo(toX(u0), toY(v0));
-      ctx.lineTo(toX(u1), toY(v1));
-      ctx.stroke();
-    }
-    ctx.globalAlpha = 1;
-
-    const cur = DATA.frames[idx];
-    if (cur && cur.target) {
-      const [cu, cv] = getRadarCoords(cur);
-      const px = toX(cu);
-      const py = toY(cv);
-      const sm = getStateMeta(cur.state);
-
-      ctx.strokeStyle = sm.color;
-      ctx.lineWidth = 1.5;
-      ctx.setLineDash([3, 3]);
-      ctx.beginPath();
-      ctx.moveTo(cx, cy);
-      ctx.lineTo(px, py);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.beginPath();
-      ctx.arc(px, py, 9.5, 0, Math.PI * 2);
-      ctx.fillStyle = sm.color;
-      ctx.globalAlpha = 0.18;
-      ctx.fill();
-      ctx.globalAlpha = 1;
-
-      ctx.beginPath();
-      ctx.arc(px, py, 5, 0, Math.PI * 2);
-      ctx.fillStyle = sm.color;
-      ctx.fill();
-      ctx.strokeStyle = '#ffffff';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-    }
   }
 
   function renderTimeline(idx) {
     if (!session || !timelineCanvas) return;
-    const rect = timelineCanvas.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
-    const { w, h, ctx } = syncCanvasSize(timelineCanvas, rect.width, rect.height);
-    ctx.clearRect(0, 0, w, h);
-
-    const DATA = session.analysis;
-    const N = DATA.frames.length;
-    if (!N) return;
-
-    const padL = 42;
-    const padR = 14;
-    const padT = 10;
-    const padB = 22;
-    const plotW = w - padL - padR;
-    const plotH = h - padT - padB;
-    const xOf = (i) => padL + (i / Math.max(N - 1, 1)) * plotW;
-
-    // Firing-phase highlight bands (matching airy sky-blue selection palette in DESIGN.md)
-    if (DATA.meta.firingOnly && DATA.meta.firingMode !== 'none' && DATA.meta.firingSpans?.length) {
-      for (const span of DATA.meta.firingSpans) {
-        const x0 = xOf(span.startFrame);
-        const x1 = xOf(span.endFrame);
-        const bw = Math.max(3, x1 - x0);
-        ctx.fillStyle = 'rgba(59, 130, 246, 0.08)';
-        ctx.fillRect(x0, padT, bw, plotH);
-        ctx.fillStyle = '#60a5fa';
-        ctx.fillRect(x0, padT, bw, 2.5);
-      }
-    }
-
-    // Miss segment bands
-    for (const seg of DATA.missSegments) {
-      const col = getStateMeta(seg.type).color;
-      const x0 = xOf(seg.startFrame);
-      const x1 = xOf(seg.endFrame);
-      const bw = Math.max(3, x1 - x0);
-      ctx.fillStyle = col;
-      ctx.globalAlpha = 0.09;
-      ctx.fillRect(x0, padT, bw, plotH);
-      ctx.globalAlpha = 0.85;
-      ctx.fillRect(x0, padT + plotH - 3.5, bw, 3.5);
-    }
-    ctx.globalAlpha = 1;
-
-    // Gunshot score bars (vermilion red matching DISPLAY_GROUPS[0] #dc3b26)
-    const gunMaxH = plotH * 0.28;
-    const barW = Math.max(2, plotW / N);
-    ctx.fillStyle = 'rgba(220, 59, 38, 0.24)';
-    for (let i = 0; i < N; i++) {
-      const bh = DATA.frames[i].gunScore * gunMaxH;
-      if (bh > 0.5) {
-        ctx.fillRect(xOf(i) - barW * 0.5, padT + plotH - 4 - bh, barW, bh);
-      }
-    }
-
-    if (timelineAxis === 'err') {
-      const vals = DATA.frames.map((f) => (f.inGate && f.target ? Math.min(5, Math.hypot(f.errNorm[0], f.errNorm[1])) : null));
-      const maxV = 4.5;
-      const yOf = (v) => padT + plotH - (v / maxV) * plotH;
-
-      [1.1, 2.0, 3.0, 4.0].forEach((gv) => {
-        const y = yOf(gv);
-        ctx.strokeStyle = gv === 1.1 ? 'rgba(22, 163, 74, 0.65)' : 'rgba(113, 113, 122, 0.16)';
-        ctx.lineWidth = gv === 1.1 ? 1.3 : 1;
-        ctx.setLineDash(gv === 1.1 ? [4, 4] : []);
-        ctx.beginPath();
-        ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
-        ctx.stroke();
-        ctx.setLineDash([]);
-        ctx.fillStyle = gv === 1.1 ? '#15803d' : '#71717a';
-        ctx.font = '10px "Inter", -apple-system, sans-serif';
-        ctx.fillText(`${gv.toFixed(1)}×`, 6, y + 3);
-      });
-
-      const yThresh = yOf(1.1);
-      for (let i = 0; i < N - 1; i++) {
-        if (vals[i] === null || vals[i + 1] === null) continue;
-        const x0 = xOf(i);
-        const x1 = xOf(i + 1);
-        const y0 = yOf(vals[i]);
-        const y1 = yOf(vals[i + 1]);
-        if (vals[i] > 1.1 || vals[i + 1] > 1.1) {
-          ctx.fillStyle = 'rgba(220, 38, 38, 0.22)';
-          ctx.beginPath();
-          ctx.moveTo(x0, Math.min(y0, yThresh));
-          ctx.lineTo(x1, Math.min(y1, yThresh));
-          ctx.lineTo(x1, yThresh);
-          ctx.lineTo(x0, yThresh);
-          ctx.closePath();
-          ctx.fill();
-        }
-        ctx.strokeStyle = getStateMeta(DATA.frames[i + 1].state).color;
-        ctx.lineWidth = 2.1;
-        ctx.beginPath();
-        ctx.moveTo(x0, y0);
-        ctx.lineTo(x1, y1);
-        ctx.stroke();
-      }
-    } else {
-      const keyT = timelineAxis === 'y' ? 'yTarget' : 'xTarget';
-      const keyA = timelineAxis === 'y' ? 'yAim' : 'xAim';
-      let minV = Infinity;
-      let maxV = -Infinity;
-      for (const f of DATA.frames) {
-        if (f.unwrapped[keyT] !== null) {
-          minV = Math.min(minV, f.unwrapped[keyT], f.unwrapped[keyA]);
-          maxV = Math.max(maxV, f.unwrapped[keyT], f.unwrapped[keyA]);
-        }
-      }
-      if (!Number.isFinite(minV)) { minV = -100; maxV = 100; }
-      const padV = Math.max(30, (maxV - minV) * 0.14);
-      minV -= padV;
-      maxV += padV;
-      const yOf = (v) => padT + plotH - ((v - minV) / Math.max(maxV - minV, 1)) * plotH;
-
-      for (let g = 0; g <= 3; g++) {
-        const v = minV + (g / 3) * (maxV - minV);
-        const y = yOf(v);
-        ctx.strokeStyle = 'rgba(113, 113, 122, 0.14)';
-        ctx.lineWidth = 1;
-        ctx.beginPath();
-        ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
-        ctx.stroke();
-        ctx.fillStyle = '#71717a';
-        ctx.font = '10px "Inter", -apple-system, sans-serif';
-        ctx.fillText(`${Math.round(v)}`, 6, y + 3);
-      }
-
-      for (let i = 0; i < N - 1; i++) {
-        const f0 = DATA.frames[i];
-        const f1 = DATA.frames[i + 1];
-        if (!f0.target || !f1.target) continue;
-        const x0 = xOf(i);
-        const x1 = xOf(i + 1);
-        const yt0 = yOf(f0.unwrapped[keyT]);
-        const yt1 = yOf(f1.unwrapped[keyT]);
-        const ya0 = yOf(f0.unwrapped[keyA]);
-        const ya1 = yOf(f1.unwrapped[keyA]);
-        const isMiss = f1.inGate && f1.state !== 'on_target';
-        const gw = optGunWeight?.checked ? (0.45 + 0.55 * f1.gunScore) : 0.9;
-        ctx.fillStyle = isMiss
-          ? `rgba(220, 38, 38, ${(0.14 + 0.24 * gw).toFixed(2)})`
-          : (f1.inGate ? 'rgba(22, 163, 74, 0.20)' : 'rgba(113, 113, 122, 0.08)');
-        ctx.beginPath();
-        ctx.moveTo(x0, yt0); ctx.lineTo(x1, yt1);
-        ctx.lineTo(x1, ya1); ctx.lineTo(x0, ya0);
-        ctx.closePath();
-        ctx.fill();
-      }
-
-      // Target curve (ocean cyan-blue)
-      ctx.strokeStyle = '#0284c7';
-      ctx.lineWidth = 2.1;
-      ctx.beginPath();
-      let started = false;
-      for (let i = 0; i < N; i++) {
-        const v = DATA.frames[i].unwrapped[keyT];
-        if (v === null) { started = false; continue; }
-        const x = xOf(i);
-        const y = yOf(v);
-        if (!started) { ctx.moveTo(x, y); started = true; } else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-
-      // Aim trajectory curve (orange; subtle outside active firing spans so active spans stand out)
-      for (let i = 0; i < N - 1; i++) {
-        const active = !DATA.meta.firingOnly || DATA.meta.firingMode === 'none' || DATA.frames[i].firing || DATA.frames[i + 1].firing;
-        ctx.strokeStyle = active ? '#ea580c' : 'rgba(234, 88, 12, 0.28)';
-        ctx.lineWidth = active ? 2.1 : 1.25;
-        ctx.beginPath();
-        ctx.moveTo(xOf(i), yOf(DATA.frames[i].unwrapped[keyA]));
-        ctx.lineTo(xOf(i + 1), yOf(DATA.frames[i + 1].unwrapped[keyA]));
-        ctx.stroke();
-      }
-    }
-
-    // Time ticks
-    ctx.fillStyle = '#71717a';
-    ctx.font = '10px "Menlo", "Monaco", "Consolas", monospace';
-    const dur = Math.max(0.1, DATA.meta.duration);
-    const step = dur <= 3 ? 0.25 : dur <= 6 ? 0.5 : 1.0;
-    for (let sec = 0; sec <= dur + 0.001; sec += step) {
-      const fIdx = Math.min(N - 1, (sec / dur) * (N - 1));
-      const x = xOf(fIdx);
-      ctx.strokeStyle = 'rgba(113, 113, 122, 0.24)';
-      ctx.lineWidth = 1;
-      ctx.beginPath();
-      ctx.moveTo(x, padT + plotH); ctx.lineTo(x, padT + plotH + 4);
-      ctx.stroke();
-      ctx.fillText(`${(DATA.meta.clipStart + sec).toFixed(2)}s`, Math.max(padL - 8, x - 16), h - 5);
-    }
-
-    // Playhead needle (#18181b ink charcoal matching main #source-head)
-    const px = xOf(idx);
-    ctx.strokeStyle = '#18181b';
-    ctx.lineWidth = 1.8;
-    ctx.beginPath();
-    ctx.moveTo(px, 3); ctx.lineTo(px, padT + plotH);
-    ctx.stroke();
-    ctx.fillStyle = '#18181b';
-    ctx.beginPath();
-    ctx.moveTo(px, 9.5); ctx.lineTo(px - 4.5, 3); ctx.lineTo(px + 4.5, 3);
-    ctx.closePath();
-    ctx.fill();
-
-    for (const { el, seg } of chipEntries) {
-      el.classList.toggle('current', idx >= seg.startFrame && idx <= seg.endFrame);
-    }
+    renderAimTimeline({
+      canvas: timelineCanvas,
+      analysis: session.analysis,
+      idx,
+      timelineAxis,
+      showDiagnosis,
+      gunWeight: Boolean(optGunWeight?.checked),
+      displayMark,
+      getStateMeta,
+      chipEntries,
+    });
   }
 
   function renderFrame(idx) {
     if (!session) return;
     curFrame = Math.max(0, Math.min(session.analysis.frames.length - 1, idx));
     const token = ++renderToken;
-    renderRadar(curFrame);
-    renderTimeline(curFrame);
+    const paint = (bitmap) => {
+      if (token !== renderToken || !openState || !session) return;
+      renderStageWithBitmap(curFrame, bitmap);
+      const frame = session.analysis.frames[curFrame];
+      stageCanvas.dataset.frame = String(curFrame);
+      if (scrub) {
+        scrub.value = String(curFrame);
+        scrub.setAttribute('aria-valuetext', t('aim_frame_time', {
+          frame: curFrame, time: frame.sourceTime.toFixed(2),
+        }));
+      }
+      if (reviewMode === 'assisted') {
+        if (spatialView === '2d') renderRadar(curFrame);
+        else trajectory.setFrame(curFrame);
+        renderTimeline(curFrame);
+      }
+    };
     const cached = bitmapCache.get(curFrame);
     if (cached) {
-      renderStageWithBitmap(curFrame, cached);
+      paint(cached);
     } else {
-      void getFrameBitmap(curFrame).then((bmp) => {
-        if (token === renderToken && openState && session) {
-          renderStageWithBitmap(curFrame, bmp);
-        }
-      });
+      void getFrameBitmap(curFrame).then(paint);
     }
     if (playing && curFrame + 1 < session.previewBlobs.length && !bitmapCache.has(curFrame + 1)) {
       void getFrameBitmap(curFrame + 1);
@@ -915,7 +638,8 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
 
   function startPlayback() {
     if (!session || !session.analysis.frames.length) return;
-    if (curFrame >= session.analysis.frames.length - 1) curFrame = 0;
+    pick.disarm();
+    if (curFrame >= session.analysis.frames.length - 1) renderFrame(0);
     playing = true;
     playAnchorWallMs = performance.now();
     playAnchorVideoSec = session.analysis.frames[curFrame]?.t ?? 0;
@@ -968,12 +692,14 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
 
     if (elKpiRow) {
       const onPct = Math.round(summary.onTargetRatio * 100);
-      const trackedLabel = meta.firingOnly ? t('aim_kpi_detected') : t('aim_kpi_detected_all');
+      const firingGate = meta.firingOnly && meta.firingMode !== 'none';
+      const trackedLabel = t(firingGate ? 'aim_kpi_coverage_fire' : 'aim_kpi_coverage_all');
+      const eligible = firingGate ? summary.firingFrames : meta.numFrames;
       const kpis = [
-        { k: t('aim_kpi_on_target'), v: `${onPct}%`, tone: onPct >= 45 ? 'good' : 'warn' },
-        { k: t('aim_kpi_avg_err'), v: `${summary.avgNormError.toFixed(2)}×`, tone: 'neutral' },
-        { k: t('aim_kpi_miss_segs'), v: `${missSegments.length}`, tone: missSegments.length ? 'danger' : 'good' },
-        { k: trackedLabel, v: `${summary.detectedFrames}/${meta.numFrames}`, tone: 'info' },
+        { k: t('aim_kpi_on_target'), v: summary.gatedFrames ? `${onPct}%` : '—', tone: 'neutral' },
+        { k: t('aim_kpi_avg_err'), v: summary.gatedFrames ? `${summary.avgNormError.toFixed(2)}×` : '—', tone: 'neutral' },
+        { k: t('aim_kpi_miss_segs'), v: `${missSegments.length}`, tone: missSegments.length ? 'danger' : 'neutral' },
+        { k: trackedLabel, v: `${summary.gatedFrames}/${eligible}`, tone: 'info' },
       ];
       elKpiRow.innerHTML = kpis.map((item) =>
         `<div class="aim-kpi"><span class="aim-kpi-k">${item.k}</span><span class="aim-kpi-v" data-tone="${item.tone}">${item.v}</span></div>`
@@ -985,7 +711,7 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
       elMissStrip.innerHTML = '';
       const lbl = document.createElement('span');
       lbl.className = 'aim-miss-label';
-      lbl.textContent = missSegments.length ? t('aim_miss_strip_label') : t('aim_miss_strip_none');
+      lbl.textContent = t(!summary.gatedFrames ? 'aim_no_score' : missSegments.length ? 'aim_miss_strip_label' : 'aim_miss_strip_none');
       elMissStrip.append(lbl);
 
       for (const seg of missSegments) {
@@ -1020,48 +746,58 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
 
   function presentAnalysis({ preserveFrame = false } = {}) {
     if (!session) return;
-    const { summary, meta, frames } = session.analysis;
-
-    if (!frames.length || summary.detectedFrames < 3) {
-      const skippedNonFiring = meta.firingOnly && summary.rawDetectedFrames >= 3;
-      if (btnShowAll) btnShowAll.hidden = !skippedNonFiring;
-      if (skippedNonFiring) {
-        if (elEmptyTitle) elEmptyTitle.textContent = t('aim_empty_firing_title');
-        if (elEmptyDesc) elEmptyDesc.textContent = t('aim_empty_firing_desc', { skipped: summary.rawDetectedFrames });
-      } else {
-        if (elEmptyTitle) elEmptyTitle.textContent = t('aim_empty_title');
-        if (elEmptyDesc) elEmptyDesc.textContent = t('aim_empty_desc');
-      }
-      if (elKpiRow) elKpiRow.innerHTML = '';
-      showPhase('empty');
-      return;
-    }
-
-    if (btnShowAll) btnShowAll.hidden = true;
     showPhase('ready');
+    trajectory.setAnalysis(session.analysis);
+    if (scrub) scrub.max = String(session.analysis.frames.length - 1);
+    stageCanvas.parentElement.style.aspectRatio = `${session.analysis.meta.width} / ${session.analysis.meta.height}`;
     populateSessionUI();
+    clampFloatingPosition();
+    renderFrame(preserveFrame ? curFrame : 0);
+  }
 
-    let targetFrame = preserveFrame ? curFrame : Math.max(0, meta.firstActiveFrame ?? meta.firstDetectedFrame ?? 0);
-    // If toggling firingOnly ON while sitting on a non-firing frame, jump cleanly to first active firing frame
-    if (preserveFrame && meta.firingOnly && frames[targetFrame] && !frames[targetFrame].target && meta.firstActiveFrame >= 0) {
-      targetFrame = meta.firstActiveFrame;
+  function cancelBackfill() {
+    if (backfillAbortController) {
+      backfillAbortController.abort(new DOMException('Aim review backfill cancelled', 'AbortError'));
+      backfillAbortController = null;
     }
+  }
 
-    requestAnimationFrame(() => {
-      if (!openState || !session) return;
-      clampFloatingPosition();
-      renderFrame(targetFrame);
-    });
+  function rebuildAnalysisForCurrentState({ forceAuto = false } = {}) {
+    if (!session?.rawInput) return;
+    if (forceAuto || session.automaticAnalysis.meta.firingOnly !== firingOnly) {
+      session.automaticAnalysis = buildAimReviewAnalysis({ ...session.rawInput, firingOnly });
+    }
+    session.analysis = session.automaticAnalysis;
+    const selection = pick.selection;
+    if (selection) {
+      const selected = buildAimReviewAnalysis({ ...session.rawInput, firingOnly, manualTarget: selection });
+      if (hasAimVisualEvidence(selected.frames[selection.frame])) session.analysis = selected;
+    }
+    presentAnalysis({ preserveFrame: true });
   }
 
   function recomputeAnalysisForFiringToggle() {
     if (!session?.rawInput) return;
     stopPlayback();
-    session.analysis = buildAimReviewAnalysis({
-      ...session.rawInput,
-      firingOnly,
+    rebuildAnalysisForCurrentState();
+
+    if (firingOnly) {
+      cancelBackfill();
+      return;
+    }
+    if (!session.hasPendingBackfill?.() || backfillAbortController) return;
+    const owner = session;
+    const ctrl = new AbortController();
+    backfillAbortController = ctrl;
+    void owner.detectRemainingFrames({ signal: ctrl.signal }).then((added) => {
+      if (backfillAbortController !== ctrl) return;
+      backfillAbortController = null;
+      if (!openState || session !== owner || added <= 0) return;
+      rebuildAnalysisForCurrentState({ forceAuto: true });
+    }).catch((err) => {
+      if (backfillAbortController === ctrl) backfillAbortController = null;
+      if (err?.name === 'AbortError') return;
     });
-    presentAnalysis({ preserveFrame: true });
   }
 
   function close() {
@@ -1071,12 +807,18 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     dragState = null;
     root.classList.remove('is-dragging');
     stopPlayback();
+    cancelBackfill();
     if (abortController) {
       abortController.abort(new DOMException('Aim review closed', 'AbortError'));
       abortController = null;
     }
     clearBitmapCache();
+    session?.releaseDetectorCrops?.();
     session = null;
+    pick.reset();
+    trajectory.setAnalysis(null);
+    delete stageCanvas.dataset.frame;
+    stageCanvas.getContext('2d').clearRect(0, 0, stageCanvas.width, stageCanvas.height);
     chipEntries = [];
     if (elKpiRow) elKpiRow.innerHTML = '';
     if (elMissStrip) elMissStrip.innerHTML = '';
@@ -1089,6 +831,9 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     close();
     openState = true;
     activeKey = key;
+    setShowDiagnosis(false);
+    setMode('assisted');
+    setSpatialView('3d');
     firingOnly = optFiringOnly ? Boolean(optFiringOnly.checked) : true;
     resetFloatingPosition();
     updateExpandButton();
@@ -1099,7 +844,6 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     if (elMeta) elMeta.textContent = `${sourceName} · ${Number(start).toFixed(2)}s – ${Number(end).toFixed(2)}s`;
     if (elProgressFill) elProgressFill.style.width = '4%';
     if (elProgressMeta) elProgressMeta.textContent = t('aim_loading_preparing');
-    if (btnShowAll) btnShowAll.hidden = true;
 
     const ctrl = new AbortController();
     abortController = ctrl;
@@ -1131,28 +875,14 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
       if (abortController !== ctrl || !openState) return;
       abortController = null;
 
-      // Release blobs immediately only if zero targets exist anywhere in the clip
-      const totalTargets = Math.max(
-        result.analysis.summary.rawDetectedFrames || 0,
-        result.analysis.summary.detectedFrames || 0,
-        result.analysis.summary.detectorFrames || 0,
-      );
-      if (!result.analysis.frames.length || totalTargets < 3) {
-        result.previewBlobs.length = 0;
-        if (btnShowAll) btnShowAll.hidden = true;
-        if (elEmptyTitle) elEmptyTitle.textContent = t('aim_empty_title');
-        if (elEmptyDesc) elEmptyDesc.textContent = t('aim_empty_desc');
-        showPhase('empty');
-        return;
-      }
-
+      if (!result.analysis.frames.length) throw new Error(t('aim_no_frames'));
       session = result;
+      session.automaticAnalysis = result.analysis;
       setSpeed(0.25);
       presentAnalysis({ preserveFrame: false });
     } catch (error) {
       if (error?.name === 'AbortError' || !openState) return;
       abortController = null;
-      if (btnShowAll) btnShowAll.hidden = true;
       if (elEmptyTitle) elEmptyTitle.textContent = t('aim_error_title');
       if (elEmptyDesc) elEmptyDesc.textContent = error?.message || String(error);
       showPhase('empty');
@@ -1201,10 +931,22 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
   btnCancel?.addEventListener('click', close);
   btnEmptyClose?.addEventListener('click', close);
 
-  btnShowAll?.addEventListener('click', () => {
-    firingOnly = false;
-    if (optFiringOnly) optFiringOnly.checked = false;
-    recomputeAnalysisForFiringToggle();
+  root.querySelectorAll('[data-aim-mode]').forEach(button => {
+    button.addEventListener('click', () => setMode(button.dataset.aimMode));
+  });
+  root.querySelectorAll('[data-aim-spatial]').forEach(button => {
+    button.addEventListener('click', () => setSpatialView(button.dataset.aimSpatial));
+  });
+  diagnosis?.addEventListener('toggle', () => {
+    setShowDiagnosis(Boolean(diagnosis.open));
+    if (!session) return;
+    updateTimelineLegend();
+    renderFrame(curFrame);
+  });
+  scrub?.addEventListener('input', () => {
+    stopPlayback();
+    pick.disarm();
+    renderFrame(Number(scrub.value));
   });
 
   optFiringOnly?.addEventListener('change', () => {
@@ -1276,7 +1018,11 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     const padL = 42;
     const padR = 14;
     const frac = Math.max(0, Math.min(1, (e.clientX - rect.left - padL) / Math.max(1, rect.width - padL - padR)));
-    const idx = Math.round(frac * Math.max(0, session.analysis.frames.length - 1));
+    const frames = session.analysis.frames;
+    const time = frac * frames.at(-1).t;
+    let idx = frames.findIndex(frame => frame.t >= time);
+    if (idx < 0) idx = frames.length - 1;
+    if (idx > 0 && time - frames[idx - 1].t < frames[idx].t - time) idx--;
     renderFrame(idx);
   }
 
@@ -1304,6 +1050,11 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     if (e.key === 'Escape') {
       e.preventDefault();
       e.stopPropagation();
+      if (pick.armed) {
+        pick.disarm();
+        renderFrame(curFrame);
+        return;
+      }
       close();
       return;
     }
@@ -1314,6 +1065,7 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
       && target.closest('input, select, textarea, [contenteditable=""], [contenteditable="true"]')) {
       return;
     }
+    if (e.code === 'Space' && target?.closest?.('button, summary')) return;
     if (e.code === 'Space') {
       e.preventDefault();
       e.stopPropagation();
