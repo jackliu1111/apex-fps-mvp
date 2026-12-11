@@ -31,10 +31,10 @@ var colors = []string{"#f47e65", "#6ec8dd", "#e8bd58", "#90cf81", "#b59bf2", "#f
 
 type member struct {
 	publicMember
-	token      string
-	connected  bool
-	graceUntil time.Time // Admission or reconnect deadline while there is no socket.
-	peer       *peer
+	token         string
+	everConnected bool      // False while an admitted seat has not opened its first socket.
+	graceUntil    time.Time // Admission or reconnect deadline while there is no socket.
+	peer          *peer
 }
 
 type peer struct {
@@ -59,6 +59,9 @@ type publicMember struct {
 	Name   string `json:"name"`
 	Color  string `json:"color"`
 	Online bool   `json:"online"`
+	// Pending marks an admitted seat that has not connected yet. It still
+	// counts toward maxMembers, so it is published to keep the seat count honest.
+	Pending bool `json:"pending"`
 }
 
 type room struct {
@@ -70,12 +73,6 @@ type room struct {
 type destroyedRoom struct {
 	dir   string
 	peers []*peer
-}
-
-func (d *destroyedRoom) cleanup() {
-	if d != nil {
-		cleanupDestroyed(*d)
-	}
 }
 
 type server struct {
@@ -168,11 +165,9 @@ func (r *room) publish() {
 	}
 	state := snapshot{Host: r.host, Members: make([]publicMember, 0, len(r.members))}
 	for _, m := range r.members {
-		if m.peer == nil && !m.connected {
-			continue
-		}
 		pm := m.publicMember
 		pm.Online = m.peer != nil
+		pm.Pending = !m.everConnected
 		state.Members = append(state.Members, pm)
 	}
 	for _, m := range r.members {
@@ -237,12 +232,22 @@ func (s *server) expireLocked(r *room, now time.Time) *destroyedRoom {
 	return nil
 }
 
-func (s *server) lookupLocked(id string) (*room, *destroyedRoom) {
-	var dead *destroyedRoom
-	if r := s.rooms[id]; r != nil {
-		dead = s.expireLocked(r, s.now())
+// lockRoom acquires s.mu and returns the live room with the lock held.
+// If the room is missing or expires on this access, it releases the lock,
+// cleans up whatever expired, and returns nil.
+func (s *server) lockRoom(id string) *room {
+	s.mu.Lock()
+	r := s.rooms[id]
+	if r == nil {
+		s.mu.Unlock()
+		return nil
 	}
-	return s.rooms[id], dead
+	if dead := s.expireLocked(r, s.now()); dead != nil {
+		s.mu.Unlock()
+		cleanupDestroyed(*dead)
+		return nil
+	}
+	return r
 }
 
 func (s *server) sweep() {

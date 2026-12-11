@@ -4,7 +4,7 @@ let roomId = new URLSearchParams(location.search).get("room");
 const storageKey = () => "review-room.session." + roomId;
 const keyName = "review-room.create-key";
 const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_EXPIRED = 4004;
-let socket, timer, noticeTimer, retryDelay = 400, keyRequired = false;
+let socket, timer, noticeTimer, retryDelay = 400, keyRequired = false, leaving = false;
 
 function readStorage(store, key) {
   try { return store.getItem(key); } catch { return null; }
@@ -93,7 +93,7 @@ function connect() {
       li.textContent = member.name +
         (member.id === session.member ? "（我）" : "") +
         (member.id === state.host ? " · 房主" : "") +
-        (member.online ? "" : "（重连中）");
+        (member.online ? "" : member.pending ? "（进房中）" : "（重连中）");
       return li;
     }));
     byId("count").textContent = online === state.members.length
@@ -101,7 +101,8 @@ function connect() {
       : `${online} 在线 · ${state.members.length} / 6 席位`;
   };
   ws.onclose = ({code}) => {
-    if (socket !== ws) return;
+    // While leaving, the server ends this socket with 4001; don't flash the re-entry form.
+    if (socket !== ws || leaving) return;
     if ([CLOSE_REPLACED, CLOSE_ENDED, CLOSE_EXPIRED].includes(code)) {
       removeStorage(sessionStorage, storageKey());
       session = null;
@@ -172,6 +173,7 @@ byId("copy").onclick = async () => {
 byId("leave").onclick = async () => {
   const button = byId("leave");
   button.disabled = true;
+  leaving = true;
   clearTimeout(timer);
   try {
     await request(`/api/rooms/${encodeURIComponent(roomId)}/leave`, {
@@ -179,8 +181,11 @@ byId("leave").onclick = async () => {
     });
   } catch (error) {
     if (error.status !== 401 && error.status !== 404) {
+      leaving = false;
       status.textContent = error.message;
       button.disabled = false;
+      // A close suppressed during the failed attempt would otherwise never reconnect.
+      if (socket?.readyState === WebSocket.CLOSED) connect();
       return;
     }
   }

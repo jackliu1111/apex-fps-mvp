@@ -194,8 +194,8 @@ func TestAdmissionPresenceAndSuccession(t *testing.T) {
 	f.post(t, path+"/join", "", map[string]string{"name": "Seventh", "pass": host.Pass}, 409)
 	sockets[0].CloseNow()
 	disconnected := readState(t, hws, host.Member, 5, 6)
-	if disconnected.Members[1].Online {
-		t.Fatal("disconnected member should be marked offline during grace window")
+	if disconnected.Members[1].Online || disconnected.Members[1].Pending {
+		t.Fatal("disconnected member should be marked offline (not pending) during grace window")
 	}
 	f.clock.Add(int64(29 * time.Second))
 	sockets[0] = f.connect(t, guests[0])
@@ -253,11 +253,19 @@ func TestDisconnectGraceAndAbandonedAdmissions(t *testing.T) {
 	hws := f.connect(t, host)
 	readState(t, hws, host.Member, 1, 1)
 	pending := f.join(t, host, "No socket")
+	// An unconnected seat counts toward the cap, so it must be visible to everyone.
+	withPending := readState(t, hws, host.Member, 1, 2)
+	if p := withPending.Members[1]; p.ID != pending.Member || p.Online || !p.Pending {
+		t.Fatalf("unconnected admission should be published as pending: %+v", p)
+	}
 	guest := f.join(t, host, "Online")
 	gws := f.connect(t, guest)
-	readState(t, gws, host.Member, 2, 2)
+	both := readState(t, gws, host.Member, 2, 3)
+	if g := both.Members[2]; g.ID != guest.Member || g.Pending {
+		t.Fatalf("connected guest should not be pending: %+v", g)
+	}
 	hws.CloseNow()
-	offlineHost := readState(t, gws, host.Member, 1, 2)
+	offlineHost := readState(t, gws, host.Member, 1, 3)
 	if offlineHost.Members[0].ID != host.Member || offlineHost.Members[0].Online {
 		t.Fatal("host should remain visible as offline during grace window")
 	}

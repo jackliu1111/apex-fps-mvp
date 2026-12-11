@@ -26,7 +26,7 @@ func (s *server) handler() http.Handler {
 		static.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
-		reply(w, 200, map[string]bool{"keyRequired": s.key != ""})
+		reply(w, http.StatusOK, map[string]bool{"keyRequired": s.key != ""})
 	})
 	mux.HandleFunc("POST /api/rooms", s.createRoom)
 	mux.HandleFunc("POST /api/rooms/{id}/join", s.joinRoom)
@@ -73,12 +73,12 @@ type admissionInput struct {
 func decodeAdmission(w http.ResponseWriter, req *http.Request) (admissionInput, bool) {
 	var input admissionInput
 	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&input) != nil {
-		reject(w, 400, "请求格式错误")
+		reject(w, http.StatusBadRequest, "请求格式错误")
 		return input, false
 	}
 	input.Name = strings.TrimSpace(input.Name)
 	if input.Name == "" || utf8.RuneCountInString(input.Name) > 32 {
-		reject(w, 400, "请输入 1 至 32 个字符的昵称")
+		reject(w, http.StatusBadRequest, "请输入 1 至 32 个字符的昵称")
 		return input, false
 	}
 	return input, true
@@ -90,12 +90,12 @@ func (s *server) createRoom(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if s.key != "" && !secretEqual(input.Key, s.key) {
-		reject(w, 403, "建房密钥错误")
+		reject(w, http.StatusForbidden, "建房密钥错误")
 		return
 	}
 	roomID := randomID(12)
 	if err := os.Mkdir(filepath.Join(s.root, roomID), 0700); err != nil {
-		reject(w, 500, "无法创建房间临时目录")
+		reject(w, http.StatusInternalServerError, "无法创建房间临时目录")
 		return
 	}
 	r := &room{id: roomID, pass: randomPass(8)}
@@ -114,25 +114,23 @@ func (s *server) joinRoom(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	pass := strings.TrimSpace(input.Pass)
-	s.mu.Lock()
-	r, dead := s.lookupLocked(req.PathValue("id"))
+	r := s.lockRoom(req.PathValue("id"))
 	if r == nil {
-		s.mu.Unlock()
-		dead.cleanup()
-		reject(w, 404, "房间已销毁或不存在")
+		reject(w, http.StatusNotFound, "房间已销毁或不存在")
 		return
 	}
 	if !secretEqual(pass, r.pass) {
 		s.mu.Unlock()
-		reject(w, 403, "房间口令错误")
+		reject(w, http.StatusForbidden, "房间口令错误")
 		return
 	}
 	if len(r.members) >= maxMembers {
 		s.mu.Unlock()
-		reject(w, 409, "房间已满")
+		reject(w, http.StatusConflict, "房间已满")
 		return
 	}
 	m := r.admit(input.Name, s.now())
+	r.publish()
 	res := newAdmission(r, m)
 	s.mu.Unlock()
 	reply(w, http.StatusCreated, res)
@@ -140,29 +138,26 @@ func (s *server) joinRoom(w http.ResponseWriter, req *http.Request) {
 
 func (s *server) leave(w http.ResponseWriter, req *http.Request) {
 	token, bearer := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
-	s.mu.Lock()
-	r, dead := s.lookupLocked(req.PathValue("id"))
+	r := s.lockRoom(req.PathValue("id"))
 	if r == nil {
-		s.mu.Unlock()
-		dead.cleanup()
-		reject(w, 404, "房间已销毁或不存在")
+		reject(w, http.StatusNotFound, "房间已销毁或不存在")
 		return
 	}
 	m := r.session(token)
 	if !bearer || m == nil {
 		s.mu.Unlock()
-		reject(w, 401, "会话已失效")
+		reject(w, http.StatusUnauthorized, "会话已失效")
 		return
 	}
 	r.remove(m)
 	r.active = s.now()
 	if len(r.members) == 0 {
-		d := s.destroyLocked(r)
-		dead = &d
+		dead := s.destroyLocked(r)
+		s.mu.Unlock()
+		cleanupDestroyed(dead)
 	} else {
 		r.publish()
+		s.mu.Unlock()
 	}
-	s.mu.Unlock()
-	dead.cleanup()
 	w.WriteHeader(http.StatusNoContent)
 }

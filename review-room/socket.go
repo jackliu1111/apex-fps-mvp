@@ -24,11 +24,8 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	if err != nil {
 		return
 	}
-	s.mu.Lock()
-	r, dead := s.lookupLocked(req.PathValue("id"))
+	r := s.lockRoom(req.PathValue("id"))
 	if r == nil {
-		s.mu.Unlock()
-		dead.cleanup()
 		conn.Close(roomExpired, "room expired")
 		return
 	}
@@ -43,7 +40,7 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	}
 	p := &peer{updates: make(chan snapshot, 1), ended: make(chan websocket.StatusCode, 1)}
 	m.peer = p
-	m.connected = true
+	m.everConnected = true
 	r.publish()
 	s.mu.Unlock()
 	defer func() {
