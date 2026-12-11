@@ -43,3 +43,7 @@ main:has(#room:not([hidden])) {max-width:1320px;margin-top:4vh}
 .clip-select small {margin:0}
 .clip-row .secondary {padding:6px 8px}
 @media (max-width:840px) { .review-layout {grid-template-columns:minmax(0,1fr)} }
+
+#clipReadiness {margin-top:14px;padding-top:12px;border-top:1px solid #454c4f}
+#readinessMembers li {padding:4px 0}
+#readinessMembers small {margin-left:auto;white-space:nowrap}

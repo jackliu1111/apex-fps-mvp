@@ -39,8 +39,9 @@ type publicClip struct {
 
 type clip struct {
 	publicClip
-	path    string
-	writing []bool // Each chunk can have only one writer. Completed chunks are immutable.
+	path     string
+	deferred map[string]bool
+	writing  []bool // Each chunk can have only one writer. Completed chunks are immutable.
 }
 
 func (r *room) clip(id string) *clip {
@@ -123,7 +124,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		clipMetadata: metadata, ID: id, Uploader: m.ID, ChunkSize: chunkBytes,
 		Ready: make([]bool, count), Progress: map[string]float64{},
 	}
-	r.clips = append(r.clips, &clip{publicClip: view, path: path, writing: make([]bool, count)})
+	r.clips = append(r.clips, &clip{publicClip: view, path: path, writing: make([]bool, count), deferred: make(map[string]bool)})
 	if r.activeClip == "" {
 		r.activeClip = id
 	}
@@ -191,6 +192,11 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if r.uploadFocus.id != c.ID {
+		s.mu.Unlock()
+		reject(w, http.StatusConflict, "此片段正在等待上传许可")
+		return
+	}
 	if c.writing[index] {
 		s.mu.Unlock()
 		reject(w, http.StatusConflict, "该分片正在上传")
@@ -203,18 +209,23 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	c.writing[index] = true
+	lease := r.uploadFocus.ctx
 	s.mu.Unlock()
 
 	// Give an authenticated transfer longer than the metadata request timeout.
-	http.NewResponseController(w).SetReadDeadline(time.Now().Add(2 * time.Minute))
+	response := http.NewResponseController(w)
+	response.SetReadDeadline(time.Now().Add(2 * time.Minute))
+	stop := interruptOnFocusChange(lease, response.SetReadDeadline)
 	body := http.MaxBytesReader(w, req.Body, size)
-	n, writeErr := io.CopyBuffer(io.NewOffsetWriter(file, offset), body, make([]byte, copyBufferSize))
+	n, writeErr := io.CopyBuffer(io.NewOffsetWriter(file, offset), leasedReader{lease, body}, make([]byte, copyBufferSize))
+	stop()
 	closeErr := file.Close()
 
 	s.mu.Lock()
 	c.writing[index] = false
 	deleted := s.rooms[r.id] != r || r.clip(c.ID) != c
-	success := !deleted && writeErr == nil && closeErr == nil && n == size
+	preempted := lease.Err() != nil
+	success := !deleted && !preempted && writeErr == nil && closeErr == nil && n == size
 	if success {
 		c.Ready[index] = true
 		r.active = s.now()
@@ -227,6 +238,8 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 	switch {
 	case deleted:
 		reject(w, http.StatusNotFound, "复盘片段已删除")
+	case preempted:
+		reject(w, http.StatusConflict, "上传焦点已切换")
 	case errors.As(writeErr, &large) || errors.Is(writeErr, io.ErrUnexpectedEOF) || (writeErr == nil && n != size):
 		reject(w, http.StatusBadRequest, "分片大小不匹配")
 	case !success:
@@ -246,7 +259,13 @@ func (s *server) downloadChunk(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusNotFound, "分片尚未就绪")
 		return
 	}
+	if r.downloadFocus.id != c.ID {
+		s.mu.Unlock()
+		reject(w, http.StatusConflict, "此片段正在等待下载许可")
+		return
+	}
 	file, err := os.Open(c.path)
+	lease := r.downloadFocus.ctx
 	s.mu.Unlock()
 	if err != nil {
 		reject(w, http.StatusInternalServerError, "无法读取分片")
@@ -257,7 +276,9 @@ func (s *server) downloadChunk(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
-	io.CopyBuffer(w, io.NewSectionReader(file, offset, size), make([]byte, copyBufferSize))
+	stop := interruptOnFocusChange(lease, http.NewResponseController(w).SetWriteDeadline)
+	defer stop()
+	io.CopyBuffer(w, leasedReader{lease, io.NewSectionReader(file, offset, size)}, make([]byte, copyBufferSize))
 }
 
 type chunkReady struct {
@@ -271,6 +292,7 @@ type roomCommand struct {
 	ClipID   string
 	ClipIDs  []string
 	Progress float64
+	Deferred bool
 }
 
 type commandError struct {
@@ -313,6 +335,7 @@ func (r *room) applyClipCommand(m *member, cmd roomCommand) string {
 			clips = append(clips, c)
 			seen[id] = true
 		}
+		r.promoteReorderedClip(clips)
 		r.clips = clips
 	case "delete_clip":
 		c := r.clip(cmd.ClipID)
@@ -338,10 +361,15 @@ func (r *room) applyClipCommand(m *member, cmd roomCommand) string {
 		if c == nil || cmd.Progress < 0 || cmd.Progress > 1 || math.IsNaN(cmd.Progress) {
 			return "媒体进度无效"
 		}
-		if c.Progress[m.ID] == cmd.Progress {
+		if c.Progress[m.ID] == cmd.Progress && c.deferred[m.ID] == cmd.Deferred {
 			return ""
 		}
 		c.Progress[m.ID] = cmd.Progress
+		if cmd.Deferred {
+			c.deferred[m.ID] = true
+		} else {
+			delete(c.deferred, m.ID)
+		}
 		r.publish()
 		return ""
 	default:

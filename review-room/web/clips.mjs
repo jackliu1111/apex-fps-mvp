@@ -34,7 +34,7 @@ export function mountClips({session, player, request, send, showNotice}) {
     const jobs = [];
     if (connected) for (const clip of state?.clips ?? []) {
       const file = localFiles.get(clip.id);
-      if (!file) continue;
+      if (!file || clip.id !== state.uploadFocus) continue;
       clip.ready.forEach((ready, index) => {
         if (!ready && !uploaded.get(clip.id)?.has(index)) {
           jobs.push([clip.id + ":" + index, {clip, index, file}]);
@@ -44,11 +44,12 @@ export function mountClips({session, player, request, send, showNotice}) {
     uploadQueue.update(jobs);
   }
 
-  function postProgress(id, progress) {
-    mediaProgress.set(id, progress);
-    if (connected && reportedProgress.get(id) !== progress) {
-      send({type: "media_progress", clipId: id, progress});
-      reportedProgress.set(id, progress);
+  function postProgress(id, progress, deferred = false) {
+    mediaProgress.set(id, {progress, deferred});
+    const signature = progress + ":" + deferred;
+    if (connected && reportedProgress.get(id) !== signature) {
+      send({type: "media_progress", clipId: id, progress, deferred});
+      reportedProgress.set(id, signature);
     }
   }
 
@@ -88,7 +89,11 @@ export function mountClips({session, player, request, send, showNotice}) {
             setPlayer();
             break;
           case "progress":
-            if (state.clips.some(clip => clip.id === data.id)) postProgress(data.id, data.progress);
+            if (state.clips.some(clip => clip.id === data.id)) postProgress(data.id, data.progress, data.deferred);
+            break;
+          case "evicted":
+            cachedFiles.delete(data.id);
+            setPlayer();
             break;
           case "error":
             showNotice(data.error);
@@ -105,7 +110,9 @@ export function mountClips({session, player, request, send, showNotice}) {
     // A registration snapshot can arrive before its HTTP response. Skip every
     // clip owned by this member, including that brief registration window.
     const localIds = state.clips.filter(clip => clip.uploader === session.member).map(clip => clip.id);
-    const update = {type: "state", clips, localIds};
+    const update = {
+      type: "state", clips, localIds, focus: state.downloadFocus, active: state.activeClip,
+    };
     const signature = JSON.stringify(update);
     if (signature === workerPlan) return;
     workerPlan = signature;
@@ -192,6 +199,25 @@ export function mountClips({session, player, request, send, showNotice}) {
       const previous = list.children[index];
       if (previous !== row) list.insertBefore(row, previous || null);
     });
+
+    const active = state.clips.find(clip => clip.id === state.activeClip);
+    const readiness = byId("clipReadiness");
+    readiness.hidden = !active;
+    if (!active) return;
+    const members = state.members.filter(member => member.online);
+    const count = members.filter(member => active.progress[member.id] === 1).length;
+    byId("readinessSummary").textContent = `${count}/${members.length} 媒体就绪`;
+    byId("readinessMembers").replaceChildren(...members.map(member => {
+      const li = document.createElement("li");
+      li.style.setProperty("--member-color", member.color);
+      const progress = active.progress[member.id] ?? 0;
+      const name = document.createElement("span");
+      name.textContent = member.name + (member.id === session.member ? "（我）" : "");
+      const label = document.createElement("small");
+      label.textContent = progress === 1 ? "已就绪" : percent(progress);
+      li.append(name, label);
+      return li;
+    }));
   }
 
   async function addFiles(files) {
@@ -261,7 +287,8 @@ export function mountClips({session, player, request, send, showNotice}) {
       add.disabled = adding;
       renderList();
       for (const clip of state.clips) {
-        if (mediaProgress.has(clip.id)) postProgress(clip.id, mediaProgress.get(clip.id));
+        const update = mediaProgress.get(clip.id);
+        if (update) postProgress(clip.id, update.progress, update.deferred);
       }
       planUploads();
       planDownloads();

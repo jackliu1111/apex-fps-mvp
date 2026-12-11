@@ -1,0 +1,140 @@
+package main
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
+)
+
+const clipTestTimeout = 3 * time.Second
+
+type clipFocus struct {
+	UploadFocus   string `json:"uploadFocus"`
+	DownloadFocus string `json:"downloadFocus"`
+	ActiveClip    string `json:"activeClip"`
+}
+
+func expectClipFocus(t *testing.T, ws *websocket.Conn, active, up, down string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), clipTestTimeout)
+	defer cancel()
+	for {
+		var state clipFocus
+		if err := wsjson.Read(ctx, ws, &state); err != nil {
+			t.Fatalf("waiting for active %q, upload %q, download %q; last focus %+v: %v", active, up, down, state, err)
+		}
+		if state.ActiveClip == active && state.UploadFocus == up && state.DownloadFocus == down {
+			return
+		}
+	}
+}
+
+func TestUploadRelaysImmediatelyWhilePlaybackClipRemainsDownloadFocus(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	hostSocket := f.connect(t, host)
+	guest := f.join(t, host, "Guest")
+	guestSocket := f.connect(t, guest)
+	readState(t, hostSocket, host.Member, 2, 2)
+	readState(t, guestSocket, host.Member, 2, 2)
+
+	first := addClip(t, f, host, 5, "first.mp4")
+	next := addClip(t, f, guest, 4, "next.mp4")
+	base := "/api/rooms/" + host.Room + "/clips/"
+	expectClipFocus(t, hostSocket, first.ID, first.ID, first.ID)
+	clipRequest(t, f, "PUT", base+next.ID+"/chunks/0", guest.Token, []byte("next"), 409)
+	clipRequest(t, f, "PUT", base+first.ID+"/chunks/0", host.Token, []byte("first"), 204)
+	expectClipFocus(t, guestSocket, first.ID, next.ID, first.ID)
+	clipRequest(t, f, "PUT", base+next.ID+"/chunks/0", guest.Token, []byte("next"), 204)
+	clipRequest(t, f, "GET", base+next.ID+"/chunks/0", host.Token, nil, 409)
+	sendClipCommand(t, guestSocket, map[string]any{"type": "media_progress", "clipId": first.ID, "progress": 1})
+	expectClipFocus(t, hostSocket, first.ID, "", next.ID)
+	clipRequest(t, f, "GET", base+next.ID+"/chunks/0", host.Token, nil, 200)
+}
+
+func TestSelectionAndPromotionPreemptBothDirections(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	hostSocket := f.connect(t, host)
+	guest := f.join(t, host, "Guest")
+	guestSocket := f.connect(t, guest)
+	readState(t, hostSocket, host.Member, 2, 2)
+	readState(t, guestSocket, host.Member, 2, 2)
+
+	first := addClip(t, f, host, 5, "first.mp4")
+	next := addClip(t, f, guest, 4, "next.mp4")
+	expectClipFocus(t, guestSocket, first.ID, first.ID, first.ID)
+	sendClipCommand(t, guestSocket, map[string]any{"type": "select_clip", "clipId": next.ID})
+	expectClipFocus(t, hostSocket, next.ID, next.ID, next.ID)
+	sendClipCommand(t, hostSocket, map[string]any{"type": "select_clip", "clipId": first.ID})
+	expectClipFocus(t, guestSocket, first.ID, first.ID, first.ID)
+	sendClipCommand(t, guestSocket, map[string]any{"type": "reorder_clips", "clipIds": []string{next.ID, first.ID}})
+	expectClipFocus(t, hostSocket, next.ID, next.ID, next.ID)
+}
+
+func TestAStalledUploadIsInterruptedWhenFocusMoves(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	ws := f.connect(t, host)
+	readState(t, ws, host.Member, 1, 1)
+	first := addClip(t, f, host, 5, "first.mp4")
+	next := addClip(t, f, host, 4, "next.mp4")
+	expectClipFocus(t, ws, first.ID, first.ID, "")
+	path := "/api/rooms/" + host.Room + "/clips/" + first.ID + "/chunks/0"
+
+	conn, err := net.DialTimeout("tcp", strings.TrimPrefix(f.url, "http://"), clipTestTimeout)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := fmt.Fprintf(conn, "PUT %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Length: 5\r\n\r\na",
+		path, strings.TrimPrefix(f.url, "http://"), host.Token); err != nil {
+		t.Fatal(err)
+	}
+	// A deliberately short, chunked retry only gets "already uploading"
+	// once the first request has obtained its stream lease from the server.
+	deadline := time.Now().Add(clipTestTimeout)
+	for {
+		req, err := http.NewRequestWithContext(t.Context(), "PUT", f.url+path, io.NopCloser(strings.NewReader("xx")))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+host.Token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusConflict {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("initial upload did not start")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	sendClipCommand(t, ws, map[string]any{"type": "select_clip", "clipId": next.ID})
+	expectClipFocus(t, ws, next.ID, next.ID, "")
+	conn.SetReadDeadline(time.Now().Add(clipTestTimeout))
+	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("stalled stream did not end after focus changed: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusConflict {
+		t.Fatalf("preempted stream returned %d, want 409", resp.StatusCode)
+	}
+	sendClipCommand(t, ws, map[string]any{"type": "select_clip", "clipId": first.ID})
+	expectClipFocus(t, ws, first.ID, first.ID, "")
+	clipRequest(t, f, "PUT", path, host.Token, []byte("first"), 204)
+}
