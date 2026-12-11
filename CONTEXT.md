@@ -2,7 +2,7 @@
 
 从游戏录像中根据音频模型选取枪声候选片段，供用户检查并分别导出独立视频。旧版伤害识别与音频能量剪辑已封存到 version0，不属于当前产品范围。
 
-本文件是产品领域术语的唯一权威来源；导出保存与取消语义对应[ADR 0006](docs/adr/0006-directory-only-export.md)，该方案已接受并在本地实现；选片勾选与排除决定的解耦对应[ADR 0007](docs/adr/0007-decouple-clip-selection-from-exclusion.md)；录像库、自动接入与纯音频对局监听对应[ADR 0009](docs/adr/0009-recording-library-auto-intake.md)（已接受，待实现），它取代[ADR 0008](docs/adr/0008-live-proxy-and-directory-conform.md)中的独立实时伴随模式、实时伴随代理与实时预决策，保留录像监听目录、纯音频实时分析与原片升格；录像库与片段复核合并为左右分栏的本地选片工作区对应[ADR 0010](docs/adr/0010-split-library-review-workspace.md)（已接受，部分被 ADR 0011 取代）；常驻左右分栏（取消空态整页录像厅）并将接入控制迁入左侧录像库栏对应[ADR 0011](docs/adr/0011-always-split-sidebar-intake.md)（已接受，部分被 ADR 0012 取代）；将实时音频分析与自动离线分析收归录像监听目录统一设置、移除虚拟声卡输入并补齐停止监听对应[ADR 0012](docs/adr/0012-watch-folder-subordinate-analysis.md)（已接受）；自动化、Chrome 文件系统回归及 macOS Chrome 原生目录选择、真实磁盘写入、取消与撤销授权后恢复已验证。Edge、外接卷拔插仍未验收，尚未部署。
+本文件是产品领域术语的唯一权威来源；导出保存与取消语义对应[ADR 0006](docs/adr/0006-directory-only-export.md)，该方案已接受并在本地实现；选片勾选与排除决定的解耦对应[ADR 0007](docs/adr/0007-decouple-clip-selection-from-exclusion.md)；录像库、自动接入与纯音频对局监听对应[ADR 0009](docs/adr/0009-recording-library-auto-intake.md)（已接受，待实现），它取代[ADR 0008](docs/adr/0008-live-proxy-and-directory-conform.md)中的独立实时伴随模式、实时伴随代理与实时预决策，保留录像监听目录、纯音频实时分析与原片升格；录像库与片段复核合并为左右分栏的本地选片工作区对应[ADR 0010](docs/adr/0010-split-library-review-workspace.md)（已接受，部分被 ADR 0011 取代）；常驻左右分栏（取消空态整页录像厅）并将接入控制迁入左侧录像库栏对应[ADR 0011](docs/adr/0011-always-split-sidebar-intake.md)（已接受，部分被 ADR 0012 取代）；将实时音频分析与自动离线分析收归录像监听目录统一设置、移除虚拟声卡输入并补齐停止监听对应[ADR 0012](docs/adr/0012-watch-folder-subordinate-analysis.md)（已接受）；独立单机 Go 联机复盘房、原画分片流水中转与全员平权复盘清单对应[ADR 0013](docs/adr/0013-online-review-room.md)（已接受，待实现）；自动化、Chrome 文件系统回归及 macOS Chrome 原生目录选择、真实磁盘写入、取消与撤销授权后恢复已验证。Edge、外接卷拔插仍未验收，尚未部署。
 
 ## Language
 
@@ -92,4 +92,21 @@ _Avoid_：可复核、已完成复核
 
 **对齐可信度**：原片升格时对监听结果与原录像时间匹配精度的分级标识（精确对齐或粗略对齐），用于提示用户是否需要复核微调或重新离线分析。
 _Avoid_：模型识别准确率
+
+### 联机复盘
+
+**联机复盘**：多人围绕复盘清单中的视频片段同步观看、慢放与讨论的协作活动。
+_Avoid_：线上复核、复盘会
+
+**复盘房**：承载一次联机复盘的临时在线会话。
+_Avoid_：会议室、直播间
+
+**复盘清单**：复盘房内待同步观看的复盘片段有序集合。
+_Avoid_：播放列表、片单、导出批次
+
+**复盘片段**：上传到复盘清单中供参与者同步播放的独立视频片段。
+_Avoid_：选片、原录像
+
+**媒体就绪**：参与者端已完整持有指定复盘片段（本地原文件或已下载至本地缓存）并可零缓冲播放的状态。
+_Avoid_：已就绪、缓冲完毕
 

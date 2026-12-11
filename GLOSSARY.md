@@ -9,3 +9,4 @@
 录像库与片段复核合并为左右分栏的本地选片工作区见 [ADR 0010](docs/adr/0010-split-library-review-workspace.md)（已接受，部分取代 ADR 0009）。
 常驻分栏选片工作区与录像库侧栏接入控制见 [ADR 0011](docs/adr/0011-always-split-sidebar-intake.md)（已接受，部分被 ADR 0012 取代）。
 实时音频分析与自动离线分析收归录像监听目录及移除虚拟声卡输入见 [ADR 0012](docs/adr/0012-watch-folder-subordinate-analysis.md)（已接受）。
+独立单机 Go 联机复盘房与原画分片流水中转见 [ADR 0013](docs/adr/0013-online-review-room.md)（已接受，待实现）。
