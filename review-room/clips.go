@@ -30,18 +30,23 @@ type clipMetadata struct {
 
 type publicClip struct {
 	clipMetadata
-	ID        string             `json:"id"`
-	Uploader  string             `json:"uploader"`
-	ChunkSize int64              `json:"chunkSize"`
-	Ready     []bool             `json:"ready"`
-	Progress  map[string]float64 `json:"progress"`
+	ID          string             `json:"id"`
+	Uploader    string             `json:"uploader"`
+	ChunkSize   int64              `json:"chunkSize"`
+	Ready       []bool             `json:"ready"`
+	Progress    map[string]float64 `json:"progress"`
+	Interrupted bool               `json:"interrupted"`
 }
 
 type clip struct {
 	publicClip
-	path     string
-	deferred map[string]bool
-	writing  []bool // Each chunk can have only one writer. Completed chunks are immutable.
+	fingerprint string
+	hasSource   bool
+	openFiles   int
+	unlinked    bool
+	path        string
+	deferred    map[string]bool
+	writing     []bool // Each chunk can have only one writer. Completed chunks are immutable.
 }
 
 func (r *room) clip(id string) *clip {
@@ -57,6 +62,7 @@ func (r *room) snapshotClips() []publicClip {
 	clips := make([]publicClip, 0, len(r.clips))
 	for _, clip := range r.clips {
 		view := clip.publicClip
+		view.Interrupted = !clip.fullyUploaded() && !r.canUpload(clip)
 		view.Ready = slices.Clone(clip.Ready)
 		view.Progress = make(map[string]float64)
 		for _, member := range r.members {
@@ -92,11 +98,16 @@ func (s *server) lockMediaSession(w http.ResponseWriter, req *http.Request) (*ro
 }
 
 func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
-	var metadata clipMetadata
-	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&metadata) != nil {
+	var input struct {
+		clipMetadata
+		Fingerprint string
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&input) != nil ||
+		(input.Fingerprint != "" && !validFingerprint(input.Fingerprint)) {
 		reject(w, http.StatusBadRequest, "复盘片段信息格式错误")
 		return
 	}
+	metadata := input.clipMetadata
 	extension := strings.ToLower(filepath.Ext(metadata.Name))
 	if !slices.Contains([]string{".mp4", ".webm", ".mkv"}, extension) ||
 		len(metadata.Name) > 1024 || metadata.Size <= 0 ||
@@ -112,6 +123,17 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	if r == nil {
 		return
 	}
+	if !s.hasClipStorageLocked(metadata.Size) {
+		s.mu.Unlock()
+		reject(w, http.StatusInsufficientStorage, "服务器临时存储已满，请删除已看完的片段再上传")
+		return
+	}
+	// The capacity pass can expire this room if the idle deadline just passed.
+	if s.rooms[r.id] != r {
+		s.mu.Unlock()
+		reject(w, http.StatusNotFound, "房间已销毁或不存在")
+		return
+	}
 	id := randomID(12)
 	path := filepath.Join(s.root, r.id, id+".part")
 	if err := createSparseFile(path, metadata.Size); err != nil {
@@ -119,12 +141,16 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusInternalServerError, "无法创建临时片段文件")
 		return
 	}
+	s.storageBytes += metadata.Size
 	count := (metadata.Size + chunkBytes - 1) / chunkBytes
 	view := publicClip{
 		clipMetadata: metadata, ID: id, Uploader: m.ID, ChunkSize: chunkBytes,
 		Ready: make([]bool, count), Progress: map[string]float64{},
 	}
-	r.clips = append(r.clips, &clip{publicClip: view, path: path, writing: make([]bool, count), deferred: make(map[string]bool)})
+	r.clips = append(r.clips, &clip{
+		publicClip: view, path: path, writing: make([]bool, count), deferred: make(map[string]bool),
+		fingerprint: input.Fingerprint, hasSource: input.Fingerprint == "",
+	})
 	if r.activeClip == "" {
 		r.activeClip = id
 	}
@@ -211,6 +237,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	c.writing[index] = true
+	c.openFiles++
 	lease := r.uploadFocus.ctx
 	s.mu.Unlock()
 
@@ -225,6 +252,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 
 	s.mu.Lock()
 	c.writing[index] = false
+	s.closeClipFileLocked(c)
 	deleted := s.rooms[r.id] != r || r.clip(c.ID) != c
 	preempted := lease.Err() != nil
 	success := !deleted && !preempted && writeErr == nil && closeErr == nil && n == size
@@ -268,12 +296,19 @@ func (s *server) downloadChunk(w http.ResponseWriter, req *http.Request) {
 	}
 	file, err := os.Open(c.path)
 	lease := r.downloadFocus.ctx
-	s.mu.Unlock()
 	if err != nil {
+		s.mu.Unlock()
 		reject(w, http.StatusInternalServerError, "无法读取分片")
 		return
 	}
-	defer file.Close()
+	c.openFiles++
+	s.mu.Unlock()
+	defer func() {
+		file.Close()
+		s.mu.Lock()
+		s.closeClipFileLocked(c)
+		s.mu.Unlock()
+	}()
 	offset, size := c.chunkRange(index)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
@@ -316,6 +351,12 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 		return
 	}
 	now := s.now()
+	if cmd.Type == "upload_sources" {
+		if r.setUploadSources(m, cmd.ClipIDs) {
+			r.publish()
+		}
+		return
+	}
 	if cmd.Type == "ping" {
 		p.send(clockPong{Type: "pong", ClientTime: cmd.ClientTime, ServerTime: now.UnixMilli()})
 		return
@@ -333,7 +374,7 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 		}
 		return
 	default:
-		message = r.applyClipCommand(m, cmd)
+		message = s.applyClipCommand(r, m, cmd)
 	}
 	if message != "" {
 		p.send(commandError{Type: "error", Error: message})
@@ -347,7 +388,7 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 	}
 }
 
-func (r *room) applyClipCommand(m *member, cmd roomCommand) string {
+func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 	switch cmd.Type {
 	case "select_clip":
 		if r.clip(cmd.ClipID) == nil {
@@ -381,6 +422,8 @@ func (r *room) applyClipCommand(m *member, cmd roomCommand) string {
 		if err := os.Remove(c.path); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return "无法删除临时片段文件"
 		}
+		c.unlinked = true
+		s.releaseClipStorageLocked(c)
 		index := slices.Index(r.clips, c)
 		r.clips = slices.Delete(r.clips, index, index+1)
 		if r.activeClip == c.ID {

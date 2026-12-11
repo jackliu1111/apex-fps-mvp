@@ -33,7 +33,7 @@ func (c *clip) fullyUploaded() bool {
 }
 
 func (r *room) canUpload(c *clip) bool {
-	if c.fullyUploaded() {
+	if c.fullyUploaded() || !c.hasSource {
 		return false
 	}
 	for _, m := range r.members {
@@ -45,8 +45,13 @@ func (r *room) canUpload(c *clip) bool {
 }
 
 func (r *room) needsDownload(c *clip, foreground bool) bool {
+	complete := c.fullyUploaded()
+	if !complete && !r.canUpload(c) {
+		return false
+	}
 	for _, m := range r.members {
-		if m.peer != nil && m.ID != c.Uploader && c.Progress[m.ID] < 1 &&
+		hasOriginal := m.ID == c.Uploader && c.hasSource
+		if m.peer != nil && !hasOriginal && c.Progress[m.ID] < 1 &&
 			(foreground || !c.deferred[m.ID]) {
 			return true
 		}

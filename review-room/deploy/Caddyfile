@@ -1,0 +1,7 @@
+review.example.com {
+	reverse_proxy 127.0.0.1:8080 {
+		request_buffers 0
+		response_buffers 0
+		flush_interval -1
+	}
+}

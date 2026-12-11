@@ -91,7 +91,7 @@ function connect() {
   socket = ws;
   ws.onopen = () => {
     if (socket !== ws) return;
-    ws.send(JSON.stringify({token: session.token}));
+    ws.send(JSON.stringify({token: session.token, sourceClipIds: clips?.sourceClipIds || []}));
     playback.startClock();
   };
   ws.onmessage = ({data}) => {

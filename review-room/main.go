@@ -12,12 +12,16 @@ import (
 )
 
 func run() error {
+	storageLimit, err := storageLimitFromEnv()
+	if err != nil {
+		return err
+	}
 	root, err := os.MkdirTemp("", "apex-review-")
 	if err != nil {
 		return err
 	}
 	defer os.RemoveAll(root)
-	s := &server{rooms: map[string]*room{}, root: root, key: os.Getenv("REVIEW_ROOM_CREATE_KEY"), now: time.Now}
+	s := &server{rooms: map[string]*room{}, root: root, key: os.Getenv("REVIEW_ROOM_CREATE_KEY"), now: time.Now, storageLimit: storageLimit}
 	addr := os.Getenv("REVIEW_ROOM_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"

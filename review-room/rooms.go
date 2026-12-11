@@ -5,8 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
-	"log"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -91,17 +89,15 @@ type room struct {
 	strokes                    []brushStroke
 }
 
-type destroyedRoom struct {
-	dir   string
-	peers []*peer
-}
-
 type server struct {
-	mu            sync.Mutex // Serializes admission, presence changes and publication order.
-	rooms         map[string]*room
-	root, key     string
-	now           func() time.Time
-	sweepInterval time.Duration
+	mu             sync.Mutex // Serializes admission, presence changes and publication order.
+	rooms          map[string]*room
+	root, key      string
+	now            func() time.Time
+	sweepInterval  time.Duration
+	storageLimit   int64
+	storageBytes   int64
+	retiredStorage []retiredStorage
 }
 
 func secretEqual(a, b string) bool {
@@ -212,38 +208,26 @@ func (r *room) broadcast(update any) {
 	}
 }
 
-func (s *server) destroyLocked(r *room) destroyedRoom {
+func (s *server) destroyLocked(r *room) {
+	delete(s.rooms, r.id)
 	r.uploadFocus.assign("")
 	r.downloadFocus.assign("")
-	delete(s.rooms, r.id)
-	dead := destroyedRoom{dir: filepath.Join(s.root, r.id)}
+	retired := retiredStorage{dir: filepath.Join(s.root, r.id), clips: r.clips}
+	if !s.clearRoomStorageLocked(retired) {
+		s.retiredStorage = append(s.retiredStorage, retired)
+	}
 	for _, m := range r.members {
 		if m.peer != nil {
-			dead.peers = append(dead.peers, m.peer)
-		}
-	}
-	return dead
-}
-
-func cleanupDestroyed(items ...destroyedRoom) {
-	for _, item := range items {
-		if item.dir == "" {
-			continue
-		}
-		if err := os.RemoveAll(item.dir); err != nil {
-			log.Printf("remove room dir %s: %v", item.dir, err)
-		}
-		for _, p := range item.peers {
-			p.end(roomExpired)
+			m.peer.end(roomExpired)
 		}
 	}
 }
 
 // Called under s.mu both by the sweeper and on access.
-func (s *server) expireLocked(r *room, now time.Time) *destroyedRoom {
+func (s *server) expireLocked(r *room, now time.Time) bool {
 	if !now.Before(r.active.Add(idleTimeout)) {
-		dead := s.destroyLocked(r)
-		return &dead
+		s.destroyLocked(r)
+		return true
 	}
 	changed := false
 	for i := len(r.members) - 1; i >= 0; i-- {
@@ -254,18 +238,17 @@ func (s *server) expireLocked(r *room, now time.Time) *destroyedRoom {
 		}
 	}
 	if len(r.members) == 0 {
-		dead := s.destroyLocked(r)
-		return &dead
+		s.destroyLocked(r)
+		return true
 	}
 	if changed {
 		r.publish()
 	}
-	return nil
+	return false
 }
 
 // lockRoom acquires s.mu and returns the live room with the lock held.
-// If the room is missing or expires on this access, it releases the lock,
-// cleans up whatever expired, and returns nil.
+// If the room is missing or expires on this access, it releases the lock and returns nil.
 func (s *server) lockRoom(id string) *room {
 	s.mu.Lock()
 	r := s.rooms[id]
@@ -273,25 +256,25 @@ func (s *server) lockRoom(id string) *room {
 		s.mu.Unlock()
 		return nil
 	}
-	if dead := s.expireLocked(r, s.now()); dead != nil {
+	if s.expireLocked(r, s.now()) {
 		s.mu.Unlock()
-		cleanupDestroyed(*dead)
 		return nil
 	}
 	return r
 }
 
-func (s *server) sweep() {
-	var dead []destroyedRoom
-	s.mu.Lock()
+func (s *server) sweepLocked() {
+	s.retryRoomCleanupLocked()
 	now := s.now()
 	for _, r := range s.rooms {
-		if d := s.expireLocked(r, now); d != nil {
-			dead = append(dead, *d)
-		}
+		s.expireLocked(r, now)
 	}
-	s.mu.Unlock()
-	cleanupDestroyed(dead...)
+}
+
+func (s *server) sweep() {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sweepLocked()
 }
 
 func (s *server) reap(ctx context.Context) {

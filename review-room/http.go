@@ -33,6 +33,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/rooms/{id}/leave", s.leave)
 	mux.HandleFunc("GET /api/rooms/{id}/socket", s.socket)
 	mux.HandleFunc("POST /api/rooms/{id}/clips", s.registerClip)
+	mux.HandleFunc("POST /api/rooms/{id}/clips/{clip}/source", s.validateUploadSource)
 	mux.HandleFunc("PUT /api/rooms/{id}/clips/{clip}/chunks/{index}", s.uploadChunk)
 	mux.HandleFunc("GET /api/rooms/{id}/clips/{clip}/chunks/{index}", s.downloadChunk)
 	return mux
@@ -158,9 +159,8 @@ func (s *server) leave(w http.ResponseWriter, req *http.Request) {
 	r.remove(m)
 	r.active = s.now()
 	if len(r.members) == 0 {
-		dead := s.destroyLocked(r)
+		s.destroyLocked(r)
 		s.mu.Unlock()
-		cleanupDestroyed(dead)
 	} else {
 		r.publish()
 		s.mu.Unlock()

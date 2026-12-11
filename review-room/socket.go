@@ -16,8 +16,11 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(2048)
-	var auth struct{ Token string }
+	conn.SetReadLimit(64 * 1024)
+	var auth struct {
+		Token         string
+		SourceClipIDs []string
+	}
 	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
 	err = wsjson.Read(ctx, conn, &auth)
 	cancel()
@@ -41,6 +44,11 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	p := &peer{updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
 	m.peer = p
 	m.everConnected = true
+	r.setUploadSources(m, auth.SourceClipIDs)
+	for _, c := range r.clips {
+		delete(c.Progress, m.ID)
+		delete(c.deferred, m.ID)
+	}
 	r.publish()
 	s.mu.Unlock()
 	defer func() {
@@ -54,7 +62,6 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	}()
 	readCtx, stopRead := context.WithCancel(req.Context())
 	defer stopRead()
-	conn.SetReadLimit(64 * 1024)
 	go func() {
 		defer stopRead()
 		for {

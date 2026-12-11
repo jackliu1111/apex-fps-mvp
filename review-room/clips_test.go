@@ -16,11 +16,12 @@ import (
 )
 
 type receivedClip struct {
-	ID        string             `json:"id"`
-	Uploader  string             `json:"uploader"`
-	ChunkSize int64              `json:"chunkSize"`
-	Ready     []bool             `json:"ready"`
-	Progress  map[string]float64 `json:"progress"`
+	Interrupted bool               `json:"interrupted"`
+	ID          string             `json:"id"`
+	Uploader    string             `json:"uploader"`
+	ChunkSize   int64              `json:"chunkSize"`
+	Ready       []bool             `json:"ready"`
+	Progress    map[string]float64 `json:"progress"`
 }
 
 type receivedClips struct {
