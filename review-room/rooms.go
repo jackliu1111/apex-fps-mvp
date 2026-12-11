@@ -59,6 +59,7 @@ func (p *peer) send(update any) {
 }
 
 type snapshot struct {
+	Strokes       []brushStroke  `json:"strokes"`
 	UploadFocus   string         `json:"uploadFocus"`
 	DownloadFocus string         `json:"downloadFocus"`
 	Clips         []publicClip   `json:"clips"`
@@ -86,6 +87,8 @@ type room struct {
 	activeClip                 string
 	uploadFocus, downloadFocus transferFocus
 	playback                   playbackState
+	brushFrame                 uint64
+	strokes                    []brushStroke
 }
 
 type destroyedRoom struct {
@@ -190,6 +193,7 @@ func (r *room) publish() {
 		Host: r.host, Members: make([]publicMember, 0, len(r.members)),
 		Clips: r.snapshotClips(), ActiveClip: r.activeClip, Playback: r.playback,
 		UploadFocus: r.uploadFocus.id, DownloadFocus: r.downloadFocus.id,
+		Strokes: r.snapshotStrokes(),
 	}
 	for _, m := range r.members {
 		pm := m.publicMember

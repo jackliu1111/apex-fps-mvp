@@ -30,6 +30,7 @@
 <div class="video-stage" id="videoStage">
 <!-- The same element is first used to unlock audible playback. -->
 <video hidden playsinline preload="auto" id="player" src="/silence.wav"></video>
+<canvas id="brushCanvas" aria-hidden="true"></canvas>
 <p id="mediaStatus">添加视频开始联机复盘</p>
 <p id="playbackAction" class="stage-action" role="status" hidden></p>
 </div>
@@ -55,6 +56,11 @@
 <input id="localVolume" type="range" min="0" max="1" step="0.01" value="1">
 </label>
 <span id="frameStepHint" class="hint">暂停时按 ← / → 逐帧</span>
+</div>
+<div class="brush-toolbar" role="group" aria-label="暂停帧画笔">
+<button type="button" id="brushToggle" class="secondary" aria-pressed="false" disabled>画笔</button>
+<button type="button" id="brushUndo" class="secondary" disabled>撤销我的上一笔</button>
+<button type="button" id="brushClear" class="secondary" disabled>清空画笔</button>
 </div>
 <div id="playbackWait" class="playback-wait" hidden>
 <span>正在等待队友媒体就绪</span>

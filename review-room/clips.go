@@ -297,6 +297,9 @@ type roomCommand struct {
 	MediaTime    *float64
 	PlaybackRate float64
 	ClientTime   float64
+	FrameVersion uint64
+	StrokeID     string
+	Points       []brushPoint
 	Deferred     bool
 }
 
@@ -322,6 +325,13 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 	switch cmd.Type {
 	case "play", "force_play", "pause", "seek", "set_rate", "step":
 		message = r.applyPlaybackCommand(cmd, now)
+	case "stroke_start", "stroke_points", "stroke_end", "stroke_undo", "stroke_clear":
+		if message := r.applyBrushCommand(m, cmd); message != "" {
+			p.send(commandError{Type: "error", Error: message})
+		} else {
+			r.active = now
+		}
+		return
 	default:
 		message = r.applyClipCommand(m, cmd)
 	}

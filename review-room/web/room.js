@@ -1,5 +1,6 @@
 import {mountClips} from "./clips.mjs";
 import {mountPlayback} from "./playback-controls.mjs";
+import {mountBrush} from "./brush.mjs";
 
 const byId = id => document.getElementById(id);
 const entry = byId("entry"), room = byId("room"), status = byId("status"), notice = byId("notice");
@@ -78,6 +79,9 @@ function send(command) {
 const playback = mountPlayback({
   player: byId("player"), send, localClip: () => clips?.readyClip, showNotice,
 });
+const brush = mountBrush({
+  player: byId("player"), send, localClip: () => clips?.readyClip, memberId: () => session?.member,
+});
 
 function connect() {
   clearTimeout(timer);
@@ -96,6 +100,7 @@ function connect() {
     if (!Array.isArray(state.members)) {
       if (state.type === "error") showNotice(state.error);
       playback.onMessage(state);
+      brush.onMessage(state);
       return;
     }
     retryDelay = 400;
@@ -105,6 +110,7 @@ function connect() {
     clips ??= mountClips({session, player: byId("player"), request, send, showNotice});
     playback.updateSnapshot(state);
     clips.update(state);
+    brush.updateSnapshot(state);
     byId("invite").value = new URL(session.invite, location.origin).href;
     byId("sharePass").value = session.pass;
     let online = 0;
@@ -128,6 +134,7 @@ function connect() {
     if (socket !== ws || leaving) return;
     clips?.stop();
     playback.disconnect();
+    brush.disconnect();
     if ([CLOSE_REPLACED, CLOSE_ENDED, CLOSE_EXPIRED].includes(code)) {
       removeStorage(sessionStorage, storageKey());
       clips?.dispose(code !== CLOSE_REPLACED);
@@ -221,6 +228,7 @@ byId("leave").onclick = async () => {
   const old = socket;
   socket = null;
   old?.close();
+  brush.disconnect();
   playback.clearRoom();
   await clips?.dispose();
   removeStorage(sessionStorage, storageKey());

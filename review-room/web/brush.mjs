@@ -1,0 +1,251 @@
+import {normalizePoint, projectPoint, videoContentRect} from "./brush-geometry.mjs";
+
+const MAX_POINTS = 1024;
+const POINT_BATCH = 32;
+const byId = id => document.getElementById(id);
+const sameStroke = (a, b) => a?.id === b?.id && a?.memberId === b?.memberId;
+
+export function mountBrush({player, localClip, memberId, send}) {
+  const canvas = byId("brushCanvas");
+  const toggle = byId("brushToggle");
+  const undo = byId("brushUndo");
+  const clear = byId("brushClear");
+  const context = canvas.getContext("2d");
+  let playback, members = [], strokes = [];
+  let connected = false, enabled = false;
+  let drawing, preview, paintFrame, sendTimer, previewTimer;
+
+  function contentRect() {
+    if (player.hidden || !player.isConnected) return null;
+    return videoContentRect(player.getBoundingClientRect(), player.videoWidth, player.videoHeight);
+  }
+
+  function ready() {
+    return connected && Boolean(context && playback?.clipId) && playback.state === "paused" &&
+      localClip() === playback.clipId && player.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA &&
+      player.paused && !player.seeking && Boolean(contentRect());
+  }
+
+  function paint() {
+    paintFrame = undefined;
+    const box = canvas.getBoundingClientRect();
+    if (!context || !box.width || !box.height) return;
+    const scale = window.devicePixelRatio || 1;
+    const width = Math.max(1, Math.round(box.width * scale));
+    const height = Math.max(1, Math.round(box.height * scale));
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+    context.setTransform(width / box.width, 0, 0, height / box.height, 0, 0);
+    context.clearRect(0, 0, box.width, box.height);
+    if (!ready()) return;
+
+    const rect = contentRect();
+    rect.left -= box.left;
+    rect.top -= box.top;
+    const local = drawing?.stroke || preview;
+    const visible = local
+      ? [...strokes.filter(stroke => !sameStroke(stroke, local)), local]
+      : strokes;
+    context.save();
+    context.beginPath();
+    context.rect(rect.left, rect.top, rect.width, rect.height);
+    context.clip();
+    context.lineWidth = 3;
+    context.lineCap = context.lineJoin = "round";
+    for (const {color, points} of visible) {
+      if (!points?.length) continue;
+      const first = projectPoint(rect, points[0]);
+      context.beginPath();
+      if (points.length === 1) {
+        context.fillStyle = color;
+        context.arc(first.x, first.y, 1.5, 0, Math.PI * 2);
+        context.fill();
+        continue;
+      }
+      context.strokeStyle = color;
+      context.moveTo(first.x, first.y);
+      for (let i = 1; i < points.length; i++) {
+        const point = projectPoint(rect, points[i]);
+        context.lineTo(point.x, point.y);
+      }
+      context.stroke();
+    }
+    context.restore();
+  }
+
+  function redraw() {
+    paintFrame ??= requestAnimationFrame(paint);
+  }
+
+  function controls() {
+    const available = ready();
+    if (!available && drawing) end(false);
+    toggle.disabled = !available;
+    undo.disabled = !available || !strokes.some(stroke => stroke.memberId === memberId());
+    clear.disabled = !available || strokes.length === 0;
+    toggle.setAttribute("aria-pressed", String(enabled && available));
+    canvas.dataset.active = String(enabled && available);
+    redraw();
+  }
+
+  function sendStroke(type, data = {}) {
+    send({type, clipId: playback.clipId, frameVersion: playback.frameVersion, ...data});
+  }
+
+  function discardPreview() {
+    clearTimeout(previewTimer);
+    preview = undefined;
+  }
+
+  function flush() {
+    clearTimeout(sendTimer);
+    sendTimer = undefined;
+    if (!drawing || !ready()) return;
+    const {stroke} = drawing;
+    while (drawing.sent < stroke.points.length) {
+      const points = stroke.points.slice(drawing.sent, drawing.sent + POINT_BATCH);
+      sendStroke("stroke_points", {strokeId: stroke.id, points});
+      drawing.sent += points.length;
+    }
+  }
+
+  function end(commit) {
+    if (!drawing) return;
+    if (commit && ready()) {
+      flush();
+      sendStroke("stroke_end", {strokeId: drawing.stroke.id});
+      preview = drawing.stroke;
+      previewTimer = setTimeout(() => { preview = undefined; redraw(); }, 1500);
+    }
+    const {pointer} = drawing;
+    drawing = undefined;
+    clearTimeout(sendTimer);
+    sendTimer = undefined;
+    if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
+    redraw();
+  }
+
+  function collect(event) {
+    const point = normalizePoint(contentRect(), event.clientX, event.clientY, true);
+    if (!point || drawing.stroke.points.length >= MAX_POINTS) return;
+    const last = drawing.stroke.points.at(-1);
+    if (Math.hypot(last.x - point.x, last.y - point.y) < 0.001) return;
+    drawing.stroke.points.push(point);
+  }
+
+  canvas.onpointerdown = event => {
+    if (!enabled || !ready() || event.button !== 0 || drawing) return;
+    const point = normalizePoint(contentRect(), event.clientX, event.clientY);
+    const member = members.find(member => member.id === memberId());
+    if (!point || !member) return;
+    event.preventDefault();
+    discardPreview();
+    const stroke = {
+      id: crypto.randomUUID(), memberId: member.id, color: member.color, points: [point],
+    };
+    drawing = {pointer: event.pointerId, stroke, sent: 1};
+    canvas.setPointerCapture(event.pointerId);
+    sendStroke("stroke_start", {strokeId: stroke.id, points: stroke.points});
+    redraw();
+  };
+  canvas.onpointermove = event => {
+    if (drawing?.pointer !== event.pointerId || !ready()) return;
+    const samples = event.getCoalescedEvents?.() || [];
+    if (samples.length) samples.forEach(collect);
+    else collect(event);
+    sendTimer ??= setTimeout(flush, 32);
+    redraw();
+  };
+  canvas.onpointerup = event => {
+    if (drawing?.pointer !== event.pointerId) return;
+    collect(event);
+    end(true);
+  };
+  canvas.onpointercancel = canvas.onlostpointercapture = event => {
+    if (drawing?.pointer === event.pointerId) end(true);
+  };
+
+  toggle.onclick = () => {
+    if (!ready()) return;
+    enabled = !enabled;
+    if (!enabled) end(true);
+    controls();
+  };
+  undo.onclick = () => {
+    if (!ready()) return;
+    end(true);
+    sendStroke("stroke_undo");
+  };
+  clear.onclick = () => {
+    if (!ready()) return;
+    end(true);
+    sendStroke("stroke_clear");
+  };
+  for (const event of ["clipchange", "loadeddata", "emptied", "pause", "play", "seeking", "seeked", "resize"]) {
+    player.addEventListener(event, controls);
+  }
+  new ResizeObserver(controls).observe(canvas);
+  window.addEventListener("resize", controls);
+
+  function applyPlayback(next) {
+    if (!next || (playback && next.version < playback.version)) return;
+    const sourceChanged = next.clipId !== playback?.clipId;
+    if (sourceChanged || next.frameVersion !== playback?.frameVersion || next.state === "playing") {
+      end(false);
+      discardPreview();
+      strokes = [];
+      if (sourceChanged || next.state === "playing") enabled = false;
+    }
+    playback = next;
+  }
+
+  return {
+    updateSnapshot(snapshot) {
+      connected = true;
+      members = snapshot.members;
+      applyPlayback(snapshot.playback);
+      strokes = snapshot.strokes ?? [];
+      controls();
+    },
+    onMessage(event) {
+      if (event.type === "playback_heartbeat") {
+        applyPlayback(event.playback);
+        controls();
+        return;
+      }
+      if (!playback || event.clipId !== playback.clipId || event.frameVersion !== playback.frameVersion ||
+          playback.state !== "paused") return;
+      const {stroke} = event;
+      switch (event.type) {
+        case "stroke_start":
+          strokes.push(stroke);
+          break;
+        case "stroke_points":
+          strokes.find(previous => sameStroke(previous, stroke))?.points.push(...stroke.points);
+          break;
+        case "stroke_end":
+          if (sameStroke(preview, stroke)) discardPreview();
+          break;
+        case "stroke_undo":
+          if (sameStroke(drawing?.stroke, stroke)) end(false);
+          if (sameStroke(preview, stroke)) discardPreview();
+          strokes = strokes.filter(previous => !sameStroke(previous, stroke));
+          break;
+        case "stroke_clear":
+          end(false);
+          discardPreview();
+          strokes = [];
+          break;
+        default:
+          return;
+      }
+      controls();
+    },
+    disconnect() {
+      connected = enabled = false;
+      end(false);
+      discardPreview();
+      controls();
+    },
+  };
+}
