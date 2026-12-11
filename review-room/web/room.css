@@ -56,3 +56,7 @@ main:has(#room:not([hidden])) {max-width:1320px;margin-top:4vh}
 .playback-wait {color:#ffb698;font-size:.875rem}
 .playback-controls button {padding:5px 10px}
 .video-stage .stage-action {position:absolute;inset:10px auto auto 10px;margin:0;padding:4px 9px;border-radius:4px;background:#161819e6;color:#f3f2eb;font-size:.875rem;pointer-events:none}
+
+#clipReadiness {margin-top:14px;padding-top:12px;border-top:1px solid #454c4f}
+#readinessMembers li {padding:4px 0}
+#readinessMembers small {margin-left:auto;white-space:nowrap}

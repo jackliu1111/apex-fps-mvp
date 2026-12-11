@@ -59,11 +59,13 @@ func (p *peer) send(update any) {
 }
 
 type snapshot struct {
-	Clips      []publicClip   `json:"clips"`
-	ActiveClip string         `json:"activeClip"`
-	Playback   playbackState  `json:"playback"`
-	Host       string         `json:"host"`
-	Members    []publicMember `json:"members"`
+	UploadFocus   string         `json:"uploadFocus"`
+	DownloadFocus string         `json:"downloadFocus"`
+	Clips         []publicClip   `json:"clips"`
+	ActiveClip    string         `json:"activeClip"`
+	Playback      playbackState  `json:"playback"`
+	Host          string         `json:"host"`
+	Members       []publicMember `json:"members"`
 }
 
 type publicMember struct {
@@ -77,12 +79,13 @@ type publicMember struct {
 }
 
 type room struct {
-	id, pass, host string
-	members        []*member // Admission order determines host succession.
-	active         time.Time
-	clips          []*clip
-	activeClip     string
-	playback       playbackState
+	id, pass, host             string
+	members                    []*member // Admission order determines host succession.
+	active                     time.Time
+	clips                      []*clip
+	activeClip                 string
+	uploadFocus, downloadFocus transferFocus
+	playback                   playbackState
 }
 
 type destroyedRoom struct {
@@ -160,6 +163,7 @@ func (r *room) session(token string) *member {
 func (r *room) remove(m *member) {
 	for _, clip := range r.clips {
 		delete(clip.Progress, m.ID)
+		delete(clip.deferred, m.ID)
 	}
 	if m.peer != nil {
 		m.peer.end(sessionEnded)
@@ -173,6 +177,7 @@ func (r *room) remove(m *member) {
 }
 
 func (r *room) publish() {
+	r.refreshTransferFocus()
 	if r.host == "" {
 		for _, m := range r.members {
 			if m.peer != nil {
@@ -184,6 +189,7 @@ func (r *room) publish() {
 	state := snapshot{
 		Host: r.host, Members: make([]publicMember, 0, len(r.members)),
 		Clips: r.snapshotClips(), ActiveClip: r.activeClip, Playback: r.playback,
+		UploadFocus: r.uploadFocus.id, DownloadFocus: r.downloadFocus.id,
 	}
 	for _, m := range r.members {
 		pm := m.publicMember
@@ -203,6 +209,8 @@ func (r *room) broadcast(update any) {
 }
 
 func (s *server) destroyLocked(r *room) destroyedRoom {
+	r.uploadFocus.assign("")
+	r.downloadFocus.assign("")
 	delete(s.rooms, r.id)
 	dead := destroyedRoom{dir: filepath.Join(s.root, r.id)}
 	for _, m := range r.members {

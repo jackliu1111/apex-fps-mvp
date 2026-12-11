@@ -39,15 +39,128 @@ test("a peer streams available chunks into local storage while the original uplo
   });
   const peer = {id: "peer", size: 3, chunkSize: 2, ready: [true, false]};
   const own = {id: "own", size: 2, chunkSize: 2, ready: [true]};
-  pipeline.update([peer, own], new Set(["own"]));
+  pipeline.update([peer, own], new Set(["own"]), {focus: "peer", active: "peer"});
   await first;
   assert.deepEqual(fetched, [0]);
   assert.deepEqual(chunks.get(0), [10, 20]);
-  pipeline.update([{...peer, ready: [true, true]}, own], new Set(["own"]));
+  pipeline.update([{...peer, ready: [true, true]}, own], new Set(["own"]), {focus: "peer", active: "peer"});
   const [id, file] = await complete;
   assert.equal(id, "peer");
   assert.deepEqual([...new Uint8Array(await file.arrayBuffer())], [10, 20, 30]);
   assert.deepEqual(updates.filter(([, percent]) => percent > 0), [["peer", 2 / 3], ["peer", 1]]);
   assert.deepEqual(fetched, [0, 1]);
+  await pipeline.close();
+});
+
+test("changing the focus cancels old requests and a late member asks only for locally missing chunks", {timeout: 3000}, async () => {
+  const starts = [];
+  let startOld;
+  const oldStarted = new Promise(resolve => { startOld = resolve; });
+  let abortOld;
+  const oldAborted = new Promise(resolve => { abortOld = resolve; });
+  let finishNew;
+  const newFinished = new Promise(resolve => { finishNew = resolve; });
+  const pipeline = createDownloadPipeline({
+    store: {
+      async open(clip) {
+        return {
+          ready: clip.id === "new" ? [true, false, false] : [],
+          async write() {},
+          async file() { return new Blob(); },
+          async close() {},
+        };
+      },
+      async remove() {},
+    },
+    async fetchChunk(clip, index, signal) {
+      starts.push([clip.id, index]);
+      if (clip.id === "old") {
+        await new Promise((_, reject) => {
+          signal.addEventListener("abort", () => {
+            abortOld();
+            reject(signal.reason);
+          }, {once: true});
+          startOld();
+        });
+      }
+      return new Response(Uint8Array.of(1)).body;
+    },
+    onProgress() {},
+    onFile: id => { if (id === "new") finishNew(); },
+    onError: (_id, error) => assert.fail(error),
+  });
+  const old = {id: "old", size: 1, chunkSize: 1, ready: [true]};
+  const newer = {id: "new", size: 3, chunkSize: 1, ready: [true, true, true]};
+  pipeline.update([old, newer], new Set(), {focus: "old", active: "old"});
+  await oldStarted;
+  assert.deepEqual(starts, [["old", 0]]);
+  pipeline.update([old, newer], new Set(), {focus: "new", active: "new"});
+  await oldAborted;
+  await newFinished;
+  assert.deepEqual(starts, [["old", 0], ["new", 1], ["new", 2]]);
+  await pipeline.close();
+});
+
+test("quota eviction removes the oldest inactive cache and waits for selection before downloading it again", {timeout: 3000}, async () => {
+  const removed = [];
+  const evicted = [];
+  const requested = [];
+  let completeTarget;
+  const targetDone = new Promise(resolve => { completeTarget = resolve; });
+  let restoreOld;
+  const oldRestored = new Promise(resolve => { restoreOld = resolve; });
+  let restored = false;
+  let loaded = 0;
+  let loadInitial;
+  const initialDone = new Promise(resolve => { loadInitial = resolve; });
+  const store = {
+    async open(clip) {
+      const present = clip.id !== "target" && !removed.includes(clip.id);
+      return {
+        ready: [present],
+        allocated: present,
+        cachedAt: {protected: 1, oldest: 2, newer: 3}[clip.id],
+        async write() {
+          if (clip.id === "target" && !removed.length) {
+            throw new DOMException("not enough space", "QuotaExceededError");
+          }
+        },
+        async file() { return new Blob(); },
+        async close() {},
+      };
+    },
+    async remove(id) { removed.push(id); },
+  };
+  const pipeline = createDownloadPipeline({
+    store,
+    async fetchChunk(clip, index) {
+      requested.push([clip.id, index]);
+      return new Response(Uint8Array.of(1)).body;
+    },
+    onProgress() {},
+    onFile(id) {
+      if (++loaded === 3) loadInitial();
+      if (id === "target") completeTarget();
+      if (id === "oldest" && restored) restoreOld();
+    },
+    onEvict(id) { evicted.push(id); },
+    onError: (_id, error) => assert.fail(error),
+  });
+  const clips = ["protected", "oldest", "newer", "target"].map(id => ({
+    id, size: 1, chunkSize: 1, ready: [true],
+  }));
+  pipeline.update(clips, new Set(), {focus: "", active: "protected"});
+  await initialDone;
+  pipeline.update(clips, new Set(), {focus: "target", active: "protected"});
+  await targetDone;
+  assert.deepEqual(removed, ["oldest"]);
+  assert.deepEqual(evicted, ["oldest"]);
+  pipeline.update(clips, new Set(), {focus: "oldest", active: "protected"});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(requested, [["target", 0], ["target", 0]]);
+  restored = true;
+  pipeline.update(clips, new Set(), {focus: "oldest", active: "oldest"});
+  await oldRestored;
+  assert.deepEqual(requested, [["target", 0], ["target", 0], ["oldest", 0]]);
   await pipeline.close();
 });

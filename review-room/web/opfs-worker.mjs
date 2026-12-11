@@ -61,6 +61,8 @@ async function openClip(parent, clip) {
   const media = await dir.getFileHandle(clip.name.replaceAll(/[\\/]/g, "_"), {create: true});
   const bitmap = await dir.getFileHandle("bitmap", {create: true});
   const flags = new Uint8Array(clip.ready.length);
+  const cachedAt = (await media.getFile()).lastModified;
+  let allocated = false;
   let data, state;
 
   function close() {
@@ -78,11 +80,10 @@ async function openClip(parent, clip) {
     state = await bitmap.createSyncAccessHandle();
     if (data.getSize() === clip.size && state.getSize() === flags.length) {
       state.read(flags);
-    } else {
+      allocated = true;
+    } else if (state.getSize() !== 0) {
       state.truncate(0);
-      state.truncate(flags.length);
       state.flush();
-      data.truncate(clip.size);
     }
   } catch (error) {
     close();
@@ -91,7 +92,15 @@ async function openClip(parent, clip) {
 
   return {
     ready: Array.from(flags, Boolean),
+    get allocated() { return allocated; },
+    cachedAt,
     close,
+    prepare() {
+      if (allocated) return;
+      state.truncate(flags.length);
+      data.truncate(clip.size);
+      allocated = true;
+    },
     async write(index, stream, signal) {
       const [start, end] = chunkRange(clip, index);
       const reader = stream.getReader();
@@ -139,7 +148,8 @@ self.onmessage = async ({data}) => {
             if (!response.ok) throw new Error(`分片下载失败 (${response.status})`);
             return response.body;
           },
-          onProgress: (id, progress) => self.postMessage({type: "progress", id, progress}),
+          onProgress: (id, progress, deferred = false) => self.postMessage({type: "progress", id, progress, deferred}),
+          onEvict: id => self.postMessage({type: "evicted", id}),
           onFile: (id, file) => self.postMessage({type: "file", id, file}),
           onError: (id, error) => self.postMessage({type: "error", id, error: error.message}),
         });
@@ -151,7 +161,7 @@ self.onmessage = async ({data}) => {
     const pipeline = await initialized;
     switch (data.type) {
       case "state":
-        pipeline.update(data.clips, new Set(data.localIds));
+        pipeline.update(data.clips, new Set(data.localIds), data);
         break;
       case "pause":
         pipeline.pause();

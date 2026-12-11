@@ -62,28 +62,51 @@ export function createChunkQueue(limit, run, onError) {
   };
 }
 
-export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, onError}) {
+export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, onError, onEvict = () => {}}) {
   let paused = false;
   let closed = false;
+  let active = "", focus = "", recovering;
+  const evicted = new Set();
   const entries = new Map();
   const retired = new Map();
   const keyFor = (id, index) => id + ":" + index;
   const queue = createChunkQueue(4, async ({entry, index}, signal) => {
-    const stream = await fetchChunk(entry.clip, index, signal);
-    await entry.cache.write(index, stream, signal);
-    entry.ready[index] = true;
-    await report(entry);
+    while (true) {
+      signal.throwIfAborted();
+      try {
+        entry.cache.prepare?.();
+        const stream = await fetchChunk(entry.clip, index, signal);
+        await entry.cache.write(index, stream, signal);
+        entry.ready[index] = true;
+        await report(entry);
+        return;
+      } catch (error) {
+        if (error.name !== "QuotaExceededError" || signal.aborted) throw error;
+        recovering ??= evictOldest(entry, signal).finally(() => { recovering = null; });
+        if (await recovering) continue;
+        entry.blocked = true;
+        onProgress(entry.clip.id, progress(entry), true);
+        onError(entry.clip.id, new Error("本地缓存空间不足，无法保存此复盘片段"));
+        plan();
+        return;
+      }
+    }
   }, ({entry}, error) => onError(entry.clip.id, error));
 
-  async function report(entry) {
-    const {clip, ready} = entry;
+  function progress({clip, ready}) {
     let bytes = 0;
     ready.forEach((loaded, index) => {
       if (!loaded) return;
       const [start, end] = chunkRange(clip, index);
       bytes += end - start;
     });
-    if (bytes === clip.size) {
+    return bytes / clip.size;
+  }
+
+  async function report(entry) {
+    const {clip} = entry;
+    const fraction = progress(entry);
+    if (fraction === 1) {
       if (!entry.complete) {
         entry.complete = true;
         try {
@@ -98,13 +121,13 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
         return;
       }
     }
-    if (entries.get(clip.id) === entry) onProgress(clip.id, bytes / clip.size);
+    if (entries.get(clip.id) === entry) onProgress(clip.id, fraction);
   }
 
   function plan() {
     const jobs = [];
-    if (!paused) for (const entry of entries.values()) {
-      if (!entry.cache || entry.complete) continue;
+    const entry = entries.get(focus);
+    if (!paused && entry?.cache && !entry.complete && !entry.blocked) {
       entry.clip.ready.forEach((ready, index) => {
         if (ready && !entry.ready[index]) jobs.push([keyFor(entry.clip.id, index), {entry, index}]);
       });
@@ -126,12 +149,52 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
     closing.finally(() => { if (retired.get(id) === closing) retired.delete(id); });
   }
 
-  function update(clips, localIds) {
+  async function evictOldest(target, signal) {
+    const candidates = [...entries.values()].filter(entry =>
+      entry !== target && entry.clip.id !== active && entry.cache &&
+      (entry.cache.allocated || entry.ready.some(Boolean))
+    ).sort((a, b) => (a.cache.cachedAt ?? 0) - (b.cache.cachedAt ?? 0));
+    for (const candidate of candidates) {
+      const {id, ready} = candidate.clip;
+      await queue.waitFor(ready.map((_, index) => keyFor(id, index)));
+      if (signal.aborted) return false;
+      if (id === active || entries.get(id) !== candidate) continue;
+      entries.delete(id);
+      evicted.add(id);
+      const removing = (async () => {
+        await candidate.cache.close();
+        await store.remove(id);
+      })();
+      retired.set(id, removing);
+      try {
+        await removing;
+        onEvict(id);
+        onProgress(id, 0, true);
+        return true;
+      } catch (error) {
+        evicted.delete(id);
+        onError(id, error);
+      } finally {
+        if (retired.get(id) === removing) retired.delete(id);
+      }
+    }
+    return false;
+  }
+
+  function update(clips, localIds, selection) {
     if (closed) return;
+    if (active !== selection.active || focus !== selection.focus) {
+      const upcoming = entries.get(selection.focus);
+      if (upcoming) upcoming.blocked = false;
+    }
+    active = selection.active;
+    focus = selection.focus;
+    evicted.delete(active);
     const known = new Set(clips.map(clip => clip.id));
     for (const [id, entry] of entries) {
       if (!known.has(id)) drop(id, entry, true);
     }
+    for (const id of evicted) if (!known.has(id)) evicted.delete(id);
     for (const clip of clips) {
       if (localIds.has(clip.id)) {
         const entry = entries.get(clip.id);
@@ -143,7 +206,7 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
         existing.clip = clip;
         continue;
       }
-      if (!clip.ready.some(Boolean)) continue;
+      if (evicted.has(clip.id) || !clip.ready.some(Boolean)) continue;
       const entry = {clip, cache: null, ready: [], complete: false};
       entries.set(clip.id, entry);
       entry.opening = (async () => {

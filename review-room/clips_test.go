@@ -162,6 +162,7 @@ func TestAnyoneCanReorderAndSelectButOnlyOwnerOrHostCanDelete(t *testing.T) {
 	b := addClip(t, f, guest, 20, "b.mkv")
 	waitForTwo := func(s receivedClips) bool { return len(s.Clips) == 2 && s.ActiveClip == a.ID }
 	readClips(t, wws, waitForTwo)
+	readClips(t, gws, waitForTwo)
 	sendClipCommand(t, wws, map[string]any{"type": "reorder_clips", "clipIds": []string{b.ID, a.ID}})
 	sendClipCommand(t, wws, map[string]any{"type": "select_clip", "clipId": b.ID})
 	sendClipCommand(t, gws, map[string]any{"type": "media_progress", "clipId": b.ID, "progress": 1})
