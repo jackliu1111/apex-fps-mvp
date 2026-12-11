@@ -26,13 +26,19 @@ type fixture struct {
 
 func setup(t *testing.T, key string) *fixture {
 	t.Helper()
+	return setupWithStorage(t, key, 0, 10*time.Millisecond)
+}
+
+func setupWithStorage(t *testing.T, key string, storageLimit int64, sweepInterval time.Duration) *fixture {
+	t.Helper()
 	f := &fixture{root: t.TempDir()}
 	s := &server{
 		root:          f.root,
 		key:           key,
 		rooms:         map[string]*room{},
 		now:           func() time.Time { return time.Unix(0, f.clock.Load()) },
-		sweepInterval: 10 * time.Millisecond,
+		sweepInterval: sweepInterval,
+		storageLimit:  storageLimit,
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})
@@ -94,7 +100,7 @@ func (f *fixture) join(t *testing.T, a admission, name string) admission {
 	return f.post(t, "/api/rooms/"+a.Room+"/join", "", map[string]string{"name": name, "pass": a.Pass}, 201)
 }
 
-func (f *fixture) connect(t *testing.T, a admission) *websocket.Conn {
+func (f *fixture) connect(t *testing.T, a admission, sourceClipIDs ...string) *websocket.Conn {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
@@ -103,7 +109,7 @@ func (f *fixture) connect(t *testing.T, a admission) *websocket.Conn {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ws.CloseNow() })
-	if err = wsjson.Write(ctx, ws, map[string]string{"token": a.Token}); err != nil {
+	if err = wsjson.Write(ctx, ws, map[string]any{"token": a.Token, "sourceClipIds": sourceClipIDs}); err != nil {
 		t.Fatal(err)
 	}
 	return ws

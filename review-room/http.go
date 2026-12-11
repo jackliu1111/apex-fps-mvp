@@ -32,6 +32,10 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/rooms/{id}/join", s.joinRoom)
 	mux.HandleFunc("POST /api/rooms/{id}/leave", s.leave)
 	mux.HandleFunc("GET /api/rooms/{id}/socket", s.socket)
+	mux.HandleFunc("POST /api/rooms/{id}/clips", s.registerClip)
+	mux.HandleFunc("POST /api/rooms/{id}/clips/{clip}/source", s.validateUploadSource)
+	mux.HandleFunc("PUT /api/rooms/{id}/clips/{clip}/chunks/{index}", s.uploadChunk)
+	mux.HandleFunc("GET /api/rooms/{id}/clips/{clip}/chunks/{index}", s.downloadChunk)
 	return mux
 }
 
@@ -98,7 +102,10 @@ func (s *server) createRoom(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusInternalServerError, "无法创建房间临时目录")
 		return
 	}
-	r := &room{id: roomID, pass: randomPass(8)}
+	r := &room{
+		id: roomID, pass: randomPass(8),
+		playback: playbackState{State: playbackPaused, PlaybackRate: 1},
+	}
 	s.mu.Lock()
 	s.rooms[r.id] = r
 	m := r.admit(input.Name, s.now())
@@ -130,7 +137,7 @@ func (s *server) joinRoom(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	m := r.admit(input.Name, s.now())
-	r.publish()
+	s.publishLocked(r, false)
 	res := newAdmission(r, m)
 	s.mu.Unlock()
 	reply(w, http.StatusCreated, res)
@@ -152,11 +159,11 @@ func (s *server) leave(w http.ResponseWriter, req *http.Request) {
 	r.remove(m)
 	r.active = s.now()
 	if len(r.members) == 0 {
-		dead := s.destroyLocked(r)
+		s.destroyLocked(r)
 		s.mu.Unlock()
-		cleanupDestroyed(dead)
+		s.cleanupStorage()
 	} else {
-		r.publish()
+		s.publishLocked(r, false)
 		s.mu.Unlock()
 	}
 	w.WriteHeader(http.StatusNoContent)
