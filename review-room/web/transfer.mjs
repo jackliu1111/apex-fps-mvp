@@ -82,16 +82,30 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
         return;
       } catch (error) {
         if (error.name !== "QuotaExceededError" || signal.aborted) throw error;
-        recovering ??= evictOldest(entry, signal).finally(() => { recovering = null; });
-        if (await recovering) continue;
-        entry.blocked = true;
-        onProgress(entry.clip.id, progress(entry), true);
-        onError(entry.clip.id, new Error("本地缓存空间不足，无法保存此复盘片段"));
-        plan();
-        return;
+        if (!await recoverQuota(entry, signal)) return;
       }
     }
   }, ({entry}, error) => onError(entry.clip.id, error));
+
+  async function recoverQuota(entry, signal) {
+    recovering ??= evictOldest(entry, signal).finally(() => { recovering = null; });
+    signal.throwIfAborted();
+    const cancelled = Promise.withResolvers();
+    const cancel = () => cancelled.reject(signal.reason);
+    signal.addEventListener("abort", cancel, {once: true});
+    let freed;
+    try {
+      freed = await Promise.race([recovering, cancelled.promise]);
+    } finally {
+      signal.removeEventListener("abort", cancel);
+    }
+    if (freed) return true;
+    entry.blocked = true;
+    onProgress(entry.clip.id, progress(entry), true);
+    onError(entry.clip.id, new Error("本地缓存空间不足，无法保存此复盘片段"));
+    plan();
+    return false;
+  }
 
   function progress({clip, ready}) {
     let bytes = 0;
@@ -137,6 +151,8 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
 
   function drop(id, entry, remove) {
     entries.delete(id);
+    entry.openController?.abort();
+    clearTimeout(entry.openRetry);
     const closing = (async () => {
       await entry.opening;
       if (entry.cache) {
@@ -181,6 +197,48 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
     return false;
   }
 
+  function open(entry) {
+    if (entry.cache || entry.opening || entry.openRetry || entry.blocked) return;
+    const {id} = entry.clip;
+    const controller = new AbortController();
+    const {signal} = controller;
+    entry.openController = controller;
+    entry.opening = (async () => {
+      if (retired.has(id)) await retired.get(id);
+      while (!signal.aborted) {
+        try {
+          entry.cache = await store.open(entry.clip);
+          break;
+        } catch (error) {
+          if (error.name !== "QuotaExceededError" || signal.aborted) throw error;
+          if (!await recoverQuota(entry, signal)) return;
+        }
+      }
+      if (signal.aborted) return;
+      entry.ready = [...entry.cache.ready];
+      await report(entry);
+      plan();
+    })().catch(async error => {
+      if (signal.aborted) return;
+      const cache = entry.cache;
+      entry.cache = null;
+      try {
+        await cache?.close();
+      } catch {
+        // Retry reopening the stored bitmap after the failed operation.
+      }
+      if (signal.aborted) return;
+      onError(id, error);
+      entry.openRetry = setTimeout(() => {
+        entry.openRetry = null;
+        open(entry);
+      }, 1000);
+    }).finally(() => {
+      entry.opening = null;
+      entry.openController = null;
+    });
+  }
+
   function update(clips, localIds, selection) {
     if (closed) return;
     if (active !== selection.active || focus !== selection.focus) {
@@ -204,22 +262,13 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
       const existing = entries.get(clip.id);
       if (existing) {
         existing.clip = clip;
+        open(existing);
         continue;
       }
       if (evicted.has(clip.id) || !clip.ready.some(Boolean)) continue;
       const entry = {clip, cache: null, ready: [], complete: false};
       entries.set(clip.id, entry);
-      entry.opening = (async () => {
-        if (retired.has(clip.id)) await retired.get(clip.id);
-        if (entries.get(clip.id) !== entry) return;
-        entry.cache = await store.open(clip);
-        entry.ready = [...entry.cache.ready];
-        if (entries.get(clip.id) !== entry) return;
-        await report(entry);
-        plan();
-      })().catch(error => {
-        if (entries.get(clip.id) === entry) onError(clip.id, error);
-      });
+      open(entry);
     }
     plan();
   }

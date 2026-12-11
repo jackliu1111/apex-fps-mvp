@@ -25,7 +25,7 @@ func TestStorageAdmissionReclaimsExpiredRoomsAndPreservesActiveClips(t *testing.
 		body, _ := json.Marshal(map[string]any{"name": "new.mp4", "size": size, "duration": 5, "width": 640, "height": 480})
 		return clipRequest(t, f, http.MethodPost, "/api/rooms/"+second.Room+"/clips", second.Token, body, status)
 	}
-	post(2*1024*1024*1024+1, http.StatusRequestEntityTooLarge)
+	post(2_000_000_001, http.StatusRequestEntityTooLarge)
 	if got := string(post(8, http.StatusInsufficientStorage)); !strings.Contains(got, "删除") {
 		t.Fatalf("quota refusal should explain how members can free room space: %s", got)
 	}

@@ -16,11 +16,11 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	root, err := os.MkdirTemp("", "apex-review-")
+	root, closeSpool, err := openRoomSpool(os.TempDir())
 	if err != nil {
 		return err
 	}
-	defer os.RemoveAll(root)
+	defer closeSpool()
 	s := &server{rooms: map[string]*room{}, root: root, key: os.Getenv("REVIEW_ROOM_CREATE_KEY"), now: time.Now, storageLimit: storageLimit}
 	addr := os.Getenv("REVIEW_ROOM_ADDR")
 	if addr == "" {

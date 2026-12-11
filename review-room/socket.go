@@ -49,7 +49,7 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		delete(c.Progress, m.ID)
 		delete(c.deferred, m.ID)
 	}
-	r.publish()
+	s.publishLocked(r, false)
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -57,7 +57,7 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		if s.rooms[r.id] == r && r.session(auth.Token) == m && m.peer == p {
 			m.peer = nil
 			m.graceUntil = s.now().Add(reconnectGrace)
-			r.publish()
+			s.publishLocked(r, false)
 		}
 	}()
 	readCtx, stopRead := context.WithCancel(req.Context())

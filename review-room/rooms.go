@@ -90,14 +90,16 @@ type room struct {
 }
 
 type server struct {
-	mu             sync.Mutex // Serializes admission, presence changes and publication order.
-	rooms          map[string]*room
-	root, key      string
-	now            func() time.Time
-	sweepInterval  time.Duration
-	storageLimit   int64
-	storageBytes   int64
-	retiredStorage []retiredStorage
+	mu                       sync.Mutex // Serializes admission, presence changes and publication order.
+	rooms                    map[string]*room
+	root, key                string
+	now                      func() time.Time
+	sweepInterval            time.Duration
+	storageLimit             int64
+	storageBytes             int64
+	retiredStorage           []retiredStorage
+	cleanupMu                sync.Mutex
+	uploadRoom, downloadRoom *room
 }
 
 func secretEqual(a, b string) bool {
@@ -176,7 +178,6 @@ func (r *room) remove(m *member) {
 }
 
 func (r *room) publish() {
-	r.refreshTransferFocus()
 	if r.host == "" {
 		for _, m := range r.members {
 			if m.peer != nil {
@@ -212,15 +213,14 @@ func (s *server) destroyLocked(r *room) {
 	delete(s.rooms, r.id)
 	r.uploadFocus.assign("")
 	r.downloadFocus.assign("")
+	s.publishLocked(nil, false)
 	retired := retiredStorage{dir: filepath.Join(s.root, r.id), clips: r.clips}
-	if !s.clearRoomStorageLocked(retired) {
-		s.retiredStorage = append(s.retiredStorage, retired)
-	}
 	for _, m := range r.members {
 		if m.peer != nil {
-			m.peer.end(roomExpired)
+			retired.peers = append(retired.peers, m.peer)
 		}
 	}
+	s.retiredStorage = append(s.retiredStorage, retired)
 }
 
 // Called under s.mu both by the sweeper and on access.
@@ -242,7 +242,7 @@ func (s *server) expireLocked(r *room, now time.Time) bool {
 		return true
 	}
 	if changed {
-		r.publish()
+		s.publishLocked(r, false)
 	}
 	return false
 }
@@ -258,13 +258,13 @@ func (s *server) lockRoom(id string) *room {
 	}
 	if s.expireLocked(r, s.now()) {
 		s.mu.Unlock()
+		s.cleanupStorage()
 		return nil
 	}
 	return r
 }
 
 func (s *server) sweepLocked() {
-	s.retryRoomCleanupLocked()
 	now := s.now()
 	for _, r := range s.rooms {
 		s.expireLocked(r, now)
@@ -273,8 +273,9 @@ func (s *server) sweepLocked() {
 
 func (s *server) sweep() {
 	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.sweepLocked()
+	s.mu.Unlock()
+	s.cleanupStorage()
 }
 
 func (s *server) reap(ctx context.Context) {

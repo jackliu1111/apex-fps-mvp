@@ -138,3 +138,54 @@ func TestAStalledUploadIsInterruptedWhenFocusMoves(t *testing.T) {
 	expectClipFocus(t, ws, first.ID, first.ID, "")
 	clipRequest(t, f, "PUT", path, host.Token, []byte("first"), 204)
 }
+
+func TestDuplexFocusIsExclusiveAcrossRoomsAndSelectionPreempts(t *testing.T) {
+	f := setup(t, "")
+	hosts := []admission{f.create(t, ""), f.create(t, "")}
+	peers := make([]admission, 2)
+	sockets := make([]*websocket.Conn, 2)
+	clips := make([]receivedClip, 2)
+	paths := make([]string, 2)
+	for i, host := range hosts {
+		sockets[i] = f.connect(t, host)
+		peers[i] = f.join(t, host, "Guest")
+		guestWS := f.connect(t, peers[i])
+		readState(t, guestWS, host.Member, 2, 2)
+		clips[i] = addClip(t, f, host, chunkBytes+1, "fight.mp4")
+		paths[i] = "/api/rooms/" + host.Room + "/clips/" + clips[i].ID + "/chunks/"
+	}
+	expectClipFocus(t, sockets[0], clips[0].ID, clips[0].ID, clips[0].ID)
+	expectClipFocus(t, sockets[1], clips[1].ID, "", "")
+	clipRequest(t, f, "PUT", paths[1]+"1", hosts[1].Token, []byte{2}, 409)
+	clipRequest(t, f, "PUT", paths[0]+"1", hosts[0].Token, []byte{1}, 204)
+	clipRequest(t, f, "GET", paths[0]+"1", peers[0].Token, nil, 200)
+
+	sendClipCommand(t, sockets[1], map[string]any{"type": "select_clip", "clipId": clips[1].ID})
+	expectClipFocus(t, sockets[1], clips[1].ID, clips[1].ID, clips[1].ID)
+	expectClipFocus(t, sockets[0], clips[0].ID, "", "")
+	clipRequest(t, f, "GET", paths[0]+"1", peers[0].Token, nil, 409)
+	clipRequest(t, f, "PUT", paths[1]+"1", hosts[1].Token, []byte{2}, 204)
+	clipRequest(t, f, "GET", paths[1]+"1", peers[1].Token, nil, 200)
+}
+
+func TestPeersCanCacheAvailableChunksOfInterruptedClipWithoutHoldingFocus(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	hostWS := f.connect(t, host)
+	readState(t, hostWS, host.Member, 1, 1)
+	clip := addClip(t, f, host, chunkBytes+1, "interrupted.mp4")
+	path := "/api/rooms/" + host.Room + "/clips/" + clip.ID + "/chunks/1"
+	clipRequest(t, f, "PUT", path, host.Token, []byte{9}, 204)
+	hostWS.CloseNow()
+	reloaded := f.connect(t, host)
+	readClips(t, reloaded, func(state receivedClips) bool {
+		return len(state.Clips) == 1 && state.Clips[0].Interrupted
+	})
+
+	peer := f.join(t, host, "Late guest")
+	peerWS := f.connect(t, peer)
+	expectClipFocus(t, peerWS, clip.ID, "", clip.ID)
+	clipRequest(t, f, "GET", path, peer.Token, nil, 200)
+	sendClipCommand(t, peerWS, map[string]any{"type": "media_progress", "clipId": clip.ID, "progress": 1.0 / (chunkBytes + 1)})
+	expectClipFocus(t, peerWS, clip.ID, "", "")
+}

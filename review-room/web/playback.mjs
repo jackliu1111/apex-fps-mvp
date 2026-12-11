@@ -6,10 +6,6 @@ function clampTime(time, duration) {
   return Math.max(0, Math.min(time, duration));
 }
 
-export function frameStepTarget(time, direction, duration) {
-  return clampTime(time + direction / 60, duration);
-}
-
 export function createPlaybackSync({player, now, onPlayError}) {
   let state, sourceId, offset;
   let bestRTT = Infinity;

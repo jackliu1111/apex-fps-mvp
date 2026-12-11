@@ -24,9 +24,9 @@ CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -o ../bin/review-room-l
 
 使用 [Caddy 配置](deploy/Caddyfile) 或 [Nginx 配置](deploy/nginx.conf)，将 `review.example.com` 换成实际域名并指向服务器。Caddy 自动申请 HTTPS 证书并升级 WebSocket。Nginx 模板包含升级头，需先准备 TLS 证书并更新两处证书路径。两份模板关闭代理的请求和响应缓冲。生产房间通过 HTTPS 访问，并在该地址创建房间后复制邀请信息。配置语义参见 [Caddy 反代文档](https://caddyserver.com/docs/caddyfile/directives/reverse_proxy#streaming)和 [Nginx 反代文档](https://nginx.org/en/docs/http/ngx_http_proxy_module.html)。
 
-服务器按片段声明的完整大小预留磁盘。片段上限为 2 GiB（2,147,483,648 字节），全服默认上限为 30 GB（30,000,000,000 字节）。使用 `REVIEW_ROOM_STORAGE_LIMIT_BYTES` 设置自定义额度。实例在 `TMPDIR`（未设置时为系统临时目录）中创建独立目录。生产环境建议将 `TMPDIR` 指向该实例专用且有足够可用空间的磁盘目录。
+服务器按片段声明的完整大小预留磁盘。片段上限为 2 GB（2,000,000,000 字节），全服默认上限为 30 GB（30,000,000,000 字节）。使用 `REVIEW_ROOM_STORAGE_LIMIT_BYTES` 设置自定义额度。实例在系统临时目录下使用当前服务账号专属的存储目录。Linux 和 macOS 可用 `TMPDIR` 指向有足够空间、仅供该实例使用的磁盘目录。并行运行多个实例时，为它们分别设置临时目录。
 
-正常停机会清理实例目录。异常退出可能留下旧的 `apex-review-*` 目录。重启会结束全部会话，下一次运行的配额按新实例计算。如需清理异常退出的残留，请先确认该专用目录对应的实例已停止，再检查并移除属于该实例的残留目录。
+房间数据随重启销毁。实例启动时先获取存储目录的排他锁，然后清理该目录下上次运行留下的房间文件。旧版本创建的随机 `apex-review-*` 目录仍需在确认对应的实例已停止后另行检查和清理。
 
 ## 验证
 

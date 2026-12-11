@@ -137,7 +137,7 @@ func (s *server) joinRoom(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	m := r.admit(input.Name, s.now())
-	r.publish()
+	s.publishLocked(r, false)
 	res := newAdmission(r, m)
 	s.mu.Unlock()
 	reply(w, http.StatusCreated, res)
@@ -161,8 +161,9 @@ func (s *server) leave(w http.ResponseWriter, req *http.Request) {
 	if len(r.members) == 0 {
 		s.destroyLocked(r)
 		s.mu.Unlock()
+		s.cleanupStorage()
 	} else {
-		r.publish()
+		s.publishLocked(r, false)
 		s.mu.Unlock()
 	}
 	w.WriteHeader(http.StatusNoContent)

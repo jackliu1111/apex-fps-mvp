@@ -59,7 +59,7 @@ export async function inspectVideo(file) {
   const type = mediaType(file.name);
   if (!type) throw new Error("支持 .mp4、.webm 和 .mkv 原画文件");
   if (!file.size) throw new Error("视频文件为空");
-  if (file.size > 2 * 1024 ** 3) throw new Error("单个复盘片段不能超过 2 GB");
+  if (file.size > 2_000_000_000) throw new Error("单个复盘片段不能超过 2 GB");
 
   const player = document.createElement("video");
   player.preload = "auto";

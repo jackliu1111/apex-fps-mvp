@@ -16,7 +16,7 @@ import (
 
 const (
 	chunkBytes     = 4 * 1024 * 1024
-	maxClipBytes   = 2 * 1024 * 1024 * 1024
+	maxClipBytes   = 2_000_000_000
 	copyBufferSize = 32 * 1024
 )
 
@@ -44,6 +44,7 @@ type clip struct {
 	hasSource   bool
 	openFiles   int
 	unlinked    bool
+	removing    bool
 	path        string
 	deferred    map[string]bool
 	writing     []bool // Each chunk can have only one writer. Completed chunks are immutable.
@@ -62,7 +63,7 @@ func (r *room) snapshotClips() []publicClip {
 	clips := make([]publicClip, 0, len(r.clips))
 	for _, clip := range r.clips {
 		view := clip.publicClip
-		view.Interrupted = !clip.fullyUploaded() && !r.canUpload(clip)
+		view.Interrupted = !clip.removing && !clip.fullyUploaded() && !r.canUpload(clip)
 		view.Ready = slices.Clone(clip.Ready)
 		view.Progress = make(map[string]float64)
 		for _, member := range r.members {
@@ -124,15 +125,18 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if !s.hasClipStorageLocked(metadata.Size) {
+		s.sweepLocked()
 		s.mu.Unlock()
-		reject(w, http.StatusInsufficientStorage, "服务器临时存储已满，请删除已看完的片段再上传")
-		return
-	}
-	// The capacity pass can expire this room if the idle deadline just passed.
-	if s.rooms[r.id] != r {
-		s.mu.Unlock()
-		reject(w, http.StatusNotFound, "房间已销毁或不存在")
-		return
+		s.cleanupStorage()
+		r, m = s.lockMediaSession(w, req)
+		if r == nil {
+			return
+		}
+		if !s.hasClipStorageLocked(metadata.Size) {
+			s.mu.Unlock()
+			reject(w, http.StatusInsufficientStorage, "服务器临时存储已满，请删除已看完的片段再上传")
+			return
+		}
 	}
 	id := randomID(12)
 	path := filepath.Join(s.root, r.id, id+".part")
@@ -157,7 +161,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	r.active = s.now()
 	r.resetPlaybackForSelection(r.active)
 	r.noteAction(m, "register_clip")
-	r.publish()
+	s.publishLocked(r, false)
 	// The public response owns its bitmap while later uploads update the room's view.
 	view.Ready = slices.Clone(view.Ready)
 	view.Progress = map[string]float64{}
@@ -186,7 +190,7 @@ func (s *server) lockChunk(w http.ResponseWriter, req *http.Request) (*room, *me
 	}
 	c := r.clip(req.PathValue("clip"))
 	index, err := strconv.Atoi(req.PathValue("index"))
-	if c == nil || err != nil || index < 0 || index >= len(c.Ready) {
+	if c == nil || c.removing || err != nil || index < 0 || index >= len(c.Ready) {
 		s.mu.Unlock()
 		reject(w, http.StatusNotFound, "分片不存在")
 		return nil, nil, nil, 0
@@ -253,14 +257,14 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 	s.mu.Lock()
 	c.writing[index] = false
 	s.closeClipFileLocked(c)
-	deleted := s.rooms[r.id] != r || r.clip(c.ID) != c
+	deleted := s.rooms[r.id] != r || c.removing || r.clip(c.ID) != c
 	preempted := lease.Err() != nil
 	success := !deleted && !preempted && writeErr == nil && closeErr == nil && n == size
 	if success {
 		c.Ready[index] = true
 		r.active = s.now()
 		r.broadcast(chunkReady{Type: "chunk_ready", ClipID: c.ID, Index: index})
-		r.publish()
+		s.publishLocked(r, false)
 	}
 	s.mu.Unlock()
 
@@ -330,6 +334,7 @@ type roomCommand struct {
 	ClipIDs      []string
 	Progress     float64
 	MediaTime    *float64
+	Direction    int
 	PlaybackRate float64
 	ClientTime   float64
 	FrameVersion uint64
@@ -353,7 +358,7 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 	now := s.now()
 	if cmd.Type == "upload_sources" {
 		if r.setUploadSources(m, cmd.ClipIDs) {
-			r.publish()
+			s.publishLocked(r, false)
 		}
 		return
 	}
@@ -380,11 +385,14 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 		p.send(commandError{Type: "error", Error: message})
 		return
 	}
+	if s.rooms[r.id] != r {
+		return
+	}
 	if cmd.Type != "media_progress" {
 		r.active = now
 		r.resetPlaybackForSelection(now)
 		r.noteAction(m, cmd.Type)
-		r.publish()
+		s.publishLocked(r, cmd.Type == "select_clip" || cmd.Type == "reorder_clips")
 	}
 }
 
@@ -412,26 +420,7 @@ func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 		r.promoteReorderedClip(clips)
 		r.clips = clips
 	case "delete_clip":
-		c := r.clip(cmd.ClipID)
-		if c == nil {
-			return "复盘片段已删除"
-		}
-		if c.Uploader != m.ID && r.host != m.ID {
-			return "仅上传者或房主可以删除该片段"
-		}
-		if err := os.Remove(c.path); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return "无法删除临时片段文件"
-		}
-		c.unlinked = true
-		s.releaseClipStorageLocked(c)
-		index := slices.Index(r.clips, c)
-		r.clips = slices.Delete(r.clips, index, index+1)
-		if r.activeClip == c.ID {
-			r.activeClip = ""
-			if len(r.clips) > 0 {
-				r.activeClip = r.clips[min(index, len(r.clips)-1)].ID
-			}
-		}
+		return s.deleteClipLocked(r, m, cmd.ClipID)
 	case "media_progress":
 		c := r.clip(cmd.ClipID)
 		if c == nil || cmd.Progress < 0 || cmd.Progress > 1 || math.IsNaN(cmd.Progress) {
@@ -446,7 +435,7 @@ func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 		} else {
 			delete(c.deferred, m.ID)
 		}
-		r.publish()
+		s.publishLocked(r, false)
 		return ""
 	default:
 		return "未知房间操作"

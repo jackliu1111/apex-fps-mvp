@@ -1,4 +1,4 @@
-import {createPlaybackSync, frameStepTarget} from "./playback.mjs";
+import {createPlaybackSync} from "./playback.mjs";
 
 const byId = id => document.getElementById(id);
 const now = () => performance.timeOrigin + performance.now();
@@ -118,7 +118,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
         event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
     event.preventDefault();
     const direction = event.key === "ArrowLeft" ? -1 : 1;
-    command("step", {mediaTime: frameStepTarget(sync.state.mediaTime, direction, clip.duration)});
+    command("step", {direction});
   });
 
   return {

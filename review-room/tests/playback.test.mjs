@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
-import {createPlaybackSync, frameStepTarget} from "../web/playback.mjs";
+import {createPlaybackSync} from "../web/playback.mjs";
 
 function fixture() {
   let now = 1100;
@@ -70,10 +70,7 @@ test("seeks and paused frame steps take effect even below the drift threshold", 
   sync.update(paused);
   assert.equal(player.paused, true);
   assert.equal(player.currentTime, 2.05);
-  const target = frameStepTarget(2.05, 1, 10);
-  assert(Math.abs(target - 2.0666666666666664) < 1e-10);
-  assert.equal(frameStepTarget(0, -1, 10), 0);
-  assert.equal(frameStepTarget(10, 1, 10), 10);
+  const target = 2.0666666666666664;
   sync.update({...paused, version: 4, frameVersion: 3, action: "step", mediaTime: target});
   assert.equal(player.currentTime, target);
   sync.update(playing, {heartbeat: true});

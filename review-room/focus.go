@@ -33,7 +33,7 @@ func (c *clip) fullyUploaded() bool {
 }
 
 func (r *room) canUpload(c *clip) bool {
-	if c.fullyUploaded() || !c.hasSource {
+	if c.removing || c.fullyUploaded() || !c.hasSource {
 		return false
 	}
 	for _, m := range r.members {
@@ -45,13 +45,24 @@ func (r *room) canUpload(c *clip) bool {
 }
 
 func (r *room) needsDownload(c *clip, foreground bool) bool {
-	complete := c.fullyUploaded()
-	if !complete && !r.canUpload(c) {
+	if c.removing {
 		return false
 	}
+	target := 1.0
+	complete := c.fullyUploaded()
+	if !complete && !r.canUpload(c) {
+		var available int64
+		for index, ready := range c.Ready {
+			if ready {
+				_, size := c.chunkRange(index)
+				available += size
+			}
+		}
+		target = float64(available) / float64(c.Size)
+	}
 	for _, m := range r.members {
-		hasOriginal := m.ID == c.Uploader && c.hasSource
-		if m.peer != nil && !hasOriginal && c.Progress[m.ID] < 1 &&
+		skipOwner := m.ID == c.Uploader && (!complete || c.hasSource)
+		if m.peer != nil && !skipOwner && c.Progress[m.ID] < target &&
 			(foreground || !c.deferred[m.ID]) {
 			return true
 		}
@@ -59,30 +70,89 @@ func (r *room) needsDownload(c *clip, foreground bool) bool {
 	return false
 }
 
-func (r *room) refreshTransferFocus() {
-	upload, download := "", ""
-	active := r.clip(r.activeClip)
-	if active != nil {
-		if r.canUpload(active) {
-			upload = active.ID
-		}
-		if r.needsDownload(active, true) {
-			download = active.ID
-		}
+type focusTarget struct {
+	room       *room
+	clip       string
+	foreground bool
+}
+
+func (r *room) wantedUpload() focusTarget {
+	if active := r.clip(r.activeClip); active != nil && r.canUpload(active) {
+		return focusTarget{r, active.ID, true}
 	}
 	for _, c := range r.clips {
-		if upload != "" && download != "" {
-			break
-		}
-		if upload == "" && r.canUpload(c) {
-			upload = c.ID
-		}
-		if download == "" && r.needsDownload(c, false) {
-			download = c.ID
+		if r.canUpload(c) {
+			return focusTarget{r, c.ID, false}
 		}
 	}
-	r.uploadFocus.assign(upload)
-	r.downloadFocus.assign(download)
+	return focusTarget{}
+}
+
+func (r *room) wantedDownload(upload focusTarget) focusTarget {
+	eligible := func(c *clip, foreground bool) bool {
+		// An empty bitmap may hold download focus only while the matching
+		// upload can supply its first chunk.
+		return (slices.Contains(c.Ready, true) || (upload.room == r && upload.clip == c.ID)) &&
+			r.needsDownload(c, foreground)
+	}
+	if active := r.clip(r.activeClip); active != nil && eligible(active, true) {
+		return focusTarget{r, active.ID, true}
+	}
+	for _, c := range r.clips {
+		if eligible(c, false) {
+			return focusTarget{r, c.ID, false}
+		}
+	}
+	return focusTarget{}
+}
+
+func (s *server) chooseFocus(current, preferred *room, candidateFor func(*room) focusTarget) focusTarget {
+	var best focusTarget
+	for _, r := range s.rooms {
+		candidate := candidateFor(r)
+		if candidate.room == nil {
+			continue
+		}
+		if r == preferred && candidate.foreground {
+			return candidate
+		}
+		if best.room == nil || (candidate.foreground && !best.foreground) ||
+			(candidate.foreground == best.foreground &&
+				(r == current || (best.room != current && r.id < best.room.id))) {
+			best = candidate
+		}
+	}
+	return best
+}
+
+// Update both global leases before publishing to affected rooms. A room's
+// local candidates prefer its active clip, then playlist order.
+func (s *server) publishLocked(updated *room, preempt bool) {
+	var preferred *room
+	if preempt {
+		preferred = updated
+	}
+	upload := s.chooseFocus(s.uploadRoom, preferred, (*room).wantedUpload)
+	download := s.chooseFocus(s.downloadRoom, preferred, func(r *room) focusTarget {
+		return r.wantedDownload(upload)
+	})
+	s.uploadRoom, s.downloadRoom = upload.room, download.room
+
+	for _, r := range s.rooms {
+		up, down := "", ""
+		if upload.room == r {
+			up = upload.clip
+		}
+		if download.room == r {
+			down = download.clip
+		}
+		changed := up != r.uploadFocus.id || down != r.downloadFocus.id
+		r.uploadFocus.assign(up)
+		r.downloadFocus.assign(down)
+		if r == updated || changed {
+			r.publish()
+		}
+	}
 }
 
 func (r *room) promoteReorderedClip(reordered []*clip) {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -132,12 +133,14 @@ func TestRoomOrdersPlaybackCommandsAndRejectsStaleClip(t *testing.T) {
 	if pause.Actor != "Host" || pause.Version != slow.Version+1 || pause.State != "paused" || pause.MediaTime != 1.125 {
 		t.Fatalf("pause should follow the last accepted rate: %+v", pause)
 	}
-	stepTime := 1.125 + 1.0/60
-	step := act(gws, "step", map[string]any{"mediaTime": stepTime})
-	if step.Version != pause.Version+1 || step.FrameVersion <= pause.FrameVersion || step.MediaTime != stepTime {
-		t.Fatalf("authorized step did not move exactly one frame: %+v", step)
+	// The two inputs arrive before either caller sees a fresh snapshot.
+	sendClipCommand(t, gws, map[string]any{"type": "step", "clipId": clip.ID, "direction": 1})
+	sendClipCommand(t, gws, map[string]any{"type": "step", "clipId": clip.ID, "direction": 1})
+	step := readPlayback(t, hws, func(msg playbackMessage) bool { return msg.Playback.Version == pause.Version+2 }).Playback
+	if step.FrameVersion != pause.FrameVersion+2 || math.Abs(step.MediaTime-(1.125+2.0/60)) > 1e-9 {
+		t.Fatalf("rapid step inputs did not each move one frame: %+v", step)
 	}
-	seek := act(hws, "seek", map[string]any{"mediaTime": 12.0})
+	seek := act(hws, "seek", map[string]any{"mediaTime": 99})
 	if seek.Version != step.Version+1 || seek.FrameVersion <= step.FrameVersion || seek.MediaTime != 2.5 {
 		t.Fatalf("seek did not clamp to clip duration: %+v", seek)
 	}

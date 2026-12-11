@@ -137,7 +137,7 @@ func TestStepAndSelectionResetPausedAnnotations(t *testing.T) {
 		})
 	}
 	draw(frame.Playback.FrameVersion, "before-step")
-	sendClipCommand(t, ws, map[string]any{"type": "step", "clipId": first.ID, "mediaTime": 1.0 / 60})
+	sendClipCommand(t, ws, map[string]any{"type": "step", "clipId": first.ID, "direction": 1})
 	stepped := readBrush(t, ws, func(b receivedBrushFrame) bool {
 		return b.Playback.FrameVersion > frame.Playback.FrameVersion
 	})

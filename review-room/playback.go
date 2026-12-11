@@ -74,10 +74,16 @@ func (r *room) applyPlaybackCommand(cmd roomCommand, now time.Time) string {
 		p.State = playbackPlaying
 	case "pause":
 		p.State = playbackPaused
-	case "seek", "step":
-		if cmd.Type == "step" && p.State != playbackPaused {
+	case "step":
+		if p.State != playbackPaused {
 			return "请暂停后逐帧复盘"
 		}
+		if cmd.Direction != -1 && cmd.Direction != 1 {
+			return "逐帧方向无效"
+		}
+		position = max(0, min(position+float64(cmd.Direction)/60, c.Duration))
+		p.FrameVersion++
+	case "seek":
 		if cmd.MediaTime == nil || math.IsNaN(*cmd.MediaTime) || math.IsInf(*cmd.MediaTime, 0) {
 			return "播放时间无效"
 		}

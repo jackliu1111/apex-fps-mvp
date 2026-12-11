@@ -164,3 +164,48 @@ test("quota eviction removes the oldest inactive cache and waits for selection b
   assert.deepEqual(requested, [["target", 0], ["target", 0], ["oldest", 0]]);
   await pipeline.close();
 });
+
+test("a quota error when opening storage evicts inactive media and retries the cache open", async () => {
+  const old = {id: "old", size: 2, chunkSize: 2, ready: [true]};
+  const active = {id: "active", size: 2, chunkSize: 2, ready: [true]};
+  const events = [];
+  let loaded;
+  const complete = new Map([old, active].map(clip =>
+    [clip.id, Promise.withResolvers()]));
+  const pipeline = createDownloadPipeline({
+    store: {
+      async open(clip) {
+        events.push(["open", clip.id]);
+        if (clip.id === active.id && !loaded) {
+          throw new DOMException("full", "QuotaExceededError");
+        }
+        return {
+          ready: clip.id === old.id ? [true] : [],
+          async write(_index, stream) { await new Response(stream).arrayBuffer(); },
+          async file() { return new Blob(["ok"]); },
+          async close() {},
+        };
+      },
+      async remove(id) {
+        events.push(["evict", id]);
+        loaded = true;
+      },
+    },
+    async fetchChunk(clip) {
+      events.push(["fetch", clip.id]);
+      return new Response("ok").body;
+    },
+    onFile(id, file) { complete.get(id).resolve(file); },
+    onProgress() {},
+    onError(_id, error) { assert.fail(error); },
+  });
+  pipeline.update([old], new Set(), {active: old.id, focus: old.id});
+  await complete.get(old.id).promise;
+  pipeline.update([old, active], new Set(), {active: active.id, focus: active.id});
+  assert.equal(await (await complete.get(active.id).promise).text(), "ok");
+  assert.deepEqual(events, [
+    ["open", "old"], ["open", "active"], ["evict", "old"],
+    ["open", "active"], ["fetch", "active"],
+  ]);
+  await pipeline.close();
+});
