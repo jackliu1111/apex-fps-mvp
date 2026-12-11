@@ -1,0 +1,173 @@
+import {chunkRange, createDownloadPipeline} from "./transfer.mjs";
+
+const roomLock = room => "apex-review-room/" + room;
+const memberLock = (room, member) => roomLock(room) + "/" + member;
+
+function holdLock(name, mode) {
+  let release;
+  const held = new Promise(resolve => { release = resolve; });
+  return new Promise((resolve, reject) => {
+    navigator.locks.request(name, {mode}, async () => {
+      resolve(release);
+      await held;
+    }).catch(reject);
+  });
+}
+
+async function openStore(room, member) {
+  const root = await (await navigator.storage.getDirectory())
+    .getDirectoryHandle("apex-review-room", {create: true});
+  const unlockRoom = await holdLock(roomLock(room), "shared");
+  let unlockMember;
+  try {
+    const roomDir = await root.getDirectoryHandle(room, {create: true});
+    unlockMember = await holdLock(memberLock(room, member), "exclusive");
+    const dir = await roomDir.getDirectoryHandle(member, {create: true});
+
+    // Other tabs may use a different room or a different seat in this room.
+    // Their active locks keep their files out of this cleanup pass.
+    async function prune(parent, name, lockFor) {
+      for await (const [other] of parent.entries()) {
+        if (other === name) continue;
+        await navigator.locks.request(lockFor(other), {ifAvailable: true}, async lock => {
+          if (lock) await parent.removeEntry(other, {recursive: true}).catch(() => {});
+        });
+      }
+    }
+    await prune(root, room, roomLock);
+    await prune(roomDir, member, other => memberLock(room, other));
+
+    return {
+      async open(clip) { return openClip(dir, clip); },
+      async remove(id) { await dir.removeEntry(id, {recursive: true}); },
+      async close(remove) {
+        try {
+          if (remove) await roomDir.removeEntry(member, {recursive: true});
+        } finally {
+          unlockMember();
+          unlockRoom();
+        }
+      },
+    };
+  } catch (error) {
+    unlockMember?.();
+    unlockRoom();
+    throw error;
+  }
+}
+
+async function openClip(parent, clip) {
+  const dir = await parent.getDirectoryHandle(clip.id, {create: true});
+  const media = await dir.getFileHandle(clip.name.replaceAll(/[\\/]/g, "_"), {create: true});
+  const bitmap = await dir.getFileHandle("bitmap", {create: true});
+  const flags = new Uint8Array(clip.ready.length);
+  let data, state;
+
+  function close() {
+    try {
+      data?.close();
+      data = null;
+    } finally {
+      state?.close();
+      state = null;
+    }
+  }
+
+  try {
+    data = await media.createSyncAccessHandle();
+    state = await bitmap.createSyncAccessHandle();
+    if (data.getSize() === clip.size && state.getSize() === flags.length) {
+      state.read(flags);
+    } else {
+      state.truncate(0);
+      state.truncate(flags.length);
+      state.flush();
+      data.truncate(clip.size);
+    }
+  } catch (error) {
+    close();
+    throw error;
+  }
+
+  return {
+    ready: Array.from(flags, Boolean),
+    close,
+    async write(index, stream, signal) {
+      const [start, end] = chunkRange(clip, index);
+      const reader = stream.getReader();
+      let offset = start;
+      try {
+        while (true) {
+          signal.throwIfAborted();
+          const {done, value} = await reader.read();
+          if (done) break;
+          signal.throwIfAborted();
+          if (offset + value.byteLength > end) throw new Error("收到的分片超出预期大小");
+          if (data.write(value, {at: offset}) !== value.byteLength) throw new Error("分片未完整写入");
+          offset += value.byteLength;
+        }
+        if (offset !== end) throw new Error("收到的分片不完整");
+        signal.throwIfAborted();
+        data.flush();
+        state.write(Uint8Array.of(1), {at: index});
+        state.flush();
+      } finally {
+        await reader.cancel().catch(() => {});
+        reader.releaseLock();
+      }
+    },
+    async file() {
+      close();
+      return media.getFile();
+    },
+  };
+}
+
+let initialized, store;
+self.onmessage = async ({data}) => {
+  try {
+    if (data.type === "init") {
+      const {session} = data;
+      initialized = (async () => {
+        store = await openStore(session.room, session.member);
+        return createDownloadPipeline({
+          store,
+          async fetchChunk(clip, index, signal) {
+            const response = await fetch(`/api/rooms/${session.room}/clips/${clip.id}/chunks/${index}`, {
+              signal, headers: {Authorization: "Bearer " + session.token},
+            });
+            if (!response.ok) throw new Error(`分片下载失败 (${response.status})`);
+            return response.body;
+          },
+          onProgress: (id, progress) => self.postMessage({type: "progress", id, progress}),
+          onFile: (id, file) => self.postMessage({type: "file", id, file}),
+          onError: (id, error) => self.postMessage({type: "error", id, error: error.message}),
+        });
+      })();
+      await initialized;
+      return;
+    }
+
+    const pipeline = await initialized;
+    switch (data.type) {
+      case "state":
+        pipeline.update(data.clips, new Set(data.localIds));
+        break;
+      case "pause":
+        pipeline.pause();
+        break;
+      case "resume":
+        pipeline.resume();
+        break;
+      case "close":
+        await pipeline.close();
+        await store.close(data.remove);
+        break;
+    }
+  } catch (error) {
+    if (data.type === "init") self.postMessage({type: "error", error: "无法打开本地视频缓存，请使用 HTTPS 下的 Chrome 或 Edge"});
+    else if (data.type !== "close" && data.type !== "state") self.postMessage({type: "error", error: error.message});
+  } finally {
+    if (data.type === "close") self.postMessage({type: "closed"});
+  }
+};

@@ -25,6 +25,23 @@
 <span>浏览器未允许自动有声播放，请手动解锁原声。</span>
 <button type="button" id="unlockAudio">解锁有声播放</button>
 </div>
+<div class="review-layout">
+<div class="review-main">
+<div class="video-stage" id="videoStage">
+<!-- The same element is first used to unlock audible playback. -->
+<video hidden controls playsinline preload="auto" id="player" src="/silence.wav"></video>
+<p id="mediaStatus">添加视频开始联机复盘</p>
+</div>
+</div>
+<aside class="review-sidebar">
+<section class="panel" id="clipPanel">
+<h2>复盘清单</h2>
+<input type="file" id="clipPicker" multiple accept=".mp4,.webm,.mkv" hidden>
+<button type="button" id="addClips">添加视频</button>
+<p class="hint">也可拖入视频文件，拖动片段可重新排序。</p>
+<p role="status" id="clipMessages" hidden></p>
+<ol id="clipList"></ol>
+</section>
 <div class="panel"><h2>邀请队友</h2>
 <label>邀请链接<input id="invite" readonly></label>
 <label>房间口令<input id="sharePass" readonly></label>
@@ -32,11 +49,11 @@
 </div>
 <div class="panel"><h2>在线成员 <small id="count"></small></h2><ul id="members"></ul></div>
 <button type="button" class="secondary" id="leave">离开房间</button>
+</aside>
+</div>
 </section>
 <p role="status" aria-live="polite" id="status">正在连接…</p>
 <p role="status" aria-live="polite" id="notice" hidden></p>
 <a href="/" id="home" hidden>返回建房页</a>
-<!-- Keep this unmuted element for subsequent clip playback in the same document. -->
-<video hidden playsinline preload="auto" id="player" src="/silence.wav"></video>
 </main>
 </body></html>

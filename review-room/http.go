@@ -32,6 +32,9 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/rooms/{id}/join", s.joinRoom)
 	mux.HandleFunc("POST /api/rooms/{id}/leave", s.leave)
 	mux.HandleFunc("GET /api/rooms/{id}/socket", s.socket)
+	mux.HandleFunc("POST /api/rooms/{id}/clips", s.registerClip)
+	mux.HandleFunc("PUT /api/rooms/{id}/clips/{clip}/chunks/{index}", s.uploadChunk)
+	mux.HandleFunc("GET /api/rooms/{id}/clips/{clip}/chunks/{index}", s.downloadChunk)
 	return mux
 }
 

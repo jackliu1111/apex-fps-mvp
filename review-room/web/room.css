@@ -25,3 +25,21 @@ li.offline::before {background:transparent;border:2px solid var(--member-color)}
 #status,a {color:#ffb698}
 #notice {color:#90cf81}
 [hidden] {display:none!important}
+
+main:has(#room:not([hidden])) {max-width:1320px;margin-top:4vh}
+.review-layout {display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,340px);gap:24px}
+.video-stage {position:relative;display:grid;place-items:center;aspect-ratio:16/9;background:#090c0d;border:1px solid #404548;overflow:hidden}
+.video-stage video {position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.video-stage p {color:#a1aaa9;margin:12px;text-align:center}
+.review-sidebar .panel {padding:16px}
+.review-sidebar h2 {margin-bottom:12px}
+.hint {font-size:.875rem;color:#a1aaa9;margin:10px 0}
+#clipMessages {font-size:.875rem;color:#ffb698;white-space:pre-line;overflow-wrap:anywhere}
+#clipList {list-style:none;padding:0;margin:12px 0 0}
+.clip-row {padding:5px 0;gap:8px}
+.clip-row::before {display:none}
+.clip-row .clip-select {display:grid;text-align:left;flex:1;min-width:0;gap:2px;padding:8px 12px}
+.clip-row .clip-select[aria-pressed="true"] {border-color:#ff956e;background:#312520}
+.clip-select small {margin:0}
+.clip-row .secondary {padding:6px 8px}
+@media (max-width:840px) { .review-layout {grid-template-columns:minmax(0,1fr)} }

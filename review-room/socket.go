@@ -38,7 +38,7 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	if m.peer != nil {
 		m.peer.end(socketReplaced)
 	}
-	p := &peer{updates: make(chan snapshot, 1), ended: make(chan websocket.StatusCode, 1)}
+	p := &peer{updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
 	m.peer = p
 	m.everConnected = true
 	r.publish()
@@ -52,7 +52,19 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 			r.publish()
 		}
 	}()
-	readCtx := conn.CloseRead(req.Context())
+	readCtx, stopRead := context.WithCancel(req.Context())
+	defer stopRead()
+	conn.SetReadLimit(64 * 1024)
+	go func() {
+		defer stopRead()
+		for {
+			var command roomCommand
+			if err := wsjson.Read(readCtx, conn, &command); err != nil {
+				return
+			}
+			s.command(r, m, p, command)
+		}
+	}()
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
 	for {

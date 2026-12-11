@@ -38,7 +38,7 @@ type member struct {
 }
 
 type peer struct {
-	updates chan snapshot
+	updates chan any
 	ended   chan websocket.StatusCode
 }
 
@@ -49,9 +49,20 @@ func (p *peer) end(code websocket.StatusCode) {
 	}
 }
 
+func (p *peer) send(update any) {
+	select {
+	case p.updates <- update:
+	default:
+		// Reconnect with a fresh snapshot if a peer falls too far behind.
+		p.end(websocket.StatusTryAgainLater)
+	}
+}
+
 type snapshot struct {
-	Host    string         `json:"host"`
-	Members []publicMember `json:"members"`
+	Clips      []publicClip   `json:"clips"`
+	ActiveClip string         `json:"activeClip"`
+	Host       string         `json:"host"`
+	Members    []publicMember `json:"members"`
 }
 
 type publicMember struct {
@@ -68,6 +79,8 @@ type room struct {
 	id, pass, host string
 	members        []*member // Admission order determines host succession.
 	active         time.Time
+	clips          []*clip
+	activeClip     string
 }
 
 type destroyedRoom struct {
@@ -143,6 +156,9 @@ func (r *room) session(token string) *member {
 }
 
 func (r *room) remove(m *member) {
+	for _, clip := range r.clips {
+		delete(clip.Progress, m.ID)
+	}
 	if m.peer != nil {
 		m.peer.end(sessionEnded)
 	}
@@ -163,23 +179,24 @@ func (r *room) publish() {
 			}
 		}
 	}
-	state := snapshot{Host: r.host, Members: make([]publicMember, 0, len(r.members))}
+	state := snapshot{
+		Host: r.host, Members: make([]publicMember, 0, len(r.members)),
+		Clips: r.snapshotClips(), ActiveClip: r.activeClip,
+	}
 	for _, m := range r.members {
 		pm := m.publicMember
 		pm.Online = m.peer != nil
 		pm.Pending = !m.everConnected
 		state.Members = append(state.Members, pm)
 	}
+	r.broadcast(state)
+}
+
+func (r *room) broadcast(update any) {
 	for _, m := range r.members {
-		if m.peer == nil {
-			continue
+		if m.peer != nil {
+			m.peer.send(update)
 		}
-		// Each update is a full snapshot. Replace any unread older snapshot.
-		select {
-		case <-m.peer.updates:
-		default:
-		}
-		m.peer.updates <- state
 	}
 }
 
