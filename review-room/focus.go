@@ -44,13 +44,13 @@ func (r *room) canUpload(c *clip) bool {
 	return false
 }
 
-func (r *room) needsDownload(c *clip, foreground bool) bool {
+func (r *room) needsDownload(c *clip, foreground, uploading bool) bool {
 	if c.removing {
 		return false
 	}
 	target := 1.0
 	complete := c.fullyUploaded()
-	if !complete && !r.canUpload(c) {
+	if !complete && !uploading {
 		var available int64
 		for index, ready := range c.Ready {
 			if ready {
@@ -92,8 +92,8 @@ func (r *room) wantedDownload(upload focusTarget) focusTarget {
 	eligible := func(c *clip, foreground bool) bool {
 		// An empty bitmap may hold download focus only while the matching
 		// upload can supply its first chunk.
-		return (slices.Contains(c.Ready, true) || (upload.room == r && upload.clip == c.ID)) &&
-			r.needsDownload(c, foreground)
+		uploading := upload.room == r && upload.clip == c.ID
+		return (slices.Contains(c.Ready, true) || uploading) && r.needsDownload(c, foreground, uploading)
 	}
 	if active := r.clip(r.activeClip); active != nil && eligible(active, true) {
 		return focusTarget{r, active.ID, true}
@@ -162,7 +162,7 @@ func (r *room) promoteReorderedClip(reordered []*clip) {
 		return
 	}
 	for _, c := range reordered[:after] {
-		if slices.Index(r.clips, c) > before && (r.canUpload(c) || r.needsDownload(c, true)) {
+		if slices.Index(r.clips, c) > before && (r.canUpload(c) || r.needsDownload(c, true, false)) {
 			r.activeClip = c.ID
 			return
 		}

@@ -88,18 +88,12 @@ try {
   await until("host force-plays before guest completes", async () =>
     !(await host.locator("#player").evaluate(video => video.paused)) &&
     (await guest.locator("#player").evaluate(video => video.videoWidth === 0)));
+  await host.locator("#playbackRate").selectOption("0.25");
+  await until("host slows playback while the guest awaits media", () => h.state?.playback?.playbackRate === 0.25);
   resumeUpload();
   await until("both local players loaded", async () =>
     (await host.locator("#player").evaluate(video => video.readyState >= 2 && video.videoWidth > 0)) &&
     (await guest.locator("#player").evaluate(video => video.readyState >= 2 && video.videoWidth > 0)));
-  const bytes = await guest.locator("#player").evaluate(async video => {
-    const buffer = await (await fetch(video.currentSrc)).arrayBuffer();
-    return [...new Uint8Array(await crypto.subtle.digest("SHA-256", buffer))]
-      .map(byte => byte.toString(16).padStart(2, "0")).join("");
-  });
-  assert.equal(bytes, hash(original));
-  console.log("PASS overlapping upload/download, uploader skips GET, guest OPFS bytes match original SHA-256");
-
   await until("guest catches up to forced playback without interaction", async () => {
     const [first, second] = await Promise.all([host, guest].map(page =>
       page.locator("#player").evaluate(video => ({paused: video.paused, time: video.currentTime}))));
@@ -108,6 +102,15 @@ try {
   console.log("PASS forced playback starts before full readiness and the guest catches up automatically");
   await host.locator("#playToggle").click();
   await until("pause after forced playback", () => g.state?.playback?.state === "paused");
+  const bytes = await guest.locator("#player").evaluate(async video => {
+    const buffer = await (await fetch(video.currentSrc)).arrayBuffer();
+    return [...new Uint8Array(await crypto.subtle.digest("SHA-256", buffer))]
+      .map(byte => byte.toString(16).padStart(2, "0")).join("");
+  });
+  assert.equal(bytes, hash(original));
+  console.log("PASS overlapping upload/download, uploader skips GET, guest OPFS bytes match original SHA-256");
+  await host.locator("#playbackRate").selectOption("1");
+  await until("host resets playback rate", () => h.state?.playback?.playbackRate === 1);
   await checkPlaybackAndDrawing(host, guest, g);
   await checkResume(host, guest, h, g);
   await checkLiveReconnect(host, g);

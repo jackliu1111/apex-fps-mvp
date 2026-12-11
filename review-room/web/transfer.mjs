@@ -65,7 +65,7 @@ export function createChunkQueue(limit, run, onError) {
 export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, onError, onEvict = () => {}}) {
   let paused = false;
   let closed = false;
-  let active = "", focus = "", recovering;
+  let active = "", focus = "", recovering, storageVersion = 0;
   const evicted = new Set();
   const entries = new Map();
   const retired = new Map();
@@ -88,6 +88,7 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
   }, ({entry}, error) => onError(entry.clip.id, error));
 
   async function recoverQuota(entry, signal) {
+    const version = storageVersion;
     recovering ??= evictOldest(entry, signal).finally(() => { recovering = null; });
     signal.throwIfAborted();
     const cancelled = Promise.withResolvers();
@@ -99,7 +100,7 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
     } finally {
       signal.removeEventListener("abort", cancel);
     }
-    if (freed) return true;
+    if (freed || storageVersion !== version) return true;
     entry.blocked = true;
     onProgress(entry.clip.id, progress(entry), true);
     onError(entry.clip.id, new Error("本地缓存空间不足，无法保存此复盘片段"));
@@ -118,24 +119,56 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
   }
 
   async function report(entry) {
-    const {clip} = entry;
+    const {id} = entry.clip;
+    if (entries.get(id) !== entry) return;
     const fraction = progress(entry);
-    if (fraction === 1) {
-      if (!entry.complete) {
-        entry.complete = true;
-        try {
-          const file = await entry.cache.file();
-          if (entries.get(clip.id) !== entry) return;
-          onFile(clip.id, file);
-        } catch (error) {
-          entry.complete = false;
-          throw error;
-        }
-      } else {
-        return;
-      }
+    if (fraction < 1) {
+      onProgress(id, fraction);
+      return;
     }
-    if (entries.get(clip.id) === entry) onProgress(clip.id, fraction);
+    if (entry.complete || entry.finalizing || entry.finalizeRetry) return;
+    entry.finalizing = (async () => {
+      try {
+        const file = await entry.cache.file();
+        if (entries.get(id) !== entry) return;
+        entry.complete = true;
+        onFile(id, file);
+        onProgress(id, 1);
+      } catch (error) {
+        if (entries.get(id) !== entry) return;
+        onError(id, error);
+        // The final bitmap is already durable. Only retry materializing the
+        // local File, since the store may have closed its write handles.
+        entry.finalizeRetry = setTimeout(() => {
+          entry.finalizeRetry = null;
+          report(entry);
+        }, 1000);
+      }
+    })().finally(() => { entry.finalizing = null; });
+    await entry.finalizing;
+  }
+
+  function isEvictable(entry) {
+    return entry.clip.id !== active && entry.cache &&
+      (entry.cache.allocated || entry.ready.some(Boolean));
+  }
+
+  function storageChanged() {
+    storageVersion++;
+    const entry = entries.get(focus);
+    if (closed || !entry?.blocked) return;
+    entry.blocked = false;
+    if (entry.opening) entry.opening.finally(() => {
+      if (entries.get(focus) === entry) open(entry);
+    });
+    else open(entry);
+    plan();
+  }
+
+  function cancelEntry(entry) {
+    entry.openController?.abort();
+    clearTimeout(entry.openRetry);
+    clearTimeout(entry.finalizeRetry);
   }
 
   function plan() {
@@ -151,15 +184,18 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
 
   function drop(id, entry, remove) {
     entries.delete(id);
-    entry.openController?.abort();
-    clearTimeout(entry.openRetry);
+    cancelEntry(entry);
     const closing = (async () => {
       await entry.opening;
       if (entry.cache) {
         await queue.waitFor(entry.clip.ready.map((_, index) => keyFor(id, index)));
+        await entry.finalizing;
         await entry.cache.close();
       }
-      if (remove) await store.remove(id);
+      if (remove) {
+        await store.remove(id);
+        storageChanged();
+      }
     })().catch(error => onError(id, error));
     retired.set(id, closing);
     closing.finally(() => { if (retired.get(id) === closing) retired.delete(id); });
@@ -167,8 +203,7 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
 
   async function evictOldest(target, signal) {
     const candidates = [...entries.values()].filter(entry =>
-      entry !== target && entry.clip.id !== active && entry.cache &&
-      (entry.cache.allocated || entry.ready.some(Boolean))
+      entry !== target && isEvictable(entry)
     ).sort((a, b) => (a.cache.cachedAt ?? 0) - (b.cache.cachedAt ?? 0));
     for (const candidate of candidates) {
       const {id, ready} = candidate.clip;
@@ -176,8 +211,10 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
       if (signal.aborted) return false;
       if (id === active || entries.get(id) !== candidate) continue;
       entries.delete(id);
+      cancelEntry(candidate);
       evicted.add(id);
       const removing = (async () => {
+        await candidate.finalizing;
         await candidate.cache.close();
         await store.remove(id);
       })();
@@ -216,6 +253,7 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
       }
       if (signal.aborted) return;
       entry.ready = [...entry.cache.ready];
+      if (isEvictable(entry)) storageChanged();
       await report(entry);
       plan();
     })().catch(async error => {

@@ -389,7 +389,12 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 		return
 	}
 	if cmd.Type != "media_progress" {
-		r.active = now
+		if cmd.Type == "delete_clip" {
+			now = s.now()
+		}
+		if now.After(r.active) {
+			r.active = now
+		}
 		r.resetPlaybackForSelection(now)
 		r.noteAction(m, cmd.Type)
 		s.publishLocked(r, cmd.Type == "select_clip" || cmd.Type == "reorder_clips")

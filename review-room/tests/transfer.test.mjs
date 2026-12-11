@@ -209,3 +209,78 @@ test("a quota error when opening storage evicts inactive media and retries the c
   ]);
   await pipeline.close();
 });
+
+test("concurrent cache discovery wakes a quota-blocked active clip", {timeout: 3000}, async () => {
+  const old = {id: "old", size: 2, chunkSize: 2, ready: [true]};
+  const current = {...old, id: "current"};
+  const discoverOld = Promise.withResolvers();
+  const quotaBlocked = Promise.withResolvers();
+  const available = Promise.withResolvers();
+  const removed = [];
+  const pipeline = createDownloadPipeline({
+    store: {
+      async open(clip) {
+        if (clip.id === old.id) await discoverOld.promise;
+        else if (removed.length === 0) throw new DOMException("full", "QuotaExceededError");
+        return {
+          ready: clip.id === old.id ? [true] : [],
+          async write(_index, stream) { await new Response(stream).arrayBuffer(); },
+          async file() { return new Blob(["ok"]); },
+          async close() {},
+        };
+      },
+      async remove(id) { removed.push(id); },
+    },
+    async fetchChunk() { return new Response("ok").body; },
+    onFile(id, file) { if (id === current.id) available.resolve(file); },
+    onProgress(id, _progress, deferred) {
+      if (id === current.id && deferred) quotaBlocked.resolve();
+    },
+    onError() {},
+  });
+  pipeline.update([old, current], new Set(), {active: current.id, focus: current.id});
+  await quotaBlocked.promise;
+  discoverOld.resolve();
+  assert.equal(await (await available.promise).text(), "ok");
+  assert.deepEqual(removed, ["old"]);
+  await pipeline.close();
+});
+
+test("a transient File snapshot failure retries only finalization after the last chunk", {timeout: 3000}, async () => {
+  const clip = {id: "current", size: 2, chunkSize: 2, ready: [true]};
+  const complete = Promise.withResolvers();
+  let fetches = 0;
+  let writes = 0;
+  let finalizations = 0;
+  const pipeline = createDownloadPipeline({
+    store: {
+      async open() {
+        return {
+          ready: [],
+          async write(_index, stream) {
+            assert.equal(finalizations, 0, "write handles are closed during finalization");
+            writes++;
+            await new Response(stream).arrayBuffer();
+          },
+          async file() {
+            finalizations++;
+            if (finalizations === 1) throw new DOMException("try again", "NotReadableError");
+            return new Blob(["ok"]);
+          },
+          async close() {},
+        };
+      },
+    },
+    async fetchChunk() {
+      fetches++;
+      return new Response("ok").body;
+    },
+    onFile(_id, file) { complete.resolve(file); },
+    onProgress() {},
+    onError() {},
+  });
+  pipeline.update([clip], new Set(), {active: clip.id, focus: clip.id});
+  assert.equal(await (await complete.promise).text(), "ok");
+  assert.deepEqual({fetches, writes, finalizations}, {fetches: 1, writes: 1, finalizations: 2});
+  await pipeline.close();
+});

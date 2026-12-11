@@ -189,3 +189,43 @@ func TestPeersCanCacheAvailableChunksOfInterruptedClipWithoutHoldingFocus(t *tes
 	sendClipCommand(t, peerWS, map[string]any{"type": "media_progress", "clipId": clip.ID, "progress": 1.0 / (chunkBytes + 1)})
 	expectClipFocus(t, peerWS, clip.ID, "", "")
 }
+
+func TestDownloadFocusMovesAfterAnotherRoomPreemptsPartialUpload(t *testing.T) {
+	f := setup(t, "")
+	seed := f.create(t, "")
+	seedWS := f.connect(t, seed)
+	readState(t, seedWS, seed.Member, 1, 1)
+	seedClip := addClip(t, f, seed, 1, "seed.mp4")
+	seedPath := "/api/rooms/" + seed.Room + "/clips/" + seedClip.ID + "/chunks/0"
+	clipRequest(t, f, "PUT", seedPath, seed.Token, []byte{8}, 204)
+
+	first := f.create(t, "")
+	firstWS := f.connect(t, first)
+	firstPeer := f.join(t, first, "First guest")
+	firstPeerWS := f.connect(t, firstPeer)
+	readState(t, firstPeerWS, first.Member, 2, 2)
+	partial := addClip(t, f, first, chunkBytes+1, "partial.mp4")
+	partialPath := "/api/rooms/" + first.Room + "/clips/" + partial.ID + "/chunks/1"
+	clipRequest(t, f, "PUT", partialPath, first.Token, []byte{5}, 204)
+	clipRequest(t, f, "GET", partialPath, firstPeer.Token, nil, 200)
+	available := 1.0 / (chunkBytes + 1)
+	sendClipCommand(t, firstPeerWS, map[string]any{"type": "media_progress", "clipId": partial.ID, "progress": available})
+	readClips(t, firstWS, func(state receivedClips) bool {
+		return len(state.Clips) == 1 && state.Clips[0].Progress[firstPeer.Member] == available
+	})
+	expectClipFocus(t, firstPeerWS, partial.ID, partial.ID, partial.ID)
+
+	seedPeer := f.join(t, seed, "Waiting guest")
+	seedPeerWS := f.connect(t, seedPeer)
+	expectClipFocus(t, seedPeerWS, seedClip.ID, "", "")
+	clipRequest(t, f, "GET", seedPath, seedPeer.Token, nil, 409)
+
+	second := f.create(t, "")
+	secondWS := f.connect(t, second)
+	readState(t, secondWS, second.Member, 1, 1)
+	preempt := addClip(t, f, second, 1, "preempt.mp4")
+	sendClipCommand(t, secondWS, map[string]any{"type": "select_clip", "clipId": preempt.ID})
+	expectClipFocus(t, secondWS, preempt.ID, preempt.ID, "")
+	expectClipFocus(t, seedPeerWS, seedClip.ID, "", seedClip.ID)
+	clipRequest(t, f, "GET", seedPath, seedPeer.Token, nil, 200)
+}
