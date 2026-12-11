@@ -110,6 +110,7 @@ try {
   await until("pause after forced playback", () => g.state?.playback?.state === "paused");
   await checkPlaybackAndDrawing(host, guest, g);
   await checkResume(host, guest, h, g);
+  await checkLiveReconnect(host, g);
   assert.deepEqual(h.errors, [], "Host page errors");
   assert.deepEqual(g.errors, [], "Guest page errors");
 } finally {
@@ -264,5 +265,54 @@ async function checkResume(host, guest, h, g) {
     console.log("PASS partial OPFS reuse, uploader refresh marks interruption, same-size mismatch rejected, only missing PUT resumes");
   } finally {
     abortTail();
+  }
+}
+
+async function checkLiveReconnect(host, g) {
+  let connection;
+  await host.routeWebSocket("**/socket", route => {
+    connection = route.connectToServer();
+  });
+  await host.reload();
+  await until("host is connected through the network test route", async () => connection && host.locator("#room").isVisible());
+
+  const title = "live-reconnect-smoke.mp4";
+  const clip = () => g.state?.clips.find(item => item.name === title);
+  const last = Math.ceil(original.length / (4 * 1024 * 1024)) - 1;
+  let holding = true;
+  let interrupt;
+  const waitForDisconnect = new Promise(resolve => { interrupt = resolve; });
+  const retryIndices = [];
+  await host.route("**/chunks/*", async route => {
+    const request = route.request();
+    if (request.method() !== "PUT") return route.continue();
+    const index = Number(request.url().split("/").at(-1));
+    if (holding && index === last) {
+      await waitForDisconnect;
+      return route.abort().catch(() => {});
+    }
+    if (!holding) retryIndices.push(index);
+    return route.continue();
+  });
+
+  try {
+    await host.locator("#clipPicker").setInputFiles({name: title, mimeType: "video/mp4", buffer: original});
+    await until("server commits all chunks except the held tail", () =>
+      clip()?.ready.slice(0, last).every(Boolean) && !clip()?.ready[last]);
+    const hostId = g.state.host;
+    await host.context().setOffline(true);
+    await connection.close({code: 1011});
+    await until("guest sees the uploader disconnect", () =>
+      g.state?.members.some(item => item.id === hostId && !item.online));
+    holding = false;
+    interrupt();
+    await host.context().setOffline(false);
+    await until("same-page reconnect completes with its original File", () =>
+      g.state?.members.some(item => item.id === hostId && item.online) && clip()?.ready.every(Boolean));
+    assert.deepEqual(retryIndices, [last], "The browser should retry only the missing chunk");
+    console.log("PASS network interruption without reload resumes using the retained File and bitmap");
+  } finally {
+    interrupt();
+    await host.context().setOffline(false);
   }
 }
