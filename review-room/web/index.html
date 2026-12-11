@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>联机复盘房 · Apex Local Cut</title>
+<link rel="stylesheet" href="/room.css">
+<script type="module" src="/room.js"></script>
+</head>
+<body>
+<header><span class="mark" aria-hidden="true">◩</span> APEX LOCAL CUT <span class="divider">/</span> 联机复盘</header>
+<main>
+<section id="entry" hidden>
+<h1 id="title">创建复盘房</h1>
+<form>
+<label>昵称<input id="name" required maxlength="32" autocomplete="nickname" placeholder="队友怎么称呼你？"></label>
+<label id="keyField" hidden>建房密钥<input id="key" type="password" autocomplete="off"></label>
+<label id="passField" hidden>房间口令<input id="pass" autocomplete="off" spellcheck="false"></label>
+<button id="submit">创建房间</button>
+</form>
+</section>
+<section id="room" hidden>
+<h1>复盘房</h1>
+<div class="panel audio-banner" id="audioWarning" hidden>
+<span>浏览器未允许自动有声播放，请手动解锁原声。</span>
+<button type="button" id="unlockAudio">解锁有声播放</button>
+</div>
+<div class="panel"><h2>邀请队友</h2>
+<label>邀请链接<input id="invite" readonly></label>
+<label>房间口令<input id="sharePass" readonly></label>
+<button type="button" id="copy">复制邀请信息</button>
+</div>
+<div class="panel"><h2>在线成员 <small id="count"></small></h2><ul id="members"></ul></div>
+<button type="button" class="secondary" id="leave">离开房间</button>
+</section>
+<p role="status" aria-live="polite" id="status">正在连接…</p>
+<p role="status" aria-live="polite" id="notice" hidden></p>
+<a href="/" id="home" hidden>返回建房页</a>
+<!-- Keep this unmuted element for subsequent clip playback in the same document. -->
+<video hidden playsinline preload="auto" id="player" src="/silence.wav"></video>
+</main>
+</body></html>

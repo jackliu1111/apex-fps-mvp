@@ -1,0 +1,27 @@
+:root { color-scheme: dark; font: 16px/1.55 "Barlow", system-ui, sans-serif; background:#131618; color:#f3f2eb; }
+* {box-sizing:border-box}
+body {margin:0; min-height:100vh; background:linear-gradient(115deg,#1e2326,transparent 62%)}
+header {display:flex; align-items:center; gap:16px; border-bottom:1px solid #404548; padding:20px 6vw; font-weight:750; letter-spacing:.05em}
+.mark {font-size:1.5rem;color:#ff825f}
+.divider,small {color:#a1aaa9}
+main {max-width:660px;margin:7vh auto;padding:0 24px 48px}
+h1 {font-size:clamp(2rem,5vw,3.5rem);letter-spacing:-.04em; margin:0 0 24px}
+h2 {font-size:1.15rem;margin:0 0 18px}
+small {font-weight:400;margin-left:8px}
+form,.panel {border:1px solid #454c4f; border-top:3px solid #f78160; background:#202527;padding:26px;margin:0 0 18px}
+.audio-banner {display:flex;align-items:center;justify-content:space-between;gap:16px;border-top-color:#e8bd58;padding:16px 20px}
+label {display:grid;gap:7px;margin-bottom:18px;font-weight:600}
+input,button {font:inherit;border-radius:4px;padding:10px 14px}
+input {width:100%;color:inherit;background:#14181a;border:1px solid #62696a}
+button {cursor:pointer;border:0;background:#ff956e;color:#201510;font-weight:bold}
+button:disabled {opacity:.65;cursor:not-allowed}
+.secondary {background:transparent;color:#efece6;border:1px solid #62696a}
+:focus-visible {outline:3px solid #ffaf92;outline-offset:3px}
+ul {list-style:none;padding:0;margin:0}
+li {display:flex;align-items:center;gap:12px;padding:8px 0;overflow-wrap:anywhere}
+li::before {content:"";display:block;flex:none;width:.8em;height:.8em;background:var(--member-color);border-radius:50%}
+li.offline {opacity:.62}
+li.offline::before {background:transparent;border:2px solid var(--member-color)}
+#status,a {color:#ffb698}
+#notice {color:#90cf81}
+[hidden] {display:none!important}
