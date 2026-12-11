@@ -43,3 +43,16 @@ main:has(#room:not([hidden])) {max-width:1320px;margin-top:4vh}
 .clip-select small {margin:0}
 .clip-row .secondary {padding:6px 8px}
 @media (max-width:840px) { .review-layout {grid-template-columns:minmax(0,1fr)} }
+
+.playback-controls {display:grid;gap:10px;padding:14px;border:1px solid #404548;border-top:0;background:#202527}
+.playback-timeline,.playback-toolbar,.playback-wait,.inline-control {display:flex;align-items:center;gap:12px}
+.playback-toolbar {flex-wrap:wrap}
+.playback-timeline input,.volume-control input {padding:0;accent-color:#ff956e}
+.playback-timeline input {flex:1;min-width:3rem}
+.playback-timeline output {white-space:nowrap;font-variant-numeric:tabular-nums;color:#a1aaa9;font-size:.875rem}
+.inline-control {margin:0;font-size:.875rem}
+.inline-control select {font:inherit;color:inherit;padding:6px;border:1px solid #62696a;border-radius:4px;background:#14181a}
+.volume-control input {width:90px}
+.playback-wait {color:#ffb698;font-size:.875rem}
+.playback-controls button {padding:5px 10px}
+.video-stage .stage-action {position:absolute;inset:10px auto auto 10px;margin:0;padding:4px 9px;border-radius:4px;background:#161819e6;color:#f3f2eb;font-size:.875rem;pointer-events:none}

@@ -128,6 +128,8 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		r.activeClip = id
 	}
 	r.active = s.now()
+	r.resetPlaybackForSelection(r.active)
+	r.noteAction(m, "register_clip")
 	r.publish()
 	// The public response owns its bitmap while later uploads update the room's view.
 	view.Ready = slices.Clone(view.Ready)
@@ -267,10 +269,13 @@ type chunkReady struct {
 }
 
 type roomCommand struct {
-	Type     string
-	ClipID   string
-	ClipIDs  []string
-	Progress float64
+	Type         string
+	ClipID       string
+	ClipIDs      []string
+	Progress     float64
+	MediaTime    *float64
+	PlaybackRate float64
+	ClientTime   float64
 }
 
 type commandError struct {
@@ -285,10 +290,28 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 	if s.rooms[r.id] != r || m.peer != p || r.session(m.token) != m {
 		return
 	}
-	if message := r.applyClipCommand(m, cmd); message != "" {
+	now := s.now()
+	if cmd.Type == "ping" {
+		p.send(clockPong{Type: "pong", ClientTime: cmd.ClientTime, ServerTime: now.UnixMilli()})
+		return
+	}
+	r.finishPlayback(now)
+	var message string
+	switch cmd.Type {
+	case "play", "force_play", "pause", "seek", "set_rate", "step":
+		message = r.applyPlaybackCommand(cmd, now)
+	default:
+		message = r.applyClipCommand(m, cmd)
+	}
+	if message != "" {
 		p.send(commandError{Type: "error", Error: message})
-	} else if cmd.Type != "media_progress" {
-		r.active = s.now()
+		return
+	}
+	if cmd.Type != "media_progress" {
+		r.active = now
+		r.resetPlaybackForSelection(now)
+		r.noteAction(m, cmd.Type)
+		r.publish()
 	}
 }
 
@@ -347,6 +370,5 @@ func (r *room) applyClipCommand(m *member, cmd roomCommand) string {
 	default:
 		return "未知房间操作"
 	}
-	r.publish()
 	return ""
 }

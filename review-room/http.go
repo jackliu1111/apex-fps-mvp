@@ -101,7 +101,10 @@ func (s *server) createRoom(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusInternalServerError, "无法创建房间临时目录")
 		return
 	}
-	r := &room{id: roomID, pass: randomPass(8)}
+	r := &room{
+		id: roomID, pass: randomPass(8),
+		playback: playbackState{State: playbackPaused, PlaybackRate: 1},
+	}
 	s.mu.Lock()
 	s.rooms[r.id] = r
 	m := r.admit(input.Name, s.now())

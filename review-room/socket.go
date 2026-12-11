@@ -67,6 +67,8 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	}()
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
+	heartbeat := time.NewTicker(3 * time.Second)
+	defer heartbeat.Stop()
 	for {
 		select {
 		case code := <-p.ended:
@@ -81,6 +83,8 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 			if err != nil {
 				return
 			}
+		case <-heartbeat.C:
+			s.sendPlaybackHeartbeat(r, m, p)
 		case <-ticker.C:
 			ctx, cancel := context.WithTimeout(readCtx, 5*time.Second)
 			err := conn.Ping(ctx)

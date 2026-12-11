@@ -61,6 +61,7 @@ func (p *peer) send(update any) {
 type snapshot struct {
 	Clips      []publicClip   `json:"clips"`
 	ActiveClip string         `json:"activeClip"`
+	Playback   playbackState  `json:"playback"`
 	Host       string         `json:"host"`
 	Members    []publicMember `json:"members"`
 }
@@ -81,6 +82,7 @@ type room struct {
 	active         time.Time
 	clips          []*clip
 	activeClip     string
+	playback       playbackState
 }
 
 type destroyedRoom struct {
@@ -181,7 +183,7 @@ func (r *room) publish() {
 	}
 	state := snapshot{
 		Host: r.host, Members: make([]publicMember, 0, len(r.members)),
-		Clips: r.snapshotClips(), ActiveClip: r.activeClip,
+		Clips: r.snapshotClips(), ActiveClip: r.activeClip, Playback: r.playback,
 	}
 	for _, m := range r.members {
 		pm := m.publicMember
