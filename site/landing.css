@@ -334,6 +334,8 @@ a:focus-visible,
   text-wrap: balance;
 }
 
+.title-action { display: inline-block; }
+
 .title-accent {
   display: inline-block;
   padding: 1px 11px 3px;
@@ -354,8 +356,34 @@ a:focus-visible,
 
 .hero-cta {
   display: flex;
+  flex-wrap: wrap;
   justify-content: center;
+  gap: 16px;
 }
+
+.room-actions {
+  display: flex;
+  border: 2px solid var(--ink);
+  box-shadow: 4px 4px 0 var(--ink);
+  background: var(--surface);
+  font-family: var(--font-pixel);
+  font-size: var(--text-body);
+  font-weight: 700;
+}
+
+.room-actions a {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 0 18px;
+}
+
+.room-actions svg { width: 20px; height: 16px; }
+.room-actions a:first-child { background: var(--pa-green-soft); border-right: 2px solid var(--ink); }
+.room-actions a:hover { background: var(--pa-gold-soft); }
+.room-actions a:active { background: var(--pa-gold-bright); }
 
 /* ==========================================================================
    Pixel-Anime Window Chrome & Wide Interactive Gameplay Stage
@@ -1360,8 +1388,15 @@ a:focus-visible,
 /* ==========================================================================
    Responsive Breakpoints
    ========================================================================== */
+@media (max-width: 1220px) {
+  .nav-links { gap: 10px; }
+}
+
+@media (max-width: 1160px) {
+  .nav-links { display: none; }
+}
+
 @media (max-width: 960px) {
-  .nav-links,
   .px-sparkle {
     display: none;
   }
@@ -1444,6 +1479,10 @@ a:focus-visible,
     padding: 82px 0 32px;
   }
 
+  .hero-cta { max-width: 336px; margin-inline: auto; }
+  .hero-cta .primary-btn, .room-actions { width: 100%; }
+  .room-actions a { flex: 1 0 auto; padding: 0 10px; }
+
   .workbench-shell {
     box-shadow: 4px 4px 0 var(--ink);
   }
@@ -1468,6 +1507,10 @@ a:focus-visible,
   .cta-box {
     padding: 34px 20px;
   }
+}
+
+@media (max-width: 400px) {
+  .header-actions .nav-cta { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {

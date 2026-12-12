@@ -494,6 +494,30 @@ body:has(#review-page[hidden]) .workspace-status[data-tone="error"] {
   color: #ffffff;
 }
 #exports-section #output-directory { margin-bottom: 18px; }
+#review-saved {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 20px;
+  margin-bottom: 18px;
+  padding: 14px 18px;
+  border-radius: var(--radius-card);
+  background: var(--selection-tint);
+}
+#review-saved p { flex: 1 1 36ch; margin: 0; color: var(--muted); font-size: var(--text-sm); }
+#review-saved-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 16px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  color: #fff;
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-decoration: none;
+}
+#review-saved-link:hover { background: var(--accent-hover); }
 #exports-section .export-batch {
   padding: 18px 22px;
   margin: 12px 0;

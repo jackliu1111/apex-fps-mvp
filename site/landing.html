@@ -7,6 +7,7 @@
   <title data-i18n="page_title">Apex Local Cut · 浏览器本地游戏录像选片与快剪</title>
   <link id="landing-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%231a1b33%22%2F%3E%3Csvg%20x%3D%223.5%22%20y%3D%223.5%22%20width%3D%2225%22%20height%3D%2225%22%20viewBox%3D%2260%200%201080%201080%22%3E%3Cpath%20fill%3D%22%23ffffff%22%20fill-rule%3D%22evenodd%22%20d%3D%22M400%20320H580V220H620V320H800A200%20200%200%200%201%201000%20520V540H1060A30%2030%200%200%201%201090%20570V690A30%2030%200%200%201%201060%20720H1000V780A200%20200%200%200%201%20800%20980H400A200%20200%200%200%201%20200%20780V720H140A30%2030%200%200%201%20110%20690V570A30%2030%200%200%201%20140%20540H200V520A200%20200%200%200%201%20400%20320ZM550%20150A50%2050%200%201%200%20650%20150A50%2050%200%201%200%20550%20150ZM360%20450H840A90%2090%200%200%201%20930%20540V710A90%2090%200%200%201%20840%20800H360A90%2090%200%200%201%20270%20710V540A90%2090%200%200%201%20360%20450ZM395%20565A55%2055%200%201%200%20505%20565A55%2055%200%201%200%20395%20565ZM695%20565A55%2055%200%201%200%20805%20565A55%2055%200%201%200%20695%20565ZM480%20675H480A18%2018%200%200%201%20498%20693V707A18%2018%200%200%201%20480%20725H480A18%2018%200%200%201%20462%20707V693A18%2018%200%200%201%20480%20675ZM540%20650H540A18%2018%200%200%201%20558%20668V732A18%2018%200%200%201%20540%20750H540A18%2018%200%200%201%20522%20732V668A18%2018%200%200%201%20540%20650ZM600%20630H600A18%2018%200%200%201%20618%20648V752A18%2018%200%200%201%20600%20770H600A18%2018%200%200%201%20582%20752V648A18%2018%200%200%201%20600%20630ZM660%20650H660A18%2018%200%200%201%20678%20668V732A18%2018%200%200%201%20660%20750H660A18%2018%200%200%201%20642%20732V668A18%2018%200%200%201%20660%20650ZM720%20675H720A18%2018%200%200%201%20738%20693V707A18%2018%200%200%201%20720%20725H720A18%2018%200%200%201%20702%20707V693A18%2018%200%200%201%20720%20675Z%22%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E">
   <link rel="stylesheet" href="landing.css">
+  <script type="module" src="review-room-links.mjs"></script>
 </head>
 <body>
   <header id="site-header" class="site-header">
@@ -25,6 +26,7 @@
         <a href="#walkthrough" data-i18n="nav_walkthrough">操作流程</a>
         <a href="#compare" data-i18n="nav_compare">本地 vs 云端</a>
         <a href="#features" data-i18n="nav_features">核心能力</a>
+        <a data-room-link="create" target="_blank" rel="noopener noreferrer" data-i18n="nav_room">联机复盘</a>
         <a href="model-lab.html" data-i18n="nav_lab">模型实验室</a>
       </nav>
 
@@ -73,13 +75,22 @@
         </svg>
 
         <h1 class="hero-title" data-i18n-html="hero_title">
-          导入整局 Apex 录像，自动标出<span class="title-accent">交火片段</span>并本地直出
+          从 Apex 录像中<span class="title-action">自动标出<span class="title-accent">交火片段</span></span>
         </h1>
         <p class="hero-desc" data-i18n="hero_desc">
-          无需上传数十 GB 原盘，浏览器本地识别枪声、预览微调切点并批量写入本地文件夹。
+          浏览器本地识别枪声，微调切点后即可保存成片。联机复盘只分享手动选择的片段，不会自动上传。
         </p>
         <div class="hero-cta">
           <a class="primary-btn primary-btn--lg" href="index.html" data-i18n="hero_primary_cta">进入本地选片工作区</a>
+          <div class="room-actions">
+            <a id="create-room" data-room-link="create" target="_blank" rel="noopener noreferrer">
+              <svg viewBox="0 0 20 16" aria-hidden="true" fill="currentColor" shape-rendering="crispEdges">
+                <path d="M3 0h6v6H3zM2 8h8v2h2v5H0v-5h2zM12 2h5v5h-5zM13 9h5v2h2v4h-6v-5h-1z"/>
+              </svg>
+              <span data-i18n="create_room">创建复盘房</span>
+            </a>
+            <a id="join-room" data-room-link="join" target="_blank" rel="noopener noreferrer" data-i18n="join_room">加入复盘房</a>
+          </div>
         </div>
       </div>
 
