@@ -4,11 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#221d2d">
+<meta name="theme-color" content="#101426">
 <title>联机复盘房 · Apex Local Cut</title>
 <link rel="icon" href="/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/room.css">
 <link rel="stylesheet" href="/playlist.css">
+<link rel="stylesheet" href="/arena.css">
 <script type="module" src="/room.js"></script>
 </head>
 <body>
@@ -29,6 +30,13 @@
 </header>
 <main>
 <section id="entry" hidden>
+  <div class="arena" aria-hidden="true">
+    <div class="arena-scene">
+      <i class="ring-light"></i>
+      <i class="lane-light"></i>
+      <i class="sparks"></i>
+    </div>
+  </div>
   <div class="cover">
     <div class="cover-copy">
       <div class="eyebrow"><span></span> TEAM REVIEW</div>
@@ -69,6 +77,13 @@
         <button id="shortcuts" class="subtle" aria-label="快捷键" title="快捷键 (?)" aria-haspopup="dialog"><i data-icon="keyboard"></i></button>
       </div>
       <div class="video-stage" id="videoStage">
+        <div class="arena" aria-hidden="true">
+          <div class="arena-scene">
+            <i class="ring-light"></i>
+            <i class="lane-light"></i>
+            <i class="sparks"></i>
+          </div>
+        </div>
         <video hidden playsinline preload="auto" id="player" src="/silence.wav"></video>
         <canvas id="brushCanvas" aria-hidden="true"></canvas>
         <div id="emptyStage">
