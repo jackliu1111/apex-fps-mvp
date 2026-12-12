@@ -181,11 +181,19 @@ func (s *server) leave(w http.ResponseWriter, req *http.Request) {
 	r.active = s.now()
 	if len(r.members) == 0 {
 		s.destroyLocked(r)
+		hasMedia := len(r.clips) > 0
 		s.mu.Unlock()
+		// Membership is already revoked. Slow media unlink must not delay
+		// the response past the browser's leave deadline. Keep cleanup in
+		// this handler and retain reservations until the final close.
+		w.WriteHeader(http.StatusNoContent)
+		if hasMedia {
+			_ = http.NewResponseController(w).Flush()
+		}
 		s.cleanupStorage()
-	} else {
-		s.publishLocked(r, false)
-		s.mu.Unlock()
+		return
 	}
+	s.publishLocked(r, false)
+	s.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }

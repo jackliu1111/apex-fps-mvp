@@ -128,15 +128,24 @@ async function enter(page, base, url, name, pass, directEnabled = true) {
 
 async function leave(page) {
   if (!page || page.isClosed()) return;
+  let step = "controls";
+  const start = Date.now();
   try {
     if (!await page.locator("#room").isVisible()) return;
     if (await page.locator("dialog[open]").count()) await page.keyboard.press("Escape");
+    step = "server acknowledgement";
     const [response] = await Promise.all([
       page.waitForResponse(r => r.url().endsWith("/leave") && r.request().method() === "POST"),
       page.locator("#leave").click(),
     ]);
     assert.equal(response.status(), 204);
+    const ackMs = Date.now() - start;
+    step = "return to lobby";
     await page.locator("#entry").waitFor({timeout: Math.max(timeout, 60_000)});
+    if (switching) console.log("PASS leave", {ackMs, totalMs: Date.now() - start});
+  } catch (error) {
+    console.error("Leave failed", step, error.name, Date.now() - start);
+    throw error;
   } finally {
     await page.close();
   }

@@ -1,8 +1,10 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"net/netip"
 	"strings"
 	"testing"
@@ -121,5 +123,39 @@ func TestRoomClipCountBoundsTinyReservations(t *testing.T) {
 	r := &room{clips: make([]*clip, maxRoomClips)}
 	if reason := s.storageRefusalLocked(r, netip.Addr{}, 1); !strings.Contains(reason, "本房间") {
 		t.Fatalf("missing count limit: %q", reason)
+	}
+}
+
+func TestLeaveAcknowledgesRetirementBeforeSlowMediaCleanup(t *testing.T) {
+	r := &room{id: "with-media"}
+	host := r.admit("Host", time.Now())
+	s := &server{rooms: map[string]*room{r.id: r}, root: t.TempDir(), now: time.Now}
+	c := &clip{room: r, publicClip: publicClip{clipMetadata: clipMetadata{Size: 5}}}
+	r.clips = append(r.clips, c)
+	s.reserveClipStorageLocked(c)
+	ts := httptest.NewServer(s.handler())
+	defer ts.Close()
+
+	// Simulate another slow cleanup holding the shared filesystem queue.
+	// Use an actual HTTP client so an unflushed WriteHeader cannot pass.
+	s.cleanupMu.Lock()
+	defer s.cleanupMu.Unlock()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, ts.URL+"/api/rooms/"+r.id+"/leave", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+host.token)
+	res, err := ts.Client().Do(req)
+	if err != nil {
+		t.Fatalf("leave blocked on storage cleanup: %v", err)
+	}
+	defer res.Body.Close()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if res.StatusCode != http.StatusNoContent || s.rooms[r.id] != nil ||
+		len(s.retiredStorage) != 1 || s.storageBytes != c.Size {
+		t.Fatal("leave must retire the room without releasing pending storage")
 	}
 }
