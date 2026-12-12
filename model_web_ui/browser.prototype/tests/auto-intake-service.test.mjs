@@ -158,7 +158,11 @@ test('re-analyzing a conformed complete record via retry clears stale coarse ali
 
   const file = new File([new Uint8Array(64)], 'coarse-match.mkv', { lastModified: 10_000 });
   const record = await queue.importPrecomputed(file, {
-    windowScores: [{ start: 1, end: 2, scores: [0.85, 0.1] }],
+    windowScores: [
+      { start: 0, end: 1, scores: [0, 0] },
+      { start: 1, end: 2, scores: [0.85, 0.1] },
+      { start: 2, end: 10, scores: [0, 0] },
+    ],
     alignment: { confidence: 'coarse', offsetMs: 0, correlation: 0.21, driftPpm: 0, anchorStartSec: 0 },
   });
 
@@ -624,6 +628,13 @@ function pcmToInterleavedEnvelope(samples, sampleRate, stepSec = ENVELOPE_STEP_S
   return out;
 }
 
+// Full conform requires inference coverage, including intervals with no detections.
+function pushQuietWindows(history, startMs, endMs) {
+  for (let t = startMs; t < endMs; t += 10_000) {
+    history.pushScoreWindow({ wallStartMs: t, wallEndMs: Math.min(t + 10_000, endMs), scores: [0, 0] });
+  }
+}
+
 test('auto-intake performs two-stage exact conform from live monitor audio history without offline scan or liveDecisions migration', async (t) => {
   const sampleRate = 8000;
   const liveStartMs = 1_700_000_000_000;
@@ -646,7 +657,8 @@ test('auto-intake performs two-stage exact conform from live monitor audio histo
   history.begin(liveStartMs);
   history.pushEnvelope(pcmToInterleavedEnvelope(livePcm, sampleRate), liveStartMs);
 
-  // Push two 10s score windows with a gunshot fight around live +15s..+25s (master +10s..+20s).
+  // Only the window at live +15s..+25s (master +10s..+20s) has a detection.
+  pushQuietWindows(history, trueMasterStartMs, liveStartMs + 15_000);
   const frameGroupScores = new Float32Array(250 * 4);
   for (let f = 50; f <= 80; f++) frameGroupScores[f * 4 + 0] = 0.89;
   history.pushScoreWindow({
@@ -657,6 +669,8 @@ test('auto-intake performs two-stage exact conform from live monitor audio histo
     frameGroupScores,
     frameSeconds: 0.04,
   });
+
+  pushQuietWindows(history, liveStartMs + 25_000, trueMasterStartMs + masterDurationSec * 1000);
 
   // Also test defensive guarantee: even if a legacy history payload includes `decisions`, never migrate them.
   const fakeLiveMonitor = {
@@ -992,12 +1006,14 @@ test('auto-intake deduplicates already-ingested/completed files and upgrades alr
   const history = createLiveAudioHistory();
   history.begin(liveStartMs);
   history.pushEnvelope(pcmToInterleavedEnvelope(livePcm, sampleRate), liveStartMs);
+  pushQuietWindows(history, liveStartMs + 5_000, liveStartMs + 12_000);
   history.pushScoreWindow({
     wallStartMs: liveStartMs + 12_000,
     wallEndMs: liveStartMs + 22_000,
     scores: [0.87, 0.11],
     groupScores: [0.87, 0.1, 0, 0],
   });
+  pushQuietWindows(history, liveStartMs + 22_000, masterLastModified);
 
   const media = makeFakeMediaBoundary({
     durationByName: { 'pre-imported.mkv': masterDurationSec, 'already-in-library.mkv': 12 },
@@ -1108,6 +1124,21 @@ test('auto-intake deduplicates already-ingested/completed files and upgrades alr
   assert.equal(await service.reanalyze(preRecord.id), false);
   await assert.rejects(() => service.startWatching(makeFakeDirectory('Apex Captures', new Map())), /销毁/);
 });
+
+// Keep wall time and the 20 ms peak/RMS pairs in step with each scored 10 s window.
+async function feedLiveHistory({ worklet, workers, classes, envBatch, setElapsed, values }) {
+  const pairsPerWindow = Math.round(10 / ENVELOPE_STEP_SECONDS);
+  for (let i = 0; i < envBatch.length; i += pairsPerWindow * 2) {
+    const buckets = envBatch.subarray(i, i + pairsPerWindow * 2);
+    setElapsed((i + buckets.length) / 2 * ENVELOPE_STEP_SECONDS * 1000);
+    worklet.port.onmessage({ data: { type: 'envelope', buckets, silentSeconds: 0 } });
+    worklet.port.onmessage({ data: { type: 'window', waveform: new Float32Array(16000 * 10), coveredSeconds: 10 } });
+    await new Promise(setImmediate);
+    const worker = workers[0];
+    const id = worker.posted.at(-1).id;
+    worker.onmessage({ data: { id, type: 'result', values, dims: [1, 250, classes.length] } });
+  }
+}
 
 test('auto-intake consumes live history directly from real createLiveMonitorEngine (#58 -> #60 seam)', async (t) => {
   const sampleRate = 8000;
@@ -1221,25 +1252,16 @@ test('auto-intake consumes live history directly from real createLiveMonitorEngi
   await liveMonitor.start({ sourceKind: AUDIO_SOURCE_KINDS.SYSTEM });
   const worklet = workletNodes[0];
 
-  // Feed 30s envelope & 1 gunshot inference window into real liveMonitor.
-  clock = liveStartMs + 20_000;
-  worklet.port.onmessage({ data: { type: 'envelope', buckets: envBatch, silentSeconds: 0 } });
-  worklet.port.onmessage({ data: { type: 'window', waveform: new Float32Array(16000 * 10), coveredSeconds: 10 } });
-  await new Promise((r) => setTimeout(r, 0));
-
   const values = new Float32Array(250 * classes.length);
   for (let f = 60; f <= 80; f++) values[f * classes.length + 1] = 0.91;
-  workers[0].onmessage({
-    data: { id: workers[0].posted[0].id, type: 'result', values, dims: [1, 250, classes.length], timings: { inferenceMs: 12 } },
-  });
-  await new Promise((r) => setTimeout(r, 0));
+  await feedLiveHistory({ worklet, workers, classes, envBatch, values, setElapsed: (ms) => { clock = liveStartMs + ms; } });
 
   const files = new Map();
   await service.startWatching(makeFakeDirectory('Captures', files));
 
   const trueMasterStartMs = liveStartMs + 4_000;
   const masterLastModified = trueMasterStartMs + masterDurationSec * 1000 - 950; // +950ms NCC offset
-  clock = masterLastModified + 500;
+  clock += 500;
   files.set('live-seam.mp4', new File(
     [mp4Box('ftyp', 16), mp4Box('mdat', 64), mp4Box('moov', 48)],
     'live-seam.mp4',
@@ -1316,7 +1338,11 @@ test('reanalyze resets progress and clears coarse alignment immediately while qu
 
   const file = makeObsMkvFile('coarse-zero.mkv', { closed: true, lastModified: 20_000 });
   const record = await queue.importPrecomputed(file, {
-    windowScores: [{ start: 2, end: 4, scores: [0.92, 0.1] }],
+    windowScores: [
+      { start: 0, end: 2, scores: [0, 0] },
+      { start: 2, end: 4, scores: [0.92, 0.1] },
+      { start: 4, end: 10, scores: [0, 0] },
+    ],
     alignment: { confidence: 'coarse', offsetMs: 0, correlation: 0.12, driftPpm: 0, anchorStartSec: 0 },
   });
   assert.equal(record.candidates.length, 1);
@@ -1362,12 +1388,14 @@ test('auto-intake aligns audio tracks with nonzero audioOrigin onto video timeli
   const history = createLiveAudioHistory();
   history.begin(liveStartMs);
   history.pushEnvelope(pcmToInterleavedEnvelope(livePcm, sampleRate), liveStartMs);
+  pushQuietWindows(history, trueVideoStartMs, liveStartMs + 14_000);
   history.pushScoreWindow({
     wallStartMs: liveStartMs + 14_000,
     wallEndMs: liveStartMs + 24_000,
     scores: [0.9, 0.1],
     groupScores: [0.9, 0.1, 0, 0],
   });
+  pushQuietWindows(history, liveStartMs + 24_000, trueVideoStartMs + durationSec * 1000);
 
   class DelayedAudioBufferSink {
     async *buffers(from, to) {
@@ -1459,13 +1487,19 @@ test('auto-intake supports opt-in autoAnalyzeUncovered (ADR 0012): default false
     envStepSeconds: 0.02,
     envPeaks,
     envRms,
-    scoreWindows: [{ wallStartMs: nowRef.value + 4_000, wallEndMs: nowRef.value + 14_000, scores: [0.92, 0.1] }],
+    scoreWindows: [
+      { wallStartMs: nowRef.value + 2_000, wallEndMs: nowRef.value + 12_000, scores: [0, 0] },
+      { wallStartMs: nowRef.value + 12_000, wallEndMs: nowRef.value + 22_000, scores: [0.92, 0.1] },
+    ],
   };
 
   const masterPcm = livePcm.subarray(2 * sampleRate, (2 + durationSec) * sampleRate);
   const media = makeFakeMediaBoundary({
-    durationByName: { 'uncovered-auto.mp4': durationSec, 'covered-conform.mp4': durationSec },
-    pcmByName: { 'covered-conform.mp4': { sampleRate, samples: masterPcm } },
+    durationByName: { 'uncovered-auto.mp4': durationSec, 'covered-conform.mp4': durationSec, 'partial.mkv': durationSec },
+    pcmByName: {
+      'covered-conform.mp4': { sampleRate, samples: masterPcm },
+      'partial.mkv': { sampleRate, samples: masterPcm },
+    },
   });
   const queue = createBrowserAnalysis({
     MB: media.MB,
@@ -1525,6 +1559,22 @@ test('auto-intake supports opt-in autoAnalyzeUncovered (ADR 0012): default false
   assert.equal(events.length, 2);
   assert.equal(events[1].kind, INTAKE_EVENT_KINDS.CONFORMED_EXACT);
   assert.equal(media.analyzeCalls, analyzeAfterUncovered, 'Live-covered recording must still conform without offline scan');
+
+  // 3. Only half the recording has scores. Auto-offline fills the gap.
+  liveHistory.scoreWindows.shift();
+  files.set('partial.mkv', makeObsMkvFile('partial.mkv', { closed: true, lastModified: coveredLastMod }));
+  for (let i = 0; i < 4; i++) await service.pollNow();
+  await queue.whenIdle();
+  assert.equal(events.length, 3);
+  const partial = events[2];
+  assert.equal(partial.kind, INTAKE_EVENT_KINDS.QUEUED_OFFLINE);
+  assert.equal(partial.alignment.partialCoverage, true);
+  assert.ok(media.analyzeCalls > analyzeAfterUncovered);
+  assert.equal(partial.record.status, 'complete');
+  assert.equal(partial.record.alignment, null);
+  assert.equal(partial.record.partialCoverage, false);
+  assert.equal(partial.record.coverageRatio, 1);
+  assert.equal(partial.record.coveredSeconds, durationSec);
 });
 
 test('auto-intake supports read-only permission request, conforms after liveMonitor.stop(), and suppresses late self-exports during async conform', async (t) => {
@@ -1597,16 +1647,9 @@ test('auto-intake supports read-only permission request, conforms after liveMoni
   });
 
   await liveMonitor.start({ sourceKind: AUDIO_SOURCE_KINDS.SYSTEM });
-  clock = liveStartMs + 20_000;
-  workletNodes[0].port.onmessage({ data: { type: 'envelope', buckets: envBatch, silentSeconds: 0 } });
-  workletNodes[0].port.onmessage({ data: { type: 'window', waveform: new Float32Array(16000 * 10), coveredSeconds: 10 } });
-  await new Promise((r) => setTimeout(r, 0));
   const values = new Float32Array(250 * classes.length);
   for (let f = 50; f <= 70; f++) values[f * classes.length + 1] = 0.88;
-  workers[0].onmessage({
-    data: { id: workers[0].posted[0].id, type: 'result', values, dims: [1, 250, classes.length], timings: { inferenceMs: 9 } },
-  });
-  await new Promise((r) => setTimeout(r, 0));
+  await feedLiveHistory({ worklet: workletNodes[0], workers, classes, envBatch, values, setElapsed: (ms) => { clock = liveStartMs + ms; } });
 
   // Player stops live monitoring BEFORE OBS finishes flushing the recording trailer.
   await liveMonitor.stop();
@@ -1676,7 +1719,7 @@ test('auto-intake supports read-only permission request, conforms after liveMoni
 
   // Recording finalized AFTER liveMonitor.stop() still auto-conforms using retained rolling history.
   const masterLastModified = liveStartMs + (3 + masterDurationSec) * 1000;
-  clock = masterLastModified + 500;
+  clock += 500;
   files.set('post-stop.mkv', makeObsMkvFile('post-stop.mkv', { closed: true, lastModified: masterLastModified }));
   for (let i = 0; i < 3; i++) await service.pollNow();
   await queue.whenIdle();

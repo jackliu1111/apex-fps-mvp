@@ -1031,22 +1031,23 @@ test('Slice 4 regression: AudioWorklet heartbeat continues polling after 60-min 
 
   // Fill ring buffer past its 50-bucket cap so envelopeBucketCount stays pinned at 50.
   clock += 2000;
-  worklet.emitBuckets(60);
-  await new Promise((r) => setTimeout(r, 10));
+  worklet.emitBuckets(100);
+  await new Promise(setImmediate);
   assert.equal(bridge.liveMonitor.getState().envelopeBucketCount, 50);
   const pollsAtCap = pollExecutions;
 
-  // Subsequent AudioWorklet frames leave envelopeBucketCount pinned at 50,
+  // Supply the full 2 seconds of audio per poll so wall-clock resync does not
+  // clear this 1-second ring. The bucket count stays pinned at 50,
   // yet heartbeat polling MUST keep advancing past saturation!
   clock += 2000;
-  worklet.emitBuckets(4);
-  await new Promise((r) => setTimeout(r, 10));
+  worklet.emitBuckets(100);
+  await new Promise(setImmediate);
   assert.equal(bridge.liveMonitor.getState().envelopeBucketCount, 50);
   assert.equal(pollExecutions, pollsAtCap + 1, 'Heartbeat must keep polling after ring-buffer cap is reached');
 
   clock += 2000;
-  worklet.emitBuckets(4);
-  await new Promise((r) => setTimeout(r, 10));
+  worklet.emitBuckets(100);
+  await new Promise(setImmediate);
   assert.equal(bridge.liveMonitor.getState().envelopeBucketCount, 50);
   assert.equal(pollExecutions, pollsAtCap + 2, 'Heartbeat must continue polling indefinitely at cap');
 });

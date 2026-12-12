@@ -348,14 +348,15 @@ export function createLiveMonitorEngine({
       try { silentGainNode.disconnect(); } catch { /* ignore */ }
       silentGainNode = null;
     }
+    // A new capture can start while AudioContext.close() is pending.
+    if (mediaStream) {
+      stopStreamTracks(mediaStream);
+      mediaStream = null;
+    }
     if (audioCtx) {
       const ctx = audioCtx;
       audioCtx = null;
       try { await ctx.close?.(); } catch { /* ignore */ }
-    }
-    if (mediaStream) {
-      stopStreamTracks(mediaStream);
-      mediaStream = null;
     }
   }
 
@@ -624,6 +625,7 @@ export function createLiveMonitorEngine({
       if (stream && mediaStream !== stream) stopStreamTracks(stream);
       if (token === runToken && !disposed) {
         await teardownCapture();
+        if (token !== runToken || disposed) throw err;
         status = LIVE_MONITOR_STATES.ERROR;
         gateActive = false;
         gateReason = null;
@@ -638,8 +640,9 @@ export function createLiveMonitorEngine({
   async function stop() {
     if (disposed) return snapshot();
     const prevStatus = status;
-    runToken++;
+    const token = ++runToken;
     await teardownCapture();
+    if (token !== runToken || disposed) return snapshot();
     status = LIVE_MONITOR_STATES.IDLE;
     audioLabel = null;
     gateActive = false;

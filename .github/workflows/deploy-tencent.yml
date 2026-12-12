@@ -31,9 +31,8 @@ jobs:
         with:
           node-version: 24
 
-      - name: Run unit tests (advisory)
-        continue-on-error: true
-        run: node --test model_web_ui/browser.prototype/tests/*.test.mjs
+      - name: Run unit tests
+        run: npm run test:unit
 
       - name: Trigger Tencent Cloud deploy via restricted SSH key
         env:

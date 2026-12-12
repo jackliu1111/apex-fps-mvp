@@ -43,7 +43,15 @@ export function createAnalysisQueue({ prepare, analyze, onPrepared = async () =>
           if (!emitted && !controller.signal.aborted && current()) notify();
           await task;
           if (current()) {
-            if (!controller.signal.aborted && record.alignment != null) record.alignment = null;
+            if (!controller.signal.aborted) {
+              if (record.alignment != null) record.alignment = null;
+              // A successful offline pass supersedes the prior live coverage.
+              if (record.partialCoverage != null) {
+                record.partialCoverage = false;
+                record.coveredSeconds = record.duration;
+                record.coverageRatio = 1;
+              }
+            }
             record.status = controller.signal.aborted ? 'stopped' : 'complete';
           }
         } catch (error) {

@@ -543,7 +543,7 @@ test('worklet envelopes populate rolling alignment history, trigger silence warn
   await engine.dispose();
 });
 
-test('worker inference computes gunshot and 4-group score windows, coalesces busy windows to a single latest slot, and exports alignment-ready history', async () => {
+test('worker inference computes gunshot and 4-group score windows, queues busy windows in order, and exports alignment-ready history', async () => {
   const audioTrack = createFakeTrack({ kind: 'audio', label: 'System Audio' });
   const videoTrack = createFakeTrack({ kind: 'video', label: 'Screen' });
   const harness = createFakeHarness({
@@ -601,7 +601,7 @@ test('worker inference computes gunshot and 4-group score windows, coalesces bus
   assert.equal(engine.getState().modelStatus, '正在下载模型…');
   assert.equal(engine.getState().modelLoadProgress, 0.5);
 
-  // While Window 1 is in flight, emit Windows 2, 3, and 4 -> W2 and W3 are dropped, only W4 stays queued.
+  // While Window 1 is in flight, queue Windows 2, 3, and 4 without dropping any.
   harness.nowRef.value = t0 + 12_000;
   worklet.emitFromWorklet({ type: 'envelope', buckets: envBatch.subarray(1000, 1200), silentSeconds: 0 }); // +2s
   worklet.emitFromWorklet({ type: 'window', waveform: new Float32Array([2, 0, 0, 0]), coveredSeconds: 10 });
@@ -615,9 +615,9 @@ test('worker inference computes gunshot and 4-group score windows, coalesces bus
   worklet.emitFromWorklet({ type: 'window', waveform: new Float32Array([4, 0, 0, 0]), coveredSeconds: 10 });
 
   assert.equal(worker.posted.length, 1);
-  assert.equal(engine.getState().droppedWindowCount, 2);
+  assert.equal(engine.getState().droppedWindowCount, 0);
 
-  // Complete Window 1 -> pushes score window AND immediately dispatches Window 4 (skipping W2 & W3).
+  // Complete Window 1 -> pushes score window AND immediately dispatches Window 2.
   worker.emitMessage({
     id: worker.posted[0].msg.id,
     type: 'result',
@@ -629,15 +629,26 @@ test('worker inference computes gunshot and 4-group score windows, coalesces bus
 
   assert.equal(harness.fetchCalls.length, 1); // manifest cached
   assert.equal(worker.posted.length, 2);
-  assert.equal(worker.posted[1].msg.waveform[0], 4); // W4 ran, not W2 or W3!
+  assert.equal(worker.posted[1].msg.waveform[0], 2);
   assert.equal(engine.getState().inferenceCount, 1);
   assert.equal(engine.getState().lastInferenceMs, 48);
   assert.ok(Math.abs(engine.getState().latestScores.scores[0] - 0.82) < 1e-5);
   assert.ok(Math.abs(engine.getState().latestScores.groupScores[1] - 0.61) < 1e-5);
 
-  // Complete Window 4.
+  // The queue drains in capture order with only one worker request in flight.
+  for (const n of [2, 3]) {
+    worker.emitMessage({
+      id: worker.posted[n - 1].msg.id,
+      type: 'result',
+      values: makeScoresTensor({}),
+      dims: [1, 250, 5],
+    });
+    await new Promise(setImmediate);
+    assert.equal(worker.posted.length, n + 1);
+    assert.equal(worker.posted[n].msg.waveform[0], n + 1);
+  }
   worker.emitMessage({
-    id: worker.posted[1].msg.id,
+    id: worker.posted[3].msg.id,
     type: 'result',
     values: makeScoresTensor({ machineGun: 0.91, speech: 0.25 }),
     dims: [1, 250, 5],
@@ -645,17 +656,17 @@ test('worker inference computes gunshot and 4-group score windows, coalesces bus
   });
   await new Promise((r) => setTimeout(r, 0));
 
-  assert.equal(engine.getState().inferenceCount, 2);
-  assert.equal(engine.getState().scoreWindowCount, 2);
+  assert.equal(engine.getState().inferenceCount, 4);
+  assert.equal(engine.getState().scoreWindowCount, 4);
   assert.ok(Math.abs(engine.getState().latestScores.maxGunshotScore - 0.91) < 1e-5);
 
   // Verify alignment export directly feeds alignRecordingToLiveSession.
   const history = engine.getHistoryForAlignment();
-  assert.equal(history.scoreWindows.length, 2);
-  assert.equal(history.scoreWindows[0].wallStartMs, t0);
-  assert.equal(history.scoreWindows[0].wallEndMs, t0 + 10_000);
-  assert.equal(history.scoreWindows[1].wallStartMs, t0 + 6_000);
-  assert.equal(history.scoreWindows[1].wallEndMs, t0 + 16_000);
+  assert.equal(history.scoreWindows.length, 4);
+  history.scoreWindows.forEach((win, i) => {
+    assert.equal(win.wallStartMs, t0 + i * 2_000);
+    assert.equal(win.wallEndMs, t0 + i * 2_000 + 10_000);
+  });
 
   const aligned = await alignRecordingToLiveSession({
     file: { name: 'live-match.mp4', lastModified: t0 + 16_000 },
@@ -669,10 +680,22 @@ test('worker inference computes gunshot and 4-group score windows, coalesces bus
     },
   });
   assert.equal(aligned.confidence, 'exact');
-  assert.equal(aligned.mapped.windowScores.length, 2);
+  assert.equal(aligned.mapped.windowScores.length, 4);
+  assert.ok(aligned.mapped.isFullCoverage);
   assert.ok(aligned.mapped.scoreTimeline?.groupScorePyramid);
   assert.equal('liveDecisions' in aligned.mapped, false);
 
+  // With the worker blocked, only the oldest excess windows are dropped.
+  for (let n = 5; n <= 15; n++) {
+    harness.nowRef.value += 2_000;
+    worklet.emitFromWorklet({ type: 'window', waveform: new Float32Array([n]), coveredSeconds: 10 });
+  }
+  await new Promise(setImmediate);
+  assert.equal(worker.posted.length, 5);
+  assert.equal(engine.getState().droppedWindowCount, 2);
+  worker.emitMessage({ id: worker.posted[4].msg.id, type: 'result', values: makeScoresTensor({}), dims: [1, 250, 5] });
+  await new Promise(setImmediate);
+  assert.equal(worker.posted[5].msg.waveform[0], 8); // W6 and W7 overflowed the eight pending slots.
   await engine.dispose();
 });
 
@@ -707,7 +730,7 @@ test('loopback gate always pauses and resumes worklet and inference during unmut
   assert.equal(engine.getState().active, true);
   assert.equal(engine.getState().gateActive, true);
   assert.equal(engine.getState().gateReason, '复核播放中 · 已暂停实时音频分析');
-  assert.deepEqual(wSys1.sentMessages.at(-1), { type: 'pause', value: true });
+  assert.deepEqual(wSys1.sentMessages.slice(-2), [{ type: 'pause', value: true }, { type: 'reset' }]);
 
   // Late envelopes and windows arriving while gated must be ignored.
   wSys1.emitFromWorklet({ type: 'envelope', buckets: new Float32Array([0.9, 0.9]), silentSeconds: 0 });
@@ -722,7 +745,7 @@ test('loopback gate always pauses and resumes worklet and inference during unmut
   assert.equal(engine.getState().status, 'listening');
   assert.equal(engine.getState().gateActive, false);
   assert.equal(engine.getState().gateReason, null);
-  assert.deepEqual(wSys1.sentMessages.at(-1), { type: 'pause', value: false });
+  assert.deepEqual(wSys1.sentMessages.slice(-2), [{ type: 'reset' }, { type: 'pause', value: false }]);
 
   wSys1.emitFromWorklet({ type: 'envelope', buckets: new Float32Array([0.7, 0.5]), silentSeconds: 0 });
   assert.equal(engine.getState().envelopeBucketCount, 50 + 100 + 1); // 1s + 2s paused gap + 1 bucket
@@ -840,7 +863,7 @@ test('stop transitions cleanly to idle without triggering disconnect, preserves 
   await assert.rejects(() => engine.start({ sourceKind: 'system' }), /销毁/);
 });
 
-test('worker error and crash recover cleanly without stalling subsequent inference windows', async () => {
+test('worker failure stops capture, clears pending windows and allows explicit restart after error or crash', async () => {
   const harness = createFakeHarness({
     displayStreamFactory: () => createFakeStream({
       videoTracks: [createFakeTrack({ kind: 'video' })],
@@ -855,6 +878,9 @@ test('worker error and crash recover cleanly without stalling subsequent inferen
   worklet.emitFromWorklet({ type: 'window', waveform: new Float32Array([1]), coveredSeconds: 10 });
   await new Promise((r) => setTimeout(r, 0));
   const worker1 = harness.workers[0];
+  const firstTrack = harness.audioContexts[0].connections[0].stream.getAudioTracks()[0];
+  const closing = Promise.withResolvers();
+  harness.audioContexts[0].close = () => closing.promise;
 
   // Queue a second window while worker1 is busy, then fail worker1's request with an inference error.
   worklet.emitFromWorklet({ type: 'window', waveform: new Float32Array([2]), coveredSeconds: 10 });
@@ -862,19 +888,53 @@ test('worker error and crash recover cleanly without stalling subsequent inferen
   await new Promise((r) => setTimeout(r, 0));
 
   assert.equal(engine.getState().error, 'WASM OOM');
-  assert.equal(worker1.posted.length, 2); // pending window still drained cleanly!
-  assert.equal(worker1.posted[1].msg.waveform[0], 2);
-
-  // Now simulate catastrophic worker crash -> terminates dead worker and next window spawns a fresh one.
-  worker1.emitError('Worker crashed');
+  assert.equal(engine.getState().status, LIVE_MONITOR_STATES.ERROR);
+  assert.equal(engine.getState().active, false);
+  assert.equal(worker1.posted.length, 1);
   assert.equal(worker1.terminated, true);
+  assert.equal(worklet.disconnected, true);
+
+  // A new capture can start while the old audio context is still closing.
+  await engine.start();
+  const secondTrack = harness.audioContexts[1].connections[0].stream.getAudioTracks()[0];
+  closing.resolve();
+  await new Promise(setImmediate);
+  assert.equal(firstTrack.stoppedCount, 1);
+  assert.equal(secondTrack.stoppedCount, 0);
+  assert.equal(engine.getState().error, null);
+  harness.workletNodes[1].emitFromWorklet({ type: 'window', waveform: new Float32Array([3]), coveredSeconds: 10 });
+  await new Promise(setImmediate);
+  const worker2 = harness.workers[1];
+  assert.equal(worker2.posted[0].msg.waveform[0], 3);
+  worker2.emitError('Worker crashed');
+  assert.equal(worker2.terminated, true);
   assert.equal(engine.getState().error, 'Worker crashed');
+  assert.equal(engine.getState().status, LIVE_MONITOR_STATES.ERROR);
 
-  worklet.emitFromWorklet({ type: 'window', waveform: new Float32Array([3]), coveredSeconds: 10 });
-  await new Promise((r) => setTimeout(r, 0));
-  assert.equal(harness.workers.length, 2);
-  assert.equal(harness.workers[1].posted[0].msg.waveform[0], 3);
+  await engine.start();
+  harness.workletNodes[2].emitFromWorklet({ type: 'window', waveform: new Float32Array([4]), coveredSeconds: 10 });
+  await new Promise(setImmediate);
+  assert.equal(harness.workers.length, 3);
+  assert.equal(harness.workers[2].posted[0].msg.waveform[0], 4);
+  assert.equal(engine.getState().status, LIVE_MONITOR_STATES.LISTENING);
 
+  await engine.dispose();
+});
+
+test('a late stop cannot turn off a newer live audio capture', async () => {
+  const harness = createFakeHarness({
+    displayStreamFactory: () => createFakeStream({ audioTracks: [createFakeTrack({ kind: 'audio' })] }),
+  });
+  const engine = createLiveMonitorEngine(harness);
+  await engine.start();
+  const closing = Promise.withResolvers();
+  harness.audioContexts[0].close = () => closing.promise;
+  const stopping = engine.stop();
+  await engine.start();
+  closing.resolve();
+  await stopping;
+  assert.equal(engine.getState().status, LIVE_MONITOR_STATES.LISTENING);
+  assert.equal(harness.audioContexts[1].connections[0].stream.getAudioTracks()[0].stoppedCount, 0);
   await engine.dispose();
 });
 
