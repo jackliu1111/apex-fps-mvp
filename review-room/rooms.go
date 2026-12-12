@@ -342,9 +342,12 @@ func (s *server) sweepLocked() {
 		if s.expireLocked(r, now) {
 			continue
 		}
-		// A missing browser commit must not pin a draining window in a
-		// single room forever, even when there is no second room to rotate to.
-		if f := &r.downloadFocus; f.awaitingCommit && now.Sub(f.since) >= maxFirstChunkWait {
+		// Reconsider stalled requests even without a competing room. Normal
+		// grant reassignment cancels an expired drain's HTTP reads/writes.
+		if r.uploadFocus.drainExpired(now) || r.downloadFocus.drainExpired(now) {
+			reschedule = true
+		}
+		if f := &r.downloadFocus; !f.draining && f.awaitingCommit && now.Sub(f.since) >= maxFirstChunkWait {
 			f.awaitingCommit = false
 			reschedule = true
 		}

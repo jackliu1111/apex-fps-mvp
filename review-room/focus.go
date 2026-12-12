@@ -23,6 +23,7 @@ type transferFocus struct {
 	served         bool
 	awaitingCommit bool
 	draining       bool
+	drainSince     time.Time
 }
 
 func (f *transferFocus) assign(id string, now time.Time) {
@@ -48,6 +49,12 @@ func (f *transferFocus) assign(id string, now time.Time) {
 func (f *transferFocus) due(now time.Time) bool {
 	elapsed := now.Sub(f.since)
 	return elapsed >= focusQuantum && (f.served || elapsed >= maxFirstChunkWait || (f.inFlight == 0 && !f.awaitingCommit))
+}
+
+// A room may have held a lane for much longer than the requests that were
+// running when its queue was edited. Bound the wait from that edit.
+func (f *transferFocus) drainExpired(now time.Time) bool {
+	return f.draining && now.Sub(f.drainSince) >= maxFirstChunkWait
 }
 
 func (f *transferFocus) begin() context.Context {
@@ -178,9 +185,9 @@ func (r *room) preloadOrder() []string {
 	return ids
 }
 
-// A new active clip may preempt background work. Simply editing the queue
-// cannot abort an outstanding background request or a pending first commit.
-func (r *room) wanted(lane *transferFocus, eligible func(*clip) bool) focusTarget {
+// A new active clip may preempt background work. A queue edit instead
+// gives outstanding requests and a pending first commit time to finish.
+func (r *room) wanted(lane *transferFocus, now time.Time, eligible func(*clip) bool) focusTarget {
 	for c := range r.preloads {
 		if !eligible(c) {
 			continue
@@ -190,7 +197,7 @@ func (r *room) wanted(lane *transferFocus, eligible func(*clip) bool) focusTarge
 		}
 		// Let the old window finish, but stop the sender/receiver from
 		// filling it again. Otherwise a busy connection may never go idle.
-		if c.ID != lane.id && (lane.inFlight > 0 || lane.awaitingCommit) {
+		if c.ID != lane.id && (lane.inFlight > 0 || lane.awaitingCommit) && !lane.drainExpired(now) {
 			if current := r.clip(lane.id); current != nil && eligible(current) {
 				return focusTarget{room: r, clip: current.ID, drain: true}
 			}
@@ -200,12 +207,8 @@ func (r *room) wanted(lane *transferFocus, eligible func(*clip) bool) focusTarge
 	return focusTarget{}
 }
 
-func (r *room) wantedUpload() focusTarget {
-	return r.wanted(&r.uploadFocus, r.canUpload)
-}
-
-func (r *room) wantedDownload(upload focusTarget) focusTarget {
-	return r.wanted(&r.downloadFocus, func(c *clip) bool {
+func (r *room) wantedDownload(upload focusTarget, now time.Time) focusTarget {
+	return r.wanted(&r.downloadFocus, now, func(c *clip) bool {
 		// An empty bitmap may hold download focus only while this upload
 		// can supply the first chunk.
 		uploading := upload.room == r && upload.clip == c.ID
@@ -285,6 +288,9 @@ func (f *transferFocus) grant(r *room, regular, protected focusTarget, now time.
 	}
 	changed := target.clip != f.id || target.drain != f.draining
 	f.assign(target.clip, now)
+	if target.drain && !f.draining {
+		f.drainSince = now
+	}
 	f.draining = target.drain
 	return changed
 }
@@ -300,12 +306,14 @@ func (s *server) publishLocked(updated *room, preempt bool) {
 		preferred = updated
 	}
 	now := s.now()
-	upload, slowUpload := s.schedule(s.uploadRoom, s.slowUploadRoom, preferred, now, func(r *room) *transferFocus { return &r.uploadFocus }, (*room).wantedUpload)
+	upload, slowUpload := s.schedule(s.uploadRoom, s.slowUploadRoom, preferred, now, func(r *room) *transferFocus { return &r.uploadFocus }, func(r *room) focusTarget {
+		return r.wanted(&r.uploadFocus, now, r.canUpload)
+	})
 	download, slowDownload := s.schedule(s.downloadRoom, s.slowDownloadRoom, preferred, now, func(r *room) *transferFocus { return &r.downloadFocus }, func(r *room) focusTarget {
 		if slowUpload.room == r {
-			return r.wantedDownload(slowUpload)
+			return r.wantedDownload(slowUpload, now)
 		}
-		return r.wantedDownload(upload)
+		return r.wantedDownload(upload, now)
 	})
 	s.uploadRoom, s.downloadRoom = upload.room, download.room
 	s.slowUploadRoom, s.slowDownloadRoom = slowUpload.room, slowDownload.room

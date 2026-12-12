@@ -238,3 +238,42 @@ func TestAbandonedCommitDoesNotPinSingleRoom(t *testing.T) {
 		t.Fatal("missing commit pinned this room forever")
 	}
 }
+
+func TestStalledRelayDrainReleasesSingleRoomAndIgnoresLateCompletion(t *testing.T) {
+	s, rooms, now := preloadFixture(1)
+	r := rooms[0]
+	r.clips[0].Ready[0] = true
+	r.clips[0].Progress["viewer"] = 1
+	for _, c := range r.clips[1:] {
+		c.Ready = []bool{true, false}
+		c.ChunkSize = 5
+	}
+	s.publishLocked(r, false)
+	// A busy room may have held the same turn for minutes before editing.
+	*now = now.Add(2 * maxFirstChunkWait)
+	up, down := r.uploadFocus.begin(), r.downloadFocus.begin()
+	r.nextClip = "right"
+	s.publishLocked(r, false)
+	*now = now.Add(maxFirstChunkWait - time.Second)
+	s.sweepLocked()
+	s.publishLocked(r, false)
+	if !r.uploadFocus.draining || !r.downloadFocus.draining || up.Err() != nil || down.Err() != nil {
+		t.Fatal("a prior turn consumed the new drain's grace period")
+	}
+	*now = now.Add(time.Second)
+	s.sweepLocked()
+	if up.Err() == nil || down.Err() == nil || r.uploadFocus.id != "right" || r.downloadFocus.id != "right" {
+		t.Fatal("stalled relay requests pinned the only room after the drain deadline")
+	}
+	retryUp, retryDown := r.uploadFocus.begin(), r.downloadFocus.begin()
+	r.uploadFocus.finish(up, false)
+	r.downloadFocus.finishDownload(down, true)
+	if r.uploadFocus.inFlight != 1 || r.downloadFocus.inFlight != 1 || r.downloadFocus.awaitingCommit {
+		t.Fatal("late results changed the replacement requests")
+	}
+	r.uploadFocus.finish(retryUp, true)
+	r.downloadFocus.finishDownload(retryDown, false)
+	if r.uploadFocus.inFlight != 0 || r.downloadFocus.inFlight != 0 || r.downloadFocus.awaitingCommit {
+		t.Fatal("aborted retry retained an outstanding request or commit")
+	}
+}
