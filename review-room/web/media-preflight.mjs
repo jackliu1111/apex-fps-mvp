@@ -1,3 +1,5 @@
+import {recordingTimeFromName} from "./recording-time.mjs";
+
 const types = {
   ".mp4": "video/mp4",
   ".webm": "video/webm",
@@ -177,7 +179,8 @@ export async function inspectVideo(file) {
       player.src = url;
     });
     const {frameRate, h264} = await videoTrackInfo(file, type);
-    return {metadata: {...metadata, frameRate}, warning: !h264};
+    const recordingTime = recordingTimeFromName(file.name);
+    return {metadata: {...metadata, frameRate, recordingTime}, warning: !h264};
   } finally {
     player.onloadeddata = player.onerror = null;
     player.removeAttribute("src");
