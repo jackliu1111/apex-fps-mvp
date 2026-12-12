@@ -242,7 +242,7 @@
   #activeOwner { max-width:17%; }
   #activeOwner::before { margin-right:4px; }
   #activeGroup { max-width:22%; }
-  #addClips:has(#addStatus:not([hidden])) > span:first-of-type { display:none; }
+  #addStatus { font-size:11px; }
 }
 @media(max-width:540px) {
   /* Keep the cinema and fullscreen rules in control of visibility. */
