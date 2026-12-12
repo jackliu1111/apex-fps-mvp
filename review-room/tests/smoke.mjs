@@ -1,3 +1,4 @@
+import {observeMedia} from "./observe-media.mjs";
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -28,7 +29,7 @@ function observe(page) {
     });
     socket.on("framereceived", ({payload}) => {
       const frame = JSON.parse(payload.toString());
-      if (frame.members) observed.state = frame;
+      observed.state = observeMedia(observed.state, frame);
     });
   });
   return observed;
@@ -72,6 +73,10 @@ try {
   for (const page of [host, guest]) page.setDefaultTimeout(timeoutMs);
   const h = observe(host);
   const g = observe(guest);
+  if (process.env.REVIEW_SMOKE_ROOMS === "1") {
+    assert.equal(new URL(base).hostname, "127.0.0.1");
+    await checkRoomRotation(hostContext, guestContext);
+  }
   await host.goto(base);
   await stage(host, "Host");
   const cleared = async () => !await host.locator("#invite").inputValue() && !await host.locator("#sharePass").inputValue();
@@ -150,6 +155,10 @@ try {
   await checkPlaybackAndDrawing(host, guest, g);
   await checkResume(host, guest, h, g);
   await checkLiveReconnect(host, g);
+  if (process.env.REVIEW_SMOKE_ROOMS === "1") {
+    await checkSuccessionAndDelete(host, guest, g);
+    await checkReentry(guest);
+  }
   assert.deepEqual(h.errors, [], "Host page errors");
   assert.deepEqual(g.errors, [], "Guest page errors");
 } finally {
@@ -218,6 +227,7 @@ async function checkViewingControls(page, observed) {
     ["stepBack",3], ["stepBack",2], ["stepBack",1]]) {
     await page.locator("#" + button).click();
     await atFrame(frame);
+    assert.match(await page.locator("#playbackTime").textContent(), /^\d+:\d{2}\.\d{3} \/ /);
   }
   console.log("PASS 30 fps frame labels and decoded position 1-2-3-4-3-2-1");
   await page.locator("#analysisToggle").click();
@@ -412,8 +422,12 @@ async function checkResume(host, guest, h, g) {
 }
 
 async function checkLiveReconnect(host, g) {
-  let connection;
+  // A routed WebSocket has separate browser and server legs. Offline mode
+  // alone does not stop Playwright from reconnecting the upstream leg.
+  let client, connection, offline = false;
   await host.routeWebSocket("**/socket", route => {
+    if (offline) return route.close({code: 1011});
+    client = route;
     connection = route.connectToServer();
   });
   await host.reload();
@@ -426,10 +440,20 @@ async function checkLiveReconnect(host, g) {
   let interrupt;
   const waitForDisconnect = new Promise(resolve => { interrupt = resolve; });
   const retryIndices = [];
+  const attempts = [];
+  let reconnected = false;
+  const recordResult = (req, result) => {
+    const attempt = attempts.find(item => item.req === req);
+    if (attempt) attempt.result = result;
+  };
+  host.on("requestfailed", req => recordResult(req, req.failure()?.errorText));
+  host.on("response", res => recordResult(res.request(), res.status()));
   await host.route("**/chunks/*", async route => {
     const request = route.request();
     if (request.method() !== "PUT") return route.continue();
     const index = Number(request.url().split("/").at(-1));
+    attempts.push({req: request, index, holding, reconnected,
+      sameClip: request.url().includes("/clips/" + clip()?.id + "/")});
     if (holding && index === last) {
       await waitForDisconnect;
       return route.abort().catch(() => {});
@@ -441,21 +465,132 @@ async function checkLiveReconnect(host, g) {
   try {
     await host.locator("#clipPicker").setInputFiles({name: title, mimeType: "video/mp4", buffer: original});
     await until("server commits all chunks except the held tail", () =>
-      clip()?.ready.slice(0, last).every(Boolean) && !clip()?.ready[last]);
+      clip()?.ready.slice(0, last).every(Boolean) && !clip()?.ready[last] &&
+      attempts.some(a => a.holding && a.index === last));
     const hostId = g.state.host;
+    offline = true;
     await host.context().setOffline(true);
-    await connection.close({code: 1011});
-    await until("guest sees the uploader disconnect", () =>
-      g.state?.members.some(item => item.id === hostId && !item.online));
+    await Promise.all([client.close({code: 1011}), connection.close({code: 1011})]);
+    await until("both pages observe the disconnect before releasing the old tail", async () =>
+      g.state?.members.some(item => item.id === hostId && !item.online) &&
+      await host.locator("#room.disconnected").count() === 1);
     holding = false;
     interrupt();
     await host.context().setOffline(false);
+    offline = false;
+    reconnected = true;
     await until("same-page reconnect completes with its original File", () =>
       g.state?.members.some(item => item.id === hostId && item.online) && clip()?.ready.every(Boolean));
+    console.log("Reconnect PUTs", attempts.map(({req, ...info}) => info));
     assert.deepEqual(retryIndices, [last], "The browser should retry only the missing chunk");
     console.log("PASS network interruption without reload resumes using the retained File and bitmap");
   } finally {
+    offline = false;
     interrupt();
     await host.context().setOffline(false);
+  }
+}
+
+async function checkSuccessionAndDelete(host, guest, g) {
+  const guestID = g.state.members.find(member => member.name === "Guest").id;
+  for (const page of [host, guest]) {
+    if (await page.locator("#queue").isHidden()) await page.locator("#queueToggle").click();
+  }
+  const rows = guest.locator("#clipList .clip-row");
+  const last = rows.last();
+  const target = await last.getAttribute("data-clip-id");
+  for (let i = await rows.count() - 1; i > 0; i--) {
+    await rows.nth(i).locator(".clip-select").press("Alt+ArrowUp");
+    await until("move clip one place", () => g.state.clips[i - 1].id === target);
+  }
+  await until("reordered clip first in both playlists", async () =>
+    (await host.locator(".clip-row").first().getAttribute("data-clip-id")) === target &&
+    g.state.clips[0].id === target);
+  const remove = rows.first().getByRole("button", {name: "删除"});
+  assert.equal(await remove.isVisible(), false, "Guest cannot delete another member's upload");
+  const before = g.state.clips.length;
+  await host.locator("#leave").click();
+  await until("guest becomes host", () => g.state.host === guestID && g.state.members.length === 1);
+  await rows.first().getByRole("button", {name: "删除"}).click();
+  await until("new host can delete the first clip", async () =>
+    g.state.clips.length === before - 1 && !g.state.clips.some(clip => clip.id === target) &&
+    (await rows.count()) === before - 1);
+  await guest.locator("#leave").click();
+  await guest.locator("#entry").waitFor({state: "visible"});
+  console.log("PASS playlist reorder, host succession, deletion permissions and leave");
+}
+
+async function checkReentry(originalTab) {
+  const observer = observe(originalTab);
+  await stage(originalTab, "Original");
+  await originalTab.locator("#inviteButton").click();
+  const pass = await originalTab.locator("#sharePass").inputValue();
+  await originalTab.locator("#inviteDialog [data-close]").click();
+  await originalTab.locator("#clipPicker").setInputFiles(fixture);
+  const rows = originalTab.locator("#clipList .clip-row");
+  await until("uploaded before duplication", () => observer.state?.clips[0]?.ready.every(Boolean));
+  const clipId = await rows.getAttribute("data-clip-id");
+
+  // The browser copies the opener's tab session into the new tab.
+  const popup = originalTab.waitForEvent("popup");
+  await originalTab.evaluate(() => { window.open(location.href, "_blank"); });
+  const replacement = await popup;
+  const errors = [];
+  replacement.on("pageerror", error => errors.push(error.message));
+  try {
+    await replacement.locator("#room").waitFor({state: "visible"});
+    await originalTab.locator("#entry").waitFor({state: "visible"});
+    assert.match(await originalTab.locator("#entryError").textContent(), /其他标签页/);
+    await stage(originalTab, "Rejoined", pass);
+    await originalTab.locator("#queueToggle").click();
+    await replacement.locator("#queueToggle").click();
+    await rows.first().waitFor();
+    assert.equal(await rows.count(), 1, "Rejoining must replace the previous seat's playlist rows");
+    assert.equal(await rows.getAttribute("data-clip-id"), clipId);
+    assert(await rows.locator(".clip-select").isEnabled());
+    assert.equal(await rows.getByRole("button", {name: "删除"}).isVisible(), false, "New seat has no owner controls");
+    await until("both tabs can play the file after rejoining", async () =>
+      (await Promise.all([originalTab, replacement].map(page =>
+        page.locator("#player").evaluate(video => video.videoWidth > 0 && video.readyState >= 2)))).every(Boolean));
+    await replacement.getByRole("button", {name: "删除"}).click();
+    await until("deletion removes the last playlist row from the new seat", async () => (await rows.count()) === 0);
+    assert.deepEqual(errors, [], "Replacement tab page errors");
+    console.log("PASS duplicated tab retains ownership, original tab rejoins with a clean playlist and player");
+  } finally {
+    await leave(replacement);
+  }
+}
+
+async function checkRoomRotation(firstContext, secondContext) {
+  const first = await firstContext.newPage();
+  const second = await secondContext.newPage();
+  const a = observe(first), b = observe(second);
+  const stall = Promise.withResolvers();
+  try {
+    await Promise.all([first, second].map(page => page.goto(base)));
+    await Promise.all([stage(first, "First"), stage(second, "Second")]);
+    assert.notEqual(first.url(), second.url());
+    // Hold the first room's requests before they reach the server. Its
+    // uploader is online but no chunk can commit until another room runs.
+    await first.route("**/chunks/*", async route => {
+      await stall.promise;
+      await route.continue().catch(() => {});
+    });
+    const firstRequest = first.waitForRequest(request =>
+      request.method() === "PUT" && request.url().includes("/chunks/"));
+    await first.locator("#clipPicker").setInputFiles(fixture);
+    await firstRequest;
+    await second.locator("#clipPicker").setInputFiles(fixture);
+    await until("second room queues without stealing the first upload", () =>
+      a.state?.uploadFocus && b.state?.clips.length === 1 && b.state.uploadFocus === "");
+    await until("second room uploads during stall", () => b.state.clips[0].ready.every(Boolean));
+    assert(a.state.clips[0].ready.every(value => !value), "First upload is still stalled");
+    stall.resolve();
+    await until("first room resumes", () => a.state.clips[0].ready.every(Boolean));
+    assert.deepEqual([...a.errors, ...b.errors], []);
+    console.log("PASS two competing rooms rotate a stalled upload and both finish without manual selection");
+  } finally {
+    stall.resolve();
+    await Promise.all([leave(first), leave(second)]);
   }
 }

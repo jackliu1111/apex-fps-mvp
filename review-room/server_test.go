@@ -32,13 +32,17 @@ func setup(t *testing.T, key string) *fixture {
 func setupWithStorage(t *testing.T, key string, storageLimit int64, sweepInterval time.Duration) *fixture {
 	t.Helper()
 	f := &fixture{root: t.TempDir()}
+	limits, err := newStorageLimits(storageLimit)
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := &server{
+		limits:        limits,
 		root:          f.root,
 		key:           key,
 		rooms:         map[string]*room{},
 		now:           func() time.Time { return time.Unix(0, f.clock.Load()) },
 		sweepInterval: sweepInterval,
-		storageLimit:  storageLimit,
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan struct{})

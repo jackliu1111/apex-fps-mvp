@@ -1,4 +1,4 @@
-import {createPlaybackSync} from "./playback.mjs";
+import {createPlaybackSync, formatTime} from "./playback.mjs";
 
 import {icon} from "./icons.mjs";
 import {displayClipName} from "./clip-status.mjs";
@@ -12,13 +12,6 @@ const actionLabels = {
   seek: "跳转了进度", step: "逐帧移动", set_rate: "调整了倍速",
   reorder_clips: "调整了清单顺序", select_clip: "切换了片段",
 };
-
-function formatTime(value) {
-  const hundredths = Math.floor(value * 100);
-  const minutes = Math.floor(hundredths / 6000);
-  const seconds = ((hundredths % 6000) / 100).toFixed(2).padStart(5, "0");
-  return `${minutes}:${seconds}`;
-}
 
 export function mountPlayback({player, send, localClip, showNotice}) {
   const controls = byId("playbackControls");
@@ -81,7 +74,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       const frame = Math.min(Math.ceil(clip.duration * fps), 1 + Math.floor(position * fps + 0.0001));
       frameNumber.textContent = "第 " + frame + " 帧" + (clip.frameRate ? "" : " · 估算");
     }
-    time.value = `${formatTime(Number(seek.value))} / ${formatTime(clip.duration)}`;
+    time.value = `${formatTime(Number(seek.value), !tools.hidden)} / ${formatTime(clip.duration, !tools.hidden)}`;
   }
 
   function render() {
@@ -198,7 +191,10 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       nextSample();
     },
     onMessage(message) {
-      if (message.type === "pong") {
+      if (message.type === "media_progress" && clip && message.progress[clip.id]) {
+        // The clip is shared with the library. Keep the playback clock intact.
+        render();
+      } else if (message.type === "pong") {
         byId("latency").textContent = Math.round(Math.max(0, now() - message.clientTime)) + " ms";
         sync.calibrate(message);
         nextSample();

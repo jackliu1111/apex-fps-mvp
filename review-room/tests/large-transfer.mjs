@@ -1,3 +1,4 @@
+import {observeMedia} from "./observe-media.mjs";
 import assert from "node:assert/strict";
 import {stat} from "node:fs/promises";
 import {setTimeout as sleep} from "node:timers/promises";
@@ -32,7 +33,7 @@ function observe(page) {
     if (url.host !== new URL(base).host || !url.pathname.endsWith("/socket")) return;
     socket.on("framereceived", ({payload}) => {
       const frame = JSON.parse(payload.toString());
-      if (frame.members) view.room = frame;
+      view.room = observeMedia(view.room, frame);
     });
   });
   return view;

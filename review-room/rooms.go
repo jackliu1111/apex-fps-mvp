@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -36,10 +37,12 @@ type member struct {
 }
 
 type peer struct {
-	legacy  bool // Did not declare support for relay_need in the authentication frame.
-	signals signalLimit
-	updates chan any
-	ended   chan websocket.StatusCode
+	mediaDeltas     bool
+	pendingProgress *progressUpdate
+	legacy          bool // Did not declare support for relay_need in the authentication frame.
+	signals         signalLimit
+	updates         chan any
+	ended           chan websocket.StatusCode
 }
 
 func (p *peer) end(code websocket.StatusCode) {
@@ -50,11 +53,49 @@ func (p *peer) end(code websocket.StatusCode) {
 }
 
 func (p *peer) send(update any) {
+	if _, ok := update.(snapshot); ok {
+		// A snapshot is an ordering boundary. Later progress must follow it.
+		p.pendingProgress = nil
+	}
 	select {
 	case p.updates <- update:
 	default:
 		// Reconnect with a fresh snapshot if a peer falls too far behind.
 		p.end(websocket.StatusTryAgainLater)
+	}
+}
+
+// A mixed-version room keeps full snapshots until every connected tab
+// can apply transfer deltas. Rejoining always starts with a snapshot.
+func (r *room) supportsMediaDeltas() bool {
+	for _, m := range r.members {
+		if m.peer != nil && !m.peer.mediaDeltas {
+			return false
+		}
+	}
+	return true
+}
+
+type progressUpdate struct {
+	Type     string                        `json:"type"`
+	Progress map[string]map[string]float64 `json:"progress"`
+}
+
+// Each socket has at most one queued progress message between snapshots.
+// A newer report replaces only the corresponding clip's member percentages.
+// The writer detaches this batch under s.mu before encoding it.
+func (r *room) publishProgress(c *clip) {
+	progress := r.onlineProgress(c)
+	for _, m := range r.members {
+		p := m.peer
+		if p == nil {
+			continue
+		}
+		if p.pendingProgress == nil {
+			p.pendingProgress = &progressUpdate{Type: "media_progress", Progress: make(map[string]map[string]float64)}
+			p.send(p.pendingProgress)
+		}
+		p.pendingProgress.Progress[c.ID] = progress
 	}
 }
 
@@ -88,6 +129,7 @@ type room struct {
 	members                    []*member // Admission order determines host succession.
 	active                     time.Time
 	clips                      []*clip
+	storageBytes               int64
 	activeClip                 string
 	uploadFocus, downloadFocus transferFocus
 	playback                   playbackState
@@ -98,12 +140,14 @@ type room struct {
 type server struct {
 	stunURLs                 []string
 	mu                       sync.Mutex // Serializes admission, presence changes and publication order.
+	admissionLimits          admissionLimits
 	rooms                    map[string]*room
 	root, key                string
 	now                      func() time.Time
 	sweepInterval            time.Duration
-	storageLimit             int64
+	limits                   storageLimits
 	storageBytes             int64
+	sourceBytes              map[netip.Addr]int64
 	retiredStorage           []retiredStorage
 	cleanupMu                sync.Mutex
 	uploadRoom, downloadRoom *room
@@ -216,8 +260,8 @@ func (r *room) broadcast(update any) {
 
 func (s *server) destroyLocked(r *room) {
 	delete(s.rooms, r.id)
-	r.uploadFocus.assign("")
-	r.downloadFocus.assign("")
+	r.uploadFocus.assign("", time.Time{})
+	r.downloadFocus.assign("", time.Time{})
 	s.publishLocked(nil, false)
 	retired := retiredStorage{dir: filepath.Join(s.root, r.id), clips: r.clips}
 	for _, m := range r.members {
@@ -273,6 +317,10 @@ func (s *server) sweepLocked() {
 	now := s.now()
 	for _, r := range s.rooms {
 		s.expireLocked(r, now)
+	}
+	if len(s.rooms) > 1 {
+		// A peer that never starts a transfer cannot hold an idle lane.
+		s.publishLocked(nil, false)
 	}
 }
 

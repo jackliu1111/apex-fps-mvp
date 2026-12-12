@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,6 +18,7 @@ import (
 const (
 	chunkBytes     = 4 * 1024 * 1024
 	maxClipBytes   = 2_000_000_000
+	maxRoomClips   = 128 // Bound playlist state even for tiny files.
 	copyBufferSize = 32 * 1024
 )
 
@@ -45,6 +47,8 @@ type publicClip struct {
 
 type clip struct {
 	publicClip
+	room        *room
+	source      netip.Addr
 	fingerprint string
 	openFiles   int
 	unlinked    bool
@@ -64,6 +68,16 @@ func (r *room) clip(id string) *clip {
 	return nil
 }
 
+func (r *room) onlineProgress(c *clip) map[string]float64 {
+	progress := make(map[string]float64, len(r.members))
+	for _, m := range r.members {
+		if m.peer != nil {
+			progress[m.ID] = c.Progress[m.ID]
+		}
+	}
+	return progress
+}
+
 func (r *room) snapshotClips() []publicClip {
 	clips := make([]publicClip, 0, len(r.clips))
 	for _, clip := range r.clips {
@@ -72,10 +86,9 @@ func (r *room) snapshotClips() []publicClip {
 		view.Ready = slices.Clone(clip.Ready)
 		view.RelayNeeded = slices.Clone(clip.RelayNeeded)
 		view.Routes = make(map[string]string)
-		view.Progress = make(map[string]float64)
+		view.Progress = r.onlineProgress(clip)
 		for _, member := range r.members {
 			if member.peer != nil {
-				view.Progress[member.ID] = clip.Progress[member.ID]
 				if route := clip.Routes[member.ID]; route != "" {
 					view.Routes[member.ID] = route
 				}
@@ -135,7 +148,8 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	if r == nil {
 		return
 	}
-	if !s.hasClipStorageLocked(metadata.Size) {
+	source := admissionSource(req)
+	if s.storageRefusalLocked(r, source, metadata.Size) != "" {
 		s.sweepLocked()
 		s.mu.Unlock()
 		s.cleanupStorage()
@@ -143,9 +157,9 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		if r == nil {
 			return
 		}
-		if !s.hasClipStorageLocked(metadata.Size) {
+		if reason := s.storageRefusalLocked(r, source, metadata.Size); reason != "" {
 			s.mu.Unlock()
-			reject(w, http.StatusInsufficientStorage, "服务器临时存储已满，请删除已看完的片段再上传")
+			reject(w, http.StatusInsufficientStorage, reason)
 			return
 		}
 	}
@@ -156,17 +170,18 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusInternalServerError, "无法创建临时片段文件")
 		return
 	}
-	s.storageBytes += metadata.Size
 	count := (metadata.Size + chunkBytes - 1) / chunkBytes
 	view := publicClip{
 		clipMetadata: metadata, ID: id, Uploader: m.ID, ChunkSize: chunkBytes,
 		Ready: make([]bool, count), Progress: map[string]float64{}, HasSource: input.Fingerprint == "",
 		RelayNeeded: make([]bool, count), Routes: map[string]string{},
 	}
-	r.clips = append(r.clips, &clip{
+	c := &clip{room: r, source: source,
 		publicClip: view, path: path, writing: make([]bool, count), deferred: make(map[string]bool),
 		fingerprint: input.Fingerprint, requests: make(map[string][]bool),
-	})
+	}
+	s.reserveClipStorageLocked(c)
+	r.clips = append(r.clips, c)
 	if r.activeClip == "" {
 		r.activeClip = id
 	}
@@ -256,7 +271,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 	}
 	c.writing[index] = true
 	c.openFiles++
-	lease := r.uploadFocus.ctx
+	lease := r.uploadFocus.begin()
 	s.mu.Unlock()
 
 	// Give an authenticated transfer longer than the metadata request timeout.
@@ -274,11 +289,16 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 	deleted := s.rooms[r.id] != r || c.removing || r.clip(c.ID) != c
 	preempted := lease.Err() != nil || (c.PreferDirect && !c.RelayNeeded[index])
 	success := !deleted && !preempted && writeErr == nil && closeErr == nil && n == size
+	r.uploadFocus.finish(lease, success)
 	if success {
 		c.Ready[index] = true
 		r.active = s.now()
 		r.broadcast(chunkReady{Type: "chunk_ready", ClipID: c.ID, Index: index})
-		s.publishLocked(r, false)
+		if !r.supportsMediaDeltas() || c.fullyUploaded() {
+			s.publishLocked(r, false)
+		} else {
+			s.publishLocked(nil, false)
+		}
 	}
 	s.mu.Unlock()
 
@@ -313,27 +333,26 @@ func (s *server) downloadChunk(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	file, err := os.Open(c.path)
-	lease := r.downloadFocus.ctx
 	if err != nil {
 		s.mu.Unlock()
 		reject(w, http.StatusInternalServerError, "无法读取分片")
 		return
 	}
 	c.openFiles++
+	lease := r.downloadFocus.begin()
 	s.mu.Unlock()
-	defer func() {
-		file.Close()
-		s.mu.Lock()
-		s.closeClipFileLocked(c)
-		s.mu.Unlock()
-	}()
 	offset, size := c.chunkRange(index)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	stop := interruptOnFocusChange(lease, http.NewResponseController(w).SetWriteDeadline)
-	defer stop()
-	io.CopyBuffer(w, leasedReader{lease, io.NewSectionReader(file, offset, size)}, make([]byte, copyBufferSize))
+	n, copyErr := io.CopyBuffer(w, leasedReader{lease, io.NewSectionReader(file, offset, size)}, make([]byte, copyBufferSize))
+	stop()
+	file.Close()
+	s.mu.Lock()
+	r.downloadFocus.finishDownload(lease, copyErr == nil && n == size)
+	s.closeClipFileLocked(c)
+	s.mu.Unlock()
 }
 
 type chunkReady struct {
@@ -369,6 +388,10 @@ type commandError struct {
 
 // Commands from each socket share the room lock with HTTP actions.
 func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
+	if cmd.Type == "delete_clip" {
+		s.deleteClip(r, m, p, cmd.ClipID)
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rooms[r.id] != r || m.peer != p || r.session(m.token) != m {
@@ -419,16 +442,8 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 		p.send(commandError{Type: "error", Error: message})
 		return
 	}
-	if s.rooms[r.id] != r {
-		return
-	}
 	if cmd.Type != "media_progress" {
-		if cmd.Type == "delete_clip" {
-			now = s.now()
-		}
-		if now.After(r.active) {
-			r.active = now
-		}
+		r.active = now
 		r.resetPlaybackForSelection(now)
 		r.noteAction(m, cmd.Type)
 		s.publishLocked(r, cmd.Type == "select_clip" || cmd.Type == "reorder_clips")
@@ -458,8 +473,6 @@ func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 		}
 		r.promoteReorderedClip(clips)
 		r.clips = clips
-	case "delete_clip":
-		return s.deleteClipLocked(r, m, cmd.ClipID)
 	case "media_progress":
 		c := r.clip(cmd.ClipID)
 		if c == nil || cmd.Progress < 0 || cmd.Progress > 1 || math.IsNaN(cmd.Progress) ||
@@ -468,6 +481,14 @@ func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 		}
 		if c.Progress[m.ID] == cmd.Progress && c.deferred[m.ID] == cmd.Deferred && c.Routes[m.ID] == cmd.Route {
 			return ""
+		}
+		// A change of route or demand also changes the relay plan, which
+		// must be recomputed and distributed with a complete snapshot.
+		snapshotNeeded := c.Routes[m.ID] != cmd.Route || c.deferred[m.ID] != cmd.Deferred ||
+			(c.PreferDirect && (cmd.Progress == 1 || c.Progress[m.ID] == 1)) || !r.supportsMediaDeltas()
+		if f := &r.downloadFocus; f.id == c.ID && (f.inFlight > 0 || f.awaitingCommit) &&
+			(m.ID != c.Uploader || !c.HasSource) && cmd.Route != "direct" && cmd.Progress > c.Progress[m.ID] {
+			f.served, f.awaitingCommit = true, false
 		}
 		c.Progress[m.ID] = cmd.Progress
 		if cmd.Route == "" {
@@ -483,7 +504,12 @@ func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 		} else {
 			delete(c.deferred, m.ID)
 		}
-		s.publishLocked(r, false)
+		if snapshotNeeded {
+			s.publishLocked(r, false)
+		} else {
+			r.publishProgress(c)
+			s.publishLocked(nil, false)
+		}
 		return ""
 	default:
 		return "未知房间操作"

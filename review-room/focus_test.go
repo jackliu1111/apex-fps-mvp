@@ -223,3 +223,129 @@ func TestDownloadFocusMovesAfterAnotherRoomPreemptsPartialUpload(t *testing.T) {
 	expectClipFocus(t, seedPeerWS, seedClip.ID, "", seedClip.ID)
 	clipRequest(t, f, "GET", seedPath, seedPeer.Token, nil, 200)
 }
+func TestCompetingRoomsRotateWithoutSelectionOrCompletedClip(t *testing.T) {
+	f := setup(t, "")
+	var clips []receivedClip
+	var sockets []*websocket.Conn
+	for i := 0; i < 3; i++ {
+		host := f.create(t, "")
+		ws := f.connect(t, host)
+		sockets = append(sockets, ws)
+		guest := f.join(t, host, "Watcher")
+		readState(t, f.connect(t, guest), host.Member, 2, 2)
+		clips = append(clips, addClip(t, f, host, 5, "pending.mp4"))
+	}
+	expectClipFocus(t, sockets[0], clips[0].ID, clips[0].ID, clips[0].ID)
+	for i := 1; i < 3; i++ {
+		expectClipFocus(t, sockets[i], clips[i].ID, "", "")
+	}
+	// The ordinary expiry sweep also has to unstick an idle lease.
+	f.clock.Add(int64(10 * time.Second))
+	expectClipFocus(t, sockets[0], clips[0].ID, "", "")
+	f.clock.Add(int64(10 * time.Second))
+	for i := 1; i < 3; i++ {
+		expectClipFocus(t, sockets[i], clips[i].ID, clips[i].ID, clips[i].ID)
+	}
+	f.clock.Add(int64(10 * time.Second))
+	expectClipFocus(t, sockets[0], clips[0].ID, clips[0].ID, clips[0].ID)
+}
+
+func TestRoomTurnSurvivesPlaylistChangesAndRepeatedSelection(t *testing.T) {
+	now := time.Unix(0, 0)
+	s := &server{rooms: map[string]*room{}, now: func() time.Time { return now }}
+	newRoom := func(id string) *room {
+		r := &room{id: id, active: now, activeClip: "a", members: []*member{
+			{publicMember: publicMember{ID: "sender"}, peer: &peer{updates: make(chan any, 32)}},
+			{publicMember: publicMember{ID: "guest"}, peer: &peer{updates: make(chan any, 32)}},
+		}}
+		for _, name := range []string{"a", "b"} {
+			r.clips = append(r.clips, &clip{publicClip: publicClip{ID: name, Uploader: "sender", Ready: []bool{false}, HasSource: true}})
+		}
+		s.rooms[id] = r
+		s.publishLocked(r, false)
+		return r
+	}
+	first, second := newRoom("first"), newRoom("second")
+	check := func(want *room) {
+		t.Helper()
+		if s.uploadRoom != want || s.downloadRoom != want {
+			t.Errorf("at %s, want both lanes assigned to %s, upload matches=%t, download matches=%t", now, want.id, s.uploadRoom == want, s.downloadRoom == want)
+		}
+	}
+	check(first)
+	now = now.Add(5 * time.Second)
+	first.activeClip = "b"
+	s.publishLocked(first, true)
+	check(first)
+	now = now.Add(4 * time.Second)
+	s.sweepLocked()
+	check(second)
+	s.publishLocked(first, true)
+	check(second)
+	now = now.Add(9 * time.Second)
+	s.sweepLocked()
+	check(first)
+	// A room stuck without an upload must let a queued background clip run.
+	second.activeClip = ""
+	now = now.Add(9 * time.Second)
+	s.sweepLocked()
+	check(second)
+	now = now.Add(time.Second)
+	s.sweepLocked()
+	check(second)
+}
+
+func TestFirstChunkHasTimeToCompleteAndOldLeaseCannotAffectNewOne(t *testing.T) {
+	now := time.Unix(0, 0)
+	var f transferFocus
+	f.assign("a", now)
+	old := f.begin()
+	if f.due(now.Add(15*time.Second)) || !f.due(now.Add(2*time.Minute)) {
+		t.Fatal("need a bounded grace period for slow first chunks")
+	}
+	f.assign("b", now)
+	current := f.begin()
+	f.finish(old, true)
+	if f.inFlight != 1 || f.served || old.Err() == nil {
+		t.Fatal("late completion changed the new lease")
+	}
+	f.finish(current, true)
+	if !f.due(now.Add(10 * time.Second)) {
+		t.Fatal("completed transfer should allow rotation")
+	}
+}
+
+// A successful Write to the proxy does not imply a durable browser chunk.
+// Rotating at that point cancels the receiver's stream on every slow turn.
+func TestSlowReceiverKeepsTurnUntilFirstDurableChunk(t *testing.T) {
+	f := setup(t, "")
+	makeRoom := func() (admission, admission, *websocket.Conn, receivedClip) {
+		host := f.create(t, "")
+		owner := f.connect(t, host)
+		readState(t, owner, host.Member, 1, 1)
+		guest := f.join(t, host, "Watcher")
+		viewer := f.connect(t, guest)
+		readState(t, viewer, host.Member, 2, 2)
+		item := addClip(t, f, host, 5, "slow.mp4")
+		path := "/api/rooms/" + host.Room + "/clips/" + item.ID + "/chunks/0"
+		clipRequest(t, f, "PUT", path, host.Token, []byte("video"), 204)
+		return host, guest, viewer, item
+	}
+	first, recipient, viewer, item := makeRoom()
+	clipRequest(t, f, "GET", "/api/rooms/"+first.Room+"/clips/"+item.ID+"/chunks/0", recipient.Token, nil, 200)
+	_, _, next, queued := makeRoom()
+	expectClipFocus(t, next, queued.ID, "", "")
+	f.clock.Add(int64(9 * time.Second))
+	witness := f.connect(t, f.join(t, first, "Observer"))
+	var state snapshot
+	ctx, cancel := context.WithTimeout(t.Context(), clipTestTimeout)
+	defer cancel()
+	if err := wsjson.Read(ctx, witness, &state); err != nil {
+		t.Fatal(err)
+	}
+	if state.DownloadFocus != item.ID {
+		t.Fatal("HTTP write rotated the lease before browser commit")
+	}
+	sendClipCommand(t, viewer, map[string]any{"type": "media_progress", "clipId": item.ID, "progress": 1})
+	expectClipFocus(t, next, queued.ID, "", queued.ID)
+}

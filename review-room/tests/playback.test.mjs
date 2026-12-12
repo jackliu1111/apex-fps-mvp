@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import {test} from "node:test";
 import {openAsBlob} from "node:fs";
 import {frameRateFromSampleTimes, videoTrackInfo} from "../web/media-preflight.mjs";
-import {createPlaybackSync} from "../web/playback.mjs";
+import {createPlaybackSync, formatTime} from "../web/playback.mjs";
 
 function fixture() {
   let now = 1100;
@@ -147,4 +147,11 @@ test("unreadable timing metadata preserves the legacy fallback", async () => {
     const info = await videoTrackInfo(new Blob([new Uint8Array(22)]), type);
     assert.equal(info.frameRate, undefined);
   }
+});
+
+test("precision tools distinguish consecutive 144 fps frames and carry rounded minutes", () => {
+  assert.equal(formatTime(1 / 144, true), "0:00.007");
+  assert.equal(formatTime(2 / 144, true), "0:00.014");
+  assert.equal(formatTime(59.9999, true), "1:00.000");
+  assert.equal(formatTime(1 / 144), "0:00.00");
 });

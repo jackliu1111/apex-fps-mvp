@@ -417,7 +417,11 @@ export function createPeerTransport({onChange = () => {}, onBytes = () => {}, ..
       if (link.status === "direct") pair.recover = true;
       if (link.status === "relay") {
         pair.reason = metrics.reason;
-        if (pair.recover) schedule(pair);
+        // Initial ICE failures used to stay on relay until a network event.
+        // Probe once in the background. A retry generation still uses relay
+        // until the data channel has actually opened and passed directPath.
+        if (pair.recover || (!generation && (metrics.reason === "建连超时" ||
+            metrics.reason === "队友已回退" || metrics.reason === "网络连接失败"))) schedule(pair);
       }
       changed();
     };

@@ -173,7 +173,7 @@ function connect() {
   socket = ws;
   ws.onopen = () => {
     if (socket !== ws) return;
-    ws.send(JSON.stringify({token: session.token, retryP2P: true, p2p: supportsDirect && !!session.p2p, sourceClipIds: clips?.sourceClipIds || []}));
+    ws.send(JSON.stringify({token: session.token, mediaDeltas: true, retryP2P: true, p2p: supportsDirect && !!session.p2p, sourceClipIds: clips?.sourceClipIds || []}));
     playback.startClock();
   };
   ws.onmessage = ({data}) => {
@@ -185,6 +185,7 @@ function connect() {
         return;
       }
       if (state.type === "error") showNotice(state.error);
+      clips?.onMessage(state);
       playback.onMessage(state);
       brush.onMessage(state);
       return;

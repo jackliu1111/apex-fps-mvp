@@ -417,3 +417,22 @@ test("brief ICE disconnection recovers without tearing down the channel", async 
   t.mock.timers.tick(10000);
   assert.equal(a.status(),"direct");
 });
+
+test("first ICE timeout gets a bounded second chance while relay remains available", async t => {
+  t.mock.timers.enable({apis:["Date","setTimeout"]});
+  const a = seat(t,"A");
+  a.peer.update({members:snapshot.members.map(m => ({...m,retryP2P:true}))});
+  await flush();
+  t.mock.timers.tick(8000);
+  await flush();
+  assert.equal(a.peer.status("B"), "relay");
+  t.mock.timers.tick(2000);
+  await flush();
+  assert.equal(a.connections.length, 2);
+  assert.equal(a.peer.status("B"), "relay");
+  assert.equal(a.sent.filter(x => x.signal.retry).length, 1);
+  t.mock.timers.tick(8000);
+  await flush();
+  t.mock.timers.tick(60000);
+  assert.equal(a.connections.length, 2, "no repeated probes after an initial failure");
+});

@@ -1,0 +1,44 @@
+name: Review room checks
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  review-room:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: review-room
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: review-room/go.mod
+          cache-dependency-path: review-room/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: node --test tests/*.test.mjs
+      - run: npm ci --ignore-scripts --no-audit
+        working-directory: .
+      - name: Run two-client Chrome regression
+        run: |
+          set -euo pipefail
+          go build -o "$RUNNER_TEMP/review-room" .
+          export TMPDIR="$(mktemp -d)"
+          export REVIEW_ROOM_ADDR=127.0.0.1:18860
+          "$RUNNER_TEMP/review-room" &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS "http://$REVIEW_ROOM_ADDR/api/config"
+          REVIEW_SMOKE_ROOMS=1 node tests/smoke.mjs "http://$REVIEW_ROOM_ADDR" "$PWD/../site/demo-apex-clip.mp4"

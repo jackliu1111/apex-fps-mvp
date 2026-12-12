@@ -7,24 +7,69 @@ import (
 	"time"
 )
 
+const (
+	focusQuantum      = 8 * time.Second
+	maxFirstChunkWait = 2 * time.Minute
+)
+
 // A focus lease is shared by every streaming HTTP request for one direction.
 // Reassigning it cancels the old streams even if a proxy keeps them connected.
 type transferFocus struct {
-	id     string
-	ctx    context.Context
-	cancel context.CancelFunc
+	id             string
+	ctx            context.Context
+	cancel         context.CancelFunc
+	since          time.Time
+	inFlight       int
+	served         bool
+	awaitingCommit bool
 }
 
-func (f *transferFocus) assign(id string) {
+func (f *transferFocus) assign(id string, now time.Time) {
 	if id == f.id {
 		return
 	}
 	if f.cancel != nil {
 		f.cancel()
 	}
-	*f = transferFocus{id: id}
+	// Changing clips cancels HTTP requests, but does not renew the room's turn.
+	since, served := now, false
+	if f.id != "" && id != "" {
+		since, served = f.since, f.served
+	}
+	*f = transferFocus{id: id, since: since, served: served}
 	if id != "" {
 		f.ctx, f.cancel = context.WithCancel(context.Background())
+	}
+}
+
+// Do not repeatedly abort a slow connection before even one chunk can
+// finish. A stalled request still has a hard upper bound on its lease.
+func (f *transferFocus) due(now time.Time) bool {
+	elapsed := now.Sub(f.since)
+	return elapsed >= focusQuantum && (f.served || elapsed >= maxFirstChunkWait || (f.inFlight == 0 && !f.awaitingCommit))
+}
+
+func (f *transferFocus) begin() context.Context {
+	f.inFlight++
+	return f.ctx
+}
+
+func (f *transferFocus) finish(lease context.Context, success bool) {
+	if f.ctx == lease {
+		f.inFlight--
+		f.served = f.served || success
+	}
+}
+
+// The proxy may buffer the entire response. Only a later increase in
+// durable media progress should release the receiver's first-chunk grace.
+func (f *transferFocus) finishDownload(lease context.Context, delivered bool) {
+	if f.ctx != lease {
+		return
+	}
+	f.inFlight--
+	if delivered && !f.served {
+		f.awaitingCommit = true
 	}
 }
 
@@ -130,23 +175,55 @@ func (r *room) wantedDownload(upload focusTarget) focusTarget {
 	return focusTarget{}
 }
 
-func (s *server) chooseFocus(current, preferred *room, candidateFor func(*room) focusTarget) focusTarget {
-	var best focusTarget
+// Equal-priority rooms form a ring in ID order, independent of Go map
+// iteration order. Keep the current lease until due, then pick its successor.
+func (s *server) chooseFocus(current, preferred *room, now time.Time, lane func(*room) *transferFocus, candidateFor func(*room) focusTarget) focusTarget {
+	var best, held focusTarget
 	for _, r := range s.rooms {
 		candidate := candidateFor(r)
 		if candidate.room == nil {
 			continue
 		}
+		if r == current {
+			held = candidate
+			continue
+		}
+		// A room that just yielded this lane cannot immediately take it
+		// back by repeatedly selecting or reordering clips.
+		if last := lane(r).since; !last.IsZero() && now.Sub(last) < focusQuantum {
+			candidate.foreground = false
+		}
 		if r == preferred && candidate.foreground {
 			return candidate
 		}
 		if best.room == nil || (candidate.foreground && !best.foreground) ||
-			(candidate.foreground == best.foreground &&
-				(r == current || (best.room != current && r.id < best.room.id))) {
+			(candidate.foreground == best.foreground && precedes(r, best.room, current)) {
 			best = candidate
 		}
 	}
+	if best.room == nil {
+		return held
+	}
+	if held.room == nil || best.foreground && !held.foreground {
+		return best
+	}
+	f := lane(current)
+	if !f.due(now) {
+		return held
+	}
+	// Preserve active-clip priority while useful work is happening.
+	// An idle lane (e.g. a cache-blocked peer) must also serve background work.
+	if held.foreground && !best.foreground && f.served && f.inFlight > 0 {
+		return held
+	}
 	return best
+}
+
+func precedes(a, b, current *room) bool {
+	if current != nil && (a.id > current.id) != (b.id > current.id) {
+		return a.id > current.id
+	}
+	return a.id < b.id
 }
 
 // Update both global leases before publishing to affected rooms. A room's
@@ -159,8 +236,9 @@ func (s *server) publishLocked(updated *room, preempt bool) {
 	if preempt {
 		preferred = updated
 	}
-	upload := s.chooseFocus(s.uploadRoom, preferred, (*room).wantedUpload)
-	download := s.chooseFocus(s.downloadRoom, preferred, func(r *room) focusTarget {
+	now := s.now()
+	upload := s.chooseFocus(s.uploadRoom, preferred, now, func(r *room) *transferFocus { return &r.uploadFocus }, (*room).wantedUpload)
+	download := s.chooseFocus(s.downloadRoom, preferred, now, func(r *room) *transferFocus { return &r.downloadFocus }, func(r *room) focusTarget {
 		return r.wantedDownload(upload)
 	})
 	s.uploadRoom, s.downloadRoom = upload.room, download.room
@@ -174,8 +252,8 @@ func (s *server) publishLocked(updated *room, preempt bool) {
 			down = download.clip
 		}
 		changed := up != r.uploadFocus.id || down != r.downloadFocus.id
-		r.uploadFocus.assign(up)
-		r.downloadFocus.assign(down)
+		r.uploadFocus.assign(up, now)
+		r.downloadFocus.assign(down, now)
 		if r == updated || changed {
 			r.publish()
 		}

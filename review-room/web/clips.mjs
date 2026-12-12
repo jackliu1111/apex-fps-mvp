@@ -432,6 +432,21 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   return {
+    onMessage(message) {
+      if (!connected || !state) return;
+      if (message.type === "media_progress") {
+        for (const clip of state.clips) {
+          if (message.progress[clip.id]) clip.progress = message.progress[clip.id];
+        }
+      } else if (message.type === "chunk_ready") {
+        const clip = state.clips.find(c => c.id === message.clipId);
+        if (clip?.ready[message.index] !== false) return;
+        clip.ready[message.index] = true;
+        planUploads();
+        planDownloads();
+      } else return;
+      library.render(state, connected);
+    },
     signal(message) { peers?.signal(message); },
     get readyClip() { return readyClip; },
     get sourceClipIds() { return [...localFiles.keys()]; },

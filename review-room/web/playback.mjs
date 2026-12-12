@@ -1,3 +1,11 @@
+export function formatTime(value, precise = false) {
+  const units = precise ? 1000 : 100;
+  const ticks = precise ? Math.round(value * units) : Math.floor(value * units);
+  const minutes = Math.floor(ticks / (60 * units));
+  const seconds = ((ticks % (60 * units)) / units).toFixed(precise ? 3 : 2);
+  return minutes + ":" + seconds.padStart(precise ? 6 : 5, "0");
+}
+
 const SOFT_DRIFT = 0.12;
 const HARD_DRIFT = 0.4;
 const RATE_ADJUSTMENT = 0.05;

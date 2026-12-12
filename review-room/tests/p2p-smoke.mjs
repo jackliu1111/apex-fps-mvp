@@ -1,3 +1,4 @@
+import {observeMedia} from "./observe-media.mjs";
 import assert from "node:assert/strict";
 import {createHash} from "node:crypto";
 import {readFile, stat} from "node:fs/promises";
@@ -38,6 +39,18 @@ async function until(label, check, limit = timeout) {
 }
 
 function observe(page) {
+  if (process.env.REVIEW_SMOKE_ICE === "1") {
+    // Log categories only. SDP and ICE addresses must never appear in test logs.
+    page.on("websocket", ws => ws.on("framesent", ({payload}) => {
+      const {signal} = JSON.parse(payload.toString());
+      if (!signal) return;
+      const line = signal.candidate?.candidate || "";
+      const type = / typ (host|srflx|prflx|relay) /.exec(line + " ")?.[1];
+      console.log("ICE", signal.generation ?? 0, signal.description?.type ||
+        (signal.retry ? "retry" : signal.fallback ? "fallback" : type || "unknown"),
+        line.includes(".local") ? "mDNS" : "");
+    }));
+  }
   const view = {signals: [], puts: [], gets: [], needs: new Set(), errors: 0};
   page.on("pageerror", () => view.errors++);
   page.on("request", request => {
@@ -51,7 +64,7 @@ function observe(page) {
     socket.on("framereceived", ({payload}) => {
       const frame = JSON.parse(payload.toString());
       if (frame.type === "rtc_signal") view.signals.push({id:frame.from,offer:frame.signal.description?.type==="offer",retry:frame.signal.retry});
-      if (frame.members) view.room = frame;
+      view.room = observeMedia(view.room, frame);
     });
     socket.on("framesent", ({payload}) => {
       const frame = JSON.parse(payload.toString());
@@ -255,7 +268,7 @@ async function scenario(browser, edge, base, size, kind) {
     for (const page of pages) page.setDefaultTimeout(timeout);
     const [h, g] = pages.map(observe);
     let drop = true;
-    const auto = kind === "online";
+    const auto = kind === "online" || kind === "initial";
     const stall = kind === "stall";
     const jitter = kind === "jitter";
     const blocked = kind === "timeout" || auto ? await dropSignals(host, () => drop) : null;
@@ -271,10 +284,12 @@ async function scenario(browser, edge, base, size, kind) {
       await waitMode(pages, relay);
       assert(blocked() > 0);
       drop = false;
-      const session = await host.context().newCDPSession(host);
-      for (const offline of [true,false]) {
-        await session.send("Network.overrideNetworkState", {offline, latency:0,downloadThroughput:-1,uploadThroughput:-1});
-        await host.waitForFunction(value => navigator.onLine !== value, offline);
+      if (kind === "online") {
+        const session = await host.context().newCDPSession(host);
+        for (const offline of [true,false]) {
+          await session.send("Network.overrideNetworkState", {offline, latency:0,downloadThroughput:-1,uploadThroughput:-1});
+          await host.waitForFunction(value => navigator.onLine !== value, offline);
+        }
       }
       await waitMode(pages,direct);
       assert(h.signals.some(s => s.retry));
@@ -332,11 +347,11 @@ async function scenario(browser, edge, base, size, kind) {
     lastStep = -1;
     let observation = Date.now();
     await until("both members ready", async () => {
-      if (switching && Date.now() - observation > 15000) {
+      if ((switching || process.env.REVIEW_SMOKE_ICE === "1") && Date.now() - observation > (switching ? 15000 : 5000)) {
         observation = Date.now();
         const view = await guest.evaluate(() => ["networkMode","transferSpeed","receiveStage","receiveBytes","receiveCache"]
           .map(id => document.getElementById(id).textContent));
-        console.log("Receiver", ...view);
+        console.log("Receiver", ...view, "ready", Object.values(g.room.clips[0].progress), "requests", h.puts.length, g.gets.length);
       }
       const values = Object.values(g.room.clips[0].progress);
       const step = Math.floor(10 * Math.min(...values, 1));
@@ -618,8 +633,8 @@ async function main() {
       edge = await chromium.connectOverCDP(cdp, {noDefaults: true, timeout});
       assert(edge.contexts()[0], "Expected a running Edge profile");
     }
-    if (["online","stall","jitter","background"].includes(retryCase)) {
-      assert(!switching && (!edge || background) && new URL(base).hostname === "127.0.0.1");
+    if (["online","initial","stall","jitter","background"].includes(retryCase)) {
+      assert(!switching && (!edge || background || retryCase === "initial") && new URL(base).hostname === "127.0.0.1");
       return await scenario(browser,edge,base,size,retryCase);
     }
     if (retryCase === "retry") return await recovery(browser, base, size);
