@@ -25,6 +25,62 @@
 <span>浏览器未允许自动有声播放，请手动解锁原声。</span>
 <button type="button" id="unlockAudio">解锁有声播放</button>
 </div>
+<div class="review-layout">
+<div class="review-main">
+<div class="video-stage" id="videoStage">
+<!-- The same element is first used to unlock audible playback. -->
+<video hidden playsinline preload="auto" id="player" src="/silence.wav"></video>
+<canvas id="brushCanvas" aria-hidden="true"></canvas>
+<p id="mediaStatus">添加视频开始联机复盘</p>
+<p id="playbackAction" class="stage-action" role="status" hidden></p>
+</div>
+<div id="playbackControls" class="playback-controls" hidden>
+<div class="playback-timeline">
+<input id="playbackSeek" type="range" aria-label="播放进度" min="0" max="0" step="0.001" value="0">
+<output id="playbackTime" for="playbackSeek">0:00.00 / 0:00.00</output>
+</div>
+<div class="playback-toolbar">
+<button type="button" id="playToggle">播放</button>
+<label class="inline-control">倍速
+<select id="playbackRate">
+<option value="0.25">0.25×</option>
+<option value="0.5">0.5×</option>
+<option value="0.75">0.75×</option>
+<option value="1" selected>1×</option>
+<option value="1.5">1.5×</option>
+<option value="2">2×</option>
+</select>
+</label>
+<button type="button" id="localMute" class="secondary" aria-pressed="false">静音</button>
+<label class="inline-control volume-control">本地音量
+<input id="localVolume" type="range" min="0" max="1" step="0.01" value="1">
+</label>
+<span id="frameStepHint" class="hint">暂停时按 ← / → 逐帧</span>
+</div>
+<div class="brush-toolbar" role="group" aria-label="暂停帧画笔">
+<button type="button" id="brushToggle" class="secondary" aria-pressed="false" disabled>画笔</button>
+<button type="button" id="brushUndo" class="secondary" disabled>撤销我的上一笔</button>
+<button type="button" id="brushClear" class="secondary" disabled>清空画笔</button>
+</div>
+<div id="playbackWait" class="playback-wait" hidden>
+<span>正在等待队友媒体就绪</span>
+<button type="button" id="forcePlay" class="secondary">直接开播</button>
+</div>
+</div>
+</div>
+<aside class="review-sidebar">
+<section class="panel" id="clipPanel">
+<h2>复盘清单</h2>
+<input type="file" id="clipPicker" multiple accept=".mp4,.webm,.mkv" hidden>
+<button type="button" id="addClips">添加视频</button>
+<p class="hint">也可拖入视频文件，拖动片段可重新排序。</p>
+<p role="status" id="clipMessages" hidden></p>
+<ol id="clipList"></ol>
+<div id="clipReadiness" hidden>
+<strong id="readinessSummary"></strong>
+<ul id="readinessMembers"></ul>
+</div>
+</section>
 <div class="panel"><h2>邀请队友</h2>
 <label>邀请链接<input id="invite" readonly></label>
 <label>房间口令<input id="sharePass" readonly></label>
@@ -32,11 +88,11 @@
 </div>
 <div class="panel"><h2>在线成员 <small id="count"></small></h2><ul id="members"></ul></div>
 <button type="button" class="secondary" id="leave">离开房间</button>
+</aside>
+</div>
 </section>
 <p role="status" aria-live="polite" id="status">正在连接…</p>
 <p role="status" aria-live="polite" id="notice" hidden></p>
 <a href="/" id="home" hidden>返回建房页</a>
-<!-- Keep this unmuted element for subsequent clip playback in the same document. -->
-<video hidden playsinline preload="auto" id="player" src="/silence.wav"></video>
 </main>
 </body></html>

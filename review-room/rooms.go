@@ -5,8 +5,6 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
-	"log"
-	"os"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -38,7 +36,7 @@ type member struct {
 }
 
 type peer struct {
-	updates chan snapshot
+	updates chan any
 	ended   chan websocket.StatusCode
 }
 
@@ -49,9 +47,24 @@ func (p *peer) end(code websocket.StatusCode) {
 	}
 }
 
+func (p *peer) send(update any) {
+	select {
+	case p.updates <- update:
+	default:
+		// Reconnect with a fresh snapshot if a peer falls too far behind.
+		p.end(websocket.StatusTryAgainLater)
+	}
+}
+
 type snapshot struct {
-	Host    string         `json:"host"`
-	Members []publicMember `json:"members"`
+	Strokes       []brushStroke  `json:"strokes"`
+	UploadFocus   string         `json:"uploadFocus"`
+	DownloadFocus string         `json:"downloadFocus"`
+	Clips         []publicClip   `json:"clips"`
+	ActiveClip    string         `json:"activeClip"`
+	Playback      playbackState  `json:"playback"`
+	Host          string         `json:"host"`
+	Members       []publicMember `json:"members"`
 }
 
 type publicMember struct {
@@ -65,22 +78,28 @@ type publicMember struct {
 }
 
 type room struct {
-	id, pass, host string
-	members        []*member // Admission order determines host succession.
-	active         time.Time
-}
-
-type destroyedRoom struct {
-	dir   string
-	peers []*peer
+	id, pass, host             string
+	members                    []*member // Admission order determines host succession.
+	active                     time.Time
+	clips                      []*clip
+	activeClip                 string
+	uploadFocus, downloadFocus transferFocus
+	playback                   playbackState
+	brushFrame                 uint64
+	strokes                    []brushStroke
 }
 
 type server struct {
-	mu            sync.Mutex // Serializes admission, presence changes and publication order.
-	rooms         map[string]*room
-	root, key     string
-	now           func() time.Time
-	sweepInterval time.Duration
+	mu                       sync.Mutex // Serializes admission, presence changes and publication order.
+	rooms                    map[string]*room
+	root, key                string
+	now                      func() time.Time
+	sweepInterval            time.Duration
+	storageLimit             int64
+	storageBytes             int64
+	retiredStorage           []retiredStorage
+	cleanupMu                sync.Mutex
+	uploadRoom, downloadRoom *room
 }
 
 func secretEqual(a, b string) bool {
@@ -143,6 +162,10 @@ func (r *room) session(token string) *member {
 }
 
 func (r *room) remove(m *member) {
+	for _, clip := range r.clips {
+		delete(clip.Progress, m.ID)
+		delete(clip.deferred, m.ID)
+	}
 	if m.peer != nil {
 		m.peer.end(sessionEnded)
 	}
@@ -163,56 +186,48 @@ func (r *room) publish() {
 			}
 		}
 	}
-	state := snapshot{Host: r.host, Members: make([]publicMember, 0, len(r.members))}
+	state := snapshot{
+		Host: r.host, Members: make([]publicMember, 0, len(r.members)),
+		Clips: r.snapshotClips(), ActiveClip: r.activeClip, Playback: r.playback,
+		UploadFocus: r.uploadFocus.id, DownloadFocus: r.downloadFocus.id,
+		Strokes: r.snapshotStrokes(),
+	}
 	for _, m := range r.members {
 		pm := m.publicMember
 		pm.Online = m.peer != nil
 		pm.Pending = !m.everConnected
 		state.Members = append(state.Members, pm)
 	}
-	for _, m := range r.members {
-		if m.peer == nil {
-			continue
-		}
-		// Each update is a full snapshot. Replace any unread older snapshot.
-		select {
-		case <-m.peer.updates:
-		default:
-		}
-		m.peer.updates <- state
-	}
+	r.broadcast(state)
 }
 
-func (s *server) destroyLocked(r *room) destroyedRoom {
-	delete(s.rooms, r.id)
-	dead := destroyedRoom{dir: filepath.Join(s.root, r.id)}
+func (r *room) broadcast(update any) {
 	for _, m := range r.members {
 		if m.peer != nil {
-			dead.peers = append(dead.peers, m.peer)
+			m.peer.send(update)
 		}
 	}
-	return dead
 }
 
-func cleanupDestroyed(items ...destroyedRoom) {
-	for _, item := range items {
-		if item.dir == "" {
-			continue
-		}
-		if err := os.RemoveAll(item.dir); err != nil {
-			log.Printf("remove room dir %s: %v", item.dir, err)
-		}
-		for _, p := range item.peers {
-			p.end(roomExpired)
+func (s *server) destroyLocked(r *room) {
+	delete(s.rooms, r.id)
+	r.uploadFocus.assign("")
+	r.downloadFocus.assign("")
+	s.publishLocked(nil, false)
+	retired := retiredStorage{dir: filepath.Join(s.root, r.id), clips: r.clips}
+	for _, m := range r.members {
+		if m.peer != nil {
+			retired.peers = append(retired.peers, m.peer)
 		}
 	}
+	s.retiredStorage = append(s.retiredStorage, retired)
 }
 
 // Called under s.mu both by the sweeper and on access.
-func (s *server) expireLocked(r *room, now time.Time) *destroyedRoom {
+func (s *server) expireLocked(r *room, now time.Time) bool {
 	if !now.Before(r.active.Add(idleTimeout)) {
-		dead := s.destroyLocked(r)
-		return &dead
+		s.destroyLocked(r)
+		return true
 	}
 	changed := false
 	for i := len(r.members) - 1; i >= 0; i-- {
@@ -223,18 +238,17 @@ func (s *server) expireLocked(r *room, now time.Time) *destroyedRoom {
 		}
 	}
 	if len(r.members) == 0 {
-		dead := s.destroyLocked(r)
-		return &dead
+		s.destroyLocked(r)
+		return true
 	}
 	if changed {
-		r.publish()
+		s.publishLocked(r, false)
 	}
-	return nil
+	return false
 }
 
 // lockRoom acquires s.mu and returns the live room with the lock held.
-// If the room is missing or expires on this access, it releases the lock,
-// cleans up whatever expired, and returns nil.
+// If the room is missing or expires on this access, it releases the lock and returns nil.
 func (s *server) lockRoom(id string) *room {
 	s.mu.Lock()
 	r := s.rooms[id]
@@ -242,25 +256,26 @@ func (s *server) lockRoom(id string) *room {
 		s.mu.Unlock()
 		return nil
 	}
-	if dead := s.expireLocked(r, s.now()); dead != nil {
+	if s.expireLocked(r, s.now()) {
 		s.mu.Unlock()
-		cleanupDestroyed(*dead)
+		s.cleanupStorage()
 		return nil
 	}
 	return r
 }
 
-func (s *server) sweep() {
-	var dead []destroyedRoom
-	s.mu.Lock()
+func (s *server) sweepLocked() {
 	now := s.now()
 	for _, r := range s.rooms {
-		if d := s.expireLocked(r, now); d != nil {
-			dead = append(dead, *d)
-		}
+		s.expireLocked(r, now)
 	}
+}
+
+func (s *server) sweep() {
+	s.mu.Lock()
+	s.sweepLocked()
 	s.mu.Unlock()
-	cleanupDestroyed(dead...)
+	s.cleanupStorage()
 }
 
 func (s *server) reap(ctx context.Context) {

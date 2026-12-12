@@ -16,8 +16,11 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	defer conn.CloseNow()
-	conn.SetReadLimit(2048)
-	var auth struct{ Token string }
+	conn.SetReadLimit(64 * 1024)
+	var auth struct {
+		Token         string
+		SourceClipIDs []string
+	}
 	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
 	err = wsjson.Read(ctx, conn, &auth)
 	cancel()
@@ -38,10 +41,15 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	if m.peer != nil {
 		m.peer.end(socketReplaced)
 	}
-	p := &peer{updates: make(chan snapshot, 1), ended: make(chan websocket.StatusCode, 1)}
+	p := &peer{updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
 	m.peer = p
 	m.everConnected = true
-	r.publish()
+	r.setUploadSources(m, auth.SourceClipIDs)
+	for _, c := range r.clips {
+		delete(c.Progress, m.ID)
+		delete(c.deferred, m.ID)
+	}
+	s.publishLocked(r, false)
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -49,12 +57,25 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		if s.rooms[r.id] == r && r.session(auth.Token) == m && m.peer == p {
 			m.peer = nil
 			m.graceUntil = s.now().Add(reconnectGrace)
-			r.publish()
+			s.publishLocked(r, false)
 		}
 	}()
-	readCtx := conn.CloseRead(req.Context())
+	readCtx, stopRead := context.WithCancel(req.Context())
+	defer stopRead()
+	go func() {
+		defer stopRead()
+		for {
+			var command roomCommand
+			if err := wsjson.Read(readCtx, conn, &command); err != nil {
+				return
+			}
+			s.command(r, m, p, command)
+		}
+	}()
 	ticker := time.NewTicker(10 * time.Second)
 	defer ticker.Stop()
+	heartbeat := time.NewTicker(3 * time.Second)
+	defer heartbeat.Stop()
 	for {
 		select {
 		case code := <-p.ended:
@@ -69,6 +90,8 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 			if err != nil {
 				return
 			}
+		case <-heartbeat.C:
+			s.sendPlaybackHeartbeat(r, m, p)
 		case <-ticker.C:
 			ctx, cancel := context.WithTimeout(readCtx, 5*time.Second)
 			err := conn.Ping(ctx)

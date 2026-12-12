@@ -1,10 +1,14 @@
+import {mountClips} from "./clips.mjs";
+import {mountPlayback} from "./playback-controls.mjs";
+import {mountBrush} from "./brush.mjs";
+
 const byId = id => document.getElementById(id);
 const entry = byId("entry"), room = byId("room"), status = byId("status"), notice = byId("notice");
 let roomId = new URLSearchParams(location.search).get("room");
 const storageKey = () => "review-room.session." + roomId;
 const keyName = "review-room.create-key";
 const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_EXPIRED = 4004;
-let socket, timer, noticeTimer, retryDelay = 400, keyRequired = false, leaving = false;
+let socket, clips, timer, noticeTimer, retryDelay = 400, keyRequired = false, leaving = false;
 
 function readStorage(store, key) {
   try { return store.getItem(key); } catch { return null; }
@@ -68,20 +72,45 @@ function showExpired(message) {
   status.textContent = message;
 }
 
+function send(command) {
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify(command));
+}
+
+const playback = mountPlayback({
+  player: byId("player"), send, localClip: () => clips?.readyClip, showNotice,
+});
+const brush = mountBrush({
+  player: byId("player"), send, localClip: () => clips?.readyClip, memberId: () => session?.member,
+});
+
 function connect() {
   clearTimeout(timer);
   const url = new URL(`/api/rooms/${encodeURIComponent(roomId)}/socket`, location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(url);
   socket = ws;
-  ws.onopen = () => ws.send(JSON.stringify({token: session.token}));
+  ws.onopen = () => {
+    if (socket !== ws) return;
+    ws.send(JSON.stringify({token: session.token, sourceClipIds: clips?.sourceClipIds || []}));
+    playback.startClock();
+  };
   ws.onmessage = ({data}) => {
     if (socket !== ws) return;
     const state = JSON.parse(data);
+    if (!Array.isArray(state.members)) {
+      if (state.type === "error") showNotice(state.error);
+      playback.onMessage(state);
+      brush.onMessage(state);
+      return;
+    }
     retryDelay = 400;
     entry.hidden = byId("home").hidden = true;
     room.hidden = false;
     status.textContent = "";
+    clips ??= mountClips({session, player: byId("player"), request, send, showNotice});
+    playback.updateSnapshot(state);
+    clips.update(state);
+    brush.updateSnapshot(state);
     byId("invite").value = new URL(session.invite, location.origin).href;
     byId("sharePass").value = session.pass;
     let online = 0;
@@ -103,8 +132,14 @@ function connect() {
   ws.onclose = ({code}) => {
     // While leaving, the server ends this socket with 4001; don't flash the re-entry form.
     if (socket !== ws || leaving) return;
+    clips?.stop();
+    playback.disconnect();
+    brush.disconnect();
     if ([CLOSE_REPLACED, CLOSE_ENDED, CLOSE_EXPIRED].includes(code)) {
       removeStorage(sessionStorage, storageKey());
+      clips?.dispose(code !== CLOSE_REPLACED);
+      clips = null;
+      playback.clearRoom();
       session = null;
       if (code === CLOSE_EXPIRED) {
         showExpired("房间已销毁或不存在");
@@ -150,6 +185,7 @@ document.querySelector("form").onsubmit = async event => {
 byId("unlockAudio").onclick = async () => {
   try {
     await byId("player").play();
+    playback.afterAudioGesture();
     byId("audioWarning").hidden = true;
     showNotice("已解锁有声播放");
   } catch {
@@ -192,6 +228,9 @@ byId("leave").onclick = async () => {
   const old = socket;
   socket = null;
   old?.close();
+  brush.disconnect();
+  playback.clearRoom();
+  await clips?.dispose();
   removeStorage(sessionStorage, storageKey());
   location.replace("/");
 };
