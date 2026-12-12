@@ -30,6 +30,19 @@ export function formatBytes(bytes) {
   return Math.round(bytes) + " B";
 }
 
+export function percent(bytes, size) {
+  const tenths = Math.floor(bytes * 1000 / size);
+  return bytes > 0 && !tenths ? "<0.1%" : tenths / 10 + "%";
+}
+
+export function arrival(previous, received, cached, now) {
+  const sample = measureRate(previous?.sample, received, now);
+  const rate = sample.rate;
+  const before = previous?.sample.rate;
+  const stable = !!before && !!rate && Math.abs(rate - before) < before * 0.4;
+  return {received, cached, sample, stable};
+}
+
 export function rateLabel(bytesPerSecond, remaining) {
   if (!bytesPerSecond || remaining <= 0) return "";
   const seconds = Math.ceil(remaining / bytesPerSecond);
@@ -61,7 +74,15 @@ export function transferEstimate(sample, remaining, now) {
   return rateLabel(sample.rate, remaining);
 }
 
-export function memberTransfer(clip, member, {available, downloading, connected, deferred, original, cached}) {
+// With direct delivery, individual viewers can finish without the server
+// receiving a single chunk. Exclude the source from the transfer fraction.
+export function recipientProgress(clip, online) {
+  const targets = online.filter(m => m.id !== clip.uploader);
+  if (!targets.length) return null;
+  return targets.reduce((total, m) => total + (clip.progress[m.id] || 0), 0) / targets.length;
+}
+
+export function memberTransfer(clip, member, {available, downloading, connected, deferred, original, cached, route}) {
   const progress = clip.progress[member.id] || 0;
   const bytes = Math.round(clip.size * progress);
   if (!connected) return {status: "等待重连"};
@@ -70,6 +91,11 @@ export function memberTransfer(clip, member, {available, downloading, connected,
   if (deferred) return {status: "缓存空间不足"};
   if (clip.interrupted && member.id === clip.uploader) return {status: "待重选原文件"};
   if (clip.interrupted && bytes >= available) return {status: "上传中断", bytes};
+  if (clip.preferDirect) {
+    if (!route || route === "connecting") return {status: "正在连接", bytes};
+    if (route === "direct") return {status: "P2P 直连", bytes, measuring: true};
+    return {status: "腾讯云中转", bytes, measuring: downloading};
+  }
   if (bytes >= available) return {status: "等待上传", bytes};
   return {status: downloading ? "下载" : "等待下载", bytes, measuring: downloading};
 }

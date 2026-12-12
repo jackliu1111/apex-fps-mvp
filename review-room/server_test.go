@@ -102,6 +102,11 @@ func (f *fixture) join(t *testing.T, a admission, name string) admission {
 
 func (f *fixture) connect(t *testing.T, a admission, sourceClipIDs ...string) *websocket.Conn {
 	t.Helper()
+	return f.connectMode(t, a, nil, sourceClipIDs...)
+}
+
+func (f *fixture) connectMode(t *testing.T, a admission, mode *bool, sourceClipIDs ...string) *websocket.Conn {
+	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 	defer cancel()
 	ws, _, err := websocket.Dial(ctx, "ws"+strings.TrimPrefix(f.url, "http")+"/api/rooms/"+a.Room+"/socket", nil)
@@ -109,7 +114,11 @@ func (f *fixture) connect(t *testing.T, a admission, sourceClipIDs ...string) *w
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ws.CloseNow() })
-	if err = wsjson.Write(ctx, ws, map[string]any{"token": a.Token, "sourceClipIds": sourceClipIDs}); err != nil {
+	auth := map[string]any{"token": a.Token, "sourceClipIds": sourceClipIDs}
+	if mode != nil {
+		auth["p2p"] = *mode
+	}
+	if err = wsjson.Write(ctx, ws, auth); err != nil {
 		t.Fatal(err)
 	}
 	return ws

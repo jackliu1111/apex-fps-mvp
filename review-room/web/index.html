@@ -47,9 +47,11 @@
       <label id="keyField" hidden>建房密钥<input id="key" type="password" autocomplete="off" placeholder="输入管理员提供的密钥"></label>
       <label id="inviteField" hidden>邀请链接<input id="roomLink" spellcheck="false" autocomplete="off" placeholder="粘贴队友发来的邀请信息"></label>
       <label id="passField" hidden>房间口令<input id="pass" autocomplete="off" spellcheck="false" placeholder="输入队友分享的口令"></label>
+      <label class="direct-choice"><input type="checkbox" id="directEnabled" checked>优先使用 P2P 直连</label>
+      <p class="direct-info">直连会向队友和 STUN 服务提供网络地址。直连失败时，缺失的分片会由腾讯云中转。取消勾选可仅使用中转。</p>
       <p id="entryError" class="error" role="alert" hidden></p>
       <button id="submit" class="primary">创建房间</button>
-      <p class="privacy"><i data-icon="shield"></i><span>只会上传你在房间内添加的视频。全员离开或连续一小时无操作后，服务器清理房间文件。</span></p>
+      <p class="privacy"><i data-icon="shield"></i><span>仅分享你主动添加的视频。全员离开或连续一小时无操作后，服务器清理房间文件。</span></p>
     </form>
   </div>
 </section>
@@ -70,7 +72,14 @@
           <p>MP4、MKV 或 WebM · 每段不超过 2 GB</p>
           <button id="chooseVideo" class="primary"><i data-icon="upload"></i>选择视频</button>
         </div>
-        <p id="mediaStatus" hidden></p>
+        <div id="mediaStatus" hidden>
+          <div class="receive-heading"><strong id="receiveStage"></strong><b id="receivePercent"></b></div>
+          <p id="receiveSource"></p>
+          <progress id="receiveMeter" aria-label="已接收" max="1" value="0"></progress>
+          <div class="receive-heading"><span id="receiveBytes"></span><span id="receiveETA"></span></div>
+          <p id="receiveCache"></p>
+          <button id="retryCache" class="primary" hidden>重试缓存</button>
+        </div>
         <p id="playbackAction" class="stage-action" role="status" hidden></p>
         <div class="audio-banner" id="audioWarning" hidden><button type="button" id="unlockAudio"><i data-icon="volume"></i>解锁有声播放</button></div>
       </div>
@@ -128,13 +137,33 @@
   </div>
   <footer><span class="connection"><b></b><span id="connection">连接中</span></span>
     <span id="syncSummary"></span>
-    <span id="network"><i data-icon="signal"></i><span id="latency">测速中</span></span>
+    <button type="button" class="subtle" id="network" aria-haspopup="dialog" title="查看传输路径与速度">
+      <i data-icon="signal"></i><span id="networkMode">等待队友</span>
+      <span id="transferSpeed"></span>
+      <span class="server-ping" title="到房间服务的往返延迟">服务器 <span id="latency">测速中</span></span>
+    </button>
   </footer>
 </section>
 <p role="status" id="status">正在连接…</p>
 <a href="/" id="home" hidden>返回建房页</a>
 <p role="status" id="notice" hidden></p>
 </main>
+<dialog id="networkDialog" aria-labelledby="networkTitle">
+  <div class="dialog-head"><h2 id="networkTitle">传输与连接</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <label class="direct-choice"><input type="checkbox" id="useDirect">优先使用 P2P 直连</label>
+  <p class="hint">直连会向队友和 STUN 服务提供网络地址。关闭后只用腾讯云中转。切换时保留已缓存的分片。</p>
+  <h3>与队友的连接</h3>
+  <p id="noPeers" class="hint">等待队友加入</p>
+  <ul id="peerRoutes"></ul>
+  <details id="diagnostic">
+    <summary>网络诊断（已脱敏）</summary>
+    <pre id="diagnosticText"></pre>
+    <button id="copyDiagnostic">复制诊断信息</button>
+  </details>
+  <h3>腾讯云中转总速度</h3>
+  <p id="relaySpeed"></p>
+  <p class="hint">↑ 发送　↓ 接收。按最近 3 秒本机收发的视频数据计算。房间操作和播放同步始终经过服务器。</p>
+</dialog>
 <dialog id="inviteDialog" aria-labelledby="inviteTitle">
   <div class="dialog-head"><h2 id="inviteTitle">邀请队友</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
   <p class="hint">将以下两项发给队友，凭链接和口令进入房间。</p>

@@ -85,8 +85,10 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     byId("nextClip").disabled = !nextClip || !connected;
     byId("stepBack").disabled = byId("stepForward").disabled = playing || !connected;
     playToggle.disabled = waiting || !connected;
+    const playable = localClip() === clip.id;
     forcePlay.disabled = !connected;
     wait.hidden = !waiting;
+    wait.querySelector("span").textContent = playable ? "正在等待队友媒体就绪" : "本机媒体就绪后将自动跟进播放";
     rate.disabled = seek.disabled = !connected;
     rate.value = String(sync.state.playbackRate);
     seek.max = clip.duration;
@@ -134,7 +136,10 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     icon(mute, player.muted ? "muted" : "volume");
   };
 
-  player.addEventListener("clipchange", () => sync.sourceReady(null));
+  player.addEventListener("clipchange", () => {
+    sync.sourceReady(null);
+    render();
+  });
   player.addEventListener("loadedmetadata", () => {
     sync.sourceReady(localClip());
     updateTime();

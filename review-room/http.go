@@ -103,7 +103,7 @@ func (s *server) createRoom(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r := &room{
-		id: roomID, pass: randomPass(8),
+		id: roomID, pass: randomPass(8), stunURLs: s.stunURLs,
 		playback: playbackState{State: playbackPaused, PlaybackRate: 1},
 	}
 	s.mu.Lock()

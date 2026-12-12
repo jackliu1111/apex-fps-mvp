@@ -1,3 +1,7 @@
+import {arrival, formatBytes, percent, rateLabel} from "./clip-status.mjs";
+import {createPeerTransport} from "./peer-transport.mjs";
+import {downloadFocus, downloadRoute, mountNetwork} from "./transfer-network.mjs";
+import {uploadChunk} from "./relay-upload.mjs";
 import {createClipLibrary} from "./clip-library.mjs";
 import {fingerprintVideo} from "./file-fingerprint.mjs";
 import {inspectVideo, mediaType} from "./media-preflight.mjs";
@@ -5,12 +9,14 @@ import {chunkRange, createChunkQueue} from "./transfer.mjs";
 
 const byId = id => document.getElementById(id);
 
-export function mountClips({session, player, request, send, showNotice}) {
+export function mountClips({session, player, request, send, showNotice, setMode: changeMode}) {
   const base = `/api/rooms/${session.room}/clips`;
   const headers = {Authorization: "Bearer " + session.token};
   const localFiles = new Map();
   const cachedFiles = new Map();
   const uploaded = new Map();
+  const arrivals = new Map();
+  const validating = new Map();
   const mediaProgress = new Map();
   const reportedProgress = new Map();
   const picker = byId("clipPicker");
@@ -21,9 +27,87 @@ export function mountClips({session, player, request, send, showNotice}) {
   let connected = false;
   let disposed = false;
   let adding = false;
+  let etaTimer;
+  let lastNotice = "", noticeAt = -Infinity;
+
+  let peers;
+  const reads = new Map();
+  const statusFor = id => peers?.status(id) || "relay";
+  const routeFor = clip => downloadRoute(clip, session.member, statusFor);
+  const network = mountNetwork({
+    memberId: session.member, status: statusFor,
+    details: id => peers?.details(id) || {},
+    retry: id => peers?.retry(id),
+    sample: () => peers?.sample(),
+    localTiming: () => arrivals.get(state?.activeClip)?.timing,
+    setMode(value) {
+      changeMode(value);
+      // Stop sharing immediately on opt-out. Enabling waits for the
+      // server to announce the capability to the room before negotiating.
+      if (!value) stopPeers();
+      if (connected) refreshRoutes();
+    },
+  });
+
+  function stopPeers() {
+    peers?.close();
+    peers = undefined;
+    for (const [token, controller] of reads) {
+      controller.abort();
+      worker?.postMessage({type: "direct_result", token});
+    }
+    reads.clear();
+  }
+
+  function updatePeers() {
+    const self = state.members.find(m => m.id === session.member);
+    if (!session.p2p || !self?.p2p) {
+      if (peers) stopPeers();
+      return;
+    }
+    peers ??= createPeerTransport({
+      memberId: session.member, send,
+      getSource(id) {
+        const file = localFiles.get(id);
+        const clip = file && state?.clips.find(c => c.id === id);
+        if (!connected || !clip?.preferDirect || clip.uploader !== session.member) return;
+        return {file, size: clip.size, chunkSize: clip.chunkSize};
+      },
+      onBytes: network.record,
+      onChange() {
+        if (connected && !disposed) refreshRoutes();
+      },
+    });
+    peers.update(state);
+  }
+
+  async function readDirect({id, index, token}) {
+    const link = peers;
+    const clip = state.clips.find(c => c.id === id);
+    const controller = new AbortController();
+    reads.set(token, controller);
+    try {
+      if (!connected || !clip || !link || routeFor(clip) !== "direct") throw new Error();
+      const [start, end] = chunkRange(clip, index);
+      let last = -Infinity;
+      const bytes = await link.request(clip.uploader, id, index, controller.signal, (received, length) => {
+        const now = performance.now();
+        if (received !== length && now - last < 120) return;
+        last = now;
+        worker.postMessage({type: "direct_progress", token, received});
+      }, end - start);
+      if (!controller.signal.aborted) worker.postMessage({type: "direct_result", token, bytes}, [bytes]);
+    } catch {
+      if (!controller.signal.aborted && !disposed) {
+        worker.postMessage({type: "direct_result", token});
+      }
+    } finally {
+      reads.delete(token);
+    }
+  }
 
   const library = createClipLibrary({
-    session, localFiles, cachedFiles, mediaProgress, send,
+    session, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor,
     async resumeUpload(id, file) {
       try {
         await restoreSource(id, file);
@@ -34,6 +118,8 @@ export function mountClips({session, player, request, send, showNotice}) {
     removeClip(id) {
       localFiles.delete(id);
       cachedFiles.delete(id);
+      arrivals.delete(id);
+      validating.delete(id);
       mediaProgress.delete(id);
       reportedProgress.delete(id);
       uploaded.delete(id);
@@ -42,8 +128,9 @@ export function mountClips({session, player, request, send, showNotice}) {
 
   const uploadQueue = createChunkQueue(3, async ({clip, index, file}, signal) => {
     const [start, end] = chunkRange(clip, index);
-    await request(`${base}/${clip.id}/chunks/${index}`, {
-      method: "PUT", headers, signal, body: file.slice(start, end),
+    await uploadChunk(`${base}/${clip.id}/chunks/${index}`, {
+      headers, signal, body: file.slice(start, end),
+      onBytes: bytes => network.record({bytes, direction: "upload"}),
     });
     uploaded.get(clip.id)?.add(index);
   }, (_job, error) => showNotice(error.message));
@@ -54,6 +141,7 @@ export function mountClips({session, player, request, send, showNotice}) {
       const file = localFiles.get(clip.id);
       if (!file || clip.id !== state.uploadFocus) continue;
       clip.ready.forEach((ready, index) => {
+        if (clip.preferDirect && !clip.relayNeeded?.[index]) return;
         if (!ready && !uploaded.get(clip.id)?.has(index)) {
           jobs.push([clip.id + ":" + index, {clip, index, file}]);
         }
@@ -64,11 +152,76 @@ export function mountClips({session, player, request, send, showNotice}) {
 
   function postProgress(id, progress, deferred = false) {
     mediaProgress.set(id, {progress, deferred});
-    const signature = progress + ":" + deferred;
+    const clip = state.clips.find(c => c.id === id);
+    const route = clip && !localFiles.has(id) ? routeFor(clip) : "";
+    const signature = progress + ":" + deferred + ":" + route;
     if (connected && reportedProgress.get(id) !== signature) {
-      send({type: "media_progress", clipId: id, progress, deferred});
+      send({type: "media_progress", clipId: id, progress, deferred, route: route === "connecting" ? "" : route});
       reportedProgress.set(id, signature);
     }
+  }
+
+  // Check decoding even for background items. The worker's 100% is only
+  // a storage acknowledgement, never a room-wide playback acknowledgement.
+  async function validate(id, file) {
+    const check = {file};
+    const started = performance.now();
+    validating.set(id, check);
+    try {
+      await inspectVideo(file);
+      if (disposed || validating.get(id) !== check) return;
+      const timing = arrivals.get(id)?.timing;
+      if (timing) timing.decodeMs = performance.now() - started;
+      cachedFiles.set(id, file);
+      validating.delete(id);
+      postProgress(id, 1);
+    } catch {
+      if (disposed || validating.get(id) !== check) return;
+      check.failed = true;
+      postProgress(id, mediaProgress.get(id)?.progress || 0, true);
+    }
+    setPlayer();
+    library.render(state, connected);
+    if (connected) planDownloads();
+  }
+
+  function renderWaiting(clip, status) {
+    const {id, size} = clip;
+    const route = routeFor(clip);
+    const check = validating.get(id);
+    const blocked = mediaProgress.get(id)?.deferred;
+    const {received = 0, cached = 0, stable, sample} = arrivals.get(id) || {};
+    const complete = received === size;
+    const peer = state.members.find(m => m.id === clip.uploader);
+    const recent = sample && performance.now() - sample.at < 3000;
+    const stage = !connected ? "等待重连" : check?.failed ? "无法解码视频，请重试或更换浏览器" :
+      blocked ? "本地空间不足，请清理后重试" : complete ? "正在完成缓存" :
+      clip.interrupted && !recent ? "上传中断，等待分享者重选原文件" :
+      route === "connecting" ? "正在尝试 P2P 直连" :
+      route === "direct" ? "正在通过 P2P 直连接收" :
+      id === state.downloadFocus ? "正在通过腾讯云中转接收" : "等待传输";
+    status.dataset.received = received;
+    if (byId("receiveStage").textContent !== stage) byId("receiveStage").textContent = stage;
+    byId("receiveSource").textContent = (peer?.name || "已离房") + " · " + clip.name;
+    byId("receiveMeter").value = received / size;
+    byId("receivePercent").textContent = percent(received, size);
+    byId("receiveBytes").textContent = "已接收 " + formatBytes(received) + " / " + formatBytes(size);
+    byId("receiveCache").textContent = "已缓存 " + formatBytes(cached) + " · 断线后保留完整分片";
+    byId("receiveETA").textContent = blocked || complete || !connected ? "" :
+      "剩余 " + (recent && stable ? rateLabel(sample.rate, size - received).split(" · ")[1] : "正在计算");
+    clearTimeout(etaTimer);
+    if (recent && stable && connected && !complete) {
+      etaTimer = setTimeout(() => {
+        if (!disposed && state?.activeClip === id && !cachedFiles.has(id)) setPlayer();
+      }, Math.max(1, sample.at + 3001 - performance.now()));
+    }
+    const retry = byId("retryCache");
+    retry.hidden = !connected || !blocked || !!(check && !check.failed);
+    retry.onclick = () => {
+      if (check?.failed) validate(id, check.file);
+      else worker?.postMessage({type: "retry", id});
+      retry.hidden = true;
+    };
   }
 
   function setPlayer() {
@@ -81,10 +234,7 @@ export function mountClips({session, player, request, send, showNotice}) {
     const hideStatus = !active || Boolean(file);
     if (status.hidden !== hideStatus) status.hidden = hideStatus;
     if (active && !file) {
-      const message = active.interrupted ? "上传中断，等待上传者重选原文件" :
-        mediaProgress.get(id)?.deferred ? "本地缓存空间不足" :
-        id === state.downloadFocus ? "当前复盘片段正在传输…" : "等待传输…";
-      if (status.textContent !== message) status.textContent = message;
+      renderWaiting(active, status);
     }
     if (file === source && (!file || readyClip === id)) return;
     source = file;
@@ -111,22 +261,52 @@ export function mountClips({session, player, request, send, showNotice}) {
         resolveClose?.();
       } else if (!disposed) {
         switch (data.type) {
+          case "read_direct":
+            readDirect(data);
+            break;
+          case "cancel_direct":
+            reads.get(data.token)?.abort();
+            break;
+          case "relay_need":
+            if (connected && state.clips.some(c => c.id === data.id)) {
+              send({type: "relay_need", clipId: data.id, indices: data.indices});
+            }
+            break;
+          case "relay_bytes":
+            network.record({direction: "download", bytes: data.bytes});
+            break;
+          case "received":
+            if (state.clips.some(c => c.id === data.id)) {
+              const next = arrival(arrivals.get(data.id), data.received, data.cached, performance.now());
+              arrivals.set(data.id, {...next, timing: data.timing});
+              setPlayer();
+              library.render(state, connected);
+            }
+            break;
           case "file":
-            if (!state.clips.some(clip => clip.id === data.id)) break;
-            cachedFiles.set(data.id, data.file);
-            setPlayer();
-            library.render(state, connected);
+            if (state.clips.some(clip => clip.id === data.id)) validate(data.id, data.file);
             break;
           case "progress":
-            if (state.clips.some(clip => clip.id === data.id)) postProgress(data.id, data.progress, data.deferred);
+            if (data.progress === 1) break;
+            if (state.clips.some(clip => clip.id === data.id)) {
+              postProgress(data.id, data.progress, data.deferred);
+              setPlayer();
+              if (connected && data.deferred) planDownloads();
+            }
             break;
           case "evicted":
+            validating.delete(data.id);
+            arrivals.delete(data.id);
             library.cancelPreview(data.id);
             cachedFiles.delete(data.id);
             setPlayer();
             break;
           case "error":
-            showNotice(data.error);
+            if (data.error !== lastNotice || performance.now() - noticeAt > 10000) {
+              lastNotice = data.error;
+              noticeAt = performance.now();
+              showNotice(data.error);
+            }
             break;
         }
       }
@@ -136,13 +316,16 @@ export function mountClips({session, player, request, send, showNotice}) {
   }
 
   function planDownloads() {
-    const clips = state.clips.map(({id, name, size, chunkSize, ready}) => ({id, name, size, chunkSize, ready}));
+    const clips = state.clips.map(clip => {
+      const {id, name, size, chunkSize, ready, preferDirect} = clip;
+      return {id, name, size, chunkSize, ready, preferDirect, route: routeFor(clip)};
+    });
     // A completed clip stays playable through OPFS if its uploader reloads.
     const localIds = state.clips.filter(clip =>
       localFiles.has(clip.id) || (clip.uploader === session.member && !clip.ready.every(Boolean))
     ).map(clip => clip.id);
     const update = {
-      type: "state", clips, localIds, focus: state.downloadFocus, active: state.activeClip,
+      type: "state", clips, localIds, focus: downloadFocus(state, clips, mediaProgress), active: state.activeClip,
     };
     const signature = JSON.stringify(update);
     if (signature === workerPlan) return;
@@ -195,7 +378,7 @@ export function mountClips({session, player, request, send, showNotice}) {
           if (disposed || !connected) break;
           const clip = await request(base, {
             method: "POST", headers: {...headers, "Content-Type": "application/json"},
-            body: JSON.stringify({...metadata, fingerprint}),
+            body: JSON.stringify({...metadata, fingerprint, preferDirect: !!session.p2p}),
           });
           if (disposed) break;
           attachSource(clip.id, file);
@@ -235,29 +418,40 @@ export function mountClips({session, player, request, send, showNotice}) {
     byId("clipMessages").hidden = false;
   }
 
+  function refreshRoutes() {
+    network.update(state, !!session.p2p);
+    library.render(state, connected);
+    for (const clip of state.clips) {
+      const update = mediaProgress.get(clip.id);
+      if (update) postProgress(clip.id, update.progress, update.deferred);
+    }
+    planUploads();
+    planDownloads();
+    setPlayer();
+  }
+
   return {
+    signal(message) { peers?.signal(message); },
     get readyClip() { return readyClip; },
     get sourceClipIds() { return [...localFiles.keys()]; },
     update(snapshot) {
       state = snapshot;
-      if (!connected) {
+      const restart = !connected;
+      if (restart) {
         connected = true;
+        workerPlan = undefined;
         reportedProgress.clear();
         startWorker();
-        worker?.postMessage({type: "resume"});
       }
       choose.disabled = add.disabled = adding;
-      library.render(state, connected);
-      for (const clip of state.clips) {
-        const update = mediaProgress.get(clip.id);
-        if (update) postProgress(clip.id, update.progress, update.deferred);
-      }
-      planUploads();
-      planDownloads();
-      setPlayer();
+      updatePeers();
+      refreshRoutes();
+      if (restart) worker?.postMessage({type: "resume"});
     },
     stop() {
       connected = false;
+      stopPeers();
+      network.stop();
       choose.disabled = add.disabled = true;
       if (state) library.render(state, connected);
       planUploads();
@@ -269,6 +463,10 @@ export function mountClips({session, player, request, send, showNotice}) {
       add.onclick = picker.onchange = drop.ondragover = drop.ondrop = null;
       // A replaced seat can rejoin this page before its old worker shuts down.
       // Release shared controls synchronously to keep the new session intact.
+      stopPeers();
+      clearTimeout(etaTimer);
+      network.close();
+      byId("retryCache").onclick = null;
       library.close();
       localFiles.clear();
       cachedFiles.clear();

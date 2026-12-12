@@ -32,13 +32,27 @@ func (c *clip) fullyUploaded() bool {
 	return !slices.Contains(c.Ready, false)
 }
 
-func (r *room) canUpload(c *clip) bool {
-	if c.removing || c.fullyUploaded() || !c.HasSource {
+// Source availability is independent of whether any peer needs cloud bytes.
+// Disconnecting and replacing an uploader's socket clears HasSource.
+func (r *room) interrupted(c *clip) bool {
+	if c.removing || c.HasSource || c.fullyUploaded() {
 		return false
 	}
-	for _, m := range r.members {
-		if m.ID == c.Uploader {
-			return m.peer != nil
+	if !c.PreferDirect {
+		return true
+	}
+	return slices.ContainsFunc(r.members, func(m *member) bool {
+		return m.peer != nil && c.Progress[m.ID] < 1
+	})
+}
+
+func (r *room) canUpload(c *clip) bool {
+	if c.removing || !c.HasSource {
+		return false
+	}
+	for index, ready := range c.Ready {
+		if !ready && (!c.PreferDirect || c.RelayNeeded[index]) {
+			return true
 		}
 	}
 	return false
@@ -62,8 +76,18 @@ func (r *room) needsDownload(c *clip, foreground, uploading bool) bool {
 	}
 	for _, m := range r.members {
 		skipOwner := m.ID == c.Uploader && (!complete || c.HasSource)
-		if m.peer != nil && !skipOwner && c.Progress[m.ID] < target &&
-			(foreground || !c.deferred[m.ID]) {
+		if m.peer == nil || skipOwner || (!foreground && c.deferred[m.ID]) {
+			continue
+		}
+		if c.PreferDirect && !m.peer.legacy {
+			// A partial direct cache may contain more bytes than the server.
+			// Only the requested indices reveal whether a download is useful.
+			for index, missing := range c.requests[m.ID] {
+				if missing && !c.deferred[m.ID] && (uploading || c.Ready[index]) {
+					return true
+				}
+			}
+		} else if c.Progress[m.ID] < target {
 			return true
 		}
 	}
@@ -128,6 +152,9 @@ func (s *server) chooseFocus(current, preferred *room, candidateFor func(*room) 
 // Update both global leases before publishing to affected rooms. A room's
 // local candidates prefer its active clip, then playlist order.
 func (s *server) publishLocked(updated *room, preempt bool) {
+	if updated != nil {
+		updated.refreshRelayNeeds()
+	}
 	var preferred *room
 	if preempt {
 		preferred = updated

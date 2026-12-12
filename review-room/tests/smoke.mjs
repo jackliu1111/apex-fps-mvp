@@ -44,6 +44,8 @@ async function until(label, predicate) {
 }
 
 async function stage(page, name, pass = "") {
+  // This suite exercises the relay pipeline, including partial PUT/GET recovery.
+  await page.locator("#directEnabled").uncheck();
   await page.locator("#name").fill(name);
   if (pass) await page.locator("#pass").fill(pass);
   else if (process.env.REVIEW_SMOKE_CREATE_KEY) await page.locator("#key").fill(process.env.REVIEW_SMOKE_CREATE_KEY);

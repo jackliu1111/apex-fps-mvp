@@ -16,12 +16,16 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	stunURLs, err := parseSTUNURLs(os.Getenv("REVIEW_ROOM_STUN_URLS"))
+	if err != nil {
+		return err
+	}
 	root, closeSpool, err := openRoomSpool(os.TempDir())
 	if err != nil {
 		return err
 	}
 	defer closeSpool()
-	s := &server{rooms: map[string]*room{}, root: root, key: os.Getenv("REVIEW_ROOM_CREATE_KEY"), now: time.Now, storageLimit: storageLimit}
+	s := &server{stunURLs: stunURLs, rooms: map[string]*room{}, root: root, key: os.Getenv("REVIEW_ROOM_CREATE_KEY"), now: time.Now, storageLimit: storageLimit}
 	addr := os.Getenv("REVIEW_ROOM_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"

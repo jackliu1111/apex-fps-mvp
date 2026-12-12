@@ -7,6 +7,11 @@ const byId = id => document.getElementById(id);
 const entry = byId("entry"), room = byId("room"), status = byId("status"), notice = byId("notice");
 let roomId = new URLSearchParams(location.search).get("room");
 const joining = () => !!roomId || new URLSearchParams(location.search).get("join") === "1";
+const supportsDirect = typeof RTCPeerConnection === "function";
+const directChoice = byId("directEnabled");
+directChoice.disabled = byId("useDirect").disabled = !supportsDirect;
+directChoice.checked = supportsDirect;
+if (!supportsDirect) document.querySelector(".direct-info").textContent = "浏览器不支持直连，将使用腾讯云中转。";
 const storageKey = () => "review-room.session." + roomId;
 const keyName = "review-room.create-key";
 const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_EXPIRED = 4004;
@@ -30,6 +35,11 @@ function loadSession() {
 }
 
 let session = loadSession();
+function setMode(value) {
+  session.p2p = value && supportsDirect;
+  writeStorage(sessionStorage, storageKey(), JSON.stringify(session));
+  send({type: "p2p_mode", p2p: session.p2p});
+}
 
 function showNotice(message) {
   clearTimeout(noticeTimer);
@@ -141,13 +151,17 @@ function connect() {
   socket = ws;
   ws.onopen = () => {
     if (socket !== ws) return;
-    ws.send(JSON.stringify({token: session.token, sourceClipIds: clips?.sourceClipIds || []}));
+    ws.send(JSON.stringify({token: session.token, retryP2P: true, p2p: supportsDirect && !!session.p2p, sourceClipIds: clips?.sourceClipIds || []}));
     playback.startClock();
   };
   ws.onmessage = ({data}) => {
-    if (socket !== ws) return;
+    if (socket !== ws || leaving) return;
     const state = JSON.parse(data);
     if (!Array.isArray(state.members)) {
+      if (state.type === "rtc_signal") {
+        clips?.signal(state);
+        return;
+      }
       if (state.type === "error") showNotice(state.error);
       playback.onMessage(state);
       brush.onMessage(state);
@@ -160,7 +174,7 @@ function connect() {
     room.classList.remove("disconnected");
     byId("connection").textContent = "已连接";
     if (!leaving) status.textContent = "";
-    clips ??= mountClips({session, player: byId("player"), request, send, showNotice});
+    clips ??= mountClips({session, player: byId("player"), request, send, showNotice, setMode});
     playback.updateSnapshot(state);
     clips.update(state);
     brush.updateSnapshot(state);
@@ -225,6 +239,7 @@ byId("entryForm").onsubmit = async event => {
     });
     if (!join && keyRequired) writeStorage(localStorage, keyName, byId("key").value);
     byId("pass").value = byId("key").value = byId("roomLink").value = "";
+    session.p2p = directChoice.checked && supportsDirect;
     roomId = session.room;
     writeStorage(sessionStorage, storageKey(), JSON.stringify(session));
     history.replaceState(null, "", session.invite);
@@ -289,19 +304,23 @@ byId("leave").onclick = async () => {
   const button = byId("leave");
   button.disabled = true;
   leaving = true;
+  // Stop file sharing before waiting for the leave request to reach the server.
+  clips?.stop();
   status.textContent = "正在离开房间…";
   clearTimeout(timer);
   try {
     await request(`/api/rooms/${encodeURIComponent(roomId)}/leave`, {
-      method: "POST", headers: {Authorization: "Bearer " + session.token}
+      method: "POST", headers: {Authorization: "Bearer " + session.token},
+      signal: AbortSignal.timeout(15000),
     });
   } catch (error) {
     if (error.status !== 401 && error.status !== 404) {
       leaving = false;
       status.textContent = error.message;
       button.disabled = false;
-      // A close suppressed during the failed attempt would otherwise never reconnect.
-      if (socket?.readyState === WebSocket.CLOSED) connect();
+      // Resume from a fresh snapshot since messages were ignored during leave.
+      socket?.close();
+      connect();
       return;
     }
   }

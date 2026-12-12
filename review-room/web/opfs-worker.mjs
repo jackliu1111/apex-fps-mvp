@@ -118,7 +118,7 @@ async function openClip(parent, clip) {
         if (offset !== end) throw new Error("收到的分片不完整");
         signal.throwIfAborted();
         data.flush();
-        state.write(Uint8Array.of(1), {at: index});
+        if (state.write(Uint8Array.of(1), {at: index}) !== 1) throw new Error('缓存位图写入失败');
         state.flush();
       } finally {
         await reader.cancel().catch(() => {});
@@ -132,21 +132,76 @@ async function openClip(parent, clip) {
   };
 }
 
+// RTCPeerConnection lives in the window. Only complete bounded chunks
+// cross the worker boundary. Both paths commit through the same OPFS writer.
+const directReads = new Map();
+let serial = 0;
+
+function readDirect(clip, index, signal, receive) {
+  signal.throwIfAborted();
+  const token = ++serial;
+  let cancel;
+  return new Promise((resolve, reject) => {
+    cancel = () => {
+      self.postMessage({type: "cancel_direct", token});
+      reject(signal.reason);
+    };
+    signal.addEventListener("abort", cancel, {once: true});
+    directReads.set(token, {resolve, reject, receive});
+    self.postMessage({type: "read_direct", token, id: clip.id, index});
+  }).then(bytes => new Response(bytes).body).finally(() => {
+    signal.removeEventListener("abort", cancel);
+    directReads.delete(token);
+  });
+}
+
+function measureDownload(stream, receive) {
+  let total = 0;
+  let bytes = 0, since = performance.now();
+  function report() {
+    if (bytes) self.postMessage({type: "relay_bytes", bytes});
+    bytes = 0;
+    since = performance.now();
+  }
+  return stream.pipeThrough(new TransformStream({
+    transform(chunk, controller) {
+      bytes += chunk.byteLength;
+      receive(total += chunk.byteLength);
+      if (performance.now() - since >= 180) report();
+      controller.enqueue(chunk);
+    },
+    flush: report,
+  }));
+}
+
 let initialized, store;
 self.onmessage = async ({data}) => {
   try {
+    if (data.type === "direct_progress") {
+      directReads.get(data.token)?.receive(data.received);
+      return;
+    }
+    if (data.type === "direct_result") {
+      const pending = directReads.get(data.token);
+      if (data.bytes) pending?.resolve(data.bytes);
+      else pending?.reject(new Error("直连中断，切换至腾讯云中转"));
+      return;
+    }
     if (data.type === "init") {
       const {session} = data;
       initialized = (async () => {
         store = await openStore(session.room, session.member);
         return createDownloadPipeline({
           store,
-          async fetchChunk(clip, index, signal) {
+          onRelayNeed: (id, indices) => self.postMessage({type: "relay_need", id, indices}),
+          onReceive: (id, sample, timing) => self.postMessage({type: "received", id, ...sample, timing}),
+          async fetchChunk(clip, index, signal, receive) {
+            if (clip.route === "direct") return readDirect(clip, index, signal, receive);
             const response = await fetch(`/api/rooms/${session.room}/clips/${clip.id}/chunks/${index}`, {
               signal, headers: {Authorization: "Bearer " + session.token},
             });
             if (!response.ok) throw new Error(`分片下载失败 (${response.status})`);
-            return response.body;
+            return measureDownload(response.body, receive);
           },
           onProgress: (id, progress, deferred = false) => self.postMessage({type: "progress", id, progress, deferred}),
           onEvict: id => self.postMessage({type: "evicted", id}),
@@ -162,6 +217,9 @@ self.onmessage = async ({data}) => {
     switch (data.type) {
       case "state":
         pipeline.update(data.clips, new Set(data.localIds), data);
+        break;
+      case "retry":
+        pipeline.retry(data.id);
         break;
       case "pause":
         pipeline.pause();

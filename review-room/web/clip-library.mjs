@@ -1,9 +1,9 @@
-import {clipDuration, displayClipName, formatBytes, measureRate, memberTransfer, rateLifetime, transferEstimate, uploadedBytes} from "./clip-status.mjs";
+import {percent, clipDuration, displayClipName, formatBytes, measureRate, memberTransfer, rateLifetime, recipientProgress, transferEstimate, uploadedBytes} from "./clip-status.mjs";
 import {createThumbnails} from "./clip-thumbnails.mjs";
 import {icon} from "./icons.mjs";
 
 const byId = id => document.getElementById(id);
-const percent = (bytes, size) => Math.floor(100 * bytes / size) + "%";
+
 
 function node(tag, className, text = "") {
   const el = document.createElement(tag);
@@ -103,7 +103,7 @@ function meter(parts, bytes, size, label) {
   text(parts.rate, label);
 }
 
-export function createClipLibrary({session, localFiles, cachedFiles, mediaProgress, send, resumeUpload, removeClip}) {
+export function createClipLibrary({session, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, resumeUpload, removeClip}) {
   const list = byId("clipList");
   const members = byId("readinessMembers");
   const rows = new Map(), people = new Map();
@@ -177,15 +177,21 @@ export function createClipLibrary({session, localFiles, cachedFiles, mediaProgre
       thumbnails.add(canvas, localFiles.get(id) || cachedFiles.get(id));
       text(parts.owner, owner ? "我" : uploader?.name || "已离房");
       const count = online.filter(member => clip.progress[member.id] === 1).length;
-      const up = uploadedBytes(clip);
-      const complete = up === size;
-      const uploading = connected && !clip.interrupted && id === state.uploadFocus;
-      const stage = !connected ? "等待重连" : clip.interrupted ? "上传中断" :
+      const fraction = clip.preferDirect ? recipientProgress(clip, online) : null;
+      const up = clip.preferDirect ? (fraction ?? 0) * size : uploadedBytes(clip);
+      const complete = clip.preferDirect ? count === online.length : up === size;
+      const uploading = connected && !clip.interrupted && !clip.preferDirect && id === state.uploadFocus;
+      const stage = clip.interrupted ? "传输中断" : clip.preferDirect ? "传输" :
         uploading ? "上传" : "等待上传";
-      text(info, !connected ? stage : complete ? count + "/" + online.length + " 就绪" : stage + " " + percent(up, size));
-      info.classList.toggle("is-ready", connected && complete && count === online.length);
-      info.classList.toggle("is-interrupted", clip.interrupted);
-      meter(parts, complete ? null : up, size, uploading ? estimate(id, up, size) : "");
+      const waiting = clip.preferDirect && fraction === null && !clip.interrupted;
+      const incoming = !owner && !cachedFiles.has(id) && arrivals.get(id);
+      const label = incoming && incoming.received === size ? "正在完成缓存" :
+        incoming && !clip.interrupted ? "接收 " + percent(incoming.received, size) : "";
+      text(info, !connected ? "等待重连" : label || (waiting ? "等待队友" :
+        complete ? count + "/" + online.length + " 就绪" : stage + " " + percent(up, size)));
+      info.classList.toggle("is-ready", connected && complete && count === online.length && !waiting);
+      info.classList.toggle("is-interrupted", clip.interrupted && !complete);
+      meter(parts, incoming ? incoming.received : complete || waiting ? null : up, size, uploading ? estimate(id, up, size) : "");
       row.classList.toggle("is-active", active);
       if (select.getAttribute("aria-pressed") !== String(active)) select.setAttribute("aria-pressed", String(active));
       const canResume = clip.interrupted && owner && !localFiles.has(id);
@@ -221,14 +227,22 @@ export function createClipLibrary({session, localFiles, cachedFiles, mediaProgre
           members.append(parts.row);
         }
         const self = member.id === session.member;
-        const {status, ready, bytes, measuring} = memberTransfer(active, member, {
+        let {status, ready, bytes, measuring} = memberTransfer(active, member, {
+          route: self ? routeFor(active) : active.routes?.[member.id],
           available, connected, downloading: id === state.downloadFocus,
           original: self && localFiles.has(id), cached: self && cachedFiles.has(id),
           deferred: self && mediaProgress.get(id)?.deferred,
         });
+        const live = self && connected && arrivals.get(id);
+        if (live && !ready && !mediaProgress.get(id)?.deferred) {
+          bytes = live.received;
+          if (bytes === size) status = "正在完成缓存";
+        }
         text(parts.status, status + (bytes == null ? "" : " " + percent(bytes, size)));
         parts.row.classList.toggle("is-ready", !!ready);
-        meter(parts, bytes, size, measuring ? estimate(id + ":" + member.id, bytes, size) : "");
+        const estimateText = measuring && self && live?.stable ?
+          transferEstimate(live.sample, size - bytes, now) : "";
+        meter(parts, bytes, size, estimateText === "等待新分片" ? "" : estimateText);
       }
     }
     rates = nextRates;

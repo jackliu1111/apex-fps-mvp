@@ -36,6 +36,8 @@ type member struct {
 }
 
 type peer struct {
+	legacy  bool // Did not declare support for relay_need in the authentication frame.
+	signals signalLimit
 	updates chan any
 	ended   chan websocket.StatusCode
 }
@@ -57,6 +59,7 @@ func (p *peer) send(update any) {
 }
 
 type snapshot struct {
+	StunURLs      []string       `json:"stunUrls"`
 	Strokes       []brushStroke  `json:"strokes"`
 	UploadFocus   string         `json:"uploadFocus"`
 	DownloadFocus string         `json:"downloadFocus"`
@@ -68,16 +71,19 @@ type snapshot struct {
 }
 
 type publicMember struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Color  string `json:"color"`
-	Online bool   `json:"online"`
+	RetryP2P bool   `json:"retryP2P,omitempty"`
+	P2P      bool   `json:"p2p"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Color    string `json:"color"`
+	Online   bool   `json:"online"`
 	// Pending marks an admitted seat that has not connected yet. It still
 	// counts toward maxMembers, so it is published to keep the seat count honest.
 	Pending bool `json:"pending"`
 }
 
 type room struct {
+	stunURLs                   []string
 	id, pass, host             string
 	members                    []*member // Admission order determines host succession.
 	active                     time.Time
@@ -90,6 +96,7 @@ type room struct {
 }
 
 type server struct {
+	stunURLs                 []string
 	mu                       sync.Mutex // Serializes admission, presence changes and publication order.
 	rooms                    map[string]*room
 	root, key                string
@@ -162,10 +169,7 @@ func (r *room) session(token string) *member {
 }
 
 func (r *room) remove(m *member) {
-	for _, clip := range r.clips {
-		delete(clip.Progress, m.ID)
-		delete(clip.deferred, m.ID)
-	}
+	r.resetTransfers(m)
 	if m.peer != nil {
 		m.peer.end(sessionEnded)
 	}
@@ -187,7 +191,8 @@ func (r *room) publish() {
 		}
 	}
 	state := snapshot{
-		Host: r.host, Members: make([]publicMember, 0, len(r.members)),
+		StunURLs: append([]string{}, r.stunURLs...),
+		Host:     r.host, Members: make([]publicMember, 0, len(r.members)),
 		Clips: r.snapshotClips(), ActiveClip: r.activeClip, Playback: r.playback,
 		UploadFocus: r.uploadFocus.id, DownloadFocus: r.downloadFocus.id,
 		Strokes: r.snapshotStrokes(),
