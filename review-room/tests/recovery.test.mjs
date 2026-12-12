@@ -8,7 +8,9 @@ test("upload source verification covers every byte across chunk boundaries", asy
   const original = new File([first, "last123"], "fight.mp4");
   const sameBytes = new File([first, "last123"], "copied.mp4", {lastModified: 123});
   const expected = "6455fdbbfa26ebe6055c3d8d388d3118da0533ed8847db78ec310a2c88b8fdef";
-  assert.equal(await fingerprintVideo(original), expected);
+  const checked = [];
+  assert.equal(await fingerprintVideo(original, bytes => checked.push(bytes)), expected);
+  assert.deepEqual(checked, [first.byteLength, original.size]);
   assert.equal(await fingerprintVideo(sameBytes), expected);
 
   first[2 * 1024 ** 2] = 7;

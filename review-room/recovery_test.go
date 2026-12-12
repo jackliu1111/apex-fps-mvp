@@ -35,7 +35,7 @@ func TestUploadResumesMissingChunksAndReloadedUploaderCanFetchCompletedClip(t *t
 	reconnected := f.connect(t, host, clip.ID)
 	frames := readClips(t, reconnected, func(state receivedClips) bool { return len(state.Clips) == 1 })
 	got := frames.Clips[0]
-	if got.Interrupted || !got.Ready[0] || got.Ready[1] {
+	if !got.HasSource || got.Interrupted || !got.Ready[0] || got.Ready[1] {
 		t.Fatalf("reconnect lost the upload source or committed bitmap: %+v", got)
 	}
 	reconnected.CloseNow()
@@ -43,7 +43,7 @@ func TestUploadResumesMissingChunksAndReloadedUploaderCanFetchCompletedClip(t *t
 	// A document reload has no File reference. The old bitmap remains resumable.
 	reloaded := f.connect(t, host)
 	frames = readClips(t, reloaded, func(state receivedClips) bool { return len(state.Clips) == 1 })
-	if got = frames.Clips[0]; !got.Interrupted || !got.Ready[0] || got.Ready[1] {
+	if got = frames.Clips[0]; got.HasSource || !got.Interrupted || !got.Ready[0] || got.Ready[1] {
 		t.Fatalf("reload did not interrupt the incomplete upload: %+v", got)
 	}
 

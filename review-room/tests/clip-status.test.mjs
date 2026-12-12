@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  clipDuration, displayClipName, formatBytes, measureRate, memberTransfer,
+  rateLifetime, transferEstimate, uploadedBytes,
+} from "../web/clip-status.mjs";
+
+test("compact labels preserve extensions and real names while removing exported batch IDs", () => {
+  assert.equal(displayClipName("B-01-3e4fe7a9-5697-41ab-95f3-03683a935b7a.mp4"), "B-01.mp4");
+  assert.equal(displayClipName("A.mkv"), "A.mkv");
+  assert.equal(displayClipName("对局_2026-12-11_18-11-04.webm"), "对局_2026-12-11_18-11-04.webm");
+  assert.equal(clipDuration(2.989), "00:02");
+  assert.equal(clipDuration(3705), "1:01:45");
+  assert.equal(formatBytes(4194304), "4.2 MB");
+});
+
+test("uploaded bytes use sparse chunks and exact tail size in any completion order", () => {
+  const clip = {size: 6731633, chunkSize: 4194304, ready: [false, true]};
+  assert.equal(uploadedBytes(clip), 2537329);
+  clip.ready[0] = true;
+  assert.equal(uploadedBytes(clip), 6731633);
+});
+
+test("rates use committed byte deltas, expire when idle and clear on completion or reset", () => {
+  const base = measureRate(null, 1000000, 100);
+  assert.equal(transferEstimate(base, 3000000, 100), "");
+  const next = measureRate(base, 3000000, 1100);
+  assert.equal(transferEstimate(next, 3000000, 1100), "2.0 MB/s · 约 2 秒");
+  assert.equal(measureRate(next, 3000000, 6700), next);
+  assert.equal(transferEstimate(next, 3000000, 1100 + rateLifetime), "等待新分片");
+  assert.equal(transferEstimate(next, 0, 1100 + rateLifetime), "");
+  assert.equal(measureRate(next, 0, 7100).rate, undefined);
+});
+
+test("rapid commits are accumulated before a speed is shown", () => {
+  let sample = measureRate(null, 0, 0);
+  sample = measureRate(sample, 1000000, 75);
+  assert.equal(sample.rate, undefined);
+  sample = measureRate(sample, 3000000, 500);
+  assert.equal(sample.rate, 6000000);
+});
+
+test("an early commit followed by idle renders never generates a speed", () => {
+  const initial = measureRate(null, 0, 0);
+  const burst = measureRate(initial, 4194304, 75);
+  const idle = measureRate(burst, 4194304, 8100);
+  assert.equal(transferEstimate(idle, 2000000, 8100), "等待新分片");
+});
+
+test("member transfer status separates original files, cache recovery, waiting and interruptions", () => {
+  const member = {id: "a"};
+  const clip = {size: 1000, progress: {a: 0.25}, uploader: "a", hasSource: true};
+  const view = options => memberTransfer(clip, member, {available: 500, connected: true, downloading: true, ...options});
+  assert.deepEqual(view(), {status: "本地原文件", ready: true});
+  clip.hasSource = false;
+  assert.deepEqual(view(), {status: "下载", bytes: 250, measuring: true});
+  assert.equal(view({downloading: false}).status, "等待下载");
+  assert.equal(view({available: 250}).status, "等待上传");
+  assert.equal(view({connected: false}).status, "等待重连");
+  assert.equal(view({deferred: true}).status, "缓存空间不足");
+  clip.interrupted = true;
+  assert.deepEqual(view(), {status: "待重选原文件"});
+  clip.uploader = "b";
+  assert.deepEqual(view(), {status: "下载", bytes: 250, measuring: true});
+  assert.deepEqual(view({available: 250}), {status: "上传中断", bytes: 250});
+  clip.progress.a = 1;
+  assert.deepEqual(view(), {status: "本地缓存", ready: true});
+});

@@ -16,6 +16,7 @@ import (
 )
 
 type receivedClip struct {
+	HasSource   bool               `json:"hasSource"`
 	Interrupted bool               `json:"interrupted"`
 	ID          string             `json:"id"`
 	Uploader    string             `json:"uploader"`

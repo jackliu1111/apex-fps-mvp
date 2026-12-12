@@ -4,7 +4,6 @@ import (
 	"bufio"
 	"context"
 	"fmt"
-	"io"
 	"net"
 	"net/http"
 	"strings"
@@ -96,37 +95,32 @@ func TestAStalledUploadIsInterruptedWhenFocusMoves(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if _, err := fmt.Fprintf(conn, "PUT %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Length: 5\r\n\r\na",
+	if _, err := fmt.Fprintf(conn, "PUT %s HTTP/1.1\r\nHost: %s\r\nAuthorization: Bearer %s\r\nContent-Length: 5\r\nExpect: 100-continue\r\n\r\n",
 		path, strings.TrimPrefix(f.url, "http://"), host.Token); err != nil {
 		t.Fatal(err)
 	}
-	// A deliberately short, chunked retry only gets "already uploading"
-	// once the first request has obtained its stream lease from the server.
-	deadline := time.Now().Add(clipTestTimeout)
-	for {
-		req, err := http.NewRequestWithContext(t.Context(), "PUT", f.url+path, io.NopCloser(strings.NewReader("xx")))
-		if err != nil {
-			t.Fatal(err)
-		}
-		req.Header.Set("Authorization", "Bearer "+host.Token)
-		resp, err := http.DefaultClient.Do(req)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode == http.StatusConflict {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatal("initial upload did not start")
-		}
-		time.Sleep(time.Millisecond)
+	// net/http sends 100 Continue on the handler's first body read, after it
+	// reserves the chunk. Racing a second PUT against that reservation can
+	// otherwise let the retry win and reject the stalled request itself.
+	conn.SetReadDeadline(time.Now().Add(clipTestTimeout))
+	reader := bufio.NewReader(conn)
+	ready, err := http.ReadResponse(reader, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
+	ready.Body.Close()
+	if ready.StatusCode != http.StatusContinue {
+		t.Fatalf("initial upload returned %d, want 100", ready.StatusCode)
+	}
+	if _, err := conn.Write([]byte("a")); err != nil {
+		t.Fatal(err)
+	}
+	clipRequest(t, f, "PUT", path, host.Token, []byte("retry"), 409)
 
 	sendClipCommand(t, ws, map[string]any{"type": "select_clip", "clipId": next.ID})
 	expectClipFocus(t, ws, next.ID, next.ID, "")
 	conn.SetReadDeadline(time.Now().Add(clipTestTimeout))
-	resp, err := http.ReadResponse(bufio.NewReader(conn), nil)
+	resp, err := http.ReadResponse(reader, nil)
 	if err != nil {
 		t.Fatalf("stalled stream did not end after focus changed: %v", err)
 	}

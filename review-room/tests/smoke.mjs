@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import { readFile, stat } from "node:fs/promises";
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { chromium } from "playwright-core";
 
-const [base, fixture] = process.argv.slice(2);
-if (!base || !fixture) throw new Error("Usage: node review-room/tests/smoke.mjs http://localhost:8080 /path/to/short.mp4");
+const [base, fixture = fileURLToPath(new URL("../../site/demo-apex-clip.mp4", import.meta.url))] = process.argv.slice(2);
+if (!base) throw new Error("Usage: node review-room/tests/smoke.mjs http://localhost:8080 [site/demo-apex-clip.mp4]");
+const edgeEndpoint = process.env.REVIEW_SMOKE_EDGE_CDP?.trim();
+const timeoutMs = Number(process.env.REVIEW_SMOKE_TIMEOUT_MS || 30000);
+assert(Number.isSafeInteger(timeoutMs) && timeoutMs > 0, "REVIEW_SMOKE_TIMEOUT_MS must be a positive integer");
 const {size} = await stat(fixture);
 assert(size > 4 * 1024 * 1024 && size <= 64 * 1024 * 1024,
   "Use a short video between 4 and 64 MiB so at least two chunks can overlap");
@@ -12,13 +16,16 @@ const original = await readFile(fixture);
 const hash = data => createHash("sha256").update(data).digest("hex");
 
 function observe(page) {
-  const observed = { state: null, gets: [], errors: [], sockets: [] };
+  const observed = { state: null, gets: [], errors: [], sockets: [], steps: 0 };
   page.on("pageerror", error => observed.errors.push(error.message));
   page.on("request", request => {
     if (/\/chunks\/\d+$/.test(request.url()) && request.method() === "GET") observed.gets.push(request.url());
   });
   page.on("websocket", socket => {
     observed.sockets.push(socket.url());
+    socket.on("framesent", ({payload}) => {
+      if (JSON.parse(payload.toString()).type === "step") observed.steps++;
+    });
     socket.on("framereceived", ({payload}) => {
       const frame = JSON.parse(payload.toString());
       if (frame.members) observed.state = frame;
@@ -27,8 +34,8 @@ function observe(page) {
   return observed;
 }
 
-async function until(label, predicate, timeout = 15000) {
-  const deadline = Date.now() + timeout;
+async function until(label, predicate) {
+  const deadline = Date.now() + timeoutMs;
   do {
     if (await predicate()) return;
     await new Promise(resolve => setTimeout(resolve, 60));
@@ -49,22 +56,43 @@ const browser = await chromium.launch({
   channel: "chrome",
   args: pin ? ["--ignore-certificate-errors-spki-list=" + pin] : [],
 });
+let host, guest, edge;
 let resumeUpload = () => {};
 try {
   const hostContext = await browser.newContext({viewport: {width: 1440, height: 900}});
-  const guestContext = await browser.newContext({viewport: {width: 1100, height: 820}});
-  const host = await hostContext.newPage();
-  const guest = await guestContext.newPage();
+  if (edgeEndpoint) {
+    edge = await chromium.connectOverCDP(edgeEndpoint, {noDefaults: true, timeout: timeoutMs});
+  }
+  const guestContext = edge ? edge.contexts()[0] : await browser.newContext({viewport: {width: 1100, height: 820}});
+  assert(guestContext, "Edge must have an existing browser context");
+  host = await hostContext.newPage();
+  guest = await guestContext.newPage();
+  for (const page of [host, guest]) page.setDefaultTimeout(timeoutMs);
   const h = observe(host);
   const g = observe(guest);
   await host.goto(base);
   await stage(host, "Host");
-  await guest.goto(await host.locator("#invite").inputValue());
-  await stage(guest, "Guest", await host.locator("#sharePass").inputValue());
+  const cleared = async () => !await host.locator("#invite").inputValue() && !await host.locator("#sharePass").inputValue();
+  assert(await cleared(), "Invitation must stay hidden until requested");
+  await host.locator("#inviteButton").click();
+  await host.locator("#inviteDialog").waitFor();
+  const invite = await host.locator("#invite").inputValue();
+  const pass = await host.locator("#sharePass").inputValue();
+  assert(invite && pass, "Invitation must contain a link and a passphrase");
+  await host.locator("#inviteDialog [data-close]").click();
+  await until("invitation values clear after closing the dialog", cleared);
+  await guest.goto(invite);
+  await stage(guest, "Guest", pass);
   await until("both online", () => h.state?.members.filter(member => member.online).length === 2);
   assert.equal(new URL(g.sockets[0]).protocol, new URL(base).protocol === "https:" ? "wss:" : "ws:");
   assert(await guest.evaluate(() => isSecureContext && !!navigator.storage?.getDirectory));
-  console.log("PASS admission, independent browser contexts, WebSocket and native OPFS");
+  await host.locator("#roster").click();
+  await host.locator("#memberDialog").waitFor();
+  const members = await host.locator("#members li").allTextContents();
+  assert.equal(members.length, 2);
+  assert(members.some(name => name.includes("Host")) && members.some(name => name.includes("Guest")));
+  await host.locator("#memberDialog [data-close]").click();
+  console.log("PASS private invitation, member dialog, WebSocket and native OPFS with", edge ? "Chrome and Edge" : "two Chrome contexts");
 
   await host.locator("#clipPicker").setInputFiles({
     name: "unplayable.mp4", mimeType: "video/mp4", buffer: Buffer.from("not video"),
@@ -111,6 +139,7 @@ try {
   console.log("PASS overlapping upload/download, uploader skips GET, guest OPFS bytes match original SHA-256");
   await host.locator("#playbackRate").selectOption("1");
   await until("host resets playback rate", () => h.state?.playback?.playbackRate === 1);
+  await checkViewingControls(host, h);
   await checkPlaybackAndDrawing(host, guest, g);
   await checkResume(host, guest, h, g);
   await checkLiveReconnect(host, g);
@@ -118,19 +147,77 @@ try {
   assert.deepEqual(g.errors, [], "Guest page errors");
 } finally {
   resumeUpload();
-  await browser.close();
+  const results = await Promise.allSettled([leave(guest), leave(host)]);
+  // CDP close disconnects Playwright. Never close the existing Edge context.
+  await Promise.all([edge?.close(), browser.close()]);
+  for (const result of results) {
+    if (result.status === "rejected") throw result.reason;
+  }
+}
+
+async function leave(page) {
+  if (!page || page.isClosed()) return;
+  try {
+    if (!await page.locator("#room").isVisible()) return;
+    if (await page.locator("dialog[open]").count()) await page.keyboard.press("Escape");
+    if (await page.evaluate(() => !!document.fullscreenElement)) await page.locator("#fullscreen").click();
+    if (await page.locator("body.theater").count()) await page.locator("#theater").click();
+    await page.locator("#leave").click();
+    await page.locator("#entry").waitFor();
+  } finally {
+    await page.close();
+  }
+}
+
+async function checkViewingControls(page, observed) {
+  const steps = observed.steps;
+  const volume = page.locator("#localVolume");
+  const initial = Number(await volume.inputValue());
+  await volume.press("ArrowLeft");
+  assert(Number(await volume.inputValue()) < initial, "Focused range handles arrow keys");
+  await volume.press("ArrowRight");
+  await volume.press("t");
+  assert.equal(await page.locator("body.theater").count(), 0);
+
+  await page.locator("#shortcuts").click();
+  await page.locator("#shortcutDialog").waitFor();
+  assert(await page.locator("#keys").innerText());
+  await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("t");
+  assert.equal(await page.locator("body.theater").count(), 0);
+  await page.keyboard.press("Escape");
+  await page.locator("#shortcutDialog").waitFor({state: "hidden"});
+  assert.equal(observed.steps, steps, "Range and dialog keys must not send a frame step");
+
+  await page.locator("body").click({position: {x: 3, y: 3}});
+  await page.keyboard.press("t");
+  await page.locator("body.theater").waitFor();
+  assert(await page.locator(".review-sidebar").isHidden());
+  await page.keyboard.press("Escape");
+  await page.locator(".review-sidebar").waitFor();
+  await page.keyboard.press("f");
+  await page.waitForFunction(() => document.fullscreenElement?.id === "cinema");
+  await page.locator("#fullscreen").click();
+  await page.waitForFunction(() => !document.fullscreenElement);
+  console.log("PASS focused input and dialog key handling, theater and fullscreen entry and exit");
 }
 
 async function checkPlaybackAndDrawing(host, guest, g) {
   const playback = () => g.state?.playback;
   const playerState = page => page.locator("#player").evaluate(video => ({
     paused: video.paused,
+    seeking: video.seeking,
     time: video.currentTime,
     rate: video.playbackRate,
     volume: video.volume,
     muted: video.muted,
   }));
   await until("both members media ready", () => Object.values(g.state?.clips[0]?.progress ?? {}).filter(x => x === 1).length === 2);
+  for (const page of [host, guest]) {
+    await page.locator(".clip-row.is-active .clip-preview").waitFor();
+    assert.match(await page.locator("#frameStepHint").innerText(), /\b30\s*fps\b/i);
+  }
+  assert(Math.abs(g.state.clips[0].frameRate - 30) < 0.001, "Use the 30 fps site/demo-apex-clip.mp4 fixture");
   await guest.locator("#playToggle").click();
   await until("both players start from guest control", async () =>
     !(await playerState(host)).paused && !(await playerState(guest)).paused);
@@ -144,17 +231,30 @@ async function checkPlaybackAndDrawing(host, guest, g) {
   await host.locator("#playToggle").click();
   await until("both players pause", async () => playback()?.state === "paused" &&
     (await playerState(host)).paused && (await playerState(guest)).paused);
-  const time = playback().mediaTime;
+  async function step(direction, action) {
+    const expected = playback().mediaTime + direction / 30;
+    await action();
+    await until("authoritative frame step of 1/30s", () => Math.abs(playback().mediaTime - expected) < 0.001);
+    await until("both players settle on the selected frame", async () => {
+      const players = await Promise.all([host, guest].map(playerState));
+      return players.every(player => player.paused && !player.seeking && Math.abs(player.time - expected) < 0.001);
+    });
+  }
   await guest.locator("body").click({position: {x: 3, y: 3}});
-  await guest.keyboard.press("ArrowRight");
-  await until("frame step advances exactly 1/60s", () =>
-    Math.abs(playback().mediaTime - time - 1 / 60) < 1e-7);
-  await until("both players seek to frame", async () => Promise.all([host, guest].map(playerState))
-    .then(players => players.every(player => Math.abs(player.time - playback().mediaTime) < 0.04)));
-  console.log("PASS guest can play, host pauses and sets 0.25x, guest frame step advances 1/60s");
+  await step(1, () => guest.keyboard.press("ArrowRight"));
+  await step(-1, () => guest.keyboard.press("ArrowLeft"));
+  await step(1, () => host.locator("#stepForward").click());
+  await step(-1, () => guest.locator("#stepBack").click());
+  console.log("PASS thumbnails, shared play/pause and 0.25x, 30 fps keyboard and button steps within 1 ms on both players");
 
   // Exercise different render shapes with actual pillarboxing on the guest.
-  await guest.locator("#videoStage").evaluate(stage => { stage.style.aspectRatio = "21 / 9"; });
+  const wideStage = () => guest.locator("#videoStage").evaluate(stage => {
+    stage.style.flex = "none";
+    stage.style.aspectRatio = "21 / 9";
+    const box = stage.getBoundingClientRect();
+    return Math.abs(box.width / box.height - 21 / 9) < 0.01;
+  });
+  assert(await wideStage(), "Guest uses a 21:9 video stage");
   await host.locator("#brushToggle").click();
   const content = page => page.locator("#player").evaluate(video => {
     const box = video.getBoundingClientRect();
@@ -189,7 +289,7 @@ async function checkPlaybackAndDrawing(host, guest, g) {
     g.state?.members.some(item => item.id === member.id && item.online) &&
     guest.locator("#player").evaluate(video => video.videoWidth > 0 && video.readyState >= 2));
   assert.equal(g.gets.length, downloads, "Refreshing the guest reuses complete OPFS cache");
-  await guest.locator("#videoStage").evaluate(stage => { stage.style.aspectRatio = "21 / 9"; });
+  assert(await wideStage(), "Guest restores the 21:9 test layout after reload");
   await until("paused stroke survives refresh", () => paintedAt(guest));
   await host.locator("#playToggle").click();
   await until("playback clears the stroke", async () => !(await paintedAt(guest)));

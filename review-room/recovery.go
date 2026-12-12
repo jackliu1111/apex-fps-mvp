@@ -21,8 +21,8 @@ func (r *room) setUploadSources(m *member, ids []string) bool {
 	for _, c := range r.clips {
 		if c.Uploader == m.ID {
 			source := slices.Contains(ids, c.ID)
-			changed = changed || c.hasSource != source
-			c.hasSource = source
+			changed = changed || c.HasSource != source
+			c.HasSource = source
 		}
 	}
 	return changed

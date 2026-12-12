@@ -1,3 +1,4 @@
+import {parseInvitation} from "./invitation.mjs";
 import {mountClips} from "./clips.mjs";
 import {mountPlayback} from "./playback-controls.mjs";
 import {mountBrush} from "./brush.mjs";
@@ -5,6 +6,7 @@ import {mountBrush} from "./brush.mjs";
 const byId = id => document.getElementById(id);
 const entry = byId("entry"), room = byId("room"), status = byId("status"), notice = byId("notice");
 let roomId = new URLSearchParams(location.search).get("room");
+const joining = () => !!roomId || new URLSearchParams(location.search).get("join") === "1";
 const storageKey = () => "review-room.session." + roomId;
 const keyName = "review-room.create-key";
 const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_EXPIRED = 4004;
@@ -52,24 +54,72 @@ async function request(path, options) {
   return data;
 }
 
+function entryError(message) {
+  byId("entryError").textContent = message;
+  byId("entryError").hidden = !message;
+}
+
+function resetRoomUI() {
+  room.hidden = byId("crew").hidden = true;
+  byId("back").hidden = false;
+  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  byId("invite").value = byId("sharePass").value = "";
+  byId("pass").value = byId("key").value = "";
+  byId("members").replaceChildren();
+  byId("avatars").replaceChildren();
+  lastRoster = "";
+}
+
 function showEntry(message = "") {
-  room.hidden = true;
+  resetRoomUI();
   entry.hidden = false;
-  byId("title").textContent = roomId ? "加入复盘房" : "创建复盘房";
-  byId("submit").textContent = roomId ? "进入房间" : "创建房间";
-  byId("keyField").hidden = !keyRequired || !!roomId;
+  const join = joining();
+  byId("title").textContent = join ? "加入复盘房" : "创建复盘房";
+  byId("submit").textContent = join ? "进入房间" : "创建房间";
+  byId(join ? "createTab" : "joinTab").removeAttribute("aria-current");
+  byId(join ? "joinTab" : "createTab").setAttribute("aria-current", "page");
+  byId("keyField").hidden = !keyRequired || join;
   byId("key").required = !byId("keyField").hidden;
-  byId("passField").hidden = !roomId;
-  byId("pass").required = !!roomId;
-  byId("home").hidden = !roomId;
-  status.textContent = message;
+  if (byId("key").required) byId("key").value = readStorage(localStorage, keyName) || "";
+  byId("inviteField").hidden = !join || !!roomId;
+  byId("roomLink").required = !byId("inviteField").hidden;
+  byId("passField").hidden = !join;
+  byId("pass").required = join;
+  status.textContent = "";
+  entryError(message);
 }
 
 function showExpired(message) {
-  room.hidden = true;
+  resetRoomUI();
   entry.hidden = true;
   byId("home").hidden = false;
   status.textContent = message;
+}
+
+let lastRoster;
+function renderMembers({members, host}) {
+  const signature = JSON.stringify([host, members]);
+  if (signature === lastRoster) return;
+  lastRoster = signature;
+  const avatars = [];
+  byId("members").replaceChildren(...members.map(member => {
+    const avatar = document.createElement("span");
+    avatar.className = "avatar";
+    avatar.style.setProperty("--member-color", member.color);
+    avatar.textContent = Array.from(member.name)[0];
+    avatar.setAttribute("aria-hidden", "true");
+    if (member.online) avatars.push(avatar.cloneNode(true));
+    const li = document.createElement("li");
+    li.classList.toggle("offline", !member.online);
+    li.append(avatar, member.name +
+      (member.id === session.member ? "（我）" : "") +
+      (member.id === host ? " · 房主" : "") +
+      (member.online ? "" : member.pending ? "（进房中）" : "（重连中）"));
+    return li;
+  }));
+  byId("avatars").replaceChildren(...avatars);
+  byId("count").textContent = avatars.length + " / 6";
+  byId("roster").title = avatars.length + " 人在线，共占用 " + members.length + " 个席位";
 }
 
 function send(command) {
@@ -105,29 +155,16 @@ function connect() {
     }
     retryDelay = 400;
     entry.hidden = byId("home").hidden = true;
-    room.hidden = false;
-    status.textContent = "";
+    byId("crew").hidden = room.hidden = false;
+    byId("back").hidden = true;
+    room.classList.remove("disconnected");
+    byId("connection").textContent = "已连接";
+    if (!leaving) status.textContent = "";
     clips ??= mountClips({session, player: byId("player"), request, send, showNotice});
     playback.updateSnapshot(state);
     clips.update(state);
     brush.updateSnapshot(state);
-    byId("invite").value = new URL(session.invite, location.origin).href;
-    byId("sharePass").value = session.pass;
-    let online = 0;
-    byId("members").replaceChildren(...state.members.map(member => {
-      if (member.online) online++;
-      const li = document.createElement("li");
-      li.style.setProperty("--member-color", member.color);
-      li.classList.toggle("offline", !member.online);
-      li.textContent = member.name +
-        (member.id === session.member ? "（我）" : "") +
-        (member.id === state.host ? " · 房主" : "") +
-        (member.online ? "" : member.pending ? "（进房中）" : "（重连中）");
-      return li;
-    }));
-    byId("count").textContent = online === state.members.length
-      ? `${state.members.length} / 6`
-      : `${online} 在线 · ${state.members.length} / 6 席位`;
+    renderMembers(state);
   };
   ws.onclose = ({code}) => {
     // While leaving, the server ends this socket with 4001; don't flash the re-entry form.
@@ -150,24 +187,44 @@ function connect() {
       }
       return;
     }
+    room.classList.add("disconnected");
+    byId("connection").textContent = "正在重连";
     status.textContent = "连接中断，正在重连…";
     timer = setTimeout(connect, retryDelay);
     retryDelay = Math.min(retryDelay * 2, 3000);
   };
 }
 
-document.querySelector("form").onsubmit = async event => {
+byId("roomLink").onpaste = event => {
+  const invitation = parseInvitation(event.clipboardData.getData("text"), location.origin);
+  if (!invitation) return;
   event.preventDefault();
+  byId("roomLink").value = invitation.link;
+  byId("pass").value = invitation.pass || "";
+  entryError("");
+};
+
+byId("entryForm").onsubmit = async event => {
+  event.preventDefault();
+  const join = joining();
+  const target = roomId || parseInvitation(byId("roomLink").value, location.origin)?.room;
+  if (join && !target) {
+    entryError("请粘贴有效的复盘房邀请链接");
+    byId("roomLink").focus();
+    return;
+  }
+  entryError("");
   // Start actual unmuted playback on the persistent player inside the gesture.
   const audio = byId("player").play().then(() => true, () => false);
   byId("submit").disabled = true;
   try {
-    const path = roomId ? `/api/rooms/${encodeURIComponent(roomId)}/join` : "/api/rooms";
+    const path = join ? `/api/rooms/${encodeURIComponent(target)}/join` : "/api/rooms";
     session = await request(path, {
       method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({name: byId("name").value, key: byId("key").value, pass: byId("pass").value})
+      body: JSON.stringify({name: byId("name").value, [join ? "pass" : "key"]: byId(join ? "pass" : "key").value})
     });
-    if (!roomId && keyRequired) writeStorage(localStorage, keyName, byId("key").value);
+    if (!join && keyRequired) writeStorage(localStorage, keyName, byId("key").value);
+    byId("pass").value = byId("key").value = byId("roomLink").value = "";
     roomId = session.room;
     writeStorage(sessionStorage, storageKey(), JSON.stringify(session));
     history.replaceState(null, "", session.invite);
@@ -176,7 +233,7 @@ document.querySelector("form").onsubmit = async event => {
     connect();
     byId("audioWarning").hidden = await audio;
   } catch (error) {
-    status.textContent = error.message;
+    entryError(error.message);
   } finally {
     byId("submit").disabled = false;
   }
@@ -193,6 +250,28 @@ byId("unlockAudio").onclick = async () => {
   }
 };
 
+byId("chooseVideo").onclick = () => byId("addClips").click();
+byId("roster").onclick = () => byId("memberDialog").showModal();
+byId("shortcuts").onclick = () => byId("shortcutDialog").showModal();
+byId("inviteButton").onclick = () => {
+  byId("invite").value = new URL(session.invite, location.origin).href;
+  byId("sharePass").value = session.pass;
+  byId("copyResult").textContent = "";
+  byId("inviteDialog").showModal();
+};
+byId("inviteDialog").onclose = () => {
+  byId("invite").value = byId("sharePass").value = "";
+};
+for (const dialog of document.querySelectorAll("dialog")) {
+  dialog.querySelector("[data-close]").onclick = () => dialog.close();
+  dialog.onclick = event => {
+    if (event.target !== dialog) return;
+    const box = dialog.getBoundingClientRect();
+    if (event.clientX < box.left || event.clientX > box.right ||
+        event.clientY < box.top || event.clientY > box.bottom) dialog.close();
+  };
+}
+
 for (const id of ["invite", "sharePass"]) {
   byId(id).onfocus = event => event.target.select();
 }
@@ -200,9 +279,9 @@ for (const id of ["invite", "sharePass"]) {
 byId("copy").onclick = async () => {
   try {
     await navigator.clipboard.writeText(byId("invite").value + "\n房间口令：" + session.pass);
-    showNotice("已复制邀请信息");
+    byId("copyResult").textContent = "已复制邀请信息";
   } catch {
-    showNotice("请选中邀请链接和口令后复制");
+    byId("copyResult").textContent = "请分别选中邀请链接和口令后复制";
   }
 };
 
@@ -210,6 +289,7 @@ byId("leave").onclick = async () => {
   const button = byId("leave");
   button.disabled = true;
   leaving = true;
+  status.textContent = "正在离开房间…";
   clearTimeout(timer);
   try {
     await request(`/api/rooms/${encodeURIComponent(roomId)}/leave`, {
@@ -230,6 +310,7 @@ byId("leave").onclick = async () => {
   old?.close();
   brush.disconnect();
   playback.clearRoom();
+  status.textContent = "正在清理本地缓存…";
   await clips?.dispose();
   removeStorage(sessionStorage, storageKey());
   location.replace("/");
@@ -241,12 +322,11 @@ if (session) {
     () => { byId("audioWarning").hidden = true; },
     () => { byId("audioWarning").hidden = false; }
   );
-} else if (roomId) {
+} else if (joining()) {
   showEntry();
 } else {
   try {
     keyRequired = (await request("/api/config")).keyRequired;
-    if (keyRequired) byId("key").value = readStorage(localStorage, keyName) || "";
     showEntry();
   } catch {
     status.textContent = "无法连接复盘房服务，请刷新重试";

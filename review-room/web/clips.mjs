@@ -1,9 +1,9 @@
+import {createClipLibrary} from "./clip-library.mjs";
 import {fingerprintVideo} from "./file-fingerprint.mjs";
 import {inspectVideo, mediaType} from "./media-preflight.mjs";
 import {chunkRange, createChunkQueue} from "./transfer.mjs";
 
 const byId = id => document.getElementById(id);
-const percent = value => Math.floor(value * 100) + "%";
 
 export function mountClips({session, player, request, send, showNotice}) {
   const base = `/api/rooms/${session.room}/clips`;
@@ -13,15 +13,32 @@ export function mountClips({session, player, request, send, showNotice}) {
   const uploaded = new Map();
   const mediaProgress = new Map();
   const reportedProgress = new Map();
-  const rows = new Map();
-  const list = byId("clipList");
   const picker = byId("clipPicker");
   const add = byId("addClips");
+  const choose = byId("chooseVideo");
   const drop = byId("room");
-  let state, worker, workerPlan, source, sourceUrl, readyClip, dragged, resolveClose;
+  let state, worker, workerPlan, source, sourceUrl, readyClip, resolveClose;
   let connected = false;
   let disposed = false;
   let adding = false;
+
+  const library = createClipLibrary({
+    session, localFiles, cachedFiles, mediaProgress, send,
+    async resumeUpload(id, file) {
+      try {
+        await restoreSource(id, file);
+      } catch (error) {
+        if (!disposed) showNotice(error.message);
+      }
+    },
+    removeClip(id) {
+      localFiles.delete(id);
+      cachedFiles.delete(id);
+      mediaProgress.delete(id);
+      reportedProgress.delete(id);
+      uploaded.delete(id);
+    },
+  });
 
   const uploadQueue = createChunkQueue(3, async ({clip, index, file}, signal) => {
     const [start, end] = chunkRange(clip, index);
@@ -57,10 +74,18 @@ export function mountClips({session, player, request, send, showNotice}) {
   function setPlayer() {
     const id = state?.activeClip;
     const file = localFiles.get(id) || cachedFiles.get(id);
-    byId("mediaStatus").hidden = Boolean(file);
     const active = state?.clips.find(clip => clip.id === id);
-    byId("mediaStatus").textContent = active?.interrupted ? "当前复盘片段上传中断，等待上传者重选原文件" :
-      id ? "当前复盘片段正在传输…" : "添加视频开始联机复盘";
+    const empty = byId("emptyStage");
+    const status = byId("mediaStatus");
+    if (empty.hidden !== Boolean(active)) empty.hidden = Boolean(active);
+    const hideStatus = !active || Boolean(file);
+    if (status.hidden !== hideStatus) status.hidden = hideStatus;
+    if (active && !file) {
+      const message = active.interrupted ? "上传中断，等待上传者重选原文件" :
+        mediaProgress.get(id)?.deferred ? "本地缓存空间不足" :
+        id === state.downloadFocus ? "当前复盘片段正在传输…" : "等待传输…";
+      if (status.textContent !== message) status.textContent = message;
+    }
     if (file === source && (!file || readyClip === id)) return;
     source = file;
     readyClip = file ? id : null;
@@ -90,11 +115,13 @@ export function mountClips({session, player, request, send, showNotice}) {
             if (!state.clips.some(clip => clip.id === data.id)) break;
             cachedFiles.set(data.id, data.file);
             setPlayer();
+            library.render(state, connected);
             break;
           case "progress":
             if (state.clips.some(clip => clip.id === data.id)) postProgress(data.id, data.progress, data.deferred);
             break;
           case "evicted":
+            library.cancelPreview(data.id);
             cachedFiles.delete(data.id);
             setPlayer();
             break;
@@ -123,148 +150,18 @@ export function mountClips({session, player, request, send, showNotice}) {
     worker?.postMessage(update);
   }
 
-  function createRow(id) {
-    const row = document.createElement("li");
-    row.className = "clip-row";
-    row.draggable = true;
-    row.dataset.clipId = id;
-
-    const select = document.createElement("button");
-    select.type = "button";
-    select.className = "clip-select secondary";
-    select.onclick = () => send({type: "select_clip", clipId: id});
-    const name = document.createElement("strong");
-    const info = document.createElement("small");
-    select.append(name, info);
-
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "secondary";
-    remove.textContent = "删除";
-    remove.onclick = () => send({type: "delete_clip", clipId: id});
-
-    const resume = document.createElement("button");
-    resume.type = "button";
-    resume.className = "secondary";
-    resume.textContent = "重选原文件";
-    const resumePicker = document.createElement("input");
-    resumePicker.type = "file";
-    resumePicker.accept = ".mp4,.webm,.mkv";
-    resumePicker.className = "resume-picker";
-    resumePicker.hidden = true;
-    const elements = {row, select, name, info, remove, resume, checkingSource: false};
-    resume.onclick = () => resumePicker.click();
-    resumePicker.onchange = async () => {
-      const [file] = resumePicker.files;
-      resumePicker.value = "";
-      if (!file || !connected || disposed || resume.disabled) return;
-      elements.checkingSource = true;
-      resume.disabled = true;
-      try {
-        await resumeUpload(id, file);
-      } catch (error) {
-        showNotice(error.message);
-      } finally {
-        elements.checkingSource = false;
-        resume.disabled = !connected;
-      }
-    };
-
-    row.ondragstart = event => {
-      dragged = id;
-      event.dataTransfer.setData("text/plain", id);
-      event.dataTransfer.effectAllowed = "move";
-    };
-    row.ondragover = event => {
-      if (!dragged || dragged === id) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
-    };
-    row.ondragend = () => { dragged = null; };
-    row.ondrop = event => {
-      if (!dragged || dragged === id) return;
-      event.preventDefault();
-      const ids = state.clips.map(clip => clip.id);
-      const from = ids.indexOf(dragged);
-      const to = ids.indexOf(id);
-      if (from >= 0 && to >= 0) {
-        ids.splice(from, 1);
-        ids.splice(to, 0, dragged);
-        send({type: "reorder_clips", clipIds: ids});
-      }
-      dragged = null;
-    };
-    row.append(select, resume, resumePicker, remove);
-    return elements;
-  }
-
-  function renderList() {
-    const ids = new Set(state.clips.map(clip => clip.id));
-    for (const [id, {row}] of rows) {
-      if (!ids.has(id)) {
-        row.remove();
-        rows.delete(id);
-        localFiles.delete(id);
-        cachedFiles.delete(id);
-        mediaProgress.delete(id);
-        reportedProgress.delete(id);
-        uploaded.delete(id);
-      }
-    }
-    state.clips.forEach((clip, index) => {
-      let elements = rows.get(clip.id);
-      if (!elements) {
-        elements = createRow(clip.id);
-        rows.set(clip.id, elements);
-      }
-      const {row, name, info, select, remove, resume} = elements;
-      const active = clip.id === state.activeClip;
-      name.textContent = clip.name;
-      const count = clip.ready.filter(Boolean).length;
-      const progress = percent(count / clip.ready.length);
-      info.textContent = count === clip.ready.length ? "已上传" :
-        (clip.interrupted ? "上传中断 · " : "上传 ") + progress;
-      resume.hidden = !clip.interrupted || clip.uploader !== session.member || localFiles.has(clip.id);
-      select.setAttribute("aria-pressed", String(active));
-      select.disabled = !connected;
-      remove.disabled = !connected;
-      remove.hidden = session.member !== state.host && session.member !== clip.uploader;
-      resume.disabled = !connected || elements.checkingSource;
-      row.draggable = connected;
-      const previous = list.children[index];
-      if (previous !== row) list.insertBefore(row, previous || null);
-    });
-
-    const active = state.clips.find(clip => clip.id === state.activeClip);
-    const readiness = byId("clipReadiness");
-    readiness.hidden = !active;
-    if (!active) return;
-    const members = state.members.filter(member => member.online);
-    const count = members.filter(member => active.progress[member.id] === 1).length;
-    byId("readinessSummary").textContent = `${count}/${members.length} 媒体就绪`;
-    byId("readinessMembers").replaceChildren(...members.map(member => {
-      const li = document.createElement("li");
-      li.style.setProperty("--member-color", member.color);
-      const progress = active.progress[member.id] ?? 0;
-      const name = document.createElement("span");
-      name.textContent = member.name + (member.id === session.member ? "（我）" : "");
-      const label = document.createElement("small");
-      label.textContent = progress === 1 ? "已就绪" : percent(progress);
-      li.append(name, label);
-      return li;
-    }));
-  }
-
   function attachSource(id, file) {
     localFiles.set(id, file);
     uploaded.set(id, new Set());
     if (connected) send({type: "upload_sources", clipIds: [...localFiles.keys()]});
     postProgress(id, 1);
+    if (state.clips.some(clip => clip.id === id)) library.render(state, connected);
     planUploads();
     setPlayer();
   }
 
-  async function resumeUpload(id, file) {
+  async function restoreSource(id, file) {
+    if (disposed || !connected) return;
     const clip = state.clips.find(item => item.id === id);
     if (!clip || clip.size !== file.size) throw new Error("所选文件与原文件不一致，请重新选择");
     const fingerprint = await fingerprintVideo(file);
@@ -278,13 +175,23 @@ export function mountClips({session, player, request, send, showNotice}) {
 
   async function addFiles(files) {
     if (!connected || adding || disposed) return;
-    adding = add.disabled = true;
+    adding = choose.disabled = add.disabled = true;
     const messages = [];
     try {
       for (const file of files) {
+        if (disposed || !connected) break;
+        byId("clipMessages").textContent = "正在校验 " + file.name;
+        byId("clipMessages").hidden = false;
         try {
           const {metadata, warning} = await inspectVideo(file);
-          const fingerprint = await fingerprintVideo(file);
+          let lastPercent = -1;
+          const fingerprint = await fingerprintVideo(file, bytes => {
+            if (disposed) throw new Error("已退出复盘房");
+            const percent = Math.floor(bytes * 100 / file.size);
+            if (lastPercent === percent) return;
+            byId("clipMessages").textContent = "正在校验 " + percent + "% · " + file.name;
+            lastPercent = percent;
+          });
           if (disposed || !connected) break;
           const clip = await request(base, {
             method: "POST", headers: {...headers, "Content-Type": "application/json"},
@@ -297,11 +204,12 @@ export function mountClips({session, player, request, send, showNotice}) {
           messages.push(`${file.name}：${error.message}`);
         }
       }
+      if (disposed) return;
       byId("clipMessages").textContent = messages.join("\n");
       byId("clipMessages").hidden = messages.length === 0;
     } finally {
       adding = false;
-      add.disabled = !connected;
+      if (!disposed) choose.disabled = add.disabled = !connected;
     }
   }
 
@@ -338,8 +246,8 @@ export function mountClips({session, player, request, send, showNotice}) {
         startWorker();
         worker?.postMessage({type: "resume"});
       }
-      add.disabled = adding;
-      renderList();
+      choose.disabled = add.disabled = adding;
+      library.render(state, connected);
       for (const clip of state.clips) {
         const update = mediaProgress.get(clip.id);
         if (update) postProgress(clip.id, update.progress, update.deferred);
@@ -350,8 +258,8 @@ export function mountClips({session, player, request, send, showNotice}) {
     },
     stop() {
       connected = false;
-      add.disabled = true;
-      if (state) renderList();
+      choose.disabled = add.disabled = true;
+      if (state) library.render(state, connected);
       planUploads();
       worker?.postMessage({type: "pause"});
     },
@@ -359,6 +267,16 @@ export function mountClips({session, player, request, send, showNotice}) {
       disposed = true;
       connected = false;
       add.onclick = picker.onchange = drop.ondragover = drop.ondrop = null;
+      // A replaced seat can rejoin this page before its old worker shuts down.
+      // Release shared controls synchronously to keep the new session intact.
+      library.close();
+      localFiles.clear();
+      cachedFiles.clear();
+      state = null;
+      setPlayer();
+      byId("clipMessages").textContent = "";
+      byId("clipMessages").hidden = true;
+      if (worker) worker.onerror = null;
       await uploadQueue.close();
       if (worker) {
         await new Promise(resolve => {
@@ -368,8 +286,6 @@ export function mountClips({session, player, request, send, showNotice}) {
         });
         worker.terminate();
       }
-      state = null;
-      setPlayer();
     },
   };
 }

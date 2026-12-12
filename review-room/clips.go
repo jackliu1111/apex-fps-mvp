@@ -21,11 +21,12 @@ const (
 )
 
 type clipMetadata struct {
-	Name     string  `json:"name"`
-	Size     int64   `json:"size"`
-	Duration float64 `json:"duration"`
-	Width    int     `json:"width"`
-	Height   int     `json:"height"`
+	Name      string  `json:"name"`
+	Size      int64   `json:"size"`
+	Duration  float64 `json:"duration"`
+	Width     int     `json:"width"`
+	Height    int     `json:"height"`
+	FrameRate float64 `json:"frameRate,omitempty"`
 }
 
 type publicClip struct {
@@ -36,12 +37,12 @@ type publicClip struct {
 	Ready       []bool             `json:"ready"`
 	Progress    map[string]float64 `json:"progress"`
 	Interrupted bool               `json:"interrupted"`
+	HasSource   bool               `json:"hasSource"`
 }
 
 type clip struct {
 	publicClip
 	fingerprint string
-	hasSource   bool
 	openFiles   int
 	unlinked    bool
 	removing    bool
@@ -112,7 +113,8 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	extension := strings.ToLower(filepath.Ext(metadata.Name))
 	if !slices.Contains([]string{".mp4", ".webm", ".mkv"}, extension) ||
 		len(metadata.Name) > 1024 || metadata.Size <= 0 ||
-		metadata.Duration <= 0 || metadata.Width <= 0 || metadata.Height <= 0 {
+		metadata.Duration <= 0 || metadata.Width <= 0 || metadata.Height <= 0 ||
+		(metadata.FrameRate != 0 && (metadata.FrameRate < 1 || metadata.FrameRate > 1000)) {
 		reject(w, http.StatusBadRequest, "无效的复盘片段信息")
 		return
 	}
@@ -149,11 +151,11 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	count := (metadata.Size + chunkBytes - 1) / chunkBytes
 	view := publicClip{
 		clipMetadata: metadata, ID: id, Uploader: m.ID, ChunkSize: chunkBytes,
-		Ready: make([]bool, count), Progress: map[string]float64{},
+		Ready: make([]bool, count), Progress: map[string]float64{}, HasSource: input.Fingerprint == "",
 	}
 	r.clips = append(r.clips, &clip{
 		publicClip: view, path: path, writing: make([]bool, count), deferred: make(map[string]bool),
-		fingerprint: input.Fingerprint, hasSource: input.Fingerprint == "",
+		fingerprint: input.Fingerprint,
 	})
 	if r.activeClip == "" {
 		r.activeClip = id

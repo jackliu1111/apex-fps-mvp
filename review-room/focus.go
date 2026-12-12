@@ -33,7 +33,7 @@ func (c *clip) fullyUploaded() bool {
 }
 
 func (r *room) canUpload(c *clip) bool {
-	if c.removing || c.fullyUploaded() || !c.hasSource {
+	if c.removing || c.fullyUploaded() || !c.HasSource {
 		return false
 	}
 	for _, m := range r.members {
@@ -61,7 +61,7 @@ func (r *room) needsDownload(c *clip, foreground, uploading bool) bool {
 		target = float64(available) / float64(c.Size)
 	}
 	for _, m := range r.members {
-		skipOwner := m.ID == c.Uploader && (!complete || c.hasSource)
+		skipOwner := m.ID == c.Uploader && (!complete || c.HasSource)
 		if m.peer != nil && !skipOwner && c.Progress[m.ID] < target &&
 			(foreground || !c.deferred[m.ID]) {
 			return true

@@ -10,9 +10,9 @@ export function mediaType(name) {
 
 const text = new TextDecoder("ascii");
 
-async function* atoms(file, start, end) {
+async function* atoms(read, start, end) {
   while (start + 8 <= end) {
-    const bytes = await file.slice(start, Math.min(start + 16, end)).arrayBuffer();
+    const bytes = await read(start, Math.min(start + 16, end));
     const header = new DataView(bytes);
     const type = text.decode(bytes.slice(4, 8));
     let size = header.getUint32(0);
@@ -30,29 +30,122 @@ async function* atoms(file, start, end) {
   }
 }
 
-async function findAtom(file, parent, type) {
-  for await (const atom of atoms(file, parent.start, parent.end)) {
+async function findAtom(read, parent, type) {
+  for await (const atom of atoms(read, parent.start, parent.end)) {
     if (atom.type === type) return atom;
   }
 }
 
-async function hasH264(file) {
-  const movie = await findAtom(file, {start: 0, end: file.size}, "moov");
-  if (!movie) return false;
-  // Each video track lists its codec with a four-character sample entry.
-  for await (const track of atoms(file, movie.start, movie.end)) {
-    if (track.type !== "trak") continue;
-    let atom = track;
-    for (const type of ["mdia", "minf", "stbl", "stsd"]) {
-      atom = await findAtom(file, atom, type);
-      if (!atom) break;
-    }
-    if (!atom) continue;
-    for await (const entry of atoms(file, atom.start + 8, atom.end)) {
-      if (entry.type === "avc1" || entry.type === "avc3") return true;
-    }
+// Read the video track's time scale and decoding-time runs, not the movie
+// duration (which can include audio padding). VFR gets the average cadence.
+async function mp4Rate(read, media, table) {
+  const mdhd = await findAtom(read, media, "mdhd");
+  const stts = await findAtom(read, table, "stts");
+  if (!mdhd || !stts || stts.end - stts.start < 16 || stts.end - stts.start > 1024 * 1024) return;
+  const header = new DataView(await read(mdhd.start, Math.min(mdhd.end, mdhd.start + 24)));
+  if (!header.byteLength || header.getUint8(0) > 1) return;
+  const scaleOffset = header.getUint8(0) === 1 ? 20 : 12;
+  if (header.byteLength < scaleOffset + 4) return;
+  const scale = header.getUint32(scaleOffset);
+  return frameRateFromSampleTimes(scale, new DataView(await read(stts.start, stts.end)));
+}
+
+export function frameRateFromSampleTimes(scale, runs) {
+  if (!scale || runs.byteLength < 16 || runs.getUint8(0) !== 0) return;
+  const count = runs.getUint32(4);
+  if (8 + count * 8 > runs.byteLength) return;
+  let frames = 0, ticks = 0;
+  for (let i = 0; i < count; i++) {
+    const samples = runs.getUint32(8 + i * 8);
+    const delta = runs.getUint32(12 + i * 8);
+    if (!samples || !delta) return;
+    frames += samples;
+    ticks += samples * delta;
   }
-  return false;
+  if (ticks && Number.isSafeInteger(ticks)) return scale * frames / ticks;
+}
+
+async function mp4Info(file) {
+  // Cap header seeks even if a file has a long chain of empty atoms.
+  let budget = 512;
+  const read = (start, end) => {
+    if (--budget < 0) throw new Error("视频元数据过多");
+    return file.slice(start, end).arrayBuffer();
+  };
+  const movie = await findAtom(read, {start: 0, end: file.size}, "moov");
+  if (!movie) return {};
+  for await (const track of atoms(read, movie.start, movie.end)) {
+    if (track.type !== "trak") continue;
+    const media = await findAtom(read, track, "mdia");
+    const handler = media && await findAtom(read, media, "hdlr");
+    if (!handler || handler.end - handler.start < 12 ||
+        text.decode(await read(handler.start + 8, handler.start + 12)) !== "vide") continue;
+    const info = await findAtom(read, media, "minf");
+    const table = info && await findAtom(read, info, "stbl");
+    if (!table) continue;
+    const description = await findAtom(read, table, "stsd");
+    let h264 = false;
+    if (description) {
+      for await (const entry of atoms(read, description.start + 8, description.end)) {
+        if (entry.type === "avc1" || entry.type === "avc3") h264 = true;
+      }
+    }
+    return {h264, frameRate: await mp4Rate(read, media, table)};
+  }
+  return {};
+}
+
+// Matroska and WebM declare the default frame duration in nanoseconds.
+// Walk EBML headers only within the first MiB, never the media clusters.
+function* elements(bytes) {
+  for (let pos = 0; pos < bytes.length;) {
+    // Each variable-length integer starts with (length − 1) zero bits.
+    const idLength = Math.clz32(bytes[pos]) - 23;
+    if (idLength > 4 || pos + idLength >= bytes.length) return;
+    let id = 0;
+    for (let i = 0; i < idLength; i++) id = id * 256 + bytes[pos++];
+    const sizeLength = Math.clz32(bytes[pos]) - 23;
+    if (sizeLength > 8 || pos + sizeLength > bytes.length) return;
+    let size = bytes[pos++] & (255 >> sizeLength);
+    for (let i = 1; i < sizeLength; i++) size = size * 256 + bytes[pos++];
+    // A Segment can have unknown size (all value bits are 1).
+    const end = size === 2 ** (sizeLength * 7) - 1 ? bytes.length : Math.min(bytes.length, pos + size);
+    if (pos + size > bytes.length && id !== 0x18538067 && id !== 0x1654ae6b) return;
+    yield {id, data: bytes.subarray(pos, end)};
+    pos = end;
+  }
+}
+
+function matroskaRate(bytes) {
+  const child = (parent, id) => {
+    for (const element of elements(parent)) {
+      if (element.id === id) return element.data;
+    }
+  };
+  const unsigned = data => data?.length && data.length <= 8
+    ? data.reduce((n, b) => n * 256 + b, 0)
+    : 0;
+  const segment = child(bytes, 0x18538067);
+  const tracks = segment && child(segment, 0x1654ae6b);
+  if (!tracks) return;
+  for (const {id, data} of elements(tracks)) {
+    if (id !== 0xae || unsigned(child(data, 0x83)) !== 1) continue;
+    const duration = unsigned(child(data, 0x23e383));
+    if (duration) return 1e9 / duration;
+  }
+}
+
+export async function videoTrackInfo(file, type) {
+  try {
+    const info = type === "video/mp4" ? await mp4Info(file) : {
+      frameRate: matroskaRate(new Uint8Array(await file.slice(0, 1024 * 1024).arrayBuffer())),
+    };
+    if (!(info.frameRate >= 1 && info.frameRate <= 1000)) delete info.frameRate;
+    return info;
+  } catch {
+    // Unrecognized metadata must not reject media the browser can decode.
+    return {};
+  }
 }
 
 export async function inspectVideo(file) {
@@ -83,10 +176,8 @@ export async function inspectVideo(file) {
       };
       player.src = url;
     });
-    return {
-      metadata,
-      warning: type !== "video/mp4" || !await hasH264(file).catch(() => false),
-    };
+    const {frameRate, h264} = await videoTrackInfo(file, type);
+    return {metadata: {...metadata, frameRate}, warning: !h264};
   } finally {
     player.onloadeddata = player.onerror = null;
     player.removeAttribute("src");

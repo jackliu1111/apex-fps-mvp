@@ -1,5 +1,9 @@
 import {createPlaybackSync} from "./playback.mjs";
 
+import {icon} from "./icons.mjs";
+import {displayClipName} from "./clip-status.mjs";
+import {mountViewing} from "./viewing.mjs";
+
 const byId = id => document.getElementById(id);
 const now = () => performance.timeOrigin + performance.now();
 const actionLabels = {
@@ -26,6 +30,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   const wait = byId("playbackWait");
   const time = byId("playbackTime");
   const action = byId("playbackAction");
+  let previousClip, nextClip, pingTimer;
   let clip, onlineMembers = [], connected = false, scrubbing = false, clockSamples = 0, noticeTimer;
 
   const sync = createPlaybackSync({
@@ -44,6 +49,8 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     if (connected && clip) send({type, clipId: clip.id, ...fields});
   }
 
+  const updateView = mountViewing({command, showNotice, position: () => sync.targetTime(clip.duration)});
+
   function updateTime() {
     if (!clip) return;
     if (!scrubbing) {
@@ -52,22 +59,37 @@ export function mountPlayback({player, send, localClip, showNotice}) {
         : sync.targetTime(clip.duration);
       seek.value = position;
     }
+    seek.style.setProperty("--position", 100 * Number(seek.value) / clip.duration + "%");
     time.value = `${formatTime(Number(seek.value))} / ${formatTime(clip.duration)}`;
   }
 
   function render() {
     controls.hidden = !clip;
+    const playing = !!clip && sync.state.state === "playing";
+    updateView(!!clip, playing && connected);
+    byId("syncSummary").textContent = !connected ? "" : !clip ? "等待添加视频" : playing ? "同步播放中" : "已暂停";
+    const title = byId("activeTitle");
+    title.textContent = clip ? displayClipName(clip.name) : "等待添加视频";
+    title.title = clip?.name || "";
+    const fps = byId("frameStepHint");
+    fps.textContent = !clip ? "" : clip.frameRate ? Number(clip.frameRate.toFixed(3)) + " fps" : "60 fps · 估算";
+    fps.title = clip?.frameRate ? "按视频轨道帧率逐帧，变帧率视频使用平均值" : "未读取到轨道帧率，按每秒 60 帧估算";
     if (!clip) return;
-    const playing = sync.state.state === "playing";
     const waiting = !playing && onlineMembers.some(member => clip.progress?.[member.id] !== 1);
-    playToggle.textContent = playing ? "暂停" : "播放";
+    const label = playing ? "暂停" : "播放";
+    if (playToggle.getAttribute("aria-label") !== label) {
+      playToggle.setAttribute("aria-label", label);
+      icon(playToggle, playing ? "pause" : "play");
+    }
+    byId("previousClip").disabled = !previousClip || !connected;
+    byId("nextClip").disabled = !nextClip || !connected;
+    byId("stepBack").disabled = byId("stepForward").disabled = playing || !connected;
     playToggle.disabled = waiting || !connected;
     forcePlay.disabled = !connected;
     wait.hidden = !waiting;
     rate.disabled = seek.disabled = !connected;
     rate.value = String(sync.state.playbackRate);
     seek.max = clip.duration;
-    byId("frameStepHint").hidden = playing;
     updateTime();
   }
 
@@ -89,6 +111,10 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     }
   }
 
+  byId("previousClip").onclick = () => command("select_clip", {clipId: previousClip.id});
+  byId("nextClip").onclick = () => command("select_clip", {clipId: nextClip.id});
+  byId("stepBack").onclick = () => command("step", {direction: -1});
+  byId("stepForward").onclick = () => command("step", {direction: 1});
   playToggle.onclick = () => command(sync.state.state === "playing" ? "pause" : "play");
   forcePlay.onclick = () => command("force_play");
   rate.onchange = () => command("set_rate", {playbackRate: Number(rate.value)});
@@ -97,11 +123,15 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     command("seek", {mediaTime: Number(seek.value)});
     scrubbing = false;
   };
-  volume.oninput = () => { player.volume = Number(volume.value); };
+  volume.oninput = () => {
+    player.volume = Number(volume.value);
+    volume.style.setProperty("--position", player.volume * 100 + "%");
+  };
   mute.onclick = () => {
     player.muted = !player.muted;
     mute.setAttribute("aria-pressed", String(player.muted));
-    mute.textContent = player.muted ? "取消静音" : "静音";
+    mute.setAttribute("aria-label", player.muted ? "取消静音" : "静音");
+    icon(mute, player.muted ? "muted" : "volume");
   };
 
   player.addEventListener("clipchange", () => sync.sourceReady(null));
@@ -111,24 +141,17 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   });
   player.addEventListener("timeupdate", updateTime);
 
-  document.addEventListener("keydown", event => {
-    if (event.defaultPrevented || !connected || sync.state?.state !== "paused" || !clip ||
-        (event.key !== "ArrowLeft" && event.key !== "ArrowRight") ||
-        event.target?.closest?.("input, select, textarea, [contenteditable]:not([contenteditable='false'])") ||
-        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    event.preventDefault();
-    const direction = event.key === "ArrowLeft" ? -1 : 1;
-    command("step", {direction});
-  });
-
   return {
     startClock() {
       sync.resetClockSamples();
+      clearInterval(pingTimer);
+      pingTimer = setInterval(() => send({type: "ping", clientTime: now()}), 15000);
       clockSamples = 3;
       nextSample();
     },
     onMessage(message) {
       if (message.type === "pong") {
+        byId("latency").textContent = Math.round(Math.max(0, now() - message.clientTime)) + " ms";
         sync.calibrate(message);
         nextSample();
       } else if (message.type === "playback_heartbeat") {
@@ -137,7 +160,10 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       }
     },
     updateSnapshot(snapshot) {
-      const selection = snapshot.clips.find(item => item.id === snapshot.activeClip);
+      const index = snapshot.clips.findIndex(item => item.id === snapshot.activeClip);
+      const selection = snapshot.clips[index];
+      previousClip = snapshot.clips[index - 1];
+      nextClip = snapshot.clips[index + 1];
       if (clip?.id !== selection?.id) scrubbing = false;
       clip = selection;
       onlineMembers = snapshot.members.filter(member => member.online);
@@ -146,11 +172,14 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       render();
     },
     disconnect() {
+      clearInterval(pingTimer);
+      byId("latency").textContent = "—";
       connected = false;
       scrubbing = false;
       render();
     },
     clearRoom() {
+      clearInterval(pingTimer);
       clip = null;
       sync.clearRoom();
       action.hidden = true;

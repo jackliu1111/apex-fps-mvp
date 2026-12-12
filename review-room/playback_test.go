@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"math"
 	"testing"
 	"time"
@@ -183,5 +184,74 @@ func TestClockPingAndPlaybackHeartbeat(t *testing.T) {
 	if beat.Playback.ClipID != clip.ID || beat.Playback.Version != play.Version+1 ||
 		beat.Playback.State != "paused" || beat.Playback.MediaTime != 2.5 {
 		t.Fatalf("heartbeat did not settle playback at clip end: %+v", beat)
+	}
+}
+
+func TestFrameStepsUseSelectedVideoTrackRate(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	hws := f.connect(t, host)
+	guest := f.join(t, host, "Guest")
+	gws := f.connect(t, guest)
+	readState(t, hws, host.Member, 2, 2)
+	readState(t, gws, host.Member, 2, 2)
+	path := "/api/rooms/" + host.Room + "/clips"
+	add := func(rate float64, status int) string {
+		t.Helper()
+		body, err := json.Marshal(map[string]any{
+			"name": "match.mp4", "size": 4, "duration": 2.5,
+			"width": 1920, "height": 1080, "frameRate": rate,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		data := clipRequest(t, f, "POST", path, host.Token, body, status)
+		var clip receivedClip
+		if err := json.Unmarshal(data, &clip); err != nil {
+			t.Fatal(err)
+		}
+		return clip.ID
+	}
+	for _, rate := range []float64{30, 60, 120, 144, 30000.0 / 1001} {
+		id := add(rate, 201)
+		sendClipCommand(t, hws, map[string]any{"type": "select_clip", "clipId": id})
+		playbackAction(t, gws, "select_clip")
+		for index, direction := range []int{1, 1, -1, -1, -1} {
+			sendClipCommand(t, gws, map[string]any{"type": "step", "clipId": id, "direction": direction})
+			first, second := playbackAction(t, hws, "step"), playbackAction(t, gws, "step")
+			want := []float64{1 / rate, 2 / rate, 1 / rate, 0, 0}[index]
+			if first != second || first.ClipID != id || math.Abs(first.MediaTime-want) > 1e-9 {
+				t.Fatalf("%g fps step %d: want %v, got %+v / %+v", rate, index, want, first, second)
+			}
+		}
+	}
+	add(-1, 400)
+	add(0.5, 400)
+	add(1001, 400)
+}
+
+func TestClampedStepPreservesPausedAnnotations(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	ws := f.connect(t, host)
+	readState(t, ws, host.Member, 1, 1)
+	clip := addClip(t, f, host, 5, "match.mp4")
+	for _, direction := range []int{-1, 1} {
+		edge := 0.0
+		if direction == 1 {
+			edge = 2.5
+		}
+		sendClipCommand(t, ws, map[string]any{"type": "seek", "clipId": clip.ID, "mediaTime": edge})
+		paused := playbackAction(t, ws, "seek")
+		sendClipCommand(t, ws, map[string]any{
+			"type": "stroke_start", "clipId": clip.ID, "frameVersion": paused.FrameVersion,
+			"strokeId": "edge", "points": []map[string]float64{{"x": 0.5, "y": 0.5}},
+		})
+		readBrush(t, ws, func(b receivedBrushFrame) bool { return b.Type == "stroke_start" })
+		sendClipCommand(t, ws, map[string]any{"type": "step", "clipId": clip.ID, "direction": direction})
+		frame := readBrush(t, ws, func(b receivedBrushFrame) bool { return b.Playback.ClipID == clip.ID })
+		if frame.Playback.FrameVersion != paused.FrameVersion || len(frame.Strokes) != 1 || frame.Strokes[0].ID != "edge" {
+			t.Errorf("step past %g s lost the annotated frame: %+v", edge, frame)
+		}
 	}
 }
