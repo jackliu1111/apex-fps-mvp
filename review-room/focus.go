@@ -22,6 +22,7 @@ type transferFocus struct {
 	inFlight       int
 	served         bool
 	awaitingCommit bool
+	draining       bool
 }
 
 func (f *transferFocus) assign(id string, now time.Time) {
@@ -143,43 +144,98 @@ type focusTarget struct {
 	room       *room
 	clip       string
 	foreground bool
+	drain      bool
+}
+
+// Iterate in viewing order from the current position, with the explicit
+// next clip first, before wrapping to earlier groups. Loose clips fill gaps
+// after grouped work. This never changes the actual review queue.
+func (r *room) preloads(yield func(*clip) bool) {
+	active := r.clip(r.activeClip)
+	if active != nil && !yield(active) {
+		return
+	}
+	next := r.clip(r.nextClip)
+	if next != nil && next != active && !yield(next) {
+		return
+	}
+	start := slices.Index(r.clips, active) + 1
+	for _, grouped := range []bool{true, false} {
+		for offset := range r.clips {
+			c := r.clips[(start+offset)%len(r.clips)]
+			if c != active && c != next && (c.GroupID != "") == grouped && !yield(c) {
+				return
+			}
+		}
+	}
+}
+
+func (r *room) preloadOrder() []string {
+	ids := make([]string, 0, len(r.clips))
+	for c := range r.preloads {
+		ids = append(ids, c.ID)
+	}
+	return ids
+}
+
+// A new active clip may preempt background work. Simply editing the queue
+// cannot abort an outstanding background request or a pending first commit.
+func (r *room) wanted(lane *transferFocus, eligible func(*clip) bool) focusTarget {
+	for c := range r.preloads {
+		if !eligible(c) {
+			continue
+		}
+		if c.ID == r.activeClip {
+			return focusTarget{room: r, clip: c.ID, foreground: true}
+		}
+		// Let the old window finish, but stop the sender/receiver from
+		// filling it again. Otherwise a busy connection may never go idle.
+		if c.ID != lane.id && (lane.inFlight > 0 || lane.awaitingCommit) {
+			if current := r.clip(lane.id); current != nil && eligible(current) {
+				return focusTarget{room: r, clip: current.ID, drain: true}
+			}
+		}
+		return focusTarget{room: r, clip: c.ID}
+	}
+	return focusTarget{}
 }
 
 func (r *room) wantedUpload() focusTarget {
-	if active := r.clip(r.activeClip); active != nil && r.canUpload(active) {
-		return focusTarget{r, active.ID, true}
-	}
-	for _, c := range r.clips {
-		if r.canUpload(c) {
-			return focusTarget{r, c.ID, false}
-		}
-	}
-	return focusTarget{}
+	return r.wanted(&r.uploadFocus, r.canUpload)
 }
 
 func (r *room) wantedDownload(upload focusTarget) focusTarget {
-	eligible := func(c *clip, foreground bool) bool {
-		// An empty bitmap may hold download focus only while the matching
-		// upload can supply its first chunk.
+	return r.wanted(&r.downloadFocus, func(c *clip) bool {
+		// An empty bitmap may hold download focus only while this upload
+		// can supply the first chunk.
 		uploading := upload.room == r && upload.clip == c.ID
-		return (slices.Contains(c.Ready, true) || uploading) && r.needsDownload(c, foreground, uploading)
-	}
-	if active := r.clip(r.activeClip); active != nil && eligible(active, true) {
-		return focusTarget{r, active.ID, true}
-	}
-	for _, c := range r.clips {
-		if eligible(c, false) {
-			return focusTarget{r, c.ID, false}
-		}
-	}
-	return focusTarget{}
+		return (slices.Contains(c.Ready, true) || uploading) && r.needsDownload(c, c.ID == r.activeClip, uploading)
+	})
 }
 
-// Equal-priority rooms form a ring in ID order, independent of Go map
-// iteration order. Keep the current lease until due, then pick its successor.
-func (s *server) chooseFocus(current, preferred *room, now time.Time, lane func(*room) *transferFocus, candidateFor func(*room) focusTarget) focusTarget {
-	var best, held focusTarget
+// Keep at most one additional slow room per direction while it finishes
+// its first chunk. The normal ring can continue; all other rooms wait for
+// a turn. Avoid replacing an in-flight first request every eight seconds.
+func (s *server) schedule(current, slow, preferred *room, now time.Time, lane func(*room) *transferFocus, candidateFor func(*room) focusTarget) (focusTarget, focusTarget) {
+	var protected focusTarget
+	for _, r := range []*room{slow, current} {
+		if r == nil || s.rooms[r.id] != r {
+			continue
+		}
+		f := lane(r)
+		if f.id != "" && now.Sub(f.since) >= focusQuantum && !f.due(now) {
+			if choice := candidateFor(r); choice.clip == f.id {
+				protected = choice
+				break
+			}
+		}
+	}
+
+	var held, best focusTarget
 	for _, r := range s.rooms {
+		if r == protected.room {
+			continue
+		}
 		candidate := candidateFor(r)
 		if candidate.room == nil {
 			continue
@@ -188,35 +244,29 @@ func (s *server) chooseFocus(current, preferred *room, now time.Time, lane func(
 			held = candidate
 			continue
 		}
-		// A room that just yielded this lane cannot immediately take it
-		// back by repeatedly selecting or reordering clips.
+		// A recently rotated room cannot reacquire the lane via clicks.
 		if last := lane(r).since; !last.IsZero() && now.Sub(last) < focusQuantum {
 			candidate.foreground = false
 		}
 		if r == preferred && candidate.foreground {
-			return candidate
+			return candidate, protected
 		}
-		if best.room == nil || (candidate.foreground && !best.foreground) ||
-			(candidate.foreground == best.foreground && precedes(r, best.room, current)) {
+		// Prioritize foreground on a vacant lane; otherwise a stable ring
+		// serves even background-only rooms under sustained demand.
+		if best.room == nil || (current == nil && candidate.foreground && !best.foreground) ||
+			((current != nil || candidate.foreground == best.foreground) && precedes(r, best.room, current)) {
 			best = candidate
 		}
 	}
-	if best.room == nil {
-		return held
+	// The first stalled room is already protected above. If a second
+	// one stalls, the ordinary turn must still rotate for other waiters.
+	if held.room != nil && (best.room == nil || now.Sub(lane(current).since) < focusQuantum) {
+		return held, protected
 	}
-	if held.room == nil || best.foreground && !held.foreground {
-		return best
+	if best.room != nil {
+		return best, protected
 	}
-	f := lane(current)
-	if !f.due(now) {
-		return held
-	}
-	// Preserve active-clip priority while useful work is happening.
-	// An idle lane (e.g. a cache-blocked peer) must also serve background work.
-	if held.foreground && !best.foreground && f.served && f.inFlight > 0 {
-		return held
-	}
-	return best
+	return protected, focusTarget{}
 }
 
 func precedes(a, b, current *room) bool {
@@ -224,6 +274,19 @@ func precedes(a, b, current *room) bool {
 		return a.id > current.id
 	}
 	return a.id < b.id
+}
+
+func (f *transferFocus) grant(r *room, regular, protected focusTarget, now time.Time) bool {
+	var target focusTarget
+	if regular.room == r {
+		target = regular
+	} else if protected.room == r {
+		target = protected
+	}
+	changed := target.clip != f.id || target.drain != f.draining
+	f.assign(target.clip, now)
+	f.draining = target.drain
+	return changed
 }
 
 // Update both global leases before publishing to affected rooms. A room's
@@ -237,39 +300,21 @@ func (s *server) publishLocked(updated *room, preempt bool) {
 		preferred = updated
 	}
 	now := s.now()
-	upload := s.chooseFocus(s.uploadRoom, preferred, now, func(r *room) *transferFocus { return &r.uploadFocus }, (*room).wantedUpload)
-	download := s.chooseFocus(s.downloadRoom, preferred, now, func(r *room) *transferFocus { return &r.downloadFocus }, func(r *room) focusTarget {
+	upload, slowUpload := s.schedule(s.uploadRoom, s.slowUploadRoom, preferred, now, func(r *room) *transferFocus { return &r.uploadFocus }, (*room).wantedUpload)
+	download, slowDownload := s.schedule(s.downloadRoom, s.slowDownloadRoom, preferred, now, func(r *room) *transferFocus { return &r.downloadFocus }, func(r *room) focusTarget {
+		if slowUpload.room == r {
+			return r.wantedDownload(slowUpload)
+		}
 		return r.wantedDownload(upload)
 	})
 	s.uploadRoom, s.downloadRoom = upload.room, download.room
+	s.slowUploadRoom, s.slowDownloadRoom = slowUpload.room, slowDownload.room
 
 	for _, r := range s.rooms {
-		up, down := "", ""
-		if upload.room == r {
-			up = upload.clip
-		}
-		if download.room == r {
-			down = download.clip
-		}
-		changed := up != r.uploadFocus.id || down != r.downloadFocus.id
-		r.uploadFocus.assign(up, now)
-		r.downloadFocus.assign(down, now)
-		if r == updated || changed {
+		upChanged := r.uploadFocus.grant(r, upload, slowUpload, now)
+		downChanged := r.downloadFocus.grant(r, download, slowDownload, now)
+		if r == updated || upChanged || downChanged {
 			r.publish()
-		}
-	}
-}
-
-func (r *room) promoteReorderedClip(reordered []*clip) {
-	active := r.clip(r.activeClip)
-	before, after := slices.Index(r.clips, active), slices.Index(reordered, active)
-	if after <= 0 {
-		return
-	}
-	for _, c := range reordered[:after] {
-		if slices.Index(r.clips, c) > before && (r.canUpload(c) || r.needsDownload(c, true, false)) {
-			r.activeClip = c.ID
-			return
 		}
 	}
 }

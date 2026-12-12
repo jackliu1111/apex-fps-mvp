@@ -145,12 +145,16 @@ func TestRoomOrdersPlaybackCommandsAndRejectsStaleClip(t *testing.T) {
 	if seek.Version != step.Version+1 || seek.FrameVersion <= step.FrameVersion || seek.MediaTime != 2.5 {
 		t.Fatalf("seek did not clamp to clip duration: %+v", seek)
 	}
-	sort := act(gws, "reorder_clips", map[string]any{"clipIds": []string{clip.ID, next.ID}})
-	if sort.Actor != "Guest" || sort.Version != seek.Version+1 {
-		t.Fatalf("reorder did not receive an ordered action: %+v", sort)
+	sendClipCommand(t, gws, map[string]any{"type": "reorder_clips", "clipIds": []string{next.ID, clip.ID}})
+	for _, ws := range []*websocket.Conn{hws, gws} {
+		sorted := readArrangement(t, ws, func(s snapshot) bool { return len(s.Clips) == 2 && s.Clips[0].ID == next.ID })
+		if sorted.Playback.Version != seek.Version || sorted.Playback.FrameVersion != seek.FrameVersion ||
+			sorted.Playback.MediaTime != seek.MediaTime || sorted.ActiveClip != clip.ID || sorted.ArrangementVersion != 3 {
+			t.Fatalf("reorder changed playback instead of only the arrangement: %+v", sorted)
+		}
 	}
 	selectNext := act(gws, "select_clip", map[string]any{"clipId": next.ID})
-	if selectNext.ClipID != next.ID || selectNext.Version != sort.Version+1 || selectNext.FrameVersion <= sort.FrameVersion ||
+	if selectNext.ClipID != next.ID || selectNext.Version != seek.Version+1 || selectNext.FrameVersion <= seek.FrameVersion ||
 		selectNext.State != "paused" || selectNext.MediaTime != 0 {
 		t.Fatalf("switch did not establish a new paused frame: %+v", selectNext)
 	}
@@ -215,7 +219,14 @@ func TestFrameStepsUseSelectedVideoTrackRate(t *testing.T) {
 	for _, rate := range []float64{30, 60, 120, 144, 30000.0 / 1001} {
 		id := add(rate, 201)
 		sendClipCommand(t, hws, map[string]any{"type": "select_clip", "clipId": id})
-		playbackAction(t, gws, "select_clip")
+		// Registration preserves the previous playback action. Both clients
+		// must observe the selected ID before a later step is attributed to it.
+		for _, ws := range []*websocket.Conn{hws, gws} {
+			selected := playbackAction(t, ws, "select_clip")
+			if selected.ClipID != id {
+				t.Fatalf("wrong clip selected: %q, want %q", selected.ClipID, id)
+			}
+		}
 		for index, direction := range []int{1, 1, -1, -1, -1} {
 			sendClipCommand(t, gws, map[string]any{"type": "step", "clipId": id, "direction": direction})
 			first, second := playbackAction(t, hws, "step"), playbackAction(t, gws, "step")

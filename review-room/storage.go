@@ -164,15 +164,21 @@ func (s *server) deleteClip(r *room, m *member, p *peer, id string) {
 	}
 	index := slices.Index(r.clips, c)
 	r.clips = slices.Delete(r.clips, index, index+1)
+	r.arrangementVersion++
+	r.active = s.now()
+	r.rejectedPairs = slices.DeleteFunc(r.rejectedPairs, func(pair [2]string) bool {
+		return pair[0] == id || pair[1] == id
+	})
+	if r.nextClip == id {
+		r.nextClip = ""
+	}
 	if r.activeClip == c.ID {
-		r.activeClip = ""
-		if len(r.clips) > 0 {
+		r.activeClip, r.nextClip = r.nextClip, ""
+		if r.activeClip == "" && len(r.clips) > 0 {
 			r.activeClip = r.clips[min(index, len(r.clips)-1)].ID
 		}
+		r.resetPlaybackForSelection(r.active)
+		r.noteAction(m, "delete_clip")
 	}
-	r.active = s.now()
-	r.finishPlayback(r.active)
-	r.resetPlaybackForSelection(r.active)
-	r.noteAction(m, "delete_clip")
 	s.publishLocked(r, false)
 }

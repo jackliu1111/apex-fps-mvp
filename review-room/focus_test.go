@@ -60,7 +60,7 @@ func TestUploadRelaysImmediatelyWhilePlaybackClipRemainsDownloadFocus(t *testing
 	clipRequest(t, f, "GET", base+next.ID+"/chunks/0", host.Token, nil, 200)
 }
 
-func TestSelectionAndPromotionPreemptBothDirections(t *testing.T) {
+func TestExplicitSelectionPreemptsBothDirectionsButReorderDoesNot(t *testing.T) {
 	f := setup(t, "")
 	host := f.create(t, "")
 	hostSocket := f.connect(t, host)
@@ -74,10 +74,28 @@ func TestSelectionAndPromotionPreemptBothDirections(t *testing.T) {
 	expectClipFocus(t, guestSocket, first.ID, first.ID, first.ID)
 	sendClipCommand(t, guestSocket, map[string]any{"type": "select_clip", "clipId": next.ID})
 	expectClipFocus(t, hostSocket, next.ID, next.ID, next.ID)
+	// Registration also published the first clip. Consume the selection
+	// on both sockets before waiting for the return to that same ID.
+	expectClipFocus(t, guestSocket, next.ID, next.ID, next.ID)
 	sendClipCommand(t, hostSocket, map[string]any{"type": "select_clip", "clipId": first.ID})
 	expectClipFocus(t, guestSocket, first.ID, first.ID, first.ID)
 	sendClipCommand(t, guestSocket, map[string]any{"type": "reorder_clips", "clipIds": []string{next.ID, first.ID}})
-	expectClipFocus(t, hostSocket, next.ID, next.ID, next.ID)
+	// Read past all earlier selection messages before checking the leases.
+	ctx, cancel := context.WithTimeout(t.Context(), clipTestTimeout)
+	defer cancel()
+	for {
+		var state snapshot
+		if err := wsjson.Read(ctx, hostSocket, &state); err != nil {
+			t.Fatal(err)
+		}
+		if len(state.Clips) != 2 || state.Clips[0].ID != next.ID {
+			continue
+		}
+		if state.ActiveClip != first.ID || state.UploadFocus != first.ID || state.DownloadFocus != first.ID {
+			t.Fatalf("reorder interrupted the active transfer: %+v", state)
+		}
+		break
+	}
 }
 
 func TestAStalledUploadIsInterruptedWhenFocusMoves(t *testing.T) {

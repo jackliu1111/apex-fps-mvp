@@ -34,6 +34,11 @@ type clipMetadata struct {
 
 type publicClip struct {
 	clipMetadata
+	GroupID        string         `json:"groupId,omitempty"`
+	DisplayName    string         `json:"displayName,omitempty"`
+	GroupingLocked bool           `json:"groupingLocked,omitempty"`
+	RecordingTime  *recordingTime `json:"recordingTime,omitempty"`
+
 	ID          string             `json:"id"`
 	Uploader    string             `json:"uploader"`
 	ChunkSize   int64              `json:"chunkSize"`
@@ -124,7 +129,8 @@ func (s *server) lockMediaSession(w http.ResponseWriter, req *http.Request) (*ro
 func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	var input struct {
 		clipMetadata
-		Fingerprint string
+		Fingerprint   string
+		RecordingTime json.RawMessage
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&input) != nil ||
 		(input.Fingerprint != "" && !validFingerprint(input.Fingerprint)) {
@@ -175,6 +181,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		clipMetadata: metadata, ID: id, Uploader: m.ID, ChunkSize: chunkBytes,
 		Ready: make([]bool, count), Progress: map[string]float64{}, HasSource: input.Fingerprint == "",
 		RelayNeeded: make([]bool, count), Routes: map[string]string{},
+		RecordingTime: parseRecordingTime(input.RecordingTime),
 	}
 	c := &clip{room: r, source: source,
 		publicClip: view, path: path, writing: make([]bool, count), deferred: make(map[string]bool),
@@ -182,12 +189,13 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	}
 	s.reserveClipStorageLocked(c)
 	r.clips = append(r.clips, c)
+	r.arrangementVersion++
+	r.active = s.now()
 	if r.activeClip == "" {
 		r.activeClip = id
+		r.resetPlaybackForSelection(r.active)
+		r.noteAction(m, "register_clip")
 	}
-	r.active = s.now()
-	r.resetPlaybackForSelection(r.active)
-	r.noteAction(m, "register_clip")
 	s.publishLocked(r, false)
 	// The public response owns its bitmap while later uploads update the room's view.
 	view.Ready = slices.Clone(view.Ready)
@@ -299,6 +307,8 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		} else {
 			s.publishLocked(nil, false)
 		}
+	} else if r.uploadFocus.draining && r.uploadFocus.inFlight == 0 {
+		s.publishLocked(nil, false)
 	}
 	s.mu.Unlock()
 
@@ -352,6 +362,9 @@ func (s *server) downloadChunk(w http.ResponseWriter, req *http.Request) {
 	s.mu.Lock()
 	r.downloadFocus.finishDownload(lease, copyErr == nil && n == size)
 	s.closeClipFileLocked(c)
+	if r.downloadFocus.draining && r.downloadFocus.inFlight == 0 {
+		s.publishLocked(nil, false)
+	}
 	s.mu.Unlock()
 }
 
@@ -362,6 +375,14 @@ type chunkReady struct {
 }
 
 type roomCommand struct {
+	EditID             uint64
+	Op                 string
+	ArrangementVersion *uint64
+	GroupID            string
+	TargetGroupID      string
+	BeforeID           string
+	Name               string
+
 	P2P          *bool
 	To           string
 	Signal       json.RawMessage
@@ -379,6 +400,14 @@ type roomCommand struct {
 	StrokeID     string
 	Points       []brushPoint
 	Deferred     bool
+}
+
+// Only the submitting editor receives this result. The normal shared
+// snapshot contains no other member's pending dialog state.
+type arrangementResult struct {
+	Type   string `json:"type"`
+	EditID uint64 `json:"editId"`
+	Error  string `json:"error,omitempty"`
 }
 
 type commandError struct {
@@ -399,6 +428,25 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 	}
 	now := s.now()
 	switch cmd.Type {
+	case "edit_arrangement", "reorder_clips":
+		if message := r.editArrangement(cmd); message != "" {
+			if cmd.EditID != 0 {
+				p.send(arrangementResult{Type: "arrangement_result", EditID: cmd.EditID, Error: message})
+			} else {
+				p.send(commandError{Type: "error", Error: message})
+			}
+			p.send(r.snapshot())
+			return
+		}
+		r.active = now
+		r.arrangementVersion++
+		// An edit can redirect the next batch without taking the current
+		// transfer away from this or any other room.
+		s.publishLocked(r, false)
+		if cmd.EditID != 0 {
+			p.send(arrangementResult{Type: "arrangement_result", EditID: cmd.EditID})
+		}
+		return
 	case "rtc_signal":
 		r.signal(m, cmd, now)
 		return
@@ -446,33 +494,21 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 		r.active = now
 		r.resetPlaybackForSelection(now)
 		r.noteAction(m, cmd.Type)
-		s.publishLocked(r, cmd.Type == "select_clip" || cmd.Type == "reorder_clips")
+		s.publishLocked(r, cmd.Type == "select_clip")
 	}
 }
 
 func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 	switch cmd.Type {
 	case "select_clip":
-		if r.clip(cmd.ClipID) == nil {
+		if c := r.clip(cmd.ClipID); c == nil || c.removing {
 			return "复盘片段已删除"
 		}
+		if r.nextClip != "" && cmd.ClipID != r.activeClip {
+			r.nextClip = ""
+			r.arrangementVersion++
+		}
 		r.activeClip = cmd.ClipID
-	case "reorder_clips":
-		if len(cmd.ClipIDs) != len(r.clips) {
-			return "复盘清单已变化，请重新排序"
-		}
-		clips := make([]*clip, 0, len(r.clips))
-		seen := make(map[string]bool, len(r.clips))
-		for _, id := range cmd.ClipIDs {
-			c := r.clip(id)
-			if c == nil || seen[id] {
-				return "复盘清单已变化，请重新排序"
-			}
-			clips = append(clips, c)
-			seen[id] = true
-		}
-		r.promoteReorderedClip(clips)
-		r.clips = clips
 	case "media_progress":
 		c := r.clip(cmd.ClipID)
 		if c == nil || cmd.Progress < 0 || cmd.Progress > 1 || math.IsNaN(cmd.Progress) ||

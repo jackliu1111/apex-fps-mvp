@@ -100,10 +100,18 @@ func (r *room) publishProgress(c *clip) {
 }
 
 type snapshot struct {
+	Groups             []clipGroup `json:"groups"`
+	ArrangementVersion uint64      `json:"arrangementVersion"`
+	RejectedPairs      [][2]string `json:"rejectedPairs"`
+	NextClip           string      `json:"nextClip"`
+	PreloadOrder       []string    `json:"preloadOrder"`
+
 	StunURLs      []string       `json:"stunUrls"`
 	Strokes       []brushStroke  `json:"strokes"`
 	UploadFocus   string         `json:"uploadFocus"`
 	DownloadFocus string         `json:"downloadFocus"`
+	DrainUpload   bool           `json:"drainUpload,omitempty"`
+	DrainDownload bool           `json:"drainDownload,omitempty"`
 	Clips         []publicClip   `json:"clips"`
 	ActiveClip    string         `json:"activeClip"`
 	Playback      playbackState  `json:"playback"`
@@ -129,6 +137,11 @@ type room struct {
 	members                    []*member // Admission order determines host succession.
 	active                     time.Time
 	clips                      []*clip
+	groups                     []clipGroup
+	arrangementVersion         uint64
+	rejectedPairs              [][2]string
+	nextClip                   string
+	usesArrangement            bool
 	storageBytes               int64
 	activeClip                 string
 	uploadFocus, downloadFocus transferFocus
@@ -151,6 +164,8 @@ type server struct {
 	retiredStorage           []retiredStorage
 	cleanupMu                sync.Mutex
 	uploadRoom, downloadRoom *room
+
+	slowUploadRoom, slowDownloadRoom *room
 }
 
 func secretEqual(a, b string) bool {
@@ -234,11 +249,18 @@ func (r *room) publish() {
 			}
 		}
 	}
+	r.broadcast(r.snapshot())
+}
+
+func (r *room) snapshot() snapshot {
 	state := snapshot{
+		Groups: append([]clipGroup{}, r.groups...), ArrangementVersion: r.arrangementVersion,
+		RejectedPairs: append([][2]string{}, r.rejectedPairs...), NextClip: r.nextClip, PreloadOrder: r.preloadOrder(),
 		StunURLs: append([]string{}, r.stunURLs...),
 		Host:     r.host, Members: make([]publicMember, 0, len(r.members)),
 		Clips: r.snapshotClips(), ActiveClip: r.activeClip, Playback: r.playback,
 		UploadFocus: r.uploadFocus.id, DownloadFocus: r.downloadFocus.id,
+		DrainUpload: r.uploadFocus.draining, DrainDownload: r.downloadFocus.draining,
 		Strokes: r.snapshotStrokes(),
 	}
 	for _, m := range r.members {
@@ -247,7 +269,7 @@ func (r *room) publish() {
 		pm.Pending = !m.everConnected
 		state.Members = append(state.Members, pm)
 	}
-	r.broadcast(state)
+	return state
 }
 
 func (r *room) broadcast(update any) {
@@ -315,10 +337,19 @@ func (s *server) lockRoom(id string) *room {
 
 func (s *server) sweepLocked() {
 	now := s.now()
+	reschedule := false
 	for _, r := range s.rooms {
-		s.expireLocked(r, now)
+		if s.expireLocked(r, now) {
+			continue
+		}
+		// A missing browser commit must not pin a draining window in a
+		// single room forever, even when there is no second room to rotate to.
+		if f := &r.downloadFocus; f.awaitingCommit && now.Sub(f.since) >= maxFirstChunkWait {
+			f.awaitingCommit = false
+			reschedule = true
+		}
 	}
-	if len(s.rooms) > 1 {
+	if reschedule || len(s.rooms) > 1 {
 		// A peer that never starts a transfer cannot hold an idle lane.
 		s.publishLocked(nil, false)
 	}
