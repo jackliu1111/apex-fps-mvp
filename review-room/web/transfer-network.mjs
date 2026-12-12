@@ -52,14 +52,24 @@ export function downloadRoute(clip, self, status) {
   return status(clip.uploader);
 }
 
-export function downloadFocus(state, plans, progress) {
-  // P2P can progress while the server's global relay lease is in another room.
-  const candidates = plans.filter(c => c.route === "direct" && progress.get(c.id)?.progress !== 1 &&
-    (!progress.get(c.id)?.deferred || c.id === state.activeClip));
-  if (candidates.some(c => c.id === state.activeClip)) return state.activeClip;
-  const relay = plans.find(c => c.id === state.downloadFocus && c.route === "relay" &&
-    progress.get(c.id)?.progress !== 1);
-  return relay?.id || candidates[0]?.id || "";
+export function downloadFocus(state, plans, progress, receiving = "") {
+  // A lease only controls relay requests. A direct peer can still fill its
+  // next useful gap while another room is using the server.
+  const eligible = new Set();
+  for (const {id, route, ready} of plans) {
+    const local = progress.get(id);
+    if (local?.progress === 1 || (local?.deferred && id !== state.activeClip)) continue;
+    // The relay may reserve the download lane before the first PUT finishes.
+    // There is no useful HTTP work until at least one chunk is available.
+    if (route === "direct" || (route === "relay" && id === state.downloadFocus &&
+        (!ready || ready.some(Boolean)))) eligible.add(id);
+  }
+  if (eligible.has(state.activeClip)) return state.activeClip;
+  // Keep the first in-flight batch until a durable boundary. Playback,
+  // loss of a route and eviction always take precedence.
+  if (eligible.has(receiving)) return receiving;
+  return state.preloadOrder?.find(id => eligible.has(id)) ||
+    (eligible.has(state.downloadFocus) ? state.downloadFocus : eligible.values().next().value || "");
 }
 
 function speedText({upload, download}) {

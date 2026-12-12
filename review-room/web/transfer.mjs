@@ -21,7 +21,7 @@ export function createChunkQueue(limit, run, onError) {
           await run(job, controller.signal);
           if (!controller.signal.aborted) desired.delete(key);
         } catch (error) {
-          if (!controller.signal.aborted) {
+          if (!controller.signal.aborted && desired.has(key)) {
             onError(job, error);
             retries.set(key, setTimeout(() => {
               retries.delete(key);
@@ -33,14 +33,14 @@ export function createChunkQueue(limit, run, onError) {
           pump();
         }
       });
-      running.set(key, {controller, done});
+      running.set(key, {controller, done, job});
     }
   }
 
-  function update(jobs) {
+  function update(jobs, finishRunning) {
     desired = new Map(jobs);
-    for (const [key, {controller}] of running) {
-      if (!desired.has(key)) controller.abort();
+    for (const [key, {controller, job}] of running) {
+      if (!desired.has(key) && !finishRunning?.(job)) controller.abort();
     }
     for (const [key, timer] of retries) {
       if (desired.has(key)) continue;
@@ -52,6 +52,9 @@ export function createChunkQueue(limit, run, onError) {
 
   return {
     update,
+    hasRunning(key) {
+      return running.has(key);
+    },
     async waitFor(keys) {
       await Promise.all(keys.map(key => running.get(key)?.done));
     },
@@ -65,7 +68,7 @@ export function createChunkQueue(limit, run, onError) {
 export function createDownloadPipeline({store, fetchChunk, onReceive = () => {}, onProgress, onFile, onError, onEvict = () => {}, onRelayNeed = () => {}}) {
   let paused = false;
   let closed = false;
-  let active = "", focus = "", recovering, storageVersion = 0;
+  let active = "", focus = "", drain = false, recovering, storageVersion = 0;
   const evicted = new Set();
   const entries = new Map();
   const relayRequests = new Map();
@@ -254,10 +257,15 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
     if (!paused && entry?.cache && !entry.complete && !entry.blocked) {
       entry.clip.ready.forEach((ready, index) => {
         const available = entry.clip.route === "direct" || (entry.clip.route !== "connecting" && ready);
-        if (available && !entry.ready[index]) jobs.push([keyFor(entry.clip.id, index), {entry, index}]);
+        if (available && !entry.ready[index]) jobs.push([keyFor(entry.clip.id, index), {entry, index, route: entry.clip.route}]);
       });
     }
-    queue.update(jobs);
+    // On a background reorder the bounded set of outstanding direct reads
+    // can finish. Never keep a removed clip, a revoked relay lease, or a
+    // stale transport alive. Foreground seeks still take over immediately.
+    const requests = drain ? jobs.filter(([key]) => queue.hasRunning(key)) : jobs;
+    queue.update(requests, job => !paused && !closed && focus !== active && job.route === "direct" &&
+      job.entry.clip.route === "direct" && entries.get(job.entry.clip.id) === job.entry && !job.entry.blocked);
   }
 
   function drop(id, entry, remove) {
@@ -285,7 +293,9 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
     ).sort((a, b) => (a.cache.cachedAt ?? 0) - (b.cache.cachedAt ?? 0));
     for (const candidate of candidates) {
       const {id, ready} = candidate.clip;
-      await queue.waitFor(ready.map((_, index) => keyFor(id, index)));
+      // A draining background write may itself be waiting on this quota
+      // recovery. Only evict an idle cache, never wait on that write here.
+      if (ready.some((_, index) => queue.hasRunning(keyFor(id, index)))) continue;
       if (signal.aborted) return false;
       if (id === active || entries.get(id) !== candidate) continue;
       entries.delete(id);
@@ -362,6 +372,7 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
     if (focus !== selection.focus) unblock(selection.focus);
     active = selection.active;
     focus = selection.focus;
+    drain = !!selection.drain;
     evicted.delete(active);
     const known = new Set(clips.map(clip => clip.id));
     for (const [id, entry] of entries) {
