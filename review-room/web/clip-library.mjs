@@ -1,5 +1,7 @@
 import {percent, clipDuration, displayClipName, formatBytes, measureRate, memberTransfer, rateLifetime, recipientProgress, transferEstimate, uploadedBytes} from "./clip-status.mjs";
 import {createThumbnails} from "./clip-thumbnails.mjs";
+import {mountArrangement} from "./arrangement.mjs";
+import {moveOne, nextInQueue} from "./arrangement-model.mjs";
 import {icon} from "./icons.mjs";
 
 const byId = id => document.getElementById(id);
@@ -20,6 +22,7 @@ function createRow(clip, send, resumeUpload, reorder) {
   const {id} = clip;
   const row = node("li", "clip-row");
   row.dataset.clipId = id;
+  const heading = node("span", "queue-heading");
   const select = node("button", "clip-select");
   select.type = "button";
   select.title = clip.name + " · " + formatBytes(clip.size) + " · 拖动或按 Alt + ↑ / ↓ 排序";
@@ -34,8 +37,8 @@ function createRow(clip, send, resumeUpload, reorder) {
   const thumb = node("span", "clip-thumb");
   const canvas = node("canvas", "clip-preview");
   canvas.setAttribute("aria-hidden", "true");
-  canvas.width = 176;
-  canvas.height = 99;
+  canvas.width = 320;
+  canvas.height = 180;
   canvas.hidden = true;
   thumb.append(canvas, node("span", "clip-duration", clipDuration(clip.duration)));
   const content = node("span", "clip-description");
@@ -62,7 +65,7 @@ function createRow(clip, send, resumeUpload, reorder) {
   resume.onclick = () => picker.click();
   const rate = node("span", "clip-rate");
   const bar = node("span", "transfer-bar");
-  const parts = {row, select, canvas, owner, info, remove, resume, bar, rate, checking: false};
+  const parts = {row, heading, name, select, canvas, owner, info, remove, resume, bar, rate, checking: false};
   picker.onchange = async () => {
     const [file] = picker.files;
     picker.value = "";
@@ -77,7 +80,7 @@ function createRow(clip, send, resumeUpload, reorder) {
       text(resume, "重选原文件");
     }
   };
-  row.append(select, remove, rate, bar, resume, picker);
+  row.append(heading, select, remove, rate, bar, resume, picker);
   return parts;
 }
 
@@ -107,24 +110,21 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
   const list = byId("clipList");
   const members = byId("readinessMembers");
   const rows = new Map(), people = new Map();
-  const thumbnails = createThumbnails();
+  const arrangement = mountArrangement({session, send, rows});
+  const thumbnails = createThumbnails(canvas => arrangement.preview(canvas.closest(".clip-row").dataset.clipId));
   let snapshot, dragged, expiry;
   let rates = new Map();
 
-  function reorder(id, move) {
-    const ids = snapshot.clips.map(clip => clip.id);
-    const from = ids.indexOf(id);
-    const to = typeof move === "number" ? from + move : ids.indexOf(move);
-    if (from < 0 || to < 0 || to >= ids.length || from === to) return;
-    ids.splice(from, 1);
-    ids.splice(to, 0, id);
-    send({type: "reorder_clips", clipIds: ids});
+  function reorder(id, move, arrangementVersion = snapshot.arrangementVersion) {
+    const change = moveOne(snapshot, id, move);
+    if (change) send({type: "edit_arrangement", arrangementVersion, ...change});
   }
 
   list.ondragstart = event => {
-    dragged = event.target.closest(".clip-row")?.dataset.clipId;
-    if (!dragged) return;
-    event.dataTransfer.setData("text/plain", dragged);
+    const id = event.target.closest(".clip-row")?.dataset.clipId;
+    if (!id) return;
+    dragged = {id, version: snapshot.arrangementVersion};
+    event.dataTransfer.setData("text/plain", id);
     event.dataTransfer.effectAllowed = "move";
   };
   list.ondragover = event => {
@@ -136,7 +136,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
   list.ondrop = event => {
     if (!dragged) return;
     event.preventDefault();
-    reorder(dragged, event.target.closest(".clip-row")?.dataset.clipId);
+    reorder(dragged.id, event.target.closest(".clip-row")?.dataset.clipId, dragged.version);
     dragged = null;
   };
 
@@ -163,6 +163,8 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
     }
     text(byId("clipCount"), String(state.clips.length));
     const focused = document.activeElement;
+    const next = nextInQueue(state);
+    const groupNames = new Map(state.groups?.map(g => [g.id, g.name]));
     state.clips.forEach((clip, index) => {
       const {id, size} = clip;
       const active = id === state.activeClip;
@@ -174,6 +176,10 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
         rows.set(id, parts);
       }
       const {row, select, info, remove, resume, canvas} = parts;
+      const firstInGroup = !index || clip.groupId !== state.clips[index - 1]?.groupId;
+      parts.heading.hidden = !firstInGroup || !groupNames.size;
+      if (!parts.heading.hidden) text(parts.heading, groupNames.get(clip.groupId) || "未分组");
+      text(parts.name, clip.displayName || displayClipName(clip.name));
       thumbnails.add(canvas, localFiles.get(id) || cachedFiles.get(id));
       text(parts.owner, owner ? "我" : uploader?.name || "已离房");
       const count = online.filter(member => clip.progress[member.id] === 1).length;
@@ -193,7 +199,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       info.classList.toggle("is-interrupted", clip.interrupted && !complete);
       meter(parts, incoming ? incoming.received : complete || waiting ? null : up, size, uploading ? estimate(id, up, size) : "");
       row.classList.toggle("is-active", active);
-      row.classList.toggle("is-next", !active && state.clips[index - 1]?.id === state.activeClip);
+      row.classList.toggle("is-next", next === clip);
       if (select.getAttribute("aria-pressed") !== String(active)) select.setAttribute("aria-pressed", String(active));
       const canResume = clip.interrupted && owner && !localFiles.has(id);
       const canRemove = session.member === state.host || owner;
@@ -206,6 +212,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       if (previous !== row) list.insertBefore(row, previous || null);
     });
     if (focused && list.contains(focused) && document.activeElement !== focused) focused.focus({preventScroll: true});
+    arrangement.render(state, connected);
 
     const active = state.clips.find(clip => clip.id === state.activeClip);
     const readiness = byId("clipReadiness");
@@ -261,12 +268,14 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
 
   return {
     render,
+    editResult: arrangement.editResult,
     cancelPreview(id) {
       const parts = rows.get(id);
       if (parts) thumbnails.cancel(parts.canvas);
     },
     close() {
       clearTimeout(expiry);
+      arrangement.close();
       thumbnails.close();
       list.ondragstart = list.ondragover = list.ondragend = list.ondrop = null;
       list.replaceChildren();

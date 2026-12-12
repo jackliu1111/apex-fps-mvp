@@ -43,10 +43,13 @@ function setMode(value) {
 
 function showNotice(message) {
   clearTimeout(noticeTimer);
-  notice.textContent = message;
-  notice.hidden = !message;
+  const target = byId("arrangeDialog").open ? byId("arrangeNotice") : notice;
+  for (const item of [notice, byId("arrangeNotice")]) {
+    item.hidden = item !== target || !message;
+    item.textContent = item === target ? message : "";
+  }
   if (message) {
-    noticeTimer = setTimeout(() => { notice.hidden = true; notice.textContent = ""; }, 2500);
+    noticeTimer = setTimeout(() => { target.hidden = true; target.textContent = ""; }, 3500);
   }
 }
 

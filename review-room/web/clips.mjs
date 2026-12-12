@@ -24,6 +24,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   const choose = byId("chooseVideo");
   const drop = byId("room");
   let state, worker, workerPlan, source, sourceUrl, readyClip, resolveClose;
+  let receiving = "";
   let connected = false;
   let disposed = false;
   let adding = false;
@@ -148,7 +149,9 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         }
       });
     }
-    uploadQueue.update(jobs);
+    // Finish requests the server has already granted, without refilling
+    // the previous window after another clip has been prioritized.
+    uploadQueue.update(state?.drainUpload ? jobs.filter(([key]) => uploadQueue.hasRunning(key)) : jobs);
   }
 
   function postProgress(id, progress, deferred = false) {
@@ -292,7 +295,10 @@ export function mountClips({session, memberRows, player, request, send, showNoti
             if (state.clips.some(clip => clip.id === data.id)) {
               postProgress(data.id, data.progress, data.deferred);
               setPlayer();
-              if (connected && data.deferred) planDownloads();
+              if (connected && (data.deferred || data.id === receiving)) {
+                receiving = "";
+                planDownloads();
+              }
             }
             break;
           case "evicted":
@@ -325,8 +331,11 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     const localIds = state.clips.filter(clip =>
       localFiles.has(clip.id) || (clip.uploader === session.member && !clip.ready.every(Boolean))
     ).map(clip => clip.id);
+    receiving = downloadFocus(state, clips, mediaProgress, receiving);
     const update = {
-      type: "state", clips, localIds, focus: downloadFocus(state, clips, mediaProgress), active: state.activeClip,
+      type: "state", clips, localIds, focus: receiving, active: state.activeClip,
+      drain: !!state.drainDownload && receiving === state.downloadFocus &&
+        clips.some(clip => clip.id === receiving && clip.route === "relay"),
     };
     const signature = JSON.stringify(update);
     if (signature === workerPlan) return;
@@ -434,6 +443,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   return {
     onMessage(message) {
       if (!connected || !state) return;
+      if (message.type === "arrangement_result") return library.editResult(message);
       if (message.type === "media_progress") {
         for (const clip of state.clips) {
           if (message.progress[clip.id]) clip.progress = message.progress[clip.id];
@@ -466,6 +476,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     },
     stop() {
       connected = false;
+      receiving = "";
       stopPeers();
       network.stop();
       choose.disabled = add.disabled = true;

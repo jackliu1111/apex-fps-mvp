@@ -2,6 +2,7 @@ import {createPlaybackSync, formatTime} from "./playback.mjs";
 
 import {icon} from "./icons.mjs";
 import {displayClipName} from "./clip-status.mjs";
+import {nextInQueue} from "./arrangement-model.mjs";
 import {mountFilmstrip} from "./filmstrip.mjs";
 import {mountViewing} from "./viewing.mjs";
 
@@ -83,7 +84,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     updateView(!!clip, playing && connected);
     byId("syncSummary").textContent = !connected ? "" : !clip ? "等待添加视频" : playing ? "同步播放中" : "已暂停";
     const title = byId("activeTitle");
-    title.textContent = clip ? displayClipName(clip.name) : "等待添加视频";
+    title.textContent = clip ? clip.displayName || displayClipName(clip.name) : "等待添加视频";
     title.title = clip?.name || "";
     const fps = byId("frameStepHint");
     fps.textContent = !clip ? "" : clip.frameRate ? Number(clip.frameRate.toFixed(3)) + " fps" : "60 fps · 估算";
@@ -207,7 +208,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       const index = snapshot.clips.findIndex(item => item.id === snapshot.activeClip);
       const selection = snapshot.clips[index];
       previousClip = snapshot.clips[index - 1];
-      nextClip = snapshot.clips[index + 1];
+      nextClip = nextInQueue(snapshot);
       if (clip?.id !== selection?.id) {
         scrubbing = false;
         frames.reset();
