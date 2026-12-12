@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {arrangementSections, editStillApplies, moveClips, moveOne, moveGroup, nextInQueue} from "../web/arrangement-model.mjs";
+import {arrangementSections, editStillApplies, filterQueue, moveClips, moveOne, moveGroup, nextInQueue} from "../web/arrangement-model.mjs";
 
 const groups = [{id: "one", name: "首战"}, {id: "two", name: "决赛圈"}, {id: "empty", name: "待整理"}];
 const clips = [{id: "a", groupId: "one"}, {id: "b", groupId: "one"}, {id: "c", groupId: "two"}, {id: "d"}, {id: "e"}];
@@ -79,4 +79,24 @@ test("new groups can be named during uploads, but structural edits require delib
   assert.equal(editStillApplies(before, {...appended, clips: []}, create), false);
   assert.equal(editStillApplies(before, appended, {op: "merge", groupId: "one"}), false);
   assert.equal(editStillApplies(before, appended, {op: "dissolve", groupId: "one"}), false);
+});
+
+test("local filters retain group headings, hidden clips and playback without treating an offline seat as waiting", () => {
+  const room = {
+    members: [{id:"self",online:true},{id:"other",online:true},{id:"gone",online:false}],
+    activeClip: "a",
+    clips: clips.map((clip, index) => ({...clip, uploader: index % 2 ? "self" : "other",
+      progress: {self: 1, other: index === 1 ? 0.5 : 1}, ready: [index !== 2], preferDirect: false})),
+  };
+  room.clips[3].interrupted = true;
+  room.clips[4].preferDirect = true;
+  room.clips[4].ready = [false];
+  const before = structuredClone(room);
+  const mine = filterQueue(room, "self", "mine");
+  assert.deepEqual([...mine.visible], ["b","d"]);
+  assert.deepEqual([...mine.headings], ["b","d"]);
+  assert.deepEqual([mine.mine,mine.pending], [2,3]);
+  assert.deepEqual([...filterQueue(room, "self", "pending").visible], ["b","c","d"]);
+  assert.deepEqual([...filterQueue(room, "self", "all").visible], ["a","b","c","d","e"]);
+  assert.deepEqual(room, before);
 });

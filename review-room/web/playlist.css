@@ -7,7 +7,7 @@
   padding: 6px 10px;
 }
 #clipList:empty::before {
-  content: "拖入视频，或点击添加视频";
+  content: "拖入视频，或点击顶部「上传录像」";
   display: block;
   border: 1px dashed var(--line);
   border-radius: 8px;
@@ -186,4 +186,85 @@
 @media (max-width: 380px) {
   .clip-thumb { flex-basis: 64px; }
   .clip-row .clip-select { gap: 7px; }
+}
+
+/* The same actions remain in place as the player and sidebar change size. */
+.room-actions { display:flex; align-items:stretch; gap:2px; padding:3px; border:1px solid var(--line); background:#080d1f66; border-radius:11px; }
+.room-actions button { border-color:transparent; background:transparent; min-height:31px; padding:4px 10px; gap:6px; border-radius:7px; }
+.room-actions .icon { width:16px; height:16px; }
+.room-actions #addClips { position:relative; overflow:hidden; background:#ff996f1c; color:#ffb591; padding:4px 10px; }
+.room-actions #addClips:hover:not(:disabled) { background:#ff996f33; }
+#addClips:has(#addStatus:not([hidden]))::after {
+  content:""; position:absolute; bottom:0; left:0; width:var(--checked); height:2px; background:var(--accent);
+}
+#addStatus { font-size:12px; font-variant-numeric:tabular-nums; }
+#queueToggle.has-pending #queueCount { color:#ffbc9a; }
+#queueToggle.has-pending::after { content:""; width:5px; height:5px; background:var(--accent); border-radius:50%; }
+#activeGroup,#activeOwner { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; font-size:12px; }
+#activeGroup { color:#ffc1a0; max-width:24%; }
+#activeGroup::after { content:"/"; padding-left:11px; color:#908998; }
+#activeOwner { color:var(--muted); max-width:18%; }
+#activeOwner::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:6px; background:var(--member-color,#999); vertical-align:2px; }
+.player-head .clip-nav { flex:none; }
+#clipPanel .panel-head { padding:10px 14px 6px 17px; }
+#clipFilters { display:flex; align-items:center; margin:0 12px 6px; gap:2px; border-bottom:1px solid var(--line); }
+#clipFilters button {
+  flex:1 0 auto; color:var(--muted); border:0; border-radius:0; background:transparent;
+  padding:5px 4px 9px; font-size:12px; font-weight:500; gap:5px;
+}
+#clipFilters button span { font-variant-numeric:tabular-nums; opacity:.85; }
+#clipFilters button:hover { color:white; }
+#clipFilters button[aria-pressed=true] { color:#ffb18b; box-shadow:inset 0 -2px var(--accent); }
+#clipList:has(+ #filterEmpty:not([hidden])) { display:none; }
+#filterEmpty { margin:32px 16px auto; color:var(--muted); text-align:center; font-size:13px; }
+.readiness-heading { display:flex; align-items:center; justify-content:space-between; gap:6px; }
+.readiness-heading>span { font-size:12px; color:var(--muted); }
+#room.checking .clip-feedback { display:none; }
+#room.checking #emptyHint { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+#room.file-drop:not(:has(#arrangeDialog[open])) #videoStage::after,
+#room.file-drop #arrangeDialog[open]::after {
+  content:"松开鼠标，上传到复盘房"; position:absolute; z-index:6; inset:10px;
+  border:2px dashed var(--accent); border-radius:12px; pointer-events:none; display:grid;
+  place-items:center; background:#0b0e1bcc; font-size:18px; font-weight:650; color:var(--text);
+}
+@media(max-width:1050px) {
+  .room-actions .wide-label { display:none; }
+  .room-actions button,.room-actions #addClips { padding-inline:7px; gap:4px; }
+}
+@media(max-width:800px) {
+  #room:has(#clipFilters:not([hidden])) .review-sidebar { min-height:280px; }
+  #activeGroup { max-width:22%; }
+  #activeGroup::after { padding-left:4px; }
+}
+@media(max-width:640px) {
+  .room-actions button i { display:none; }
+  .room-actions #addClips { padding-inline:6px; }
+  #activeOwner { max-width:17%; }
+  #activeOwner::before { margin-right:4px; }
+  #activeGroup { max-width:22%; }
+  #addClips:has(#addStatus:not([hidden])) > span:first-of-type { display:none; }
+}
+@media(max-width:540px) {
+  /* Keep the cinema and fullscreen rules in control of visibility. */
+  .player-head:where(:has(#activeOwner:not([hidden]))) {
+    display:grid; grid-template-columns:minmax(0,1.6fr) minmax(0,1fr) auto auto;
+    grid-template-rows:auto auto; gap:0 6px; padding:7px 10px;
+  }
+  .player-head>i, #frameStepHint { display:none; }
+  #activeTitle { grid-area:1/1/2/3; }
+  #activeGroup,#activeOwner { max-width:100%; font-size:11.5px; }
+  #activeGroup { grid-area:2/1; }
+  #activeGroup::after { content:none; }
+  #activeOwner { grid-area:2/2; }
+  #activeGroup[hidden] ~ #activeOwner { grid-column:1/3; }
+  .player-head .clip-nav { grid-area:1/3/3/4; }
+  #shortcuts { grid-area:1/4/3/5; margin-left:auto; }
+}
+@media(max-width:445px) {
+  .room-actions { gap:0; padding:2px; }
+}
+@media(max-width:360px) {
+  .topbar:has(#crew:not([hidden])) .brand { display:none; }
+  #crew { flex:1; justify-content:space-between; margin:0; }
+  .room-actions button { font-size:12px; }
 }

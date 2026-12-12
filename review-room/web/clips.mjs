@@ -27,7 +27,12 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   let receiving = "";
   let connected = false;
   let disposed = false;
-  let adding = false;
+  const pendingFiles = [];
+  const addStatus = byId("addStatus");
+  const uploadTitle = add.title;
+  const emptyTitle = byId("emptyTitle"), emptyHint = byId("emptyHint");
+  const emptyCopy = {title: emptyTitle.textContent, hint: emptyHint.textContent};
+  let checking;
   let etaTimer;
   let lastNotice = "", noticeAt = -Infinity;
 
@@ -206,7 +211,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       id === state.downloadFocus ? "正在通过腾讯云中转接收" : "等待传输";
     status.dataset.received = received;
     if (byId("receiveStage").textContent !== stage) byId("receiveStage").textContent = stage;
-    byId("receiveSource").textContent = (peer?.name || "已离房") + " · " + clip.name;
+    byId("receiveSource").textContent = (peer?.name || "已离房") + " · " + (clip.displayName || clip.name);
     byId("receiveMeter").value = received / size;
     byId("receivePercent").textContent = percent(received, size);
     byId("receiveBytes").textContent = "已接收 " + formatBytes(received) + " / " + formatBytes(size);
@@ -366,44 +371,82 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     if (!disposed) attachSource(id, file);
   }
 
+  function showCheck(file, index, percent = 0) {
+    checking = {file, index, percent};
+    const total = index + pendingFiles.length;
+    const position = total > 1 ? index + "/" + total + " · " : "";
+    const label = "正在校验 " + position + percent + "% · " + file.name;
+    byId("clipMessages").textContent = label;
+    emptyTitle.textContent = "正在准备录像 " + index + "/" + total;
+    emptyHint.textContent = file.name;
+    add.title = label + " · 点击可继续添加";
+    addStatus.textContent = total > 1 ? index + "/" + total : percent + "%";
+    add.style.setProperty("--checked", percent + "%");
+  }
+
+  // The stage, top bar, drag target and arrangement share one serial
+  // preflight queue. Another selection during hashing joins the same batch.
   async function addFiles(files) {
-    if (!connected || adding || disposed) return;
-    adding = choose.disabled = add.disabled = true;
+    if (!connected || disposed || !files.length) return;
+    pendingFiles.push(...files);
+    if (checking) {
+      showCheck(checking.file, checking.index, checking.percent);
+      return;
+    }
+    choose.querySelector("span").textContent = "继续添加";
     const messages = [];
+    const feedback = byId("clipMessages");
+    let index = 0;
+    addStatus.hidden = false;
+    drop.classList.add("checking");
     try {
-      for (const file of files) {
-        if (disposed || !connected) break;
-        byId("clipMessages").textContent = "正在校验 " + file.name;
-        byId("clipMessages").hidden = false;
+      while (pendingFiles.length && connected && !disposed) {
+        const file = pendingFiles.shift();
+        showCheck(file, ++index);
+        feedback.hidden = false;
         try {
           const {metadata, warning} = await inspectVideo(file);
           let lastPercent = -1;
           const fingerprint = await fingerprintVideo(file, bytes => {
-            if (disposed) throw new Error("已退出复盘房");
+            if (disposed || !connected) throw new Error("复盘房连接已关闭");
             const percent = Math.floor(bytes * 100 / file.size);
             if (lastPercent === percent) return;
-            byId("clipMessages").textContent = "正在校验 " + percent + "% · " + file.name;
+            showCheck(file, index, percent);
             lastPercent = percent;
           });
-          if (disposed || !connected) break;
+          if (disposed) return;
+          if (!connected) throw new Error("等待重连，请重新添加");
           const clip = await request(base, {
             method: "POST", headers: {...headers, "Content-Type": "application/json"},
             body: JSON.stringify({...metadata, fingerprint, preferDirect: !!session.p2p}),
           });
-          if (disposed) break;
+          if (disposed) return;
           attachSource(clip.id, file);
-          if (warning) messages.push(`${file.name}：此视频可能需要软件解码，部分设备播放会卡顿`);
+          if (warning) messages.push(file.name + " · 此视频可能需要软件解码，部分设备播放会卡顿");
         } catch (error) {
-          messages.push(`${file.name}：${error.message}`);
+          messages.push(file.name + " · " + error.message);
         }
       }
       if (disposed) return;
-      byId("clipMessages").textContent = messages.join("\n");
-      byId("clipMessages").hidden = messages.length === 0;
+      if (pendingFiles.length) messages.push("连接中断，还有 " + pendingFiles.length + " 段未添加，请重连后重新选择。");
+      feedback.textContent = messages.join("\n");
+      feedback.hidden = !messages.length;
     } finally {
-      adding = false;
-      if (!disposed) choose.disabled = add.disabled = !connected;
+      pendingFiles.length = 0;
+      checking = null;
+      if (!disposed) clearCheck();
     }
+  }
+
+  function clearCheck() {
+    emptyTitle.textContent = emptyCopy.title;
+    emptyHint.textContent = emptyCopy.hint;
+    choose.querySelector("span").textContent = "上传录像";
+    drop.classList.remove("checking", "file-drop");
+    addStatus.hidden = true;
+    addStatus.textContent = "";
+    add.title = uploadTitle;
+    add.style.removeProperty("--checked");
   }
 
   add.onclick = () => picker.click();
@@ -415,9 +458,14 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     if (event.dataTransfer.types.includes("Files")) {
       event.preventDefault();
       event.dataTransfer.dropEffect = connected ? "copy" : "none";
+      drop.classList.toggle("file-drop", connected);
     }
   };
+  drop.ondragleave = event => {
+    if (!drop.contains(event.relatedTarget)) drop.classList.remove("file-drop");
+  };
   drop.ondrop = event => {
+    drop.classList.remove("file-drop");
     if (!event.dataTransfer.files.length) return;
     event.preventDefault();
     addFiles([...event.dataTransfer.files]);
@@ -469,7 +517,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         reportedProgress.clear();
         startWorker();
       }
-      choose.disabled = add.disabled = adding;
+      choose.disabled = add.disabled = false;
       updatePeers();
       refreshRoutes();
       if (restart) worker?.postMessage({type: "resume"});
@@ -487,7 +535,9 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     async dispose(remove = true) {
       disposed = true;
       connected = false;
-      add.onclick = picker.onchange = drop.ondragover = drop.ondrop = null;
+      pendingFiles.length = 0;
+      clearCheck();
+      add.onclick = picker.onchange = drop.ondragover = drop.ondragleave = drop.ondrop = null;
       // A replaced seat can rejoin this page before its old worker shuts down.
       // Release shared controls synchronously to keep the new session intact.
       stopPeers();

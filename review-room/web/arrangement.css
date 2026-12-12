@@ -66,10 +66,28 @@ body:has(#arrangeDialog[open]) { overflow:hidden; }
 .arr-group-head { min-height:32px; gap:10px; margin-bottom:10px; }
 .arr-group-head h3 { font-size:16px; font-weight:620; }
 .arr-group-head .arr-count { margin-right:auto; }
-.arr-group-buttons { display:flex; align-items:center; gap:5px; }
-.arr-group-head button.subtle { color:#bcbfd0; font-size:12px; min-height:28px; padding:3px 5px; }
-.arr-group-head button:is([data-action=group-up],[data-action=group-down]) { font-size:16px; width:26px; line-height:1; }
-.arr-group-head button[data-action=dissolve]:hover { color:#ffab91; }
+.arr-group-buttons { flex:none; display:flex; align-items:center; gap:4px; }
+.arr-group-head button.subtle { color:#d3d5e4; font-size:13px; min-height:32px; padding:4px 8px; }
+.arr-group-head button:is([data-action=group-up],[data-action=group-down]) { font-size:16px; width:32px; line-height:1; }
+.arr-group-head button[data-action=group-more]::after {
+  content:""; width:5px; height:5px; transform:translateY(-1px) rotate(45deg);
+  border-right:1.5px solid; border-bottom:1.5px solid;
+}
+.arr-group-head button[aria-expanded=true] { background:#ff996f1e; color:#ffba96; }
+.arr-group-menu {
+  width:144px; max-width:calc(100vw - 24px); max-height:calc(100dvh - 24px);
+  padding:6px; overflow:auto; border-radius:12px; border:1px solid #ffffff32;
+  background:#252942; color:var(--text); box-shadow:0 10px 36px #05081796;
+}
+@supports (position-area:bottom span-left) {
+  .arr-group-menu {
+    position-area:bottom span-left; position-try-fallbacks:flip-block;
+    justify-self:end; inset:auto; margin:5px 0;
+  }
+}
+.arr-group-menu button.subtle { width:100%; min-height:36px; justify-content:flex-start; padding-inline:12px; }
+.arr-group-menu button:focus-visible { outline-offset:-2px; background:#ffffff10; }
+.arr-group-menu button[data-action=dissolve] { color:#ffb396; border-top:1px solid var(--line); }
 .arr-grid { display:grid; gap:14px; grid-template-columns:repeat(3,minmax(0,1fr)); }
 .arr-row {
   display:flex; flex-direction:column;
@@ -118,11 +136,13 @@ body:has(#arrangeDialog[open]) { overflow:hidden; }
 .arr-actions button.subtle,.arr-name-line button.subtle {
   font-size:12px; padding:4px 5px; min-height:26px; color:#cccddd;
 }
-.arr-name-line button.subtle { color:var(--soft); }
-.arr-actions button[data-action=jump] { color:#ffb18d; }
+.arr-name-line button.subtle { color:#e1dfed; }
+.arr-actions button.subtle { color:#b5bbd1; font-weight:450; }
+.arr-actions button[data-action=jump]:is(:hover,:focus-visible) { color:#ffb18d; }
 .arr-status { display:grid; flex:1; overflow:hidden; padding-left:4px; color:#ffc6a4; font-size:11.5px; font-variant-numeric:tabular-nums; }
 .arr-status > span { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .arr-transfer { color:var(--soft); }
+.arr-progress { margin-top:4px; max-width:160px; }
 .arr-row.is-ready .arr-status { color:var(--green); }
 .arr-row[data-drop=before] { box-shadow:-4px 0 var(--accent); }
 .arr-row[data-drop=after] { box-shadow:4px 0 var(--accent); }
@@ -196,7 +216,7 @@ body:has(#arrangeDialog[open]) { overflow:hidden; }
 }
 @media (max-width:650px) {
   #arrangeDialog { width:100vw; height:100dvh; border:0; border-radius:0; }
-  .arr-head,.arr-foot,.arr-candidate,.arr-group-head { gap:5px; flex-wrap:wrap; }
+  .arr-head,.arr-foot,.arr-candidate { gap:5px; flex-wrap:wrap; }
   .arr-head > div { flex-basis:calc(100% - 44px); }
   #arrangeTitle { font-size:18px; }
   #arrangeClose { order:1; }
@@ -204,7 +224,11 @@ body:has(#arrangeDialog[open]) { overflow:hidden; }
   #arrangeCompact span { display:none; }
   #arrangeCreate,#arrangeAdd { order:2; flex:1; padding:6px; }
   #arrangeScroll { padding:12px; }
-  .arr-group-head h3 { max-width:calc(100% - 90px); }
+  .arr-group-head { gap:6px; }
+  .arr-group-head h3 { font-size:15px; }
+  .arr-group-head button.subtle { min-height:36px; }
+  .arr-group-menu button.subtle { min-height:42px; }
+  .arr-actions button.subtle,.arr-name-line button.subtle { min-height:32px; }
   .arr-grid { grid-template-columns:minmax(0,1fr); }
   .arr-frame { height:clamp(106px,32vw,156px); }
   .arr-reason,#arrangeHelp,#arrangeBatch { flex-basis:100%; }

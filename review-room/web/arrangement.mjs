@@ -56,12 +56,59 @@ function clipCard(clip) {
   const status = node("span", "arr-status");
   const ready = node("span", "arr-ready");
   const transfer = node("span", "arr-transfer");
-  status.append(ready, transfer);
+  const bar = node("span", "arr-progress transfer-bar");
+  bar.hidden = true;
+  bar.setAttribute("aria-hidden", "true");
+  status.append(ready, transfer, bar);
   const next = action("next", "设为下一段", "仅调整接下来要看的片段");
   const jump = action("jump", "全员切换", "全员切到这个片段");
   foot.append(status, next, jump);
   row.append(frame, title, time, foot);
-  return {row, canvas, owner, name, tag, check, ready, transfer, next, jump};
+  return {row, canvas, owner, name, tag, check, ready, transfer, bar, next, jump};
+}
+
+function groupMenu(controls, section, index, canMerge) {
+  const more = action("group-more", "更多", "管理分组「" + section.name + "」");
+  const menu = node("div", "arr-group-menu");
+  menu.id = "arr-group-menu-" + index;
+  menu.popover = "auto";
+  menu.setAttribute("role", "menu");
+  menu.setAttribute("aria-label", more.title);
+  more.setAttribute("aria-haspopup", "menu");
+  more.setAttribute("aria-expanded", "false");
+  more.setAttribute("aria-controls", menu.id);
+  more.setAttribute("popovertarget", menu.id);
+  menu.append(action("rename", "重命名"));
+  if (canMerge) menu.append(action("merge", "合并"));
+  menu.append(action("dissolve", "解散", "解散分组并保留片段"));
+  const items = [...menu.children];
+  for (const item of items) {
+    item.setAttribute("role", "menuitem");
+    item.tabIndex = -1;
+  }
+  items[0].autofocus = true;
+  menu.onbeforetoggle = event => more.setAttribute("aria-expanded", String(event.newState === "open"));
+  more.onkeydown = event => {
+    if (!["ArrowDown", "ArrowUp"].includes(event.key)) return;
+    event.preventDefault();
+    if (!menu.matches(":popover-open")) more.click();
+    items.at(event.key === "ArrowDown" ? 0 : -1).focus();
+  };
+  menu.onkeydown = event => {
+    // Keep the surrounding arrangement dialog open when leaving the menu.
+    if (event.key === "Escape") {
+      event.preventDefault();
+      menu.hidePopover();
+      return more.focus({preventScroll: true});
+    }
+    if (event.key === "Tab") return menu.hidePopover();
+    const current = items.indexOf(event.target);
+    const destination = {ArrowDown: (current + 1) % items.length, ArrowUp: current - 1, Home: 0, End: -1}[event.key];
+    if (destination === undefined) return;
+    event.preventDefault();
+    items.at(destination).focus();
+  };
+  controls.append(more, menu);
 }
 
 function sectionView(section, index, groupCount) {
@@ -82,9 +129,7 @@ function sectionView(section, index, groupCount) {
     up.disabled = !index;
     down.disabled = index === groupCount - 1;
     if (groupCount > 1) controls.append(up, down);
-    controls.append(action("rename", "重命名"));
-    if (groupCount > 1) controls.append(action("merge", "合并"));
-    controls.append(action("dissolve", "解散", "解散分组并保留片段"));
+    groupMenu(controls, section, index, groupCount > 1);
     heading.append(controls);
   }
   const grid = node("div", "arr-grid");
@@ -162,6 +207,10 @@ export function mountArrangement({session, send, rows}) {
     return state.clips.filter(c => selected.has(c.id)).map(c => c.id);
   }
 
+  function updateStartVisibility() {
+    start.hidden = !!selected.size || !state.clips.length || state.playback.state === "playing";
+  }
+
   function updateSelection() {
     for (const [id, card] of cards) {
       const checked = selected.has(id);
@@ -171,6 +220,7 @@ export function mountArrangement({session, send, rows}) {
     text(byId("arrangeClear").querySelector("span"), "已选 " + selected.size + " 段");
     byId("arrangeBatch").hidden = !selected.size;
     byId("arrangeHelp").hidden = !!selected.size;
+    updateStartVisibility();
     create.title = selected.size ? "将已选片段添加到新分组" : "新建空分组";
     byId("arrangeMove").disabled = !connected || !moveClips(state, selection(), target.value);
   }
@@ -281,6 +331,7 @@ export function mountArrangement({session, send, rows}) {
     const button = event.target.closest("button");
     const id = event.target.closest(".arr-row")?.dataset.clipId;
     if (!id) {
+      button?.closest(".arr-group-menu")?.hidePopover();
       if (button) groupAction(button.dataset.action, button.closest(".arr-group").dataset.groupId);
       return;
     }
@@ -428,14 +479,15 @@ export function mountArrangement({session, send, rows}) {
       const film = node("span", "arr-welcome-icon");
       icon(film, "film");
       empty.append(film, node("h3", "", "把大家的视角放在一起"),
-        node("p", "", "拖入视频，或点击「添加视频」批量添加。传输时就能分组和排序。"));
+        node("p", "", "拖入录像，或点击「上传录像」批量添加。传输时就能分组和排序。"));
       groups.replaceChildren(empty);
     }
     if (previous && focused.isConnected) focused.focus({preventScroll: true});
     if (fromNav) sections.get(fromNav.dataset.groupId)?.link.focus({preventScroll: true});
     if (fromHeader) {
       const section = sections.get(fromHeader.dataset.groupId);
-      section?.group.querySelector('[data-action="' + focused.dataset.action + '"]')?.focus({preventScroll: true});
+      const action = focused.closest(".arr-group-menu") ? "group-more" : focused.dataset.action;
+      section?.group.querySelector('[data-action="' + action + '"]')?.focus({preventScroll: true});
     }
     showSuggestions();
     if (reviewing) {
@@ -486,8 +538,16 @@ export function mountArrangement({session, send, rows}) {
       card.row.classList.toggle("is-ready", ready);
       if (card.row.draggable !== connected) card.row.draggable = connected;
       if (card.check.disabled === connected) card.check.disabled = !connected;
-      text(card.ready, connected ? count + "/" + members.length + " 媒体就绪" : "正在重连");
-      text(card.transfer, ready || !connected ? "" : rows.get(clip.id)?.info.textContent || "");
+      const source = connected && !ready ? rows.get(clip.id) : null;
+      const readiness = count + "/" + members.length + " 就绪";
+      const transfer = source?.info.textContent || "";
+      text(card.ready, connected ? readiness : "正在重连");
+      text(card.transfer, transfer === readiness ? "" : transfer);
+      const progress = source && !source.bar.hidden && source.bar.style.getPropertyValue("--progress");
+      if (card.bar.hidden !== !progress) card.bar.hidden = !progress;
+      if (progress && card.bar.style.getPropertyValue("--progress") !== progress) {
+        card.bar.style.setProperty("--progress", progress);
+      }
       card.ready.title = members.map(m => m.name + " · " + (clip.progress[m.id] === 1 ? "媒体就绪" : "尚未就绪")).join("\n");
       if (card.next.hidden !== active) card.next.hidden = active;
       if (card.next.disabled === connected) card.next.disabled = !connected;
@@ -505,7 +565,7 @@ export function mountArrangement({session, send, rows}) {
       state.clips.length + " 个片段 · " + clipDuration(total) + " · " + readyCount + " 个片段全员就绪");
     create.disabled = !connected;
     startClip = state.clips[0];
-    start.hidden = !startClip || state.playback.state === "playing";
+    updateStartVisibility();
     if (startClip) {
       const current = state.activeClip === startClip.id;
       start.disabled = !connected || members.some(m => startClip.progress[m.id] !== 1);

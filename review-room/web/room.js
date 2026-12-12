@@ -293,6 +293,10 @@ byId("unlockAudio").onclick = async () => {
 
 byId("dismissMessage").onclick = () => { byId("clipMessages").hidden = true; };
 byId("chooseVideo").onclick = () => byId("addClips").click();
+byId("queueClose").onclick = () => {
+  setQueue(false);
+  byId("queueToggle").focus();
+};
 byId("queueToggle").onclick = () => {
   const open = byId("queue").hidden;
   setQueue(open);

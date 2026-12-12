@@ -1,7 +1,7 @@
 import {percent, clipDuration, displayClipName, formatBytes, measureRate, memberTransfer, rateLifetime, recipientProgress, transferEstimate, uploadedBytes} from "./clip-status.mjs";
 import {createThumbnails} from "./clip-thumbnails.mjs";
 import {mountArrangement} from "./arrangement.mjs";
-import {moveOne, nextInQueue} from "./arrangement-model.mjs";
+import {filterQueue, moveOne, nextInQueue} from "./arrangement-model.mjs";
 import {icon} from "./icons.mjs";
 
 const byId = id => document.getElementById(id);
@@ -25,7 +25,7 @@ function createRow(clip, send, resumeUpload, reorder) {
   const heading = node("span", "queue-heading");
   const select = node("button", "clip-select");
   select.type = "button";
-  select.title = clip.name + " · " + formatBytes(clip.size) + " · 拖动或按 Alt + ↑ / ↓ 排序";
+  const details = clip.name + " · " + formatBytes(clip.size);
   select.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
   select.onclick = () => send({type: "select_clip", clipId: id});
   select.onkeydown = event => {
@@ -65,7 +65,7 @@ function createRow(clip, send, resumeUpload, reorder) {
   resume.onclick = () => picker.click();
   const rate = node("span", "clip-rate");
   const bar = node("span", "transfer-bar");
-  const parts = {row, heading, name, select, canvas, owner, info, remove, resume, bar, rate, checking: false};
+  const parts = {row, heading, name, select, details, canvas, owner, info, remove, resume, bar, rate, checking: false};
   picker.onchange = async () => {
     const [file] = picker.files;
     picker.value = "";
@@ -112,10 +112,21 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
   const rows = new Map(), people = new Map();
   const arrangement = mountArrangement({session, send, rows});
   const thumbnails = createThumbnails(canvas => arrangement.preview(canvas.closest(".clip-row").dataset.clipId));
-  let snapshot, dragged, expiry;
+  const filters = byId("clipFilters");
+  let snapshot, dragged, expiry, available, filter = "all";
+
+  filters.onclick = event => {
+    const tab = event.target.closest("[data-filter]");
+    if (!tab || !snapshot || tab.dataset.filter === filter) return;
+    filter = tab.dataset.filter;
+    render(snapshot, available);
+    list.scrollTop = 0;
+  };
   let rates = new Map();
 
   function reorder(id, move, arrangementVersion = snapshot.arrangementVersion) {
+    // A filtered view can hide the destination group or the next clip.
+    if (filter !== "all" || !available) return;
     const change = moveOne(snapshot, id, move);
     if (change) send({type: "edit_arrangement", arrangementVersion, ...change});
   }
@@ -142,6 +153,24 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
 
   function render(state, connected) {
     snapshot = state;
+    available = connected;
+    if (!state.clips.length) filter = "all";
+    const {visible, headings, mine, pending} = filterQueue(state, session.member, filter);
+    const canSort = connected && filter === "all";
+    filters.hidden = !state.clips.length;
+    text(byId("mineCount"), String(mine));
+    text(byId("pendingCount"), String(pending));
+    const toggle = byId("queueToggle");
+    toggle.classList.toggle("has-pending", !!pending);
+    const summary = pending ? " · " + pending + " 段待就绪" : "";
+    toggle.setAttribute("aria-label", "复盘清单 " + state.clips.length + " 段" + summary);
+    for (const tab of filters.children) {
+      const checked = String(filter === tab.dataset.filter);
+      if (tab.getAttribute("aria-pressed") !== checked) tab.setAttribute("aria-pressed", checked);
+    }
+    const empty = byId("filterEmpty");
+    empty.hidden = !state.clips.length || !!visible.size;
+    if (!empty.hidden) text(empty, filter === "mine" ? "你还没有分享录像" : "所有片段均已就绪");
     const online = state.members.filter(member => member.online);
     const now = performance.now();
     const nextRates = new Map();
@@ -176,8 +205,12 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
         rows.set(id, parts);
       }
       const {row, select, info, remove, resume, canvas} = parts;
-      const firstInGroup = !index || clip.groupId !== state.clips[index - 1]?.groupId;
-      parts.heading.hidden = !firstInGroup || !groupNames.size;
+      row.hidden = !visible.has(id);
+      parts.heading.hidden = !headings.has(id) || !groupNames.size;
+      select.title = (active ? "当前片段" : "全员切换") + " · " + parts.details +
+        (canSort ? " · 拖动或按 Alt + ↑ / ↓ 排序" : "");
+      if (canSort) select.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
+      else select.removeAttribute("aria-keyshortcuts");
       if (!parts.heading.hidden) text(parts.heading, groupNames.get(clip.groupId) || "未分组");
       text(parts.name, clip.displayName || displayClipName(clip.name));
       thumbnails.add(canvas, localFiles.get(id) || cachedFiles.get(id));
@@ -207,7 +240,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       if (resume.disabled !== (!connected || parts.checking)) resume.disabled = !connected || parts.checking;
       if (select.disabled !== !connected) select.disabled = remove.disabled = !connected;
       if (remove.hidden !== !canRemove) remove.hidden = !canRemove;
-      if (row.draggable !== connected) row.draggable = connected;
+      if (row.draggable !== canSort) row.draggable = canSort;
       const previous = list.children[index];
       if (previous !== row) list.insertBefore(row, previous || null);
     });
@@ -275,6 +308,11 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
     },
     close() {
       clearTimeout(expiry);
+      filters.onclick = null;
+      filters.hidden = true;
+      byId("filterEmpty").hidden = true;
+      byId("queueToggle").classList.remove("has-pending");
+      byId("queueToggle").removeAttribute("aria-label");
       arrangement.close();
       thumbnails.close();
       list.ondragstart = list.ondragover = list.ondragend = list.ondrop = null;

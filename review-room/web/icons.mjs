@@ -1,4 +1,5 @@
 const paths = {
+  groups:"M3 4h7v6H3zM14 4h7v6h-7zM3 14h7v6H3zM14 14h7v6h-7z",
   list:"M8 6h13M8 12h13M8 18h13M3 6h.4M3 12h.4M3 18h.4",
   strip:"M3 4h18v16H3zM3 8h18M3 16h18M8 4v4m8-4v4M8 16v4m8-4v4M12 8v8",
   trash:"M3 6h18M9 6V3h6v3m-10 0 1 15h12l1-15M10 10v7m4-7v7",

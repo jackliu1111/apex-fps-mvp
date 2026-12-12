@@ -82,9 +82,9 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     controls.hidden = !clip;
     const playing = !!clip && sync.state.state === "playing";
     updateView(!!clip, playing && connected);
-    byId("syncSummary").textContent = !connected ? "" : !clip ? "等待添加视频" : playing ? "同步播放中" : "已暂停";
+    byId("syncSummary").textContent = !connected || !clip ? "" : playing ? "同步播放中" : "已暂停";
     const title = byId("activeTitle");
-    title.textContent = clip ? clip.displayName || displayClipName(clip.name) : "等待添加视频";
+    title.textContent = clip ? clip.displayName || displayClipName(clip.name) : "同步播放器";
     title.title = clip?.name || "";
     const fps = byId("frameStepHint");
     fps.textContent = !clip ? "" : clip.frameRate ? Number(clip.frameRate.toFixed(3)) + " fps" : "60 fps · 估算";
@@ -209,6 +209,17 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       const selection = snapshot.clips[index];
       previousClip = snapshot.clips[index - 1];
       nextClip = nextInQueue(snapshot);
+      const group = snapshot.groups?.find(g => g.id === selection?.groupId);
+      const owner = snapshot.members.find(m => m.id === selection?.uploader);
+      const groupLabel = byId("activeGroup"), ownerLabel = byId("activeOwner");
+      groupLabel.textContent = groupLabel.title = group?.name || "";
+      groupLabel.hidden = !group;
+      ownerLabel.textContent = ownerLabel.title = owner?.name || "已离房";
+      ownerLabel.hidden = !selection;
+      if (owner) ownerLabel.style.setProperty("--member-color", owner.color);
+      else ownerLabel.style.removeProperty("--member-color");
+      const nextTitle = nextClip && (nextClip.displayName || displayClipName(nextClip.name));
+      byId("nextClip").title = nextTitle ? "全员切到下一段 · " + nextTitle : "没有下一段";
       if (clip?.id !== selection?.id) {
         scrubbing = false;
         frames.reset();
@@ -231,6 +242,11 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       clearInterval(pingTimer);
       clip = null;
       byId("queueCount").textContent = "0";
+      for (const id of ["activeGroup", "activeOwner"]) {
+        const label = byId(id);
+        label.hidden = true;
+        label.textContent = label.title = "";
+      }
       sync.clearRoom();
       action.hidden = true;
       clearTimeout(noticeTimer);

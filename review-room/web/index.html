@@ -21,8 +21,11 @@
   <span class="section-name">联机复盘</span>
   <a class="back" id="back" href="https://www.fpslocalcut.top/" target="_blank" rel="noopener noreferrer">本地选片 <i data-icon="external"></i></a>
   <div class="crew" id="crew" hidden>
-    <button id="arrangeButton" aria-haspopup="dialog" aria-controls="arrangeDialog" title="为全员编排复盘清单"><i data-icon="strip"></i>编排</button>
-    <button id="queueToggle" aria-expanded="false" aria-controls="queue" title="展开复盘清单"><i data-icon="list"></i>清单 <span id="queueCount">0</span></button>
+    <div class="room-actions" role="group" aria-label="房间视频">
+      <button id="queueToggle" aria-expanded="false" aria-controls="queue" title="展开复盘清单"><i data-icon="list"></i>清单 <span id="queueCount">0</span></button>
+      <button id="arrangeButton" aria-haspopup="dialog" aria-controls="arrangeDialog" title="为全员编排复盘清单"><i data-icon="groups"></i><span><span class="wide-label">分组</span>编排</span></button>
+      <button type="button" id="addClips" title="选择本机录像分享给房间成员，支持多选" aria-label="上传录像"><i data-icon="upload"></i><span>上传<span class="wide-label">录像</span></span><span id="addStatus" hidden></span></button>
+    </div>
     <button id="roster" class="subtle" aria-label="在线成员" title="查看成员" aria-haspopup="dialog">
       <span id="avatars" aria-hidden="true"></span><span id="count"></span><span id="routeAlert" hidden></span>
     </button>
@@ -70,7 +73,10 @@
   <div class="review-layout">
     <section class="review-main" id="cinema" aria-label="同步播放器">
       <div class="player-head">
-        <i data-icon="film"></i><strong id="activeTitle">等待添加视频</strong>
+        <i data-icon="film"></i>
+        <span id="activeGroup" hidden></span>
+        <strong id="activeTitle">同步播放器</strong>
+        <span id="activeOwner" hidden></span>
         <span class="clip-nav">
           <button id="previousClip" class="subtle" aria-label="上一段" title="全员切到上一段"><i data-icon="prev"></i></button>
           <button id="nextClip" class="subtle" aria-label="下一段" title="全员切到下一段"><i data-icon="next"></i></button>
@@ -90,9 +96,9 @@
         <canvas id="brushCanvas" aria-hidden="true"></canvas>
         <div id="emptyStage">
           <div class="drop-art"><i data-icon="film"></i><i data-icon="play"></i></div>
-          <h2>拖入视频，开始复盘</h2>
-          <p>MP4、MKV 或 WebM · 每段不超过 2 GB</p>
-          <button id="chooseVideo" class="primary"><i data-icon="upload"></i>添加视频</button>
+          <h2 id="emptyTitle">拖入视频，开始复盘</h2>
+          <p id="emptyHint">MP4、MKV 或 WebM · 每段不超过 2 GB</p>
+          <button id="chooseVideo" class="primary"><i data-icon="upload"></i><span>上传录像</span></button>
         </div>
         <div id="mediaStatus" hidden>
           <div class="receive-heading"><strong id="receiveStage"></strong><b id="receivePercent"></b></div>
@@ -157,12 +163,17 @@
       <section id="clipPanel">
         <div class="panel-head"><h2>复盘清单 <span id="clipCount">0</span></h2>
           <input type="file" id="clipPicker" multiple accept=".mp4,.webm,.mkv" hidden>
-          <button type="button" id="addClips"><i data-icon="plus"></i>添加视频</button>
+          <button type="button" id="queueClose" class="subtle" aria-label="收起复盘清单" title="收起复盘清单"><i data-icon="x"></i></button>
         </div>
-
+        <div id="clipFilters" role="group" aria-label="筛选复盘清单" hidden>
+          <button data-filter="all" aria-pressed="true">全部</button>
+          <button data-filter="mine" aria-pressed="false">我分享的 <span id="mineCount"></span></button>
+          <button data-filter="pending" aria-pressed="false">待就绪 <span id="pendingCount"></span></button>
+        </div>
         <ol id="clipList"></ol>
+        <p id="filterEmpty" hidden></p>
         <div id="clipReadiness" hidden>
-          <strong id="readinessSummary"></strong>
+          <div class="readiness-heading"><span>当前片段</span><strong id="readinessSummary"></strong></div>
           <ul id="readinessMembers"></ul>
         </div>
       </section>
@@ -188,7 +199,7 @@
       </div>
       <button id="arrangeCompact" aria-label="紧凑列表" aria-pressed="false" title="切换本机紧凑列表"><i data-icon="list"></i><span>紧凑</span></button>
       <button id="arrangeCreate"><i data-icon="plus"></i>新建分组</button>
-      <button id="arrangeAdd" class="primary"><i data-icon="upload"></i>添加视频</button>
+      <button id="arrangeAdd" class="primary"><i data-icon="upload"></i>上传录像</button>
       <button id="arrangeClose" data-close class="subtle" aria-label="关闭编排" title="返回播放器（Esc）" autofocus><i data-icon="x"></i></button>
     </div>
     <div class="arr-workspace">
@@ -214,7 +225,7 @@
         <select id="arrangeTarget" aria-label="移入分组"></select>
         <button id="arrangeMove">移动</button>
       </div>
-      <p id="arrangeHelp">勾选后可批量分组。拖动片段或按 Alt + ↑ / ↓ 调整顺序。</p>
+      <p id="arrangeHelp">勾选可批量分组，拖动或按 Alt + ↑ / ↓ 排序。整理不会切换播放。</p>
       <button id="arrangeReturn">返回播放器</button>
       <button id="arrangeStart" class="primary" hidden><i data-icon="play"></i><span></span></button>
     </div>
