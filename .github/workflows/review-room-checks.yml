@@ -31,7 +31,7 @@ jobs:
       - run: node --test tests/*.test.mjs
       - run: npm ci --ignore-scripts --no-audit
         working-directory: .
-      - name: Run two-client Chrome regression
+      - name: Run review room regressions
         run: |
           set -euo pipefail
           go build -o "$RUNNER_TEMP/review-room" .
@@ -42,3 +42,5 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           curl --retry 10 --retry-connrefused --retry-delay 1 -fsS "http://$REVIEW_ROOM_ADDR/api/config"
           REVIEW_SMOKE_ROOMS=1 node tests/smoke.mjs "http://$REVIEW_ROOM_ADDR" "$PWD/../site/demo-apex-clip.mp4"
+          node tests/room-preload.mjs "http://$REVIEW_ROOM_ADDR"
+          node tests/arrangement-smoke.mjs "http://$REVIEW_ROOM_ADDR"
