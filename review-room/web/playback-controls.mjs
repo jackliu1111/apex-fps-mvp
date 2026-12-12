@@ -2,6 +2,7 @@ import {createPlaybackSync} from "./playback.mjs";
 
 import {icon} from "./icons.mjs";
 import {displayClipName} from "./clip-status.mjs";
+import {mountFilmstrip} from "./filmstrip.mjs";
 import {mountViewing} from "./viewing.mjs";
 
 const byId = id => document.getElementById(id);
@@ -30,6 +31,22 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   const wait = byId("playbackWait");
   const time = byId("playbackTime");
   const action = byId("playbackAction");
+  const analysis = byId("analysisToggle");
+  const tools = byId("analysisTools");
+  const frames = mountFilmstrip(player);
+  const frameNumber = byId("frameNumber");
+  const speeds = Array.from(rate.options, option => {
+    const button = document.createElement("button");
+    button.textContent = option.textContent;
+    button.value = option.value;
+    button.onclick = () => command("set_rate", {playbackRate: Number(option.value)});
+    return button;
+  });
+  byId("quickRates").append(...speeds);
+  analysis.onclick = () => {
+    tools.hidden = !tools.hidden;
+    render();
+  };
   let previousClip, nextClip, pingTimer;
   let clip, onlineMembers = [], connected = false, scrubbing = false, clockSamples = 0, noticeTimer;
 
@@ -53,13 +70,17 @@ export function mountPlayback({player, send, localClip, showNotice}) {
 
   function updateTime() {
     if (!clip) return;
-    if (!scrubbing) {
-      const position = localClip() === clip.id && player.readyState
-        ? player.currentTime
-        : sync.targetTime(clip.duration);
-      seek.value = position;
-    }
+    // The slider rounds to milliseconds. At 30 fps, 0.033 s would
+    // otherwise still read as frame one after the first step.
+    const position = scrubbing ? Number(seek.value) :
+      localClip() === clip.id && player.readyState ? player.currentTime : sync.targetTime(clip.duration);
+    if (!scrubbing) seek.value = position;
     seek.style.setProperty("--position", 100 * Number(seek.value) / clip.duration + "%");
+    if (!tools.hidden) {
+      const fps = clip.frameRate || 60;
+      const frame = Math.min(Math.ceil(clip.duration * fps), 1 + Math.floor(position * fps + 0.0001));
+      frameNumber.textContent = "第 " + frame + " 帧" + (clip.frameRate ? "" : " · 估算");
+    }
     time.value = `${formatTime(Number(seek.value))} / ${formatTime(clip.duration)}`;
   }
 
@@ -74,8 +95,17 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     const fps = byId("frameStepHint");
     fps.textContent = !clip ? "" : clip.frameRate ? Number(clip.frameRate.toFixed(3)) + " fps" : "60 fps · 估算";
     fps.title = clip?.frameRate ? "按视频轨道帧率逐帧，变帧率视频使用平均值" : "未读取到轨道帧率，按每秒 60 帧估算";
+    if (!clip) tools.hidden = true;
+    analysis.setAttribute("aria-expanded", String(!tools.hidden));
+    analysis.title = tools.hidden ? "展开帧号、缩略图和倍速工具" : "收起精细复盘工具";
+    frameNumber.hidden = tools.hidden;
+    frames.update(!tools.hidden, playing || !connected);
     if (!clip) return;
-    const waiting = !playing && onlineMembers.some(member => clip.progress?.[member.id] !== 1);
+    const pending = onlineMembers.filter(member => clip.progress?.[member.id] !== 1);
+    const waiting = !playing && pending.length > 0;
+    const ready = byId("readyButton");
+    ready.textContent = connected ? (onlineMembers.length - pending.length) + "/" + onlineMembers.length + " 媒体就绪" : "正在重连";
+    ready.classList.toggle("pending", !!pending.length || !connected);
     const label = playing ? "暂停" : "播放";
     if (playToggle.getAttribute("aria-label") !== label) {
       playToggle.setAttribute("aria-label", label);
@@ -86,9 +116,19 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     byId("stepBack").disabled = byId("stepForward").disabled = playing || !connected;
     playToggle.disabled = waiting || !connected;
     const playable = localClip() === clip.id;
-    forcePlay.disabled = !connected;
+    forcePlay.disabled = !connected || pending.length === onlineMembers.length;
     wait.hidden = !waiting;
-    wait.querySelector("span").textContent = playable ? "正在等待队友媒体就绪" : "本机媒体就绪后将自动跟进播放";
+    if (waiting) {
+      const who = pending.length === 1 ? pending[0].name : pending[0].name + " 等 " + pending.length + " 人";
+      const hint = playable ? "正在等 " + who + " · 先播后，队友就绪时会自动跟进" :
+        "本机尚未就绪 · 先播后，你将在就绪时自动跟进";
+      wait.querySelector("span").textContent = pending.length === onlineMembers.length ?
+        "正在准备视频，暂无成员就绪" : hint;
+    }
+    for (const button of speeds) {
+      button.disabled = !connected;
+      button.setAttribute("aria-pressed", String(Number(button.value) === sync.state.playbackRate));
+    }
     rate.disabled = seek.disabled = !connected;
     rate.value = String(sync.state.playbackRate);
     seek.max = clip.duration;
@@ -117,6 +157,9 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   byId("nextClip").onclick = () => command("select_clip", {clipId: nextClip.id});
   byId("stepBack").onclick = () => command("step", {direction: -1});
   byId("stepForward").onclick = () => command("step", {direction: 1});
+  player.onclick = () => {
+    if (byId("brushCanvas").dataset.active !== "true") playToggle.click();
+  };
   playToggle.onclick = () => command(sync.state.state === "playing" ? "pause" : "play");
   forcePlay.onclick = () => command("force_play");
   rate.onchange = () => command("set_rate", {playbackRate: Number(rate.value)});
@@ -169,7 +212,11 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       const selection = snapshot.clips[index];
       previousClip = snapshot.clips[index - 1];
       nextClip = snapshot.clips[index + 1];
-      if (clip?.id !== selection?.id) scrubbing = false;
+      if (clip?.id !== selection?.id) {
+        scrubbing = false;
+        frames.reset();
+      }
+      byId("queueCount").textContent = String(snapshot.clips.length);
       clip = selection;
       onlineMembers = snapshot.members.filter(member => member.online);
       connected = true;
@@ -186,6 +233,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     clearRoom() {
       clearInterval(pingTimer);
       clip = null;
+      byId("queueCount").textContent = "0";
       sync.clearRoom();
       action.hidden = true;
       clearTimeout(noticeTimer);

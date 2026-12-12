@@ -10,6 +10,7 @@ export function mountBrush({player, localClip, memberId, send}) {
   const toggle = byId("brushToggle");
   const undo = byId("brushUndo");
   const clear = byId("brushClear");
+  const clearDialog = byId("clearDialog");
   const context = canvas.getContext("2d");
   let playback, members = [], strokes = [];
   let connected = false, enabled = false;
@@ -179,7 +180,11 @@ export function mountBrush({player, localClip, memberId, send}) {
   clear.onclick = () => {
     if (!ready()) return;
     end(true);
-    sendStroke("stroke_clear");
+    clearDialog.showModal();
+  };
+  byId("confirmClear").onclick = () => {
+    clearDialog.close();
+    if (ready() && strokes.length) sendStroke("stroke_clear");
   };
   for (const event of ["clipchange", "loadeddata", "emptied", "pause", "play", "seeking", "seeked", "resize"]) {
     player.addEventListener(event, controls);
@@ -191,6 +196,7 @@ export function mountBrush({player, localClip, memberId, send}) {
     if (!next || (playback && next.version < playback.version)) return;
     const sourceChanged = next.clipId !== playback?.clipId;
     if (sourceChanged || next.frameVersion !== playback?.frameVersion || next.state === "playing") {
+      clearDialog.close();
       end(false);
       discardPreview();
       strokes = [];
@@ -232,6 +238,7 @@ export function mountBrush({player, localClip, memberId, send}) {
           strokes = strokes.filter(previous => !sameStroke(previous, stroke));
           break;
         case "stroke_clear":
+          clearDialog.close();
           end(false);
           discardPreview();
           strokes = [];
@@ -242,6 +249,7 @@ export function mountBrush({player, localClip, memberId, send}) {
       controls();
     },
     disconnect() {
+      clearDialog.close();
       connected = enabled = false;
       end(false);
       discardPreview();

@@ -88,9 +88,10 @@ export function diagnosis(stats, now = Date.now()) {
   ].join("\n"))].join("\n\n");
 }
 
-export function mountNetwork({memberId, status, setMode, details, retry, sample, localTiming}) {
+export function mountNetwork({memberId, memberRows, status, setMode, details, retry, sample, localTiming}) {
   const button = byId("network"), dialog = byId("networkDialog");
   const checkbox = byId("useDirect");
+  const alert = byId("routeAlert");
   let traffic = createTrafficMeter(), peers = [], timer;
   button.onclick = () => { dialog.showModal(); render(); };
   const copy = byId("copyDiagnostic");
@@ -131,6 +132,16 @@ export function mountNetwork({memberId, status, setMode, details, retry, sample,
       const current = users.map(({id, name}) => ({
         id, name, mode: status(id), retrying: details(id).retrying, canRetry: details(id).canRetry,
       }));
+      const attention = current.filter(p => p.canRetry || p.retrying);
+      alert.hidden = !attention.length;
+      setText(alert, attention.length ? attention.length + " 人中转" : "");
+      for (const {id, mode, retrying, canRetry} of current) {
+        const entry = memberRows.get(id);
+        if (!entry) continue;
+        setText(entry.route, retrying ? "中转中，正在重试直连" : labels[mode]);
+        entry.retry.hidden = !canRetry;
+        entry.retry.onclick = canRetry ? () => retry(id) : null;
+      }
       const channels = new Set(current.map(p => p.mode));
       // A relay-only clip stays relay-only even if P2P is enabled afterwards.
       let label = !enabled ? labels.relay : !users.length ? "等待队友" :
@@ -175,6 +186,12 @@ export function mountNetwork({memberId, status, setMode, details, retry, sample,
       timer = undefined;
       traffic = createTrafficMeter();
       peers = [];
+      alert.hidden = true;
+      for (const entry of memberRows.values()) {
+        setText(entry.route, "");
+        entry.retry.hidden = true;
+        entry.retry.onclick = null;
+      }
       signature = undefined;
       byId("peerRoutes").replaceChildren();
       byId("noPeers").hidden = false;

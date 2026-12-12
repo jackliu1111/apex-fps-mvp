@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#121418">
+<meta name="theme-color" content="#221d2d">
 <title>联机复盘房 · Apex Local Cut</title>
 <link rel="icon" href="/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/room.css">
@@ -19,10 +19,11 @@
   <span class="section-name">联机复盘</span>
   <a class="back" id="back" href="https://www.fpslocalcut.top/" target="_blank" rel="noopener noreferrer">本地选片 <i data-icon="external"></i></a>
   <div class="crew" id="crew" hidden>
+    <button id="queueToggle" aria-expanded="false" aria-controls="queue" title="展开复盘清单"><i data-icon="list"></i>清单 <span id="queueCount">0</span></button>
     <button id="roster" class="subtle" aria-label="在线成员" title="查看成员" aria-haspopup="dialog">
-      <span id="avatars" aria-hidden="true"></span><span id="count"></span>
+      <span id="avatars" aria-hidden="true"></span><span id="count"></span><span id="routeAlert" hidden></span>
     </button>
-    <button id="inviteButton" class="primary" aria-haspopup="dialog"><i data-icon="invite"></i>邀请队友</button>
+    <button id="inviteButton" aria-label="邀请队友" class="invite" aria-haspopup="dialog"><i data-icon="invite"></i><span>邀请队友</span></button>
     <button id="leave" class="subtle" aria-label="离开房间" title="离开房间"><i data-icon="leave"></i><span>离开</span></button>
   </div>
 </header>
@@ -60,6 +61,10 @@
     <section class="review-main" id="cinema" aria-label="同步播放器">
       <div class="player-head">
         <i data-icon="film"></i><strong id="activeTitle">等待添加视频</strong>
+        <span class="clip-nav">
+          <button id="previousClip" class="subtle" aria-label="上一段" title="全员切到上一段"><i data-icon="prev"></i></button>
+          <button id="nextClip" class="subtle" aria-label="下一段" title="全员切到下一段"><i data-icon="next"></i></button>
+        </span>
         <span id="frameStepHint"></span>
         <button id="shortcuts" class="subtle" aria-label="快捷键" title="快捷键 (?)" aria-haspopup="dialog"><i data-icon="keyboard"></i></button>
       </div>
@@ -70,7 +75,7 @@
           <div class="drop-art"><i data-icon="film"></i><i data-icon="play"></i></div>
           <h2>拖入视频，开始复盘</h2>
           <p>MP4、MKV 或 WebM · 每段不超过 2 GB</p>
-          <button id="chooseVideo" class="primary"><i data-icon="upload"></i>选择视频</button>
+          <button id="chooseVideo" class="primary"><i data-icon="upload"></i>添加视频</button>
         </div>
         <div id="mediaStatus" hidden>
           <div class="receive-heading"><strong id="receiveStage"></strong><b id="receivePercent"></b></div>
@@ -80,36 +85,47 @@
           <p id="receiveCache"></p>
           <button id="retryCache" class="primary" hidden>重试缓存</button>
         </div>
-        <p id="playbackAction" class="stage-action" role="status" hidden></p>
         <div class="audio-banner" id="audioWarning" hidden><button type="button" id="unlockAudio"><i data-icon="volume"></i>解锁有声播放</button></div>
       </div>
       <div id="playbackControls" class="playback-controls" hidden>
         <div id="playbackWait" hidden>
-          <span>正在等待队友媒体就绪</span><button id="forcePlay">直接开播</button>
+          <span>正在等待队友媒体就绪</span><button id="forcePlay">让已就绪的队友先播</button>
+        </div>
+        <div class="playback-info">
+          <output id="playbackTime" for="playbackSeek">0:00.00 / 0:00.00</output>
+          <span id="frameNumber" hidden></span>
+          <p id="playbackAction" role="status" hidden></p>
+          <button id="readyButton" class="subtle" aria-haspopup="dialog" title="查看成员和传输进度"></button>
+        </div>
+        <div id="analysisTools" hidden>
+          <span class="sync-label">同步倍速</span>
+          <div id="quickRates" role="group" aria-label="同步倍速"></div>
+          <span id="stripStatus"></span>
         </div>
         <div class="timeline">
-          <input id="playbackSeek" type="range" aria-label="播放进度" min="0" max="0" step="0.001" value="0">
-          <output id="playbackTime" for="playbackSeek">0:00.00 / 0:00.00</output>
+          <div id="filmstrip" aria-hidden="true" hidden></div>
+          <input id="playbackSeek" type="range" aria-label="全员播放进度" min="0" max="0" step="0.001" value="0">
         </div>
         <div class="playback-toolbar">
-          <div class="controls transport">
-            <button id="previousClip" aria-label="上一段" title="上一段"><i data-icon="prev"></i></button>
+          <div class="controls transport" role="group" aria-label="全员同步播放">
+            <span class="sync-label">全员</span>
             <button id="stepBack" aria-label="上一帧" title="上一帧 (←)"><i data-icon="stepBack"></i></button>
-            <button id="playToggle" class="primary" aria-label="播放" title="播放 / 暂停 (空格)"><i data-icon="play"></i></button>
+            <button id="playToggle" class="primary" aria-label="播放" title="全员播放 / 暂停 (空格)"><i data-icon="play"></i></button>
             <button id="stepForward" aria-label="下一帧" title="下一帧 (→)"><i data-icon="stepNext"></i></button>
-            <button id="nextClip" aria-label="下一段" title="下一段"><i data-icon="next"></i></button>
+            <select id="playbackRate" aria-label="倍速" title="同步倍速">
+              <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+              <option value="0.75">0.75×</option><option value="1" selected>1×</option>
+              <option value="1.5">1.5×</option><option value="2">2×</option>
+            </select>
           </div>
-          <select id="playbackRate" aria-label="倍速" title="同步倍速">
-            <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
-            <option value="0.75">0.75×</option><option value="1" selected>1×</option>
-            <option value="1.5">1.5×</option><option value="2">2×</option>
-          </select>
           <div class="controls brush-toolbar" role="group" aria-label="暂停帧画笔">
+            <button id="analysisToggle" aria-label="精细复盘" aria-expanded="false" aria-controls="analysisTools filmstrip" title="展开帧号、缩略图和倍速工具"><i data-icon="strip"></i><span>精细复盘</span></button>
             <button id="brushToggle" aria-label="画笔" title="暂停时开启画笔 (B)" aria-pressed="false" disabled><i data-icon="brush"></i><span>画笔</span></button>
             <button id="brushUndo" aria-label="撤销我的上一笔" title="撤销我的上一笔 (Ctrl / ⌘ + Z)" disabled><i data-icon="undo"></i></button>
-            <button id="brushClear" aria-label="清空画笔" title="清空所有人的画笔" disabled><i data-icon="eraser"></i></button>
+            <button id="brushClear" aria-label="清空所有人的画笔" title="清空所有人的画笔" disabled><i data-icon="eraser"></i></button>
           </div>
           <div class="controls volume-control">
+            <span class="sync-label">本机</span>
             <button id="localMute" aria-label="静音" title="本地静音 (M)" aria-pressed="false"><i data-icon="volume"></i></button>
             <input id="localVolume" aria-label="本地音量" type="range" min="0" max="1" step="0.01" value="1">
           </div>
@@ -120,13 +136,13 @@
         </div>
       </div>
     </section>
-    <aside class="review-sidebar" aria-label="清单与传输">
+    <aside class="review-sidebar" id="queue" aria-label="清单与传输" hidden>
       <section id="clipPanel">
         <div class="panel-head"><h2>复盘清单 <span id="clipCount">0</span></h2>
           <input type="file" id="clipPicker" multiple accept=".mp4,.webm,.mkv" hidden>
           <button type="button" id="addClips"><i data-icon="plus"></i>添加视频</button>
         </div>
-        <p role="status" id="clipMessages" hidden></p>
+
         <ol id="clipList"></ol>
         <div id="clipReadiness" hidden>
           <strong id="readinessSummary"></strong>
@@ -134,6 +150,10 @@
         </div>
       </section>
     </aside>
+  </div>
+  <div class="clip-feedback">
+    <p role="status" id="clipMessages" hidden></p>
+    <button id="dismissMessage" class="subtle" aria-label="关闭提示"><i data-icon="x"></i></button>
   </div>
   <footer><span class="connection"><b></b><span id="connection">连接中</span></span>
     <span id="syncSummary"></span>
@@ -174,7 +194,14 @@
 </dialog>
 <dialog id="memberDialog" aria-labelledby="membersTitle">
   <div class="dialog-head"><h2 id="membersTitle">房间成员</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <p class="hint">当前片段的媒体就绪状态和你与队友的连接方式</p>
   <ul id="members"></ul>
+  <button id="memberNetwork"><i data-icon="signal"></i>传输与连接详情</button>
+</dialog>
+<dialog id="clearDialog" aria-labelledby="clearTitle">
+  <div class="dialog-head"><h2 id="clearTitle">清空所有人的画笔？</h2></div>
+  <p class="hint">当前暂停画面上的所有笔迹都会消失。只想撤销自己的一笔，请使用撤销。</p>
+  <div class="confirm-row"><button data-close autofocus>取消</button><button id="confirmClear" class="primary">清空全部</button></div>
 </dialog>
 <dialog id="shortcutDialog" aria-labelledby="keysTitle">
   <div class="dialog-head"><h2 id="keysTitle">快捷键</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>

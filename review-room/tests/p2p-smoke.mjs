@@ -433,6 +433,7 @@ async function slow(browser, base, kind) {
     await host.locator("#inviteDialog [data-close]").click();
     await enter(guest, base, invite, "Guest", pass, kind === "slow-direct");
     await waitMode(pages, kind === "slow-direct" ? direct : relay);
+    await guest.locator("#queueToggle").click();
     const sent = kind === "slow-direct" ? await paceFrames(host,base,300) : null;
     const session = await guest.context().newCDPSession(guest);
     await session.send("Network.enable");
@@ -541,7 +542,15 @@ async function recovery(browser, base, size) {
     assert.deepEqual(h.puts.toSorted(),[0,1]);
     await cdp.send("Network.emulateNetworkConditionsByRule", {offline:false, matchedNetworkConditions:[]});
     drop = false;
-    await action.click();
+    await host.keyboard.press("Escape");
+    await host.locator("#roster").click();
+    const target = host.locator("#members li").filter({hasText:"Guest"});
+    await target.getByText(relay,{exact:true}).waitFor();
+    await shot("member-retry");
+    await target.locator(".retry-direct").click();
+    await target.getByText(direct,{exact:true}).waitFor();
+    assert(await target.locator(".retry-direct").isHidden());
+    await host.locator("#memberNetwork").click();
     await row.getByText(direct,{exact:true}).waitFor();
     await host.locator("#diagnostic summary").click();
     await shot("retry-restored");
@@ -566,6 +575,10 @@ async function recovery(browser, base, size) {
     assert.equal(h.signals.filter(s => s.id===otherID && s.retry).length,0);
     assert(!h.errors && !c.errors && !g.errors);
     await playback([host,guest]);
+    await shot("focus");
+    await host.locator("#queueToggle").click();
+    await host.locator("#analysisToggle").click();
+    await host.locator("#filmstrip canvas").nth(13).waitFor();
     assert((await host.locator(".clip-select").last().getAttribute("title")).includes(longName));
     for (const [width,height] of [[1366,768],[1920,1080],[2560,1440],[760,800],[2520,1080]]) {
       await host.setViewportSize({width,height});

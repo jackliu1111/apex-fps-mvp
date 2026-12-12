@@ -78,6 +78,8 @@ function resetRoomUI() {
   byId("members").replaceChildren();
   byId("avatars").replaceChildren();
   lastRoster = "";
+  memberRows.clear();
+  setQueue(false);
 }
 
 function showEntry(message = "") {
@@ -107,11 +109,18 @@ function showExpired(message) {
 }
 
 let lastRoster;
+const memberRows = new Map();
+function setQueue(open) {
+  byId("queue").hidden = !open;
+  byId("queueToggle").setAttribute("aria-expanded", String(open));
+  byId("queueToggle").title = open ? "收起复盘清单" : "展开复盘清单";
+}
 function renderMembers({members, host}) {
   const signature = JSON.stringify([host, members]);
   if (signature === lastRoster) return;
   lastRoster = signature;
   const avatars = [];
+  memberRows.clear();
   byId("members").replaceChildren(...members.map(member => {
     const avatar = document.createElement("span");
     avatar.className = "avatar";
@@ -121,10 +130,23 @@ function renderMembers({members, host}) {
     if (member.online) avatars.push(avatar.cloneNode(true));
     const li = document.createElement("li");
     li.classList.toggle("offline", !member.online);
-    li.append(avatar, member.name +
+    const identity = document.createElement("div");
+    identity.className = "identity";
+    identity.textContent = member.name +
       (member.id === session.member ? "（我）" : "") +
       (member.id === host ? " · 房主" : "") +
-      (member.online ? "" : member.pending ? "（进房中）" : "（重连中）"));
+      (member.online ? "" : member.pending ? "（进房中）" : "（重连中）");
+    const media = document.createElement("small");
+    const route = document.createElement("span");
+    const retry = document.createElement("button");
+    route.className = "member-route";
+    retry.className = "retry-direct";
+    retry.hidden = true;
+    retry.textContent = "重试直连";
+    retry.setAttribute("aria-label", "重试与 " + member.name + " 的直连");
+    identity.append(media);
+    li.append(avatar, identity, route, retry);
+    memberRows.set(member.id, {media, route, retry});
     return li;
   }));
   byId("avatars").replaceChildren(...avatars);
@@ -174,11 +196,11 @@ function connect() {
     room.classList.remove("disconnected");
     byId("connection").textContent = "已连接";
     if (!leaving) status.textContent = "";
-    clips ??= mountClips({session, player: byId("player"), request, send, showNotice, setMode});
+    renderMembers(state);
+    clips ??= mountClips({session, memberRows, player: byId("player"), request, send, showNotice, setMode});
     playback.updateSnapshot(state);
     clips.update(state);
     brush.updateSnapshot(state);
-    renderMembers(state);
   };
   ws.onclose = ({code}) => {
     // While leaving, the server ends this socket with 4001; don't flash the re-entry form.
@@ -265,7 +287,18 @@ byId("unlockAudio").onclick = async () => {
   }
 };
 
+byId("dismissMessage").onclick = () => { byId("clipMessages").hidden = true; };
 byId("chooseVideo").onclick = () => byId("addClips").click();
+byId("queueToggle").onclick = () => {
+  const open = byId("queue").hidden;
+  setQueue(open);
+  if (open && matchMedia("(max-width:800px)").matches) byId("queue").scrollIntoView({block: "nearest"});
+};
+byId("readyButton").onclick = () => byId("roster").click();
+byId("memberNetwork").onclick = () => {
+  byId("memberDialog").close();
+  byId("network").click();
+};
 byId("roster").onclick = () => byId("memberDialog").showModal();
 byId("shortcuts").onclick = () => byId("shortcutDialog").showModal();
 byId("inviteButton").onclick = () => {

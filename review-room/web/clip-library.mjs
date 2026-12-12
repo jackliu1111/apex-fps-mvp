@@ -103,7 +103,7 @@ function meter(parts, bytes, size, label) {
   text(parts.rate, label);
 }
 
-export function createClipLibrary({session, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, resumeUpload, removeClip}) {
+export function createClipLibrary({session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, resumeUpload, removeClip}) {
   const list = byId("clipList");
   const members = byId("readinessMembers");
   const rows = new Map(), people = new Map();
@@ -193,6 +193,7 @@ export function createClipLibrary({session, localFiles, cachedFiles, mediaProgre
       info.classList.toggle("is-interrupted", clip.interrupted && !complete);
       meter(parts, incoming ? incoming.received : complete || waiting ? null : up, size, uploading ? estimate(id, up, size) : "");
       row.classList.toggle("is-active", active);
+      row.classList.toggle("is-next", !active && state.clips[index - 1]?.id === state.activeClip);
       if (select.getAttribute("aria-pressed") !== String(active)) select.setAttribute("aria-pressed", String(active));
       const canResume = clip.interrupted && owner && !localFiles.has(id);
       const canRemove = session.member === state.host || owner;
@@ -213,6 +214,9 @@ export function createClipLibrary({session, localFiles, cachedFiles, mediaProgre
       if (active && online.some(m => m.id === id)) continue;
       parts.row.remove();
       people.delete(id);
+    }
+    if (!active) {
+      for (const member of memberRows.values()) text(member.media, "");
     }
     if (active) {
       const {id, size} = active;
@@ -239,6 +243,11 @@ export function createClipLibrary({session, localFiles, cachedFiles, mediaProgre
           if (bytes === size) status = "正在完成缓存";
         }
         text(parts.status, status + (bytes == null ? "" : " " + percent(bytes, size)));
+        const entry = memberRows.get(member.id);
+        if (entry) {
+          text(entry.media, parts.status.textContent);
+          entry.media.classList.toggle("is-ready", !!ready);
+        }
         parts.row.classList.toggle("is-ready", !!ready);
         const estimateText = measuring && self && live?.stable ?
           transferEstimate(live.sample, size - bytes, now) : "";

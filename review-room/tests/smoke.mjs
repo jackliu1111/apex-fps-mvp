@@ -141,6 +141,11 @@ try {
   console.log("PASS overlapping upload/download, uploader skips GET, guest OPFS bytes match original SHA-256");
   await host.locator("#playbackRate").selectOption("1");
   await until("host resets playback rate", () => h.state?.playback?.playbackRate === 1);
+  for (const page of [host, guest]) {
+    assert(await page.locator(".review-sidebar").isHidden());
+    await page.locator("#queueToggle").click();
+    await page.locator(".review-sidebar").waitFor();
+  }
   await checkViewingControls(host, h);
   await checkPlaybackAndDrawing(host, guest, g);
   await checkResume(host, guest, h, g);
@@ -191,6 +196,33 @@ async function checkViewingControls(page, observed) {
   await page.locator("#shortcutDialog").waitFor({state: "hidden"});
   assert.equal(observed.steps, steps, "Range and dialog keys must not send a frame step");
 
+  const time = await page.locator("#player").evaluate(v => v.currentTime);
+  await page.locator("#analysisToggle").click();
+  await page.locator("#filmstrip canvas").nth(13).waitFor();
+  assert.match(await page.locator("#frameNumber").innerText(), /第 \d+ 帧/);
+  const alpha = await page.locator("#filmstrip canvas").evaluateAll(frames =>
+    frames.map(c => c.getContext("2d").getImageData(80, 45, 1, 1).data[3]));
+  assert.deepEqual(alpha, Array(14).fill(255));
+  assert.equal(await page.locator("#player").evaluate(v => v.currentTime), time);
+  await page.locator('#quickRates button[value="0.5"]').click();
+  await until("shared analysis rate", () => observed.state.playback.playbackRate === 0.5);
+  await page.locator('#quickRates button[value="1"]').click();
+  await until("restore shared rate", () => observed.state.playback.playbackRate === 1);
+  const seek = page.locator("#playbackSeek");
+  await seek.press("Home");
+  const atFrame = frame => until("frame label and player at " + frame, async () =>
+    await page.locator("#frameNumber").textContent() === "第 " + frame + " 帧" &&
+    await page.locator("#player").evaluate((v, time) => !v.seeking && Math.abs(v.currentTime - time) < .001, (frame-1)/30));
+  await atFrame(1);
+  for (const [button, frame] of [["stepForward",2], ["stepForward",3], ["stepForward",4],
+    ["stepBack",3], ["stepBack",2], ["stepBack",1]]) {
+    await page.locator("#" + button).click();
+    await atFrame(frame);
+  }
+  console.log("PASS 30 fps frame labels and decoded position 1-2-3-4-3-2-1");
+  await page.locator("#analysisToggle").click();
+  assert.equal(await page.locator("#filmstrip canvas").count(), 0);
+  console.log("PASS user-opened queue, 14 local filmstrip frames, stable playback position and synchronized quick rates");
   await page.locator("body").click({position: {x: 3, y: 3}});
   await page.keyboard.press("t");
   await page.locator("body.theater").waitFor();
@@ -283,6 +315,11 @@ async function checkPlaybackAndDrawing(host, guest, g) {
   };
   await until("guest receives a stroke at the same normalized video pixel", () => paintedAt(guest));
 
+  await host.locator("#brushClear").click();
+  await host.locator("#clearDialog").waitFor();
+  await host.keyboard.press("Escape");
+  await host.locator("#clearDialog").waitFor({state:"hidden"});
+  assert(await paintedAt(guest), "Cancelling clear must retain the shared drawing");
   const member = g.state.members.find(item => item.name === "Guest");
   const downloads = g.gets.length;
   g.state = null;
@@ -341,6 +378,7 @@ async function checkResume(host, guest, h, g) {
     await until("former uploader reacquires its fully uploaded active clip", async () =>
       h.gets.some(url => url.includes(`/clips/${completeId}/`)) &&
       (await host.locator("#player").evaluate(video => video.videoWidth > 0 && video.readyState >= 2)));
+    await host.locator("#queueToggle").click();
     const row = host.locator(`.clip-row[data-clip-id="${id}"]`);
     await row.getByRole("button", {name: "重选原文件"}).waitFor({state: "visible"});
     assert.deepEqual(resumeClip(h).ready, Array.from({length: last + 1}, (_, i) => i !== last));

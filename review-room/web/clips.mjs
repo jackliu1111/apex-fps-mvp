@@ -9,7 +9,7 @@ import {chunkRange, createChunkQueue} from "./transfer.mjs";
 
 const byId = id => document.getElementById(id);
 
-export function mountClips({session, player, request, send, showNotice, setMode: changeMode}) {
+export function mountClips({session, memberRows, player, request, send, showNotice, setMode: changeMode}) {
   const base = `/api/rooms/${session.room}/clips`;
   const headers = {Authorization: "Bearer " + session.token};
   const localFiles = new Map();
@@ -35,6 +35,7 @@ export function mountClips({session, player, request, send, showNotice, setMode:
   const statusFor = id => peers?.status(id) || "relay";
   const routeFor = clip => downloadRoute(clip, session.member, statusFor);
   const network = mountNetwork({
+    memberRows,
     memberId: session.member, status: statusFor,
     details: id => peers?.details(id) || {},
     retry: id => peers?.retry(id),
@@ -107,7 +108,7 @@ export function mountClips({session, player, request, send, showNotice, setMode:
   }
 
   const library = createClipLibrary({
-    session, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor,
+    session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor,
     async resumeUpload(id, file) {
       try {
         await restoreSource(id, file);
