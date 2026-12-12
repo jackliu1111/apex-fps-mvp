@@ -301,6 +301,12 @@ func (s *server) expireLocked(r *room, now time.Time) bool {
 		return true
 	}
 	changed := false
+	for _, c := range r.clips {
+		if !c.announceUntil.IsZero() && !now.Before(c.announceUntil) {
+			c.announceUntil = time.Time{}
+			changed = true
+		}
+	}
 	for i := len(r.members) - 1; i >= 0; i-- {
 		m := r.members[i]
 		if m.peer == nil && !now.Before(m.graceUntil) {

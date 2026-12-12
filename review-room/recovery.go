@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"slices"
+	"time"
 )
 
 func validFingerprint(value string) bool {
@@ -21,8 +22,11 @@ func (r *room) setUploadSources(m *member, ids []string) bool {
 	for _, c := range r.clips {
 		if c.Uploader == m.ID {
 			source := slices.Contains(ids, c.ID)
-			changed = changed || c.HasSource != source
-			c.HasSource = source
+			if c.HasSource != source {
+				c.HasSource = source
+				c.announceUntil = time.Time{}
+				changed = true
+			}
 		}
 	}
 	return changed

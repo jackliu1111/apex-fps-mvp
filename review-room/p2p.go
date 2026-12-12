@@ -146,6 +146,7 @@ func (r *room) resetTransfers(m *member) {
 		delete(c.requests, m.ID)
 		if c.Uploader == m.ID {
 			c.HasSource = false
+			c.announceUntil = time.Time{}
 		}
 	}
 }

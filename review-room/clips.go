@@ -20,6 +20,7 @@ const (
 	maxClipBytes   = 2_000_000_000
 	maxRoomClips   = 128 // Bound playlist state even for tiny files.
 	copyBufferSize = 32 * 1024
+	sourceGrace    = time.Second
 )
 
 type clipMetadata struct {
@@ -62,6 +63,10 @@ type clip struct {
 	deferred    map[string]bool
 	requests    map[string][]bool
 	writing     []bool // Each chunk can have only one writer. Completed chunks are immutable.
+
+	// The POST must return an ID before the browser can confirm its File
+	// over the socket. This short wait never holds a global transfer slot.
+	announceUntil time.Time
 }
 
 func (r *room) clip(id string) *clip {
@@ -191,6 +196,9 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	r.clips = append(r.clips, c)
 	r.arrangementVersion++
 	r.active = s.now()
+	if !c.HasSource && !c.PreferDirect {
+		c.announceUntil = r.active.Add(sourceGrace)
+	}
 	if r.activeClip == "" {
 		r.activeClip = id
 		r.resetPlaybackForSelection(r.active)

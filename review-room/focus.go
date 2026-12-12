@@ -88,7 +88,7 @@ func (c *clip) fullyUploaded() bool {
 // Source availability is independent of whether any peer needs cloud bytes.
 // Disconnecting and replacing an uploader's socket clears HasSource.
 func (r *room) interrupted(c *clip) bool {
-	if c.removing || c.HasSource || c.fullyUploaded() {
+	if c.removing || c.HasSource || !c.announceUntil.IsZero() || c.fullyUploaded() {
 		return false
 	}
 	if !c.PreferDirect {
@@ -190,6 +190,15 @@ func (r *room) preloadOrder() []string {
 func (r *room) wanted(lane *transferFocus, now time.Time, eligible func(*clip) bool) focusTarget {
 	for c := range r.preloads {
 		if !eligible(c) {
+			// POST responses can arrive out of order. Do not start another
+			// member's upload only to immediately cancel it when this earlier
+			// source is announced. Keep any existing useful work running.
+			if lane == &r.uploadFocus && !c.removing && now.Before(c.announceUntil) {
+				if current := r.clip(lane.id); current != nil && eligible(current) {
+					return focusTarget{room: r, clip: current.ID, drain: lane.draining}
+				}
+				break
+			}
 			continue
 		}
 		if c.ID == r.activeClip {
