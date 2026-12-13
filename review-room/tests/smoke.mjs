@@ -220,6 +220,14 @@ async function checkViewingControls(page, observed) {
   await page.locator('#quickRates button[value="1"]').click();
   await until("restore shared rate", () => observed.state.playback.playbackRate === 1);
   const seek = page.locator("#playbackSeek");
+  const beforeHover = observed.state.playback.version;
+  await seek.hover();
+  await page.locator("#seekHint").waitFor();
+  assert.match(await page.locator("#seekHint").textContent(), /^\d+:\d{2}\.\d{3}$/);
+  assert.equal(observed.state.playback.version, beforeHover);
+  assert.equal(await page.locator("#player").evaluate(v => v.currentTime), time);
+  await page.mouse.move(5, 5);
+  await page.locator("#seekHint").waitFor({state: "hidden"});
   await seek.press("Home");
   const atFrame = frame => until("frame label and player at " + frame, async () =>
     await page.locator("#frameNumber").textContent() === "第 " + frame + " 帧" &&

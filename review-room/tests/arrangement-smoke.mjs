@@ -290,6 +290,7 @@ try {
   await edit(host, "第五局 · 配合");
   await synchronized("create with selection", s => s.groups.length === 3 && s.clips.filter(c=>c.groupId).length === 9);
   const last = current().groups[2].id;
+  await group(host, first).evaluate(el => el.scrollIntoView({block: "start"}));
   await group(host, first).locator(".grip").dragTo(button(group(host, second), "collapse"));
   await synchronized("drag whole group", s => s.groups[1].id === first);
   await button(group(host, first), "collapse").press("Alt+ArrowUp");
@@ -311,7 +312,7 @@ try {
   await host.click("#arrangeCompact");
   await record(host, "compact");
   await host.click("#arrangeCompact");
-  for (const width of [1366, 760, 390]) {
+  for (const width of [1366, 805, 760, 390]) {
     await third.setViewportSize({width, height: 768});
     await record(third, "grouped-" + width);
     assert(await third.locator("#arrangeCreate").evaluate(node => {
@@ -368,7 +369,29 @@ try {
   await host.click("#analysisToggle");
   await host.locator("#filmstrip canvas").nth(13).waitFor();
   await record(host, "analysis");
+  // Keep the complete toolbar in the player even if a short phone needs
+  // to scroll down to see the end of the queue.
+  for (const [width, height] of [[1440,900], [1024,768], [805,768], [760,768], [390,768], [320,600]]) {
+    await host.setViewportSize({width, height});
+    const blocked = await host.evaluate(() => {
+      const stage = document.getElementById("videoStage").getBoundingClientRect();
+      const controls = document.querySelectorAll("#playbackControls :is(button,select,input)");
+      const issues = [];
+      for (const control of controls) {
+        const bounds = control.getBoundingClientRect();
+        if (!bounds.width) continue;
+        const x = bounds.x + bounds.width / 2, y = bounds.y + bounds.height / 2;
+        if (!control.contains(document.elementFromPoint(x, y))) issues.push(control.id || control.value);
+        if (control.id === "playToggle" && Math.abs(x - stage.x - stage.width / 2) > 2) issues.push("off-center play");
+      }
+      return issues;
+    });
+    assert.deepEqual(blocked, [], "player controls at " + width + " x " + height);
+    assert(await host.locator("#frameNumber").isVisible());
+    assert(await host.locator("#playbackRate").isHidden(), "the shortcut buttons replace the rate selector");
+  }
   await host.click("#analysisToggle");
+  assert(await host.locator("#playbackRate").isVisible());
   await host.click("#queueClose");
   for (const width of [1366,1024,905,805,760,540,390,320]) {
     await host.setViewportSize({width,height:768});

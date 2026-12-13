@@ -8,6 +8,7 @@
 <title>联机复盘房 · Apex Local Cut</title>
 <link rel="icon" href="/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/room.css">
+<link rel="stylesheet" href="/player.css">
 <link rel="stylesheet" href="/playlist.css">
 <link rel="stylesheet" href="/arena.css">
 <link rel="stylesheet" href="/arrangement.css">
@@ -76,10 +77,6 @@
         <span id="activeGroup" hidden></span>
         <strong id="activeTitle">同步播放器</strong>
         <span id="activeOwner" hidden></span>
-        <span class="clip-nav">
-          <button id="previousClip" class="subtle" aria-label="上一段" title="全员切到上一段"><i data-icon="prev"></i></button>
-          <button id="nextClip" class="subtle" aria-label="下一段" title="全员切到下一段"><i data-icon="next"></i></button>
-        </span>
         <span id="frameStepHint"></span>
         <button id="shortcuts" class="subtle" aria-label="快捷键" title="快捷键 (?)" aria-haspopup="dialog"><i data-icon="keyboard"></i></button>
       </div>
@@ -116,44 +113,50 @@
         <div class="playback-info">
           <output id="playbackTime" for="playbackSeek">0:00.00 / 0:00.00</output>
           <span id="frameNumber" hidden></span>
+          <div id="analysisTools" hidden>
+            <span class="sync-label">同步倍速</span>
+            <div id="quickRates" role="group" aria-label="同步倍速"></div>
+          </div>
           <p id="playbackAction" role="status" hidden></p>
           <button id="readyButton" class="subtle" aria-haspopup="dialog" title="查看成员和传输进度"></button>
-        </div>
-        <div id="analysisTools" hidden>
-          <span class="sync-label">同步倍速</span>
-          <div id="quickRates" role="group" aria-label="同步倍速"></div>
-          <span id="stripStatus"></span>
         </div>
         <div class="timeline">
           <div id="filmstrip" aria-hidden="true" hidden></div>
           <input id="playbackSeek" type="range" aria-label="全员播放进度" min="0" max="0" step="0.001" value="0">
+          <span id="stripStatus"></span>
+          <span id="seekHint" aria-hidden="true" hidden></span>
         </div>
         <div class="playback-toolbar">
           <div class="controls transport" role="group" aria-label="全员同步播放">
-            <span class="sync-label">全员</span>
+            <button id="previousClip" aria-label="上一段" title="全员切到上一段"><i data-icon="prev"></i></button>
             <button id="stepBack" aria-label="上一帧" title="上一帧 (←)"><i data-icon="stepBack"></i></button>
             <button id="playToggle" class="primary" aria-label="播放" title="全员播放 / 暂停 (空格)"><i data-icon="play"></i></button>
             <button id="stepForward" aria-label="下一帧" title="下一帧 (→)"><i data-icon="stepNext"></i></button>
-            <select id="playbackRate" aria-label="倍速" title="同步倍速">
-              <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
-              <option value="0.75">0.75×</option><option value="1" selected>1×</option>
-              <option value="1.5">1.5×</option><option value="2">2×</option>
-            </select>
+            <button id="nextClip" aria-label="下一段" title="全员切到下一段"><i data-icon="next"></i></button>
           </div>
-          <div class="controls brush-toolbar" role="group" aria-label="暂停帧画笔">
+          <div class="controls brush-toolbar" role="group" aria-label="精细复盘与暂停帧画笔">
             <button id="analysisToggle" aria-label="精细复盘" aria-expanded="false" aria-controls="analysisTools filmstrip" title="展开帧号、缩略图和倍速工具"><i data-icon="strip"></i><span>精细复盘</span></button>
             <button id="brushToggle" aria-label="画笔" title="暂停时开启画笔 (B)" aria-pressed="false" disabled><i data-icon="brush"></i><span>画笔</span></button>
             <button id="brushUndo" aria-label="撤销我的上一笔" title="撤销我的上一笔 (Ctrl / ⌘ + Z)" disabled><i data-icon="undo"></i></button>
             <button id="brushClear" aria-label="清空所有人的画笔" title="清空所有人的画笔" disabled><i data-icon="eraser"></i></button>
           </div>
-          <div class="controls volume-control">
-            <span class="sync-label">本机</span>
-            <button id="localMute" aria-label="静音" title="本地静音 (M)" aria-pressed="false"><i data-icon="volume"></i></button>
-            <input id="localVolume" aria-label="本地音量" type="range" min="0" max="1" step="0.01" value="1">
-          </div>
-          <div class="controls viewing">
-            <button id="theater" aria-pressed="false" aria-label="影院模式" title="影院模式 (T)"><i data-icon="cinema"></i></button>
-            <button id="fullscreen" aria-pressed="false" aria-label="全屏" title="全屏 (F)"><i data-icon="expand"></i></button>
+          <div class="player-options">
+            <div class="controls speed-control">
+              <select id="playbackRate" aria-label="同步倍速" title="同步倍速 · 对全员生效">
+                <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+                <option value="0.75">0.75×</option><option value="1" selected>1×</option>
+                <option value="1.5">1.5×</option><option value="2">2×</option>
+              </select>
+            </div>
+            <div class="controls volume-control" role="group" aria-label="本机音量">
+              <span class="sync-label">本机</span>
+              <button id="localMute" aria-label="静音" title="本地静音 (M)" aria-pressed="false"><i data-icon="volume"></i></button>
+              <input id="localVolume" aria-label="本地音量" type="range" min="0" max="1" step="0.01" value="1">
+            </div>
+            <div class="controls viewing">
+              <button id="theater" aria-pressed="false" aria-label="影院模式" title="影院模式 (T)"><i data-icon="cinema"></i></button>
+              <button id="fullscreen" aria-pressed="false" aria-label="全屏" title="全屏 (F)"><i data-icon="expand"></i></button>
+            </div>
           </div>
         </div>
       </div>
@@ -171,11 +174,6 @@
           <button data-filter="all" aria-pressed="true">全部</button>
           <button data-filter="mine" aria-pressed="false">我分享的 <span id="mineCount"></span></button>
           <button data-filter="pending" aria-pressed="false">待就绪 <span id="pendingCount"></span></button>
-        </div>
-        <div id="arrangeBatch" hidden>
-          <button class="subtle" id="arrangeClear" aria-label="清空选择" title="清空选择"><i data-icon="x"></i><span></span></button>
-          <select id="arrangeTarget" aria-label="移入分组"></select>
-          <button id="arrangeMove">移动</button>
         </div>
         <form id="arrangeEdit" aria-labelledby="arrangeEditTitle" hidden>
           <h3 id="arrangeEditTitle"></h3>
@@ -198,9 +196,14 @@
           <div class="arr-welcome" id="queueEmpty">
             <i data-icon="groups"></i>
             <h3>还没有录像</h3>
-            <p>可先建组，再把队友的视角拖到一起。</p>
+            <p>先建组，再拖入队友的录像。</p>
           </div>
           <p id="filterEmpty" hidden></p>
+        </div>
+        <div id="arrangeBatch" hidden>
+          <button class="subtle" id="arrangeClear" aria-label="清空选择" title="清空选择"><i data-icon="x"></i><span></span></button>
+          <select id="arrangeTarget" aria-label="移入分组"></select>
+          <button id="arrangeMove">移动</button>
         </div>
         <div class="queue-foot" hidden>
           <details id="clipReadiness" hidden>

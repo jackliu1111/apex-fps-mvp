@@ -19,6 +19,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   const playToggle = byId("playToggle");
   const forcePlay = byId("forcePlay");
   const seek = byId("playbackSeek");
+  const hint = byId("seekHint");
   const rate = byId("playbackRate");
   const volume = byId("localVolume");
   const mute = byId("localMute");
@@ -39,6 +40,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   byId("quickRates").append(...speeds);
   analysis.onclick = () => {
     tools.hidden = !tools.hidden;
+    hint.hidden = true;
     render();
   };
   let previousClip, nextClip, pingTimer;
@@ -76,6 +78,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       frameNumber.textContent = "第 " + frame + " 帧" + (clip.frameRate ? "" : " · 估算");
     }
     time.value = `${formatTime(Number(seek.value), !tools.hidden)} / ${formatTime(clip.duration, !tools.hidden)}`;
+    seek.setAttribute("aria-valuetext", time.value);
   }
 
   function render() {
@@ -85,7 +88,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     byId("syncSummary").textContent = !connected || !clip ? "" : playing ? "同步播放中" : "已暂停";
     const title = byId("activeTitle");
     title.textContent = clip ? clip.displayName || displayClipName(clip.name) : "同步播放器";
-    title.title = clip?.name || "";
+    title.title = clip?.displayName ? clip.displayName + " · " + clip.name : clip?.name || "";
     const fps = byId("frameStepHint");
     fps.textContent = !clip ? "" : clip.frameRate ? Number(clip.frameRate.toFixed(3)) + " fps" : "60 fps · 估算";
     fps.title = clip?.frameRate ? "按视频轨道帧率逐帧，变帧率视频使用平均值" : "未读取到轨道帧率，按每秒 60 帧估算";
@@ -157,6 +160,17 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   playToggle.onclick = () => command(sync.state.state === "playing" ? "pause" : "play");
   forcePlay.onclick = () => command("force_play");
   rate.onchange = () => command("set_rate", {playbackRate: Number(rate.value)});
+  // A hover is private. Only change commits a seek to the shared clock.
+  seek.onpointermove = event => {
+    if (!clip || seek.disabled || event.pointerType === "touch") return;
+    const rect = seek.getBoundingClientRect();
+    const thumb = tools.hidden ? 12 : 4;
+    const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left - thumb / 2) / (rect.width - thumb)));
+    hint.style.setProperty("--cursor", 100 * fraction + "%");
+    hint.textContent = formatTime(clip.duration * fraction, !tools.hidden);
+    hint.hidden = false;
+  };
+  seek.onpointerleave = () => { hint.hidden = true; };
   seek.oninput = () => { scrubbing = true; updateTime(); };
   seek.onchange = () => {
     command("seek", {mediaTime: Number(seek.value)});
@@ -218,9 +232,12 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       ownerLabel.hidden = !selection;
       if (owner) ownerLabel.style.setProperty("--member-color", owner.color);
       else ownerLabel.style.removeProperty("--member-color");
+      byId("previousClip").title = previousClip ?
+        "全员切到上一段 · " + (previousClip.displayName || displayClipName(previousClip.name)) : "没有上一段";
       const nextTitle = nextClip && (nextClip.displayName || displayClipName(nextClip.name));
       byId("nextClip").title = nextTitle ? "全员切到下一段 · " + nextTitle : "没有下一段";
       if (clip?.id !== selection?.id) {
+        hint.hidden = true;
         scrubbing = false;
         frames.reset();
       }
@@ -235,6 +252,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       clearInterval(pingTimer);
       byId("latency").textContent = "—";
       connected = false;
+      hint.hidden = true;
       scrubbing = false;
       render();
     },
