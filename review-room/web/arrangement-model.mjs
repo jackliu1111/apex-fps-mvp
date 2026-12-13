@@ -74,9 +74,8 @@ export function moveGroup(state, id, move) {
 // the full set of rows so progress, thumbnail work and keyboard focus survive.
 export function filterQueue({clips, members}, self, filter) {
   const online = members.filter(member => member.online);
-  const visible = new Set(), headings = new Set();
+  const visible = new Set();
   let mine = 0, pending = 0;
-  let priorGroup;
   for (const clip of clips) {
     const own = clip.uploader === self;
     const waiting = clip.interrupted || (!clip.preferDirect && !clip.ready.every(Boolean)) ||
@@ -84,10 +83,7 @@ export function filterQueue({clips, members}, self, filter) {
     if (own) mine++;
     if (waiting) pending++;
     if ((filter === "mine" && !own) || (filter === "pending" && !waiting)) continue;
-    const group = clip.groupId || "";
-    if (group !== priorGroup) headings.add(clip.id);
-    priorGroup = group;
     visible.add(clip.id);
   }
-  return {visible, headings, mine, pending};
+  return {visible, mine, pending};
 }

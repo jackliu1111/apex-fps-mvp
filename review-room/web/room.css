@@ -85,10 +85,8 @@ input:not([type=range],[type=checkbox]):focus {outline:0;border-color:var(--acce
 #home {bottom:100px;color:var(--accent)}
 #room {height:calc(100dvh - 60px);display:grid;grid-template-rows:minmax(0,1fr) auto auto}
 .review-layout {display:grid;grid-template-columns:minmax(0,1fr);padding:14px 18px 10px;gap:14px;min-height:0}
-.review-layout:has(.review-sidebar:not([hidden])) {grid-template-columns:clamp(300px,23vw,355px) minmax(0,1fr)}
-.review-sidebar {grid-column:1;grid-row:1;position:relative;isolation:isolate}
-.review-sidebar::before {content:"";position:absolute;inset:auto 0 0;height:min(56%,460px);background:var(--arena-image) 75% center/cover;mask-image:linear-gradient(transparent,#0009 36%,black 62%);opacity:.34;z-index:-1}
-#room:has(.running) .review-sidebar::before {opacity:.12}
+.review-layout:has(.review-sidebar:not([hidden])) {grid-template-columns:minmax(0,1fr) clamp(318px,25vw,392px)}
+.review-sidebar {grid-column:2;grid-row:1}
 #room {background:radial-gradient(ellipse at 0 15%,#292448,transparent 60%),radial-gradient(ellipse at 95% 90%,#30213d,transparent 60%)}
 #queueToggle[aria-expanded=true],#analysisToggle[aria-expanded=true],#quickRates [aria-pressed=true] {background:#ff996f22;color:#ffb28d;border-color:#ff996f55}
 #queueCount {font-size:12px;color:var(--muted)}
@@ -170,17 +168,11 @@ input[type=range]::-webkit-slider-thumb {appearance:none;background:var(--fill,v
 .volume-control {margin-left:auto}
 #playbackWait {padding:2px 0 10px;font-size:13px;color:#ffc49b;justify-content:space-between}
 #forcePlay {min-height:27px;padding:3px 9px;color:inherit;border-color:#ffae7440;background:#ffae7414}
-#clipPanel {display:flex;flex-direction:column;height:100%}
-.panel-head {padding:13px 15px;justify-content:space-between}
-#clipCount {font-size:13px;font-weight:500;color:var(--muted);margin-left:5px}
-#addClips {padding:6px 10px;gap:4px}
 #clipMessages,.error {color:#ffac8f;white-space:pre-line;overflow-wrap:anywhere;font-size:13px}
 .clip-feedback {display:flex;gap:8px;align-items:center;justify-content:center;margin:0 14px 5px}
 .clip-feedback:has(#clipMessages[hidden]) {display:none}
 #clipMessages {overflow:auto;max-height:10dvh}
 #playbackWait span {min-width:0;overflow-wrap:anywhere}
-#clipList {overflow:auto;min-height:0;flex:1}
-#clipReadiness {max-height:52%;overflow:auto}
 footer {padding:0 22px 13px;gap:22px;color:var(--muted);font-size:12px}
 .connection b {display:block;width:7px;height:7px;border-radius:50%;background:var(--green)}
 .disconnected .connection b {background:#ffc37a}
@@ -280,21 +272,22 @@ body.theater .running .playback-controls,.review-main:fullscreen.running .playba
   body:has(#entry:not([hidden])) .brand span {display:inline}
 }
 @media(max-width:800px) {
-  #room {height:auto;display:block}
-  #room .review-layout {grid-template-columns:minmax(0,1fr);padding:9px}
-  .review-sidebar {grid-row:auto;min-height:205px}
+  #room {height:calc(100dvh - 60px);min-height:620px}
+  #room .review-layout {grid-template-columns:minmax(0,1fr);padding:8px;gap:8px}
+  #room .review-layout:has(.review-sidebar:not([hidden])) {grid-template-rows:auto minmax(225px,1fr)}
+  .review-sidebar {grid-column:1;grid-row:2}
   #emptyStage {padding:12px;gap:3px}
   #chooseVideo {margin-top:5px}
   .drop-art {display:none}
-  .video-stage {min-height:215px}
+  .video-stage {min-height:160px}
   #mediaStatus {padding:14px}
   #receiveMeter {margin:10px 0 6px}
-  .review-main {min-height:330px}
+  .review-main {min-height:0}
   .video-stage {aspect-ratio:16/9;flex:auto}
+  .review-layout:has(.review-sidebar:not([hidden])) .review-main:not(:fullscreen) .video-stage {max-height:34dvh}
+  .theater .review-layout:has(.review-sidebar:not([hidden])) .video-stage {max-height:none}
   .theater .review-layout,.theater .review-main {height:100dvh}
   .theater .video-stage,.review-main:fullscreen .video-stage {aspect-ratio:auto}
-  #clipList {max-height:55vh;min-height:84px;flex:auto}
-  #clipReadiness {max-height:none}
   footer {padding:5px 14px 15px;gap:10px}
   .player-head {padding:5px 10px}
   .playback-controls {padding:6px 10px 10px}
@@ -322,7 +315,8 @@ body.theater .running .playback-controls,.review-main:fullscreen.running .playba
 }
 @media(max-width:350px) {
   .crew {gap:4px}
-  #avatars .avatar:nth-child(n+3) {display:none}
+  #avatars {display:none}
+  #roster,#leave {padding-inline:4px}
   .brand {font-size:15px}
 }
 @media(max-width:620px) {

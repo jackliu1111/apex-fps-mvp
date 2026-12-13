@@ -457,7 +457,7 @@ async function slow(browser, base, kind) {
     await host.locator("#inviteDialog [data-close]").click();
     await enter(guest, base, invite, "Guest", pass, kind === "slow-direct");
     await waitMode(pages, kind === "slow-direct" ? direct : relay);
-    await guest.locator("#queueToggle").click();
+    await guest.locator("#queue").waitFor();
     const sent = kind === "slow-direct" ? await paceFrames(host,base,300) : null;
     const session = await guest.context().newCDPSession(guest);
     await session.send("Network.enable");
@@ -600,7 +600,7 @@ async function recovery(browser, base, size) {
     assert(!h.errors && !c.errors && !g.errors);
     await playback([host,guest]);
     await shot("focus");
-    await host.locator("#queueToggle").click();
+    await host.locator("#queue").waitFor();
     await host.locator("#analysisToggle").click();
     await host.locator("#filmstrip canvas").nth(13).waitFor();
     assert((await host.locator(".clip-select").last().getAttribute("title")).includes(longName));

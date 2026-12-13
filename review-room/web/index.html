@@ -22,8 +22,7 @@
   <a class="back" id="back" href="https://www.fpslocalcut.top/" target="_blank" rel="noopener noreferrer">本地选片 <i data-icon="external"></i></a>
   <div class="crew" id="crew" hidden>
     <div class="room-actions" role="group" aria-label="房间视频">
-      <button id="queueToggle" aria-expanded="false" aria-controls="queue" title="展开复盘清单"><i data-icon="list"></i>清单 <span id="queueCount">0</span></button>
-      <button id="arrangeButton" aria-haspopup="dialog" aria-controls="arrangeDialog" title="为全员编排复盘清单"><i data-icon="groups"></i><span><span class="wide-label">分组</span>编排</span></button>
+      <button id="queueToggle" aria-expanded="false" aria-controls="queue" title="展开复盘清单"><i data-icon="sidebar"></i>清单 <span id="queueCount">0</span></button>
       <button type="button" id="addClips" title="选择本机录像分享给房间成员，支持多选" aria-label="上传录像"><i data-icon="upload"></i><span>上传<span class="wide-label">录像</span></span><span id="addStatus" hidden></span></button>
     </div>
     <button id="roster" class="subtle" aria-label="在线成员" title="查看成员" aria-haspopup="dialog">
@@ -159,22 +158,59 @@
         </div>
       </div>
     </section>
-    <aside class="review-sidebar" id="queue" aria-label="清单与传输" hidden>
+    <aside class="review-sidebar" id="queue" aria-labelledby="queueTitle" hidden>
       <section id="clipPanel">
-        <div class="panel-head"><h2>复盘清单 <span id="clipCount">0</span></h2>
+        <div class="panel-head">
+          <h2 id="queueTitle">复盘清单 <span id="clipCount">0</span></h2>
           <input type="file" id="clipPicker" multiple accept=".mp4,.webm,.mkv" hidden>
-          <button type="button" id="queueClose" class="subtle" aria-label="收起复盘清单" title="收起复盘清单"><i data-icon="x"></i></button>
+          <button id="arrangeCreate" title="新建分组"><i data-icon="plus"></i>新建组</button>
+          <button id="arrangeCompact" class="subtle" aria-label="紧凑列表" aria-pressed="false" title="紧凑列表"><i data-icon="compact"></i></button>
+          <button id="queueClose" class="subtle" aria-label="收起复盘清单" title="收起复盘清单"><i data-icon="x"></i></button>
         </div>
         <div id="clipFilters" role="group" aria-label="筛选复盘清单" hidden>
           <button data-filter="all" aria-pressed="true">全部</button>
           <button data-filter="mine" aria-pressed="false">我分享的 <span id="mineCount"></span></button>
           <button data-filter="pending" aria-pressed="false">待就绪 <span id="pendingCount"></span></button>
         </div>
-        <ol id="clipList"></ol>
-        <p id="filterEmpty" hidden></p>
-        <div id="clipReadiness" hidden>
-          <div class="readiness-heading"><span>当前片段</span><strong id="readinessSummary"></strong></div>
-          <ul id="readinessMembers"></ul>
+        <div id="arrangeBatch" hidden>
+          <button class="subtle" id="arrangeClear" aria-label="清空选择" title="清空选择"><i data-icon="x"></i><span></span></button>
+          <select id="arrangeTarget" aria-label="移入分组"></select>
+          <button id="arrangeMove">移动</button>
+        </div>
+        <form id="arrangeEdit" aria-labelledby="arrangeEditTitle" hidden>
+          <h3 id="arrangeEditTitle"></h3>
+          <p id="arrangeEditHint" class="hint"></p>
+          <input id="arrangeName" aria-label="名称" maxlength="60" autocomplete="off">
+          <select id="arrangeMergeTarget" aria-label="合并到" hidden></select>
+          <p id="arrangeEditNotice" role="alert"></p>
+          <div class="confirm-row">
+            <button id="arrangeCancel" type="button">取消</button>
+            <button id="arrangeConfirm" class="primary">确定</button>
+          </div>
+        </form>
+        <div id="queueBody">
+          <details id="arrangeSuggestions" hidden>
+            <summary></summary>
+            <p>按文件名估算，未标时区时采用分享者的设备时区。请核对后再分组。</p>
+            <div id="arrangeCandidates"></div>
+          </details>
+          <div id="clipList"></div>
+          <div class="arr-welcome" id="queueEmpty">
+            <i data-icon="groups"></i>
+            <h3>还没有录像</h3>
+            <p>可先建组，再把队友的视角拖到一起。</p>
+          </div>
+          <p id="filterEmpty" hidden></p>
+        </div>
+        <div class="queue-foot" hidden>
+          <details id="clipReadiness" hidden>
+            <summary class="readiness-heading"><i data-icon="users"></i><span>当前片段</span><strong id="readinessSummary"></strong><i data-icon="chevron"></i></summary>
+            <ul id="readinessMembers"></ul>
+          </details>
+          <div id="queueSummary">
+            <span id="arrangeStats"></span>
+            <button id="arrangeStart" class="subtle" hidden><i data-icon="play"></i><span></span></button>
+          </div>
         </div>
       </section>
     </aside>
@@ -191,61 +227,6 @@
       <span class="server-ping" title="到房间服务的往返延迟">服务器 <span id="latency">测速中</span></span>
     </button>
   </footer>
-  <dialog id="arrangeDialog" aria-labelledby="arrangeTitle">
-    <div class="arr-head">
-      <div>
-        <h2 id="arrangeTitle">复盘编排</h2>
-        <p id="arrangeStats"></p>
-      </div>
-      <button id="arrangeCompact" aria-label="紧凑列表" aria-pressed="false" title="切换本机紧凑列表"><i data-icon="list"></i><span>紧凑</span></button>
-      <button id="arrangeCreate"><i data-icon="plus"></i>新建分组</button>
-      <button id="arrangeAdd" class="primary"><i data-icon="upload"></i>上传录像</button>
-      <button id="arrangeClose" data-close class="subtle" aria-label="关闭编排" title="返回播放器（Esc）" autofocus><i data-icon="x"></i></button>
-    </div>
-    <div class="arr-workspace">
-      <nav class="arr-order" aria-label="分组顺序">
-        <h3>复盘顺序</h3>
-        <div id="arrangeNav"></div>
-        <p>拖动分组调整顺序，也可以把片段拖到这里。</p>
-      </nav>
-      <div id="arrangeScroll">
-        <details id="arrangeSuggestions" hidden>
-          <summary></summary>
-          <p>按文件名中的时间估算，未标时区时采用分享者的设备时区。请核对视角后再分组。</p>
-          <div id="arrangeCandidates"></div>
-        </details>
-        <div id="arrangeGroups"></div>
-      </div>
-    </div>
-    <p id="arrangeImport" role="status" hidden></p>
-    <p id="arrangeNotice" role="status" hidden></p>
-    <div class="arr-foot">
-      <div id="arrangeBatch" hidden>
-        <button class="subtle" id="arrangeClear" aria-label="清空选择"><i data-icon="x"></i><span></span></button>
-        <select id="arrangeTarget" aria-label="移入分组"></select>
-        <button id="arrangeMove">移动</button>
-      </div>
-      <p id="arrangeHelp">勾选可批量分组，拖动或按 Alt + ↑ / ↓ 排序。整理不会切换播放。</p>
-      <button id="arrangeReturn">返回播放器</button>
-      <button id="arrangeStart" class="primary" hidden><i data-icon="play"></i><span></span></button>
-    </div>
-  </dialog>
-  <dialog id="arrangeEdit" aria-labelledby="arrangeEditTitle">
-    <form id="arrangeForm">
-      <div class="dialog-head">
-        <h2 id="arrangeEditTitle"></h2>
-        <button type="button" data-close class="subtle" aria-label="关闭编辑"><i data-icon="x"></i></button>
-      </div>
-      <p id="arrangeEditHint" class="hint"></p>
-      <input id="arrangeName" aria-label="名称" maxlength="60" autocomplete="off">
-      <select id="arrangeMergeTarget" aria-label="合并到" hidden></select>
-      <p id="arrangeEditNotice" role="alert"></p>
-      <div class="confirm-row">
-        <button id="arrangeCancel" type="button">取消</button>
-        <button id="arrangeConfirm" class="primary">确定</button>
-      </div>
-    </form>
-  </dialog>
 </section>
 <p role="status" id="status">正在连接…</p>
 <a href="/" id="home" hidden>返回建房页</a>

@@ -1,11 +1,10 @@
 import {percent, clipDuration, displayClipName, formatBytes, measureRate, memberTransfer, rateLifetime, recipientProgress, transferEstimate, uploadedBytes} from "./clip-status.mjs";
 import {createThumbnails} from "./clip-thumbnails.mjs";
-import {mountArrangement} from "./arrangement.mjs";
-import {filterQueue, moveOne, nextInQueue} from "./arrangement-model.mjs";
-import {icon} from "./icons.mjs";
+import {mountArrangement, clipActions} from "./arrangement.mjs";
+import {filterQueue, nextInQueue} from "./arrangement-model.mjs";
+import {formatClipTime} from "./recording-time.mjs";
 
 const byId = id => document.getElementById(id);
-
 
 function node(tag, className, text = "") {
   const el = document.createElement(tag);
@@ -18,20 +17,16 @@ function text(el, value) {
   if (el.textContent !== value) el.textContent = value;
 }
 
-function createRow(clip, send, resumeUpload, reorder) {
+function createRow(clip, send, resumeUpload) {
   const {id} = clip;
   const row = node("li", "clip-row");
   row.dataset.clipId = id;
-  const heading = node("span", "queue-heading");
+  const {check, more, menu, next, remove, up, down} = clipActions(clip);
   const select = node("button", "clip-select");
   select.type = "button";
-  const details = clip.name + " · " + formatBytes(clip.size);
-  select.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
-  select.onclick = () => send({type: "select_clip", clipId: id});
-  select.onkeydown = event => {
-    if (!event.altKey || !["ArrowUp", "ArrowDown"].includes(event.key)) return;
-    event.preventDefault();
-    reorder(id, event.key === "ArrowUp" ? -1 : 1);
+  const details = [clip.name, formatBytes(clip.size), formatClipTime(clip)].filter(Boolean).join(" · ");
+  select.onclick = () => {
+    if (select.getAttribute("aria-pressed") !== "true") send({type: "select_clip", clipId: id});
   };
 
   const thumb = node("span", "clip-thumb");
@@ -40,7 +35,8 @@ function createRow(clip, send, resumeUpload, reorder) {
   canvas.width = 320;
   canvas.height = 180;
   canvas.hidden = true;
-  thumb.append(canvas, node("span", "clip-duration", clipDuration(clip.duration)));
+  const badge = node("span", "clip-badge");
+  thumb.append(canvas, badge, node("span", "clip-duration", clipDuration(clip.duration)));
   const content = node("span", "clip-description");
   const name = node("strong", "clip-name", displayClipName(clip.name));
   const meta = node("span", "clip-meta");
@@ -50,12 +46,6 @@ function createRow(clip, send, resumeUpload, reorder) {
   content.append(name, meta);
   select.append(thumb, content);
 
-  const remove = node("button", "clip-remove");
-  remove.type = "button";
-  remove.title = "从复盘清单删除";
-  remove.setAttribute("aria-label", "删除");
-  icon(remove, "trash");
-  remove.onclick = () => send({type: "delete_clip", clipId: id});
   const resume = node("button", "clip-resume", "重选原文件");
   resume.type = "button";
   const picker = node("input", "resume-picker");
@@ -65,7 +55,8 @@ function createRow(clip, send, resumeUpload, reorder) {
   resume.onclick = () => picker.click();
   const rate = node("span", "clip-rate");
   const bar = node("span", "transfer-bar");
-  const parts = {row, heading, name, select, details, canvas, owner, info, remove, resume, bar, rate, checking: false};
+  const parts = {row, name, select, details, canvas, owner, info, resume, bar, rate,
+    check, badge, more, next, remove, up, down, checking: false};
   picker.onchange = async () => {
     const [file] = picker.files;
     picker.value = "";
@@ -80,7 +71,7 @@ function createRow(clip, send, resumeUpload, reorder) {
       text(resume, "重选原文件");
     }
   };
-  row.append(heading, select, remove, rate, bar, resume, picker);
+  row.append(check, select, more, menu, rate, bar, resume, picker);
   return parts;
 }
 
@@ -106,56 +97,30 @@ function meter(parts, bytes, size, label) {
   text(parts.rate, label);
 }
 
-export function createClipLibrary({session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, resumeUpload, removeClip}) {
+export function createClipLibrary({session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, showNotice, resumeUpload, removeClip}) {
   const list = byId("clipList");
   const members = byId("readinessMembers");
   const rows = new Map(), people = new Map();
-  const arrangement = mountArrangement({session, send, rows});
-  const thumbnails = createThumbnails(canvas => arrangement.preview(canvas.closest(".clip-row").dataset.clipId));
+  const arrangement = mountArrangement({send, rows, showNotice});
+  const thumbnails = createThumbnails();
   const filters = byId("clipFilters");
-  let snapshot, dragged, expiry, available, filter = "all";
+  let snapshot, expiry, available, filter = "all";
 
   filters.onclick = event => {
     const tab = event.target.closest("[data-filter]");
     if (!tab || !snapshot || tab.dataset.filter === filter) return;
+    arrangement.clearSelection();
     filter = tab.dataset.filter;
     render(snapshot, available);
-    list.scrollTop = 0;
+    byId("queueBody").scrollTop = 0;
   };
   let rates = new Map();
-
-  function reorder(id, move, arrangementVersion = snapshot.arrangementVersion) {
-    // A filtered view can hide the destination group or the next clip.
-    if (filter !== "all" || !available) return;
-    const change = moveOne(snapshot, id, move);
-    if (change) send({type: "edit_arrangement", arrangementVersion, ...change});
-  }
-
-  list.ondragstart = event => {
-    const id = event.target.closest(".clip-row")?.dataset.clipId;
-    if (!id) return;
-    dragged = {id, version: snapshot.arrangementVersion};
-    event.dataTransfer.setData("text/plain", id);
-    event.dataTransfer.effectAllowed = "move";
-  };
-  list.ondragover = event => {
-    if (!dragged) return;
-    event.preventDefault();
-    event.dataTransfer.dropEffect = "move";
-  };
-  list.ondragend = () => { dragged = null; };
-  list.ondrop = event => {
-    if (!dragged) return;
-    event.preventDefault();
-    reorder(dragged.id, event.target.closest(".clip-row")?.dataset.clipId, dragged.version);
-    dragged = null;
-  };
 
   function render(state, connected) {
     snapshot = state;
     available = connected;
     if (!state.clips.length) filter = "all";
-    const {visible, headings, mine, pending} = filterQueue(state, session.member, filter);
+    const {visible, mine, pending} = filterQueue(state, session.member, filter);
     const canSort = connected && filter === "all";
     filters.hidden = !state.clips.length;
     text(byId("mineCount"), String(mine));
@@ -191,9 +156,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       removeClip(id);
     }
     text(byId("clipCount"), String(state.clips.length));
-    const focused = document.activeElement;
     const next = nextInQueue(state);
-    const groupNames = new Map(state.groups?.map(g => [g.id, g.name]));
     state.clips.forEach((clip, index) => {
       const {id, size} = clip;
       const active = id === state.activeClip;
@@ -201,18 +164,25 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       const owner = clip.uploader === session.member;
       let parts = rows.get(id);
       if (!parts) {
-        parts = createRow(clip, send, resumeUpload, reorder);
+        parts = createRow(clip, send, resumeUpload);
         rows.set(id, parts);
       }
       const {row, select, info, remove, resume, canvas} = parts;
       row.hidden = !visible.has(id);
-      parts.heading.hidden = !headings.has(id) || !groupNames.size;
       select.title = (active ? "当前片段" : "全员切换") + " · " + parts.details +
         (canSort ? " · 拖动或按 Alt + ↑ / ↓ 排序" : "");
       if (canSort) select.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
       else select.removeAttribute("aria-keyshortcuts");
-      if (!parts.heading.hidden) text(parts.heading, groupNames.get(clip.groupId) || "未分组");
-      text(parts.name, clip.displayName || displayClipName(clip.name));
+      const title = clip.displayName || displayClipName(clip.name);
+      text(parts.name, title);
+      parts.check.setAttribute("aria-label", "选择 " + title);
+      parts.more.setAttribute("aria-label", "管理片段「" + title + "」");
+      text(parts.badge, active ? "当前" : next === clip ? "下一段" : "");
+      text(parts.next, state.nextClip === id ? "取消指定" : "设为下一段");
+      parts.next.hidden = active;
+      parts.up.disabled = !canSort || index === 0;
+      parts.down.disabled = !canSort || index === state.clips.length - 1;
+      parts.more.disabled = parts.check.disabled = !connected;
       thumbnails.add(canvas, localFiles.get(id) || cachedFiles.get(id));
       text(parts.owner, owner ? "我" : uploader?.name || "已离房");
       const count = online.filter(member => clip.progress[member.id] === 1).length;
@@ -238,14 +208,11 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       const canRemove = session.member === state.host || owner;
       if (resume.hidden !== !canResume) resume.hidden = !canResume;
       if (resume.disabled !== (!connected || parts.checking)) resume.disabled = !connected || parts.checking;
-      if (select.disabled !== !connected) select.disabled = remove.disabled = !connected;
+      if (select.disabled !== !connected) select.disabled = !connected;
       if (remove.hidden !== !canRemove) remove.hidden = !canRemove;
       if (row.draggable !== canSort) row.draggable = canSort;
-      const previous = list.children[index];
-      if (previous !== row) list.insertBefore(row, previous || null);
     });
-    if (focused && list.contains(focused) && document.activeElement !== focused) focused.focus({preventScroll: true});
-    arrangement.render(state, connected);
+    arrangement.render(state, connected, filter, visible);
 
     const active = state.clips.find(clip => clip.id === state.activeClip);
     const readiness = byId("clipReadiness");
@@ -315,9 +282,9 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       byId("queueToggle").removeAttribute("aria-label");
       arrangement.close();
       thumbnails.close();
-      list.ondragstart = list.ondragover = list.ondragend = list.ondrop = null;
       list.replaceChildren();
       members.replaceChildren();
+      byId("clipReadiness").open = false;
       byId("clipReadiness").hidden = true;
       text(byId("clipCount"), "0");
     },

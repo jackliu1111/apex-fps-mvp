@@ -147,6 +147,8 @@ try {
   await host.locator("#playbackRate").selectOption("1");
   await until("host resets playback rate", () => h.state?.playback?.playbackRate === 1);
   for (const page of [host, guest]) {
+    assert(await page.locator(".review-sidebar").isVisible());
+    await page.locator("#queueToggle").click();
     assert(await page.locator(".review-sidebar").isHidden());
     await page.locator("#queueToggle").click();
     await page.locator(".review-sidebar").waitFor();
@@ -232,7 +234,7 @@ async function checkViewingControls(page, observed) {
   console.log("PASS 30 fps frame labels and decoded position 1-2-3-4-3-2-1");
   await page.locator("#analysisToggle").click();
   assert.equal(await page.locator("#filmstrip canvas").count(), 0);
-  console.log("PASS user-opened queue, 14 local filmstrip frames, stable playback position and synchronized quick rates");
+  console.log("PASS collapsible queue, 14 local filmstrip frames, stable playback position and synchronized quick rates");
   await page.locator("body").click({position: {x: 3, y: 3}});
   await page.keyboard.press("t");
   await page.locator("body.theater").waitFor();
@@ -388,7 +390,7 @@ async function checkResume(host, guest, h, g) {
     await until("former uploader reacquires its fully uploaded active clip", async () =>
       h.gets.some(url => url.includes(`/clips/${completeId}/`)) &&
       (await host.locator("#player").evaluate(video => video.videoWidth > 0 && video.readyState >= 2)));
-    await host.locator("#queueToggle").click();
+    await host.locator("#queue").waitFor();
     const row = host.locator(`.clip-row[data-clip-id="${id}"]`);
     await row.getByRole("button", {name: "重选原文件"}).waitFor({state: "visible"});
     assert.deepEqual(resumeClip(h).ready, Array.from({length: last + 1}, (_, i) => i !== last));
@@ -506,12 +508,21 @@ async function checkSuccessionAndDelete(host, guest, g) {
   await until("reordered clip first in both playlists", async () =>
     (await host.locator(".clip-row").first().getAttribute("data-clip-id")) === target &&
     g.state.clips[0].id === target);
-  const remove = rows.first().getByRole("button", {name: "删除"});
+  const more = rows.first().locator('[data-action="more"]');
+  await more.click();
+  const remove = rows.first().locator('[data-action="delete"]');
   assert.equal(await remove.isVisible(), false, "Guest cannot delete another member's upload");
+  await guest.keyboard.press("Escape");
   const before = g.state.clips.length;
   await host.locator("#leave").click();
   await until("guest becomes host", () => g.state.host === guestID && g.state.members.length === 1);
-  await rows.first().getByRole("button", {name: "删除"}).click();
+  await more.click();
+  await remove.click();
+  await guest.click("#arrangeCancel");
+  assert.equal(g.state.clips.length, before);
+  await more.click();
+  await remove.click();
+  await guest.click("#arrangeConfirm");
   await until("new host can delete the first clip", async () =>
     g.state.clips.length === before - 1 && !g.state.clips.some(clip => clip.id === target) &&
     (await rows.count()) === before - 1);
@@ -542,17 +553,20 @@ async function checkReentry(originalTab) {
     await originalTab.locator("#entry").waitFor({state: "visible"});
     assert.match(await originalTab.locator("#entryError").textContent(), /其他标签页/);
     await stage(originalTab, "Rejoined", pass);
-    await originalTab.locator("#queueToggle").click();
-    await replacement.locator("#queueToggle").click();
+    await replacement.locator("#queue").waitFor();
     await rows.first().waitFor();
     assert.equal(await rows.count(), 1, "Rejoining must replace the previous seat's playlist rows");
     assert.equal(await rows.getAttribute("data-clip-id"), clipId);
     assert(await rows.locator(".clip-select").isEnabled());
-    assert.equal(await rows.getByRole("button", {name: "删除"}).isVisible(), false, "New seat has no owner controls");
+    await rows.locator('[data-action="more"]').click();
+    assert.equal(await rows.locator('[data-action="delete"]').isVisible(), false, "New seat has no owner controls");
+    await originalTab.keyboard.press("Escape");
     await until("both tabs can play the file after rejoining", async () =>
       (await Promise.all([originalTab, replacement].map(page =>
         page.locator("#player").evaluate(video => video.videoWidth > 0 && video.readyState >= 2)))).every(Boolean));
-    await replacement.getByRole("button", {name: "删除"}).click();
+    await replacement.locator('.clip-row [data-action="more"]').click();
+    await replacement.locator('[data-action="delete"]').click();
+    await replacement.click("#arrangeConfirm");
     await until("deletion removes the last playlist row from the new seat", async () => (await rows.count()) === 0);
     assert.deepEqual(errors, [], "Replacement tab page errors");
     console.log("PASS duplicated tab retains ownership, original tab rejoins with a clean playlist and player");

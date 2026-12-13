@@ -43,14 +43,9 @@ function setMode(value) {
 
 function showNotice(message) {
   clearTimeout(noticeTimer);
-  const target = byId("arrangeDialog").open ? byId("arrangeNotice") : notice;
-  for (const item of [notice, byId("arrangeNotice")]) {
-    item.hidden = item !== target || !message;
-    item.textContent = item === target ? message : "";
-  }
-  if (message) {
-    noticeTimer = setTimeout(() => { target.hidden = true; target.textContent = ""; }, 3500);
-  }
+  notice.hidden = !message;
+  notice.textContent = message || "";
+  if (message) noticeTimer = setTimeout(() => { notice.hidden = true; notice.textContent = ""; }, 3500);
 }
 
 async function request(path, options) {
@@ -201,6 +196,7 @@ function connect() {
     byId("connection").textContent = "已连接";
     if (!leaving) status.textContent = "";
     renderMembers(state);
+    if (!clips) setQueue(true);
     clips ??= mountClips({session, memberRows, player: byId("player"), request, send, showNotice, setMode});
     playback.updateSnapshot(state);
     clips.update(state);
@@ -297,11 +293,7 @@ byId("queueClose").onclick = () => {
   setQueue(false);
   byId("queueToggle").focus();
 };
-byId("queueToggle").onclick = () => {
-  const open = byId("queue").hidden;
-  setQueue(open);
-  if (open && matchMedia("(max-width:800px)").matches) byId("queue").scrollIntoView({block: "nearest"});
-};
+byId("queueToggle").onclick = () => setQueue(byId("queue").hidden);
 byId("readyButton").onclick = () => byId("roster").click();
 byId("memberNetwork").onclick = () => {
   byId("memberDialog").close();

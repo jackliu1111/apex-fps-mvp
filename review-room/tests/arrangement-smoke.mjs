@@ -16,7 +16,7 @@ const clients = [], errors = [], transfers = [];
 const resumeUploads = Promise.withResolvers(), resumeBackground = Promise.withResolvers();
 const pendingChunks = new Set(), uploadPaths = new Set();
 let holdRename = false, sendDelayedRename;
-const row = (page, id) => page.locator('.arr-row[data-clip-id="' + id + '"]');
+const row = (page, id) => page.locator('.clip-row[data-clip-id="' + id + '"]');
 const group = (page, id) => page.locator('.arr-group[data-group-id="' + id + '"]');
 const button = (item, key) => item.locator('[data-action="' + key + '"]');
 const current = () => clients[0].state;
@@ -80,10 +80,15 @@ const file = path => readFile(new URL("../../" + path, import.meta.url));
 const named = (buffer, name) => ({buffer, name: name + ".mp4", mimeType: "video/mp4"});
 async function manage(page, id, action) {
   const section = group(page, id);
-  await button(section, "group-more").click();
+  await button(section.locator(".arr-group-head"), "more").click();
   await button(section, action).click();
 }
-async function add(page, files, opener = "#arrangeAdd") {
+async function manageClip(page, id, action) {
+  const clip = row(page, id);
+  await button(clip, "more").click();
+  await button(clip, action).click();
+}
+async function add(page, files, opener = "#addClips") {
   const picker = page.waitForEvent("filechooser");
   await page.click(opener);
   await (await picker).setFiles(files);
@@ -114,13 +119,16 @@ try {
   const guest = await join("小北", invite, pass), third = await join("山岚", invite, pass);
   await synchronized("three people", s => s.members.length === 3 && s.members.every(m => m.online));
   await record(host, "empty-room");
-  await host.click("#arrangeButton");
+  assert(await host.locator("#queue").isVisible(), "The grouped queue should open next to the player on entry");
+  assert.equal(await host.locator("#arrangeDialog, #arrangeButton").count(), 0, "No separate arrangement mode");
   await host.locator(".arr-welcome").waitFor();
-  await record(host, "empty");
-  assert.equal(await guest.locator("#arrangeDialog").isVisible(), false);
-  await guest.click("#arrangeButton");
-  await third.click("#arrangeButton");
+  const emptyStage = await host.locator("#videoStage").boundingBox();
+  const side = await host.locator("#queue").boundingBox();
+  assert(side.x >= emptyStage.x + emptyStage.width, "queue should be on the right");
   await host.click("#arrangeCreate");
+  assert.deepEqual(await host.locator("#videoStage").boundingBox(), emptyStage);
+  assert(await host.locator("#queue #arrangeEdit").isVisible());
+  assert.equal(await host.locator("dialog[open]").count(), 0);
   await edit(host, "备选");
   await synchronized("empty group", s => s.groups?.length === 1);
   const draftGroup = current().groups[0].id;
@@ -170,7 +178,6 @@ try {
       named(demo, timestamp(47)), named(fixtures[i], "回顾 " + (i + 1)),
     ];
   };
-  await host.click("#arrangeReturn");
   const initialBounds = await host.locator("#videoStage").boundingBox();
   await add(host, files(0).slice(0, 2), "#chooseVideo");
   try {
@@ -188,7 +195,6 @@ try {
     assert(await host.locator(".topbar").evaluate(el => el.scrollWidth <= el.clientWidth + 1));
     await record(host, "adding-320");
     await host.setViewportSize({width:1440, height:900});
-    await host.click("#arrangeButton");
   } finally {
     resumeRegistration.resolve();
   }
@@ -196,12 +202,10 @@ try {
   await synchronized("12 clips, 3 uploaders", s => s.clips.length === 12 && new Set(s.clips.map(c=>c.uploader)).size === 3);
   assert.equal(current().groups.length, 0);
   assert.equal(current().clips.filter(c=>c.uploader===current().host).length, 4);
-  console.log("PASS consecutive selections via stage, header and arrangement used the same queue without resizing the player");
+  console.log("PASS consecutive selections via stage and header used the same queue without resizing the player");
   if (!direct) {
-    await host.locator(".arr-progress:visible").first().waitFor();
+    await host.locator(".clip-row .transfer-bar:visible").first().waitFor();
     await record(host, "arranging-while-uploading");
-    await third.click("#arrangeReturn");
-    await third.click("#queueToggle");
     await third.click('[data-filter=pending]');
     assert.equal(await third.locator(".clip-row:visible").count(), 12);
     await record(third, "queue-pending");
@@ -228,7 +232,6 @@ try {
       return background && active !== background && s.members.every(m => active.progress[m.id] === 1) &&
         background.ready.every((_, i) => [...pendingChunks].some(path => path.endsWith("/" + background.id + "/chunks/" + i)));
     });
-    await host.click("#arrangeReturn");
     const {activeClip, uploadFocus, downloadFocus, playback} = current();
     const before = transfers.length;
     const slider = await host.locator("#playbackSeek").boundingBox();
@@ -245,7 +248,6 @@ try {
     }
     assert.equal(transfers.length, before, "timeline seeks triggered chunk requests");
     console.log("PASS 12 shared seeks with 11 clips pending, same transfer focus and zero new chunk requests");
-    await host.click("#arrangeButton");
     resumeBackground.resolve();
   }
   await synchronized("all 12 media ready", ready(12));
@@ -254,7 +256,7 @@ try {
     assert.equal(await third.locator(".clip-row:visible").count(), 0);
     await third.click('[data-filter=all]');
     await third.click("#queueClose");
-    await third.click("#arrangeButton");
+    await third.click("#queueToggle");
     console.log("PASS local pending filter cleared as media arrived, grouping while transfers were queued");
   }
   console.log("PASS 12 uploads across 3 users, 2 accepted groups, 1 rejected, all media ready after", Date.now() - start, "ms");
@@ -282,35 +284,48 @@ try {
   await synchronized("unrelated upload permits rename", s => s.groups[1].name === "第七局 · 决赛圈");
   console.log("PASS conflicting name preserves draft and unrelated upload permits rename");
   const ids = current().clips.filter(c=>!c.groupId).slice(0,3).map(c=>c.id);
-  for (const id of ids) await row(host, id).locator("input").check();
+  for (const id of ids) await row(host, id).locator(".arr-check").check();
   assert(await host.locator("#arrangeStart").isHidden(), "batch selection should hide playback");
   await host.click("#arrangeCreate");
   await edit(host, "第五局 · 配合");
   await synchronized("create with selection", s => s.groups.length === 3 && s.clips.filter(c=>c.groupId).length === 9);
   const last = current().groups[2].id;
-  await button(group(host, last), "group-up").click();
+  await group(host, first).locator(".grip").dragTo(button(group(host, second), "collapse"));
+  await synchronized("drag whole group", s => s.groups[1].id === first);
+  await button(group(host, first), "collapse").press("Alt+ArrowUp");
+  await synchronized("restore whole group", s => s.groups[0].id === first);
+  await manage(host, last, "group-up");
   await synchronized("group order", s => s.groups[1].id === last);
-  await button(row(guest, active), "rename-clip").click();
+  await manageClip(guest, active, "rename-clip");
   await edit(guest, "队伍视角 · 开场");
   await synchronized("display name", s=>s.clips.find(c=>c.id===active).displayName === "队伍视角 · 开场");
-  await until("thumbnails", async () => await host.locator(".arr-row canvas:visible").count() === 13);
-  await host.locator("#arrangeNav [data-action=goto]").first().click();
-  await record(host, "board");
+  await until("thumbnails", async () => await host.locator(".clip-row canvas:visible").count() === 13);
+  const fold = button(group(host, first), "collapse");
+  await fold.click();
+  assert(await row(host, active).isHidden());
+  assert(await row(guest, active).isVisible(), "folding should stay local");
+  assert(await host.locator("#player").isVisible());
+  await fold.click();
+  await host.locator("#queueBody").evaluate(el => { el.scrollTop = 0; });
+  await record(host, "grouped");
   await host.click("#arrangeCompact");
   await record(host, "compact");
   await host.click("#arrangeCompact");
   for (const width of [1366, 760, 390]) {
     await third.setViewportSize({width, height: 768});
-    await record(third, "board-" + width);
-    assert(await third.locator("#arrangeReturn").evaluate(node => {
+    await record(third, "grouped-" + width);
+    assert(await third.locator("#arrangeCreate").evaluate(node => {
       const bounds = node.getBoundingClientRect();
       return node.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
-    }), "blocked footer at " + width);
-    assert(await third.locator("#arrangeDialog").evaluate(node => [node,...node.querySelectorAll("#arrangeScroll,.arr-head,.arr-foot")].every(el => el.scrollWidth <= el.clientWidth + 1)), "horizontal overflow at " + width);
+    }), "blocked create button at " + width);
+    assert(await third.locator("#queue").evaluate(node => [node,...node.querySelectorAll("#queueBody,.panel-head,.queue-foot")].every(el => el.scrollWidth <= el.clientWidth + 1)), "horizontal overflow at " + width);
+    const player = await third.locator("#videoStage").boundingBox();
+    const panel = await third.locator("#queue").boundingBox();
+    assert(width > 800 ? panel.x >= player.x + player.width : panel.y >= player.y + player.height, "queue must not cover playback");
   }
-  const more = button(group(third, first), "group-more");
+  const more = button(group(third, first).locator(".arr-group-head"), "more");
   await more.press("Enter");
-  const menu = third.locator(".arr-group-menu:popover-open");
+  const menu = third.locator(".queue-menu:popover-open");
   await menu.waitFor();
   const menuBox = await menu.boundingBox();
   assert(menuBox.x >= 0 && menuBox.x + menuBox.width <= 390 && menuBox.y >= 0 && menuBox.y + menuBox.height <= 768);
@@ -319,13 +334,13 @@ try {
   await record(third, "menu-390");
   await third.keyboard.press("Escape");
   await menu.waitFor({state:"hidden"});
-  assert(await third.locator("#arrangeDialog").isVisible());
+  assert(await third.locator("#queue").isVisible());
   await more.click();
-  await third.locator("#arrangeTitle").click();
+  await third.locator("#queueTitle").click();
   await menu.waitFor({state:"hidden"});
   await third.setViewportSize({width: 1280, height: 800});
   assert.equal(current().activeClip, active);
-  await host.click("#arrangeClose");
+  await host.click("#queueClose");
   await host.click("#stepForward");
   await synchronized("paused at second frame", s => s.playback.action === "step" && s.playback.mediaTime > 0);
   await host.click("#brushToggle");
@@ -343,12 +358,15 @@ try {
   await host.click("#queueToggle");
   await host.click('[data-filter=mine]');
   assert.equal(await host.locator(".clip-row:visible").count(),4);
+  assert.equal(await host.locator(".arr-group:visible").count(),
+    new Set(current().clips.filter(c => c.uploader === current().host).map(c => c.groupId)).size);
   assert.equal(await host.locator('.clip-row:visible[draggable=true]').count(),0);
   await record(host, "my-uploads");
   await host.click('[data-filter=all]');
   assert.equal(await host.locator(".clip-row:visible").count(),13);
   await record(host, "playlist");
   await host.click("#analysisToggle");
+  await host.locator("#filmstrip canvas").nth(13).waitFor();
   await record(host, "analysis");
   await host.click("#analysisToggle");
   await host.click("#queueClose");
@@ -386,19 +404,22 @@ try {
   await host.setViewportSize({width:1440,height:900});
   assert(await painted(host), "leaving queue lost the annotation");
   console.log("PASS header, group and sharing member labels, playlist filters, controls and annotations across eight widths");
-  const nav = id => guest.locator('#arrangeNav [data-action=goto][data-group-id="' + id + '"]');
+  const nav = id => button(group(guest, id), "collapse");
   await row(guest,ids[2]).dragTo(nav(second));
   await synchronized("drag to another group", s=>s.clips.find(c=>c.id===ids[2]).groupId===second);
+  // Make both endpoints visible *before* mouse-down. Otherwise Playwright
+  // scrolls to the target before Chrome has started the native drag.
+  await row(guest,ids[2]).evaluate(el => el.scrollIntoView({block: "end"}));
   await row(guest,ids[2]).dragTo(nav(last));
   await synchronized("drag back", s=>s.clips.find(c=>c.id===ids[2]).groupId===last);
-  await row(guest,ids[1]).locator("input").press("Alt+ArrowUp");
+  await row(guest,ids[1]).locator(".arr-check").press("Alt+ArrowUp");
   await synchronized("keyboard reorder", s=>s.clips.filter(c=>c.groupId===last)[0].id === ids[1]);
-  for (const id of ids.slice(0,2)) await row(third,id).locator("input").check();
+  for (const id of ids.slice(0,2)) await row(third,id).locator(".arr-check").check();
   await third.selectOption("#arrangeTarget", first);
   await third.click("#arrangeMove");
   await synchronized("move two", s=>s.clips.filter(c=>c.groupId===first).length===5);
   const pinned = ids[2];
-  await button(row(guest,pinned), "next").click();
+  await manageClip(guest, pinned, "next");
   await synchronized("pin next", s=>s.nextClip===pinned && s.preloadOrder[1]===pinned);
   await manage(guest, last, "merge");
   await guest.selectOption("#arrangeMergeTarget", second);
@@ -431,9 +452,9 @@ try {
   clients[1].state = null;
   await guest.reload();
   await synchronized("reload",s=>s.groups.length===1 && s.rejectedPairs.length===3 && s.members.every(m=>m.online));
-  await guest.click("#arrangeButton");
-  await guest.locator(".arr-row").first().waitFor();
-  assert.equal(await guest.locator(".arr-row").count(),13);
+  assert(await guest.locator("#queue").isVisible());
+  await guest.locator(".clip-row").first().waitFor();
+  assert.equal(await guest.locator(".clip-row").count(),13);
   assert.equal(await guest.locator("#arrangeSuggestions").isVisible(),false);
   assert.deepEqual(errors,[]);
   console.log("PASS rejoined with 13 clips, decisions and groups intact; no uncaught page errors");

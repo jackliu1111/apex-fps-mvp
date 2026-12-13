@@ -2,7 +2,7 @@ import {mediaType} from "./media-preflight.mjs";
 
 // Decode from the local source or a complete OPFS file. Serializing captures
 // prevents a full list of 4K clips from opening a decoder for each row at once.
-export function createThumbnails(onReady) {
+export function createThumbnails() {
   const queue = new Map();
   let current;
   function next() {
@@ -36,7 +36,6 @@ export function createThumbnails(onReady) {
         const width = video.videoWidth * scale, height = video.videoHeight * scale;
         canvas.getContext("2d").drawImage(video, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
         canvas.hidden = false;
-        onReady?.(canvas);
       } catch {
         // OPFS can evict the snapshot between seek and paint. Keep its number.
       } finally {

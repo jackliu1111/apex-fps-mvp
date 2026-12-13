@@ -1,4 +1,9 @@
 const paths = {
+  sidebar:"M3 4h18v16H3zM15 4v16",
+  compact:"M4 5h16M4 10h16M4 15h16M4 20h16",
+  more:"M5 12h.01M12 12h.01M19 12h.01",
+  chevron:"M6 9l6 6 6-6",
+  grip:"M8 5h.01M16 5h.01M8 12h.01M16 12h.01M8 19h.01M16 19h.01",
   groups:"M3 4h7v6H3zM14 4h7v6h-7zM3 14h7v6H3zM14 14h7v6h-7z",
   list:"M8 6h13M8 12h13M8 18h13M3 6h.4M3 12h.4M3 18h.4",
   strip:"M3 4h18v16H3zM3 8h18M3 16h18M8 4v4m8-4v4M8 16v4m8-4v4M12 8v8",

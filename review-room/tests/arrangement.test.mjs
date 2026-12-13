@@ -81,7 +81,7 @@ test("new groups can be named during uploads, but structural edits require delib
   assert.equal(editStillApplies(before, appended, {op: "dissolve", groupId: "one"}), false);
 });
 
-test("local filters retain group headings, hidden clips and playback without treating an offline seat as waiting", () => {
+test("local filters retain hidden clips and playback without treating an offline seat as waiting", () => {
   const room = {
     members: [{id:"self",online:true},{id:"other",online:true},{id:"gone",online:false}],
     activeClip: "a",
@@ -94,7 +94,6 @@ test("local filters retain group headings, hidden clips and playback without tre
   const before = structuredClone(room);
   const mine = filterQueue(room, "self", "mine");
   assert.deepEqual([...mine.visible], ["b","d"]);
-  assert.deepEqual([...mine.headings], ["b","d"]);
   assert.deepEqual([mine.mine,mine.pending], [2,3]);
   assert.deepEqual([...filterQueue(room, "self", "pending").visible], ["b","c","d"]);
   assert.deepEqual([...filterQueue(room, "self", "all").visible], ["a","b","c","d","e"]);

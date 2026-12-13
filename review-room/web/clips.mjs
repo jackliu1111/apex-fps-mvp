@@ -114,7 +114,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   const library = createClipLibrary({
-    session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor,
+    session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, showNotice,
     async resumeUpload(id, file) {
       try {
         await restoreSource(id, file);
@@ -384,7 +384,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     add.style.setProperty("--checked", percent + "%");
   }
 
-  // The stage, top bar, drag target and arrangement share one serial
+  // The stage, top bar and drag target share one serial
   // preflight queue. Another selection during hashing joins the same batch.
   async function addFiles(files) {
     if (!connected || disposed || !files.length) return;

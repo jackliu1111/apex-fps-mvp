@@ -1,45 +1,24 @@
 /* Source names and member names come from the room. Keep them on one line
    and leave the playback controls and transfer status at their natural width. */
-#clipList {
-  list-style: none;
-  counter-reset: clip;
-  margin: 0;
-  padding: 6px 10px;
-}
-#clipList:empty::before {
-  content: "拖入视频，或点击顶部「上传录像」";
-  display: block;
-  border: 1px dashed var(--line);
-  border-radius: 8px;
-  padding: 28px 8px;
-  text-align: center;
-  color: var(--muted);
-  font-size: 13px;
-}
+#clipList {counter-reset:clip}
 .clip-row {
-  counter-increment: clip;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 6px 3px;
-  padding: 8px;
-  border: 1px solid transparent;
-  border-radius: 9px;
+  counter-increment:clip;display:grid;grid-template-columns:18px minmax(0,1fr) 24px;
+  align-items:center;gap:5px 6px;padding:7px 4px 7px 8px;border:1px solid transparent;border-radius:9px;
 }
-.clip-row + .clip-row { margin-top: 4px; }
-.clip-row:not(.is-active) { background: color-mix(in srgb, var(--panel) 90%, transparent); }
-.clip-row:hover { background: var(--control); }
-.clip-row.is-next .clip-name::before {
-  content: "下一段";
-  font-size: 11px;
-  color: var(--muted);
-  font-weight: 450;
-  margin-right: 6px;
-}
-.clip-row.is-active {
-  border-color: color-mix(in srgb, var(--accent) 46%, transparent);
-  background: color-mix(in srgb, var(--accent) 9%, var(--panel));
-}
+.clip-row[draggable=true] {cursor:grab}
+.clip-row:hover {background:#ffffff08}
+.arr-check {margin:0;width:15px;height:15px;accent-color:#9ac6ff;cursor:pointer}
+.clip-row.is-selected {background:#79aaff12;border-color:#80b0fa70}
+.clip-row.is-active {background:#ff986014;border-color:#ff996f69}
+.clip-row.is-active.is-selected {box-shadow:inset 3px 0 #9ac6ff}
+.clip-badge {position:absolute;top:3px;left:3px;padding:1px 4px;border-radius:3px;background:#080b14d9;color:#fff;font-size:10px}
+.clip-badge:empty {display:none}
+.is-active .clip-badge {background:var(--accent);color:#22140e}
+.is-compact .clip-thumb {display:none}
+.is-compact .clip-row {padding-block:3px}
+.is-compact .clip-description {gap:1px}
+.is-compact .is-next .clip-name::before {content:"下一段 · ";color:var(--muted);font-size:11px}
+.is-compact .is-active .clip-name::before {content:"当前 · ";font-size:11px}
 .clip-row .clip-select {
   display: flex;
   align-items: center;
@@ -57,7 +36,7 @@
 .clip-row .clip-select:hover:not(:disabled) { background: transparent; }
 .clip-thumb {
   position: relative;
-  flex: 0 0 80px;
+  flex: 0 0 clamp(72px,5.8vw,92px);
   aspect-ratio: 16/9;
   display: grid;
   place-items: center;
@@ -113,19 +92,6 @@
 }
 .clip-info::before { content: "·"; margin-right: 6px; color: var(--muted); }
 .clip-info.is-interrupted { color: #ff938f; }
-.clip-row .clip-remove {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 32px;
-  padding: 0;
-  background: transparent;
-  border: 0;
-  border-radius: 5px;
-  color: var(--muted);
-}
-.clip-remove .icon { width: 15px; height: 15px; }
-.clip-row .clip-remove:hover:not(:disabled) { background: #fa625914; color: #ff938f; }
 .clip-row .clip-resume {
   grid-column: 1/-1;
   justify-self: end;
@@ -139,19 +105,6 @@
 }
 .clip-row .clip-resume:hover { border-color: var(--accent); }
 
-#clipReadiness {
-  background: linear-gradient(#131221aa,#141322eb);
-  padding: 12px 16px;
-  border-top: 1px solid var(--line);
-  font-size: 13px;
-  line-height: 1.45;
-}
-#readinessSummary { font-size: 13px; font-weight: 600; }
-#readinessMembers {
-  margin: 8px 0 0;
-  padding: 0;
-  list-style: none;
-}
 .ready-member {
   display: grid;
   grid-template-columns: 7px minmax(0, 1fr) auto;
@@ -206,8 +159,7 @@
 #activeOwner { color:var(--muted); max-width:18%; }
 #activeOwner::before { content:""; display:inline-block; width:6px; height:6px; border-radius:50%; margin-right:6px; background:var(--member-color,#999); vertical-align:2px; }
 .player-head .clip-nav { flex:none; }
-#clipPanel .panel-head { padding:10px 14px 6px 17px; }
-#clipFilters { display:flex; align-items:center; margin:0 12px 6px; gap:2px; border-bottom:1px solid var(--line); }
+#clipFilters { display:flex; align-items:center; margin:0 12px; gap:2px; border-bottom:1px solid var(--line); }
 #clipFilters button {
   flex:1 0 auto; color:var(--muted); border:0; border-radius:0; background:transparent;
   padding:5px 4px 9px; font-size:12px; font-weight:500; gap:5px;
@@ -215,14 +167,10 @@
 #clipFilters button span { font-variant-numeric:tabular-nums; opacity:.85; }
 #clipFilters button:hover { color:white; }
 #clipFilters button[aria-pressed=true] { color:#ffb18b; box-shadow:inset 0 -2px var(--accent); }
-#clipList:has(+ #filterEmpty:not([hidden])) { display:none; }
-#filterEmpty { margin:32px 16px auto; color:var(--muted); text-align:center; font-size:13px; }
-.readiness-heading { display:flex; align-items:center; justify-content:space-between; gap:6px; }
-.readiness-heading>span { font-size:12px; color:var(--muted); }
+#queueBody #filterEmpty {margin:32px 16px auto;color:var(--muted);text-align:center;font-size:13px}
 #room.checking .clip-feedback { display:none; }
 #room.checking #emptyHint { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-#room.file-drop:not(:has(#arrangeDialog[open])) #videoStage::after,
-#room.file-drop #arrangeDialog[open]::after {
+#room.file-drop #videoStage::after {
   content:"松开鼠标，上传到复盘房"; position:absolute; z-index:6; inset:10px;
   border:2px dashed var(--accent); border-radius:12px; pointer-events:none; display:grid;
   place-items:center; background:#0b0e1bcc; font-size:18px; font-weight:650; color:var(--text);
@@ -232,7 +180,6 @@
   .room-actions button,.room-actions #addClips { padding-inline:7px; gap:4px; }
 }
 @media(max-width:800px) {
-  #room:has(#clipFilters:not([hidden])) .review-sidebar { min-height:280px; }
   #activeGroup { max-width:22%; }
   #activeGroup::after { padding-left:4px; }
 }

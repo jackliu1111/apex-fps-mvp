@@ -126,7 +126,7 @@ function progress(page) {
 async function transfer(pages, views) {
   const [host, guest] = pages;
   const [h, g] = views;
-  await Promise.all(pages.map(page => page.locator("#queueToggle").click()));
+  await Promise.all(pages.map(page => page.locator("#queue").waitFor()));
   const start = performance.now();
   await host.locator("#clipPicker").setInputFiles(file);
   await until("video preflight and registration", async () => {
