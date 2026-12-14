@@ -21,7 +21,7 @@ export function createChunkQueue(limit, run, onError) {
           await run(job, controller.signal);
           if (!controller.signal.aborted) desired.delete(key);
         } catch (error) {
-          if (!controller.signal.aborted) {
+          if (!controller.signal.aborted && desired.has(key)) {
             onError(job, error);
             retries.set(key, setTimeout(() => {
               retries.delete(key);
@@ -33,14 +33,14 @@ export function createChunkQueue(limit, run, onError) {
           pump();
         }
       });
-      running.set(key, {controller, done});
+      running.set(key, {controller, done, job});
     }
   }
 
-  function update(jobs) {
+  function update(jobs, finishRunning) {
     desired = new Map(jobs);
-    for (const [key, {controller}] of running) {
-      if (!desired.has(key)) controller.abort();
+    for (const [key, {controller, job}] of running) {
+      if (!desired.has(key) && !finishRunning?.(job)) controller.abort();
     }
     for (const [key, timer] of retries) {
       if (desired.has(key)) continue;
@@ -52,6 +52,9 @@ export function createChunkQueue(limit, run, onError) {
 
   return {
     update,
+    hasRunning(key) {
+      return running.has(key);
+    },
     async waitFor(keys) {
       await Promise.all(keys.map(key => running.get(key)?.done));
     },
@@ -62,25 +65,65 @@ export function createChunkQueue(limit, run, onError) {
   };
 }
 
-export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, onError, onEvict = () => {}}) {
+export function createDownloadPipeline({store, fetchChunk, onReceive = () => {}, onProgress, onFile, onError, onEvict = () => {}, onRelayNeed = () => {}}) {
   let paused = false;
   let closed = false;
-  let active = "", focus = "", recovering, storageVersion = 0;
+  let active = "", focus = "", drain = false, recovering, storageVersion = 0;
   const evicted = new Set();
   const entries = new Map();
+  const relayRequests = new Map();
   const retired = new Map();
   const keyFor = (id, index) => id + ":" + index;
+  // Only this worker owns the durable bitmap and current request attempts.
+  // The main thread never has to reconcile a delayed frame with a commit.
+  function publish(entry, immediate = false) {
+    const {clip, partial} = entry;
+    if (closed || entries.get(clip.id) !== entry) return;
+    if (!immediate && entry.tick) return;
+    const emit = () => {
+      entry.tick = null;
+      const cached = Math.round(progress(entry) * clip.size);
+      let received = cached;
+      for (const [index, attempt] of partial) {
+        if (!entry.ready[index]) received += attempt.bytes;
+      }
+      onReceive(clip.id, {cached, received}, {writeMs: entry.writeMs, fileMs: entry.fileMs});
+    };
+    if (!immediate) entry.tick = setTimeout(emit, 180);
+    else {
+      clearTimeout(entry.tick);
+      emit();
+    }
+  }
+
   const queue = createChunkQueue(4, async ({entry, index}, signal) => {
     while (true) {
       signal.throwIfAborted();
+      if (entry.ready[index]) return;
+      const attempt = {bytes: 0};
+      const [start, end] = chunkRange(entry.clip, index);
+      entry.partial.set(index, attempt);
+      const receive = bytes => {
+        if (signal.aborted || entry.partial.get(index) !== attempt ||
+            !Number.isSafeInteger(bytes) || bytes <= attempt.bytes || bytes > end - start) return;
+        attempt.bytes = bytes;
+        publish(entry);
+      };
       try {
         entry.cache.prepare?.();
-        const stream = await fetchChunk(entry.clip, index, signal);
+        const stream = await fetchChunk(entry.clip, index, signal, receive);
+        const writeStart = performance.now();
         await entry.cache.write(index, stream, signal);
+        entry.writeMs = performance.now() - writeStart;
         entry.ready[index] = true;
+        entry.partial.delete(index);
+        publish(entry, true);
+        updateRelay(entry);
         await report(entry);
         return;
       } catch (error) {
+        entry.partial.delete(index);
+        publish(entry, true);
         if (error.name !== "QuotaExceededError" || signal.aborted) throw error;
         if (!await recoverQuota(entry, signal)) return;
       }
@@ -91,12 +134,14 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
     const version = storageVersion;
     recovering ??= evictOldest(entry, signal).finally(() => { recovering = null; });
     signal.throwIfAborted();
-    const cancelled = Promise.withResolvers();
-    const cancel = () => cancelled.reject(signal.reason);
-    signal.addEventListener("abort", cancel, {once: true});
+    let cancel;
+    const cancelled = new Promise((_, reject) => {
+      cancel = () => reject(signal.reason);
+      signal.addEventListener("abort", cancel, {once: true});
+    });
     let freed;
     try {
-      freed = await Promise.race([recovering, cancelled.promise]);
+      freed = await Promise.race([recovering, cancelled]);
     } finally {
       signal.removeEventListener("abort", cancel);
     }
@@ -129,7 +174,10 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
     if (entry.complete || entry.finalizing || entry.finalizeRetry) return;
     entry.finalizing = (async () => {
       try {
+        const start = performance.now();
         const file = await entry.cache.file();
+        entry.fileMs = performance.now() - start;
+        publish(entry, true);
         if (entries.get(id) !== entry) return;
         entry.complete = true;
         onFile(id, file);
@@ -153,33 +201,71 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
       (entry.cache.allocated || entry.ready.some(Boolean));
   }
 
-  function storageChanged() {
-    storageVersion++;
-    const entry = entries.get(focus);
+  function unblock(id) {
+    const entry = entries.get(id);
     if (closed || !entry?.blocked) return;
     entry.blocked = false;
-    if (entry.opening) entry.opening.finally(() => {
-      if (entries.get(focus) === entry) open(entry);
+    if (entry.cache) onProgress(id, progress(entry), false);
+    else if (entry.opening) entry.opening.finally(() => {
+      if (entries.get(id) === entry) open(entry);
     });
     else open(entry);
+  }
+
+  function storageChanged() {
+    storageVersion++;
+    // A quota failure releases the relay lease. Retrying the active clip
+    // must not depend on obtaining that same lease first.
+    unblock(active);
+    unblock(focus);
     plan();
   }
 
   function cancelEntry(entry) {
     entry.openController?.abort();
+    clearTimeout(entry.tick);
     clearTimeout(entry.openRetry);
     clearTimeout(entry.finalizeRetry);
   }
 
+  // A direct clip may have no server chunks. Only ask the relay for holes
+  // in our durable bitmap, including after a transport change or reload.
+  function updateRelay(entry) {
+    const {clip} = entry;
+    if (!clip.preferDirect) return;
+    const indices = [];
+    if (!paused && !closed && entry.cache && !entry.blocked && clip.route === "relay") {
+      clip.ready.forEach((_, i) => { if (!entry.ready[i]) indices.push(i); });
+    }
+    const signature = indices.join(",");
+    if ((relayRequests.get(clip.id) || "") === signature) return;
+    if (signature) relayRequests.set(clip.id, signature);
+    else relayRequests.delete(clip.id);
+    onRelayNeed(clip.id, indices);
+  }
+
   function plan() {
     const jobs = [];
+    for (const entry of entries.values()) updateRelay(entry);
+    for (const id of relayRequests.keys()) {
+      if (!entries.has(id)) {
+        relayRequests.delete(id);
+        if (evicted.has(id)) onRelayNeed(id, []);
+      }
+    }
     const entry = entries.get(focus);
     if (!paused && entry?.cache && !entry.complete && !entry.blocked) {
       entry.clip.ready.forEach((ready, index) => {
-        if (ready && !entry.ready[index]) jobs.push([keyFor(entry.clip.id, index), {entry, index}]);
+        const available = entry.clip.route === "direct" || (entry.clip.route !== "connecting" && ready);
+        if (available && !entry.ready[index]) jobs.push([keyFor(entry.clip.id, index), {entry, index, route: entry.clip.route}]);
       });
     }
-    queue.update(jobs);
+    // On a background reorder the bounded set of outstanding direct reads
+    // can finish. Never keep a removed clip, a revoked relay lease, or a
+    // stale transport alive. Foreground seeks still take over immediately.
+    const requests = drain ? jobs.filter(([key]) => queue.hasRunning(key)) : jobs;
+    queue.update(requests, job => !paused && !closed && focus !== active && job.route === "direct" &&
+      job.entry.clip.route === "direct" && entries.get(job.entry.clip.id) === job.entry && !job.entry.blocked);
   }
 
   function drop(id, entry, remove) {
@@ -207,7 +293,9 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
     ).sort((a, b) => (a.cache.cachedAt ?? 0) - (b.cache.cachedAt ?? 0));
     for (const candidate of candidates) {
       const {id, ready} = candidate.clip;
-      await queue.waitFor(ready.map((_, index) => keyFor(id, index)));
+      // A draining background write may itself be waiting on this quota
+      // recovery. Only evict an idle cache, never wait on that write here.
+      if (ready.some((_, index) => queue.hasRunning(keyFor(id, index)))) continue;
       if (signal.aborted) return false;
       if (id === active || entries.get(id) !== candidate) continue;
       entries.delete(id);
@@ -253,6 +341,7 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
       }
       if (signal.aborted) return;
       entry.ready = [...entry.cache.ready];
+      publish(entry, true);
       if (isEvictable(entry)) storageChanged();
       await report(entry);
       plan();
@@ -279,12 +368,11 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
 
   function update(clips, localIds, selection) {
     if (closed) return;
-    if (active !== selection.active || focus !== selection.focus) {
-      const upcoming = entries.get(selection.focus);
-      if (upcoming) upcoming.blocked = false;
-    }
+    if (active !== selection.active) unblock(selection.active);
+    if (focus !== selection.focus) unblock(selection.focus);
     active = selection.active;
     focus = selection.focus;
+    drain = !!selection.drain;
     evicted.delete(active);
     const known = new Set(clips.map(clip => clip.id));
     for (const [id, entry] of entries) {
@@ -303,8 +391,8 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
         open(existing);
         continue;
       }
-      if (evicted.has(clip.id) || !clip.ready.some(Boolean)) continue;
-      const entry = {clip, cache: null, ready: [], complete: false};
+      if (evicted.has(clip.id) || (!clip.preferDirect && !clip.ready.some(Boolean))) continue;
+      const entry = {clip, cache: null, ready: [], partial: new Map(), complete: false};
       entries.set(clip.id, entry);
       open(entry);
     }
@@ -313,6 +401,7 @@ export function createDownloadPipeline({store, fetchChunk, onProgress, onFile, o
 
   return {
     update,
+    retry(id) { unblock(id); plan(); },
     pause() { paused = true; plan(); },
     resume() { if (!closed) { paused = false; plan(); } },
     async close() {

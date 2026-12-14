@@ -1,0 +1,292 @@
+import {percent, clipDuration, displayClipName, formatBytes, measureRate, memberTransfer, rateLifetime, recipientProgress, transferEstimate, uploadedBytes} from "./clip-status.mjs";
+import {createThumbnails} from "./clip-thumbnails.mjs";
+import {mountArrangement, clipActions} from "./arrangement.mjs";
+import {filterQueue, nextInQueue} from "./arrangement-model.mjs";
+import {formatClipTime} from "./recording-time.mjs";
+
+const byId = id => document.getElementById(id);
+
+function node(tag, className, text = "") {
+  const el = document.createElement(tag);
+  el.className = className;
+  el.textContent = text;
+  return el;
+}
+
+function text(el, value) {
+  if (el.textContent !== value) el.textContent = value;
+}
+
+function createRow(clip, send, resumeUpload) {
+  const {id} = clip;
+  const row = node("li", "clip-row");
+  row.dataset.clipId = id;
+  const {check, more, menu, next, remove, up, down} = clipActions(clip);
+  const select = node("button", "clip-select");
+  select.type = "button";
+  const details = [clip.name, formatBytes(clip.size), formatClipTime(clip)].filter(Boolean).join(" · ");
+  select.onclick = () => {
+    if (select.getAttribute("aria-pressed") !== "true") send({type: "select_clip", clipId: id});
+  };
+
+  const thumb = node("span", "clip-thumb");
+  const canvas = node("canvas", "clip-preview");
+  canvas.setAttribute("aria-hidden", "true");
+  canvas.width = 320;
+  canvas.height = 180;
+  canvas.hidden = true;
+  const badge = node("span", "clip-badge");
+  thumb.append(canvas, badge, node("span", "clip-duration", clipDuration(clip.duration)));
+  const content = node("span", "clip-description");
+  const name = node("strong", "clip-name", displayClipName(clip.name));
+  const meta = node("span", "clip-meta");
+  const owner = node("span", "clip-owner");
+  const info = node("span", "clip-info");
+  meta.append(owner, info);
+  content.append(name, meta);
+  select.append(thumb, content);
+
+  const resume = node("button", "clip-resume", "重选原文件");
+  resume.type = "button";
+  const picker = node("input", "resume-picker");
+  picker.type = "file";
+  picker.accept = ".mp4,.webm,.mkv";
+  picker.hidden = true;
+  resume.onclick = () => picker.click();
+  const rate = node("span", "clip-rate");
+  const bar = node("span", "transfer-bar");
+  const parts = {row, name, select, details, canvas, owner, info, resume, bar, rate,
+    check, badge, more, next, remove, up, down, checking: false};
+  picker.onchange = async () => {
+    const [file] = picker.files;
+    picker.value = "";
+    if (!file || resume.disabled || !row.isConnected) return;
+    parts.checking = resume.disabled = true;
+    text(resume, "校验中…");
+    try {
+      await resumeUpload(id, file);
+    } finally {
+      parts.checking = false;
+      resume.disabled = select.disabled;
+      text(resume, "重选原文件");
+    }
+  };
+  row.append(check, select, more, menu, rate, bar, resume, picker);
+  return parts;
+}
+
+function createMember(member, self) {
+  const row = node("li", "ready-member");
+  row.style.setProperty("--member-color", member.color);
+  const name = node("span", "ready-name", member.name + (member.id === self ? "（我）" : ""));
+  name.title = name.textContent;
+  const status = node("span", "ready-status");
+  const bar = node("span", "transfer-bar");
+  const rate = node("span", "clip-rate");
+  row.append(name, status, rate, bar);
+  return {row, status, bar, rate};
+}
+
+function meter(parts, bytes, size, label) {
+  if (parts.bar.hidden !== (bytes == null)) parts.bar.hidden = bytes == null;
+  if (bytes != null) {
+    const value = percent(bytes, size);
+    if (parts.bar.style.getPropertyValue("--progress") !== value) parts.bar.style.setProperty("--progress", value);
+  }
+  if (parts.rate.hidden !== !label) parts.rate.hidden = !label;
+  text(parts.rate, label);
+}
+
+export function createClipLibrary({session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, showNotice, resumeUpload, removeClip}) {
+  const list = byId("clipList");
+  const members = byId("readinessMembers");
+  const rows = new Map(), people = new Map();
+  const arrangement = mountArrangement({send, rows, showNotice});
+  const thumbnails = createThumbnails();
+  const filters = byId("clipFilters");
+  let snapshot, expiry, available, filter = "all";
+
+  filters.onclick = event => {
+    const tab = event.target.closest("[data-filter]");
+    if (!tab || !snapshot || tab.dataset.filter === filter) return;
+    arrangement.clearSelection();
+    filter = tab.dataset.filter;
+    render(snapshot, available);
+    byId("queueBody").scrollTop = 0;
+  };
+  let rates = new Map();
+
+  function render(state, connected) {
+    snapshot = state;
+    available = connected;
+    if (!state.clips.length) filter = "all";
+    const {visible, mine, pending} = filterQueue(state, session.member, filter);
+    const canSort = connected && filter === "all";
+    filters.hidden = !state.clips.length;
+    text(byId("mineCount"), String(mine));
+    text(byId("pendingCount"), String(pending));
+    const toggle = byId("queueToggle");
+    toggle.classList.toggle("has-pending", !!pending);
+    const summary = pending ? " · " + pending + " 段待就绪" : "";
+    toggle.setAttribute("aria-label", "复盘清单 " + state.clips.length + " 段" + summary);
+    for (const tab of filters.children) {
+      const checked = String(filter === tab.dataset.filter);
+      if (tab.getAttribute("aria-pressed") !== checked) tab.setAttribute("aria-pressed", checked);
+    }
+    const empty = byId("filterEmpty");
+    empty.hidden = !state.clips.length || !!visible.size;
+    if (!empty.hidden) text(empty, filter === "mine" ? "你还没有分享录像" : "所有片段均已就绪");
+    const online = state.members.filter(member => member.online);
+    const now = performance.now();
+    const nextRates = new Map();
+    let deadline = Infinity;
+    function estimate(key, bytes, size) {
+      const sample = measureRate(rates.get(key), bytes, now);
+      nextRates.set(key, sample);
+      if (sample.at + rateLifetime > now) deadline = Math.min(deadline, sample.at + rateLifetime);
+      return transferEstimate(sample, size - bytes, now);
+    }
+
+    const ids = new Set(state.clips.map(clip => clip.id));
+    for (const [id, parts] of rows) {
+      if (ids.has(id)) continue;
+      thumbnails.cancel(parts.canvas);
+      parts.row.remove();
+      rows.delete(id);
+      removeClip(id);
+    }
+    text(byId("clipCount"), String(state.clips.length));
+    const next = nextInQueue(state);
+    state.clips.forEach((clip, index) => {
+      const {id, size} = clip;
+      const active = id === state.activeClip;
+      const uploader = state.members.find(member => member.id === clip.uploader);
+      const owner = clip.uploader === session.member;
+      let parts = rows.get(id);
+      if (!parts) {
+        parts = createRow(clip, send, resumeUpload);
+        rows.set(id, parts);
+      }
+      const {row, select, info, remove, resume, canvas} = parts;
+      row.hidden = !visible.has(id);
+      select.title = (active ? "当前片段" : "全员切换") + " · " + parts.details +
+        (canSort ? " · 拖动或按 Alt + ↑ / ↓ 排序" : "");
+      if (canSort) select.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
+      else select.removeAttribute("aria-keyshortcuts");
+      const title = clip.displayName || displayClipName(clip.name);
+      text(parts.name, title);
+      parts.check.setAttribute("aria-label", "选择 " + title);
+      parts.more.setAttribute("aria-label", "管理片段「" + title + "」");
+      text(parts.badge, active ? "当前" : next === clip ? "下一段" : "");
+      text(parts.next, state.nextClip === id ? "取消指定" : "设为下一段");
+      parts.next.hidden = active;
+      parts.up.disabled = !canSort || index === 0;
+      parts.down.disabled = !canSort || index === state.clips.length - 1;
+      parts.more.disabled = parts.check.disabled = !connected;
+      thumbnails.add(canvas, localFiles.get(id) || cachedFiles.get(id));
+      text(parts.owner, owner ? "我" : uploader?.name || "已离房");
+      const count = online.filter(member => clip.progress[member.id] === 1).length;
+      const fraction = clip.preferDirect ? recipientProgress(clip, online) : null;
+      const up = clip.preferDirect ? (fraction ?? 0) * size : uploadedBytes(clip);
+      const complete = clip.preferDirect ? count === online.length : up === size;
+      const uploading = connected && !clip.interrupted && !clip.preferDirect && id === state.uploadFocus;
+      const stage = clip.interrupted ? "传输中断" : clip.preferDirect ? "传输" :
+        uploading ? "上传" : "等待上传";
+      const waiting = clip.preferDirect && fraction === null && !clip.interrupted;
+      const incoming = !owner && !cachedFiles.has(id) && arrivals.get(id);
+      const label = incoming && incoming.received === size ? "正在完成缓存" :
+        incoming && !clip.interrupted ? "接收 " + percent(incoming.received, size) : "";
+      text(info, !connected ? "等待重连" : label || (waiting ? "等待队友" :
+        complete ? count + "/" + online.length + " 就绪" : stage + " " + percent(up, size)));
+      info.classList.toggle("is-ready", connected && complete && count === online.length && !waiting);
+      info.classList.toggle("is-interrupted", clip.interrupted && !complete);
+      meter(parts, incoming ? incoming.received : complete || waiting ? null : up, size, uploading ? estimate(id, up, size) : "");
+      row.classList.toggle("is-active", active);
+      row.classList.toggle("is-next", next === clip);
+      if (select.getAttribute("aria-pressed") !== String(active)) select.setAttribute("aria-pressed", String(active));
+      const canResume = clip.interrupted && owner && !localFiles.has(id);
+      const canRemove = session.member === state.host || owner;
+      if (resume.hidden !== !canResume) resume.hidden = !canResume;
+      if (resume.disabled !== (!connected || parts.checking)) resume.disabled = !connected || parts.checking;
+      if (select.disabled !== !connected) select.disabled = !connected;
+      if (remove.hidden !== !canRemove) remove.hidden = !canRemove;
+      if (row.draggable !== canSort) row.draggable = canSort;
+    });
+    arrangement.render(state, connected, filter, visible);
+
+    const active = state.clips.find(clip => clip.id === state.activeClip);
+    const readiness = byId("clipReadiness");
+    if (readiness.hidden !== !active) readiness.hidden = !active;
+    for (const [id, parts] of people) {
+      if (active && online.some(m => m.id === id)) continue;
+      parts.row.remove();
+      people.delete(id);
+    }
+    if (!active) {
+      for (const member of memberRows.values()) text(member.media, "");
+    }
+    if (active) {
+      const {id, size} = active;
+      const count = online.filter(member => active.progress[member.id] === 1).length;
+      text(byId("readinessSummary"), connected ? count + "/" + online.length + " 媒体就绪" : "等待重连");
+      const available = uploadedBytes(active);
+      for (const member of online) {
+        let parts = people.get(member.id);
+        if (!parts) {
+          parts = createMember(member, session.member);
+          people.set(member.id, parts);
+          members.append(parts.row);
+        }
+        const self = member.id === session.member;
+        let {status, ready, bytes, measuring} = memberTransfer(active, member, {
+          route: self ? routeFor(active) : active.routes?.[member.id],
+          available, connected, downloading: id === state.downloadFocus,
+          original: self && localFiles.has(id), cached: self && cachedFiles.has(id),
+          deferred: self && mediaProgress.get(id)?.deferred,
+        });
+        const live = self && connected && arrivals.get(id);
+        if (live && !ready && !mediaProgress.get(id)?.deferred) {
+          bytes = live.received;
+          if (bytes === size) status = "正在完成缓存";
+        }
+        text(parts.status, status + (bytes == null ? "" : " " + percent(bytes, size)));
+        const entry = memberRows.get(member.id);
+        if (entry) {
+          text(entry.media, parts.status.textContent);
+          entry.media.classList.toggle("is-ready", !!ready);
+        }
+        parts.row.classList.toggle("is-ready", !!ready);
+        const estimateText = measuring && self && live?.stable ?
+          transferEstimate(live.sample, size - bytes, now) : "";
+        meter(parts, bytes, size, estimateText === "等待新分片" ? "" : estimateText);
+      }
+    }
+    rates = nextRates;
+    clearTimeout(expiry);
+    if (deadline !== Infinity) expiry = setTimeout(() => render(state, connected), deadline - now + 1);
+  }
+
+  return {
+    render,
+    editResult: arrangement.editResult,
+    cancelPreview(id) {
+      const parts = rows.get(id);
+      if (parts) thumbnails.cancel(parts.canvas);
+    },
+    close() {
+      clearTimeout(expiry);
+      filters.onclick = null;
+      filters.hidden = true;
+      byId("filterEmpty").hidden = true;
+      byId("queueToggle").classList.remove("has-pending");
+      byId("queueToggle").removeAttribute("aria-label");
+      arrangement.close();
+      thumbnails.close();
+      list.replaceChildren();
+      members.replaceChildren();
+      byId("clipReadiness").open = false;
+      byId("clipReadiness").hidden = true;
+      text(byId("clipCount"), "0");
+    },
+  };
+}

@@ -6,6 +6,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,37 +18,55 @@ import (
 const (
 	chunkBytes     = 4 * 1024 * 1024
 	maxClipBytes   = 2_000_000_000
+	maxRoomClips   = 128 // Bound playlist state even for tiny files.
 	copyBufferSize = 32 * 1024
+	sourceGrace    = time.Second
 )
 
 type clipMetadata struct {
-	Name     string  `json:"name"`
-	Size     int64   `json:"size"`
-	Duration float64 `json:"duration"`
-	Width    int     `json:"width"`
-	Height   int     `json:"height"`
+	PreferDirect bool    `json:"preferDirect"`
+	Name         string  `json:"name"`
+	Size         int64   `json:"size"`
+	Duration     float64 `json:"duration"`
+	Width        int     `json:"width"`
+	Height       int     `json:"height"`
+	FrameRate    float64 `json:"frameRate,omitempty"`
 }
 
 type publicClip struct {
 	clipMetadata
+	GroupID        string         `json:"groupId,omitempty"`
+	DisplayName    string         `json:"displayName,omitempty"`
+	GroupingLocked bool           `json:"groupingLocked,omitempty"`
+	RecordingTime  *recordingTime `json:"recordingTime,omitempty"`
+
 	ID          string             `json:"id"`
 	Uploader    string             `json:"uploader"`
 	ChunkSize   int64              `json:"chunkSize"`
 	Ready       []bool             `json:"ready"`
 	Progress    map[string]float64 `json:"progress"`
 	Interrupted bool               `json:"interrupted"`
+	HasSource   bool               `json:"hasSource"`
+	RelayNeeded []bool             `json:"relayNeeded"`
+	Routes      map[string]string  `json:"routes"`
 }
 
 type clip struct {
 	publicClip
+	room        *room
+	source      netip.Addr
 	fingerprint string
-	hasSource   bool
 	openFiles   int
 	unlinked    bool
 	removing    bool
 	path        string
 	deferred    map[string]bool
+	requests    map[string][]bool
 	writing     []bool // Each chunk can have only one writer. Completed chunks are immutable.
+
+	// The POST must return an ID before the browser can confirm its File
+	// over the socket. This short wait never holds a global transfer slot.
+	announceUntil time.Time
 }
 
 func (r *room) clip(id string) *clip {
@@ -59,16 +78,30 @@ func (r *room) clip(id string) *clip {
 	return nil
 }
 
+func (r *room) onlineProgress(c *clip) map[string]float64 {
+	progress := make(map[string]float64, len(r.members))
+	for _, m := range r.members {
+		if m.peer != nil {
+			progress[m.ID] = c.Progress[m.ID]
+		}
+	}
+	return progress
+}
+
 func (r *room) snapshotClips() []publicClip {
 	clips := make([]publicClip, 0, len(r.clips))
 	for _, clip := range r.clips {
 		view := clip.publicClip
-		view.Interrupted = !clip.removing && !clip.fullyUploaded() && !r.canUpload(clip)
+		view.Interrupted = r.interrupted(clip)
 		view.Ready = slices.Clone(clip.Ready)
-		view.Progress = make(map[string]float64)
+		view.RelayNeeded = slices.Clone(clip.RelayNeeded)
+		view.Routes = make(map[string]string)
+		view.Progress = r.onlineProgress(clip)
 		for _, member := range r.members {
 			if member.peer != nil {
-				view.Progress[member.ID] = clip.Progress[member.ID]
+				if route := clip.Routes[member.ID]; route != "" {
+					view.Routes[member.ID] = route
+				}
 			}
 		}
 		clips = append(clips, view)
@@ -101,7 +134,8 @@ func (s *server) lockMediaSession(w http.ResponseWriter, req *http.Request) (*ro
 func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	var input struct {
 		clipMetadata
-		Fingerprint string
+		Fingerprint   string
+		RecordingTime json.RawMessage
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&input) != nil ||
 		(input.Fingerprint != "" && !validFingerprint(input.Fingerprint)) {
@@ -112,7 +146,8 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	extension := strings.ToLower(filepath.Ext(metadata.Name))
 	if !slices.Contains([]string{".mp4", ".webm", ".mkv"}, extension) ||
 		len(metadata.Name) > 1024 || metadata.Size <= 0 ||
-		metadata.Duration <= 0 || metadata.Width <= 0 || metadata.Height <= 0 {
+		metadata.Duration <= 0 || metadata.Width <= 0 || metadata.Height <= 0 ||
+		(metadata.FrameRate != 0 && (metadata.FrameRate < 1 || metadata.FrameRate > 1000)) {
 		reject(w, http.StatusBadRequest, "无效的复盘片段信息")
 		return
 	}
@@ -124,7 +159,8 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	if r == nil {
 		return
 	}
-	if !s.hasClipStorageLocked(metadata.Size) {
+	source := admissionSource(req)
+	if s.storageRefusalLocked(r, source, metadata.Size) != "" {
 		s.sweepLocked()
 		s.mu.Unlock()
 		s.cleanupStorage()
@@ -132,9 +168,9 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		if r == nil {
 			return
 		}
-		if !s.hasClipStorageLocked(metadata.Size) {
+		if reason := s.storageRefusalLocked(r, source, metadata.Size); reason != "" {
 			s.mu.Unlock()
-			reject(w, http.StatusInsufficientStorage, "服务器临时存储已满，请删除已看完的片段再上传")
+			reject(w, http.StatusInsufficientStorage, reason)
 			return
 		}
 	}
@@ -145,25 +181,34 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusInternalServerError, "无法创建临时片段文件")
 		return
 	}
-	s.storageBytes += metadata.Size
 	count := (metadata.Size + chunkBytes - 1) / chunkBytes
 	view := publicClip{
 		clipMetadata: metadata, ID: id, Uploader: m.ID, ChunkSize: chunkBytes,
-		Ready: make([]bool, count), Progress: map[string]float64{},
+		Ready: make([]bool, count), Progress: map[string]float64{}, HasSource: input.Fingerprint == "",
+		RelayNeeded: make([]bool, count), Routes: map[string]string{},
+		RecordingTime: parseRecordingTime(input.RecordingTime),
 	}
-	r.clips = append(r.clips, &clip{
+	c := &clip{room: r, source: source,
 		publicClip: view, path: path, writing: make([]bool, count), deferred: make(map[string]bool),
-		fingerprint: input.Fingerprint, hasSource: input.Fingerprint == "",
-	})
+		fingerprint: input.Fingerprint, requests: make(map[string][]bool),
+	}
+	s.reserveClipStorageLocked(c)
+	r.clips = append(r.clips, c)
+	r.arrangementVersion++
+	r.active = s.now()
+	if !c.HasSource && !c.PreferDirect {
+		c.announceUntil = r.active.Add(sourceGrace)
+	}
 	if r.activeClip == "" {
 		r.activeClip = id
+		r.resetPlaybackForSelection(r.active)
+		r.noteAction(m, "register_clip")
 	}
-	r.active = s.now()
-	r.resetPlaybackForSelection(r.active)
-	r.noteAction(m, "register_clip")
 	s.publishLocked(r, false)
 	// The public response owns its bitmap while later uploads update the room's view.
 	view.Ready = slices.Clone(view.Ready)
+	view.RelayNeeded = slices.Clone(view.RelayNeeded)
+	view.Routes = map[string]string{}
 	view.Progress = map[string]float64{}
 	s.mu.Unlock()
 	reply(w, http.StatusCreated, view)
@@ -224,7 +269,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if r.uploadFocus.id != c.ID {
+	if r.uploadFocus.id != c.ID || (c.PreferDirect && !c.RelayNeeded[index]) {
 		s.mu.Unlock()
 		reject(w, http.StatusConflict, "此片段正在等待上传许可")
 		return
@@ -242,7 +287,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 	}
 	c.writing[index] = true
 	c.openFiles++
-	lease := r.uploadFocus.ctx
+	lease := r.uploadFocus.begin()
 	s.mu.Unlock()
 
 	// Give an authenticated transfer longer than the metadata request timeout.
@@ -258,13 +303,20 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 	c.writing[index] = false
 	s.closeClipFileLocked(c)
 	deleted := s.rooms[r.id] != r || c.removing || r.clip(c.ID) != c
-	preempted := lease.Err() != nil
+	preempted := lease.Err() != nil || (c.PreferDirect && !c.RelayNeeded[index])
 	success := !deleted && !preempted && writeErr == nil && closeErr == nil && n == size
+	r.uploadFocus.finish(lease, success)
 	if success {
 		c.Ready[index] = true
 		r.active = s.now()
 		r.broadcast(chunkReady{Type: "chunk_ready", ClipID: c.ID, Index: index})
-		s.publishLocked(r, false)
+		if !r.supportsMediaDeltas() || c.fullyUploaded() {
+			s.publishLocked(r, false)
+		} else {
+			s.publishLocked(nil, false)
+		}
+	} else if r.uploadFocus.draining && r.uploadFocus.inFlight == 0 {
+		s.publishLocked(nil, false)
 	}
 	s.mu.Unlock()
 
@@ -299,27 +351,29 @@ func (s *server) downloadChunk(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	file, err := os.Open(c.path)
-	lease := r.downloadFocus.ctx
 	if err != nil {
 		s.mu.Unlock()
 		reject(w, http.StatusInternalServerError, "无法读取分片")
 		return
 	}
 	c.openFiles++
+	lease := r.downloadFocus.begin()
 	s.mu.Unlock()
-	defer func() {
-		file.Close()
-		s.mu.Lock()
-		s.closeClipFileLocked(c)
-		s.mu.Unlock()
-	}()
 	offset, size := c.chunkRange(index)
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
 	stop := interruptOnFocusChange(lease, http.NewResponseController(w).SetWriteDeadline)
-	defer stop()
-	io.CopyBuffer(w, leasedReader{lease, io.NewSectionReader(file, offset, size)}, make([]byte, copyBufferSize))
+	n, copyErr := io.CopyBuffer(w, leasedReader{lease, io.NewSectionReader(file, offset, size)}, make([]byte, copyBufferSize))
+	stop()
+	file.Close()
+	s.mu.Lock()
+	r.downloadFocus.finishDownload(lease, copyErr == nil && n == size)
+	s.closeClipFileLocked(c)
+	if r.downloadFocus.draining && r.downloadFocus.inFlight == 0 {
+		s.publishLocked(nil, false)
+	}
+	s.mu.Unlock()
 }
 
 type chunkReady struct {
@@ -329,6 +383,19 @@ type chunkReady struct {
 }
 
 type roomCommand struct {
+	EditID             uint64
+	Op                 string
+	ArrangementVersion *uint64
+	GroupID            string
+	TargetGroupID      string
+	BeforeID           string
+	Name               string
+
+	P2P          *bool
+	To           string
+	Signal       json.RawMessage
+	Indices      []int
+	Route        string
 	Type         string
 	ClipID       string
 	ClipIDs      []string
@@ -343,6 +410,14 @@ type roomCommand struct {
 	Deferred     bool
 }
 
+// Only the submitting editor receives this result. The normal shared
+// snapshot contains no other member's pending dialog state.
+type arrangementResult struct {
+	Type   string `json:"type"`
+	EditID uint64 `json:"editId"`
+	Error  string `json:"error,omitempty"`
+}
+
 type commandError struct {
 	Type  string `json:"type"`
 	Error string `json:"error"`
@@ -350,19 +425,57 @@ type commandError struct {
 
 // Commands from each socket share the room lock with HTTP actions.
 func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
+	if cmd.Type == "delete_clip" {
+		s.deleteClip(r, m, p, cmd.ClipID)
+		return
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.rooms[r.id] != r || m.peer != p || r.session(m.token) != m {
 		return
 	}
 	now := s.now()
-	if cmd.Type == "upload_sources" {
+	switch cmd.Type {
+	case "edit_arrangement", "reorder_clips":
+		if message := r.editArrangement(cmd); message != "" {
+			if cmd.EditID != 0 {
+				p.send(arrangementResult{Type: "arrangement_result", EditID: cmd.EditID, Error: message})
+			} else {
+				p.send(commandError{Type: "error", Error: message})
+			}
+			p.send(r.snapshot())
+			return
+		}
+		r.active = now
+		r.arrangementVersion++
+		// An edit can redirect the next batch without taking the current
+		// transfer away from this or any other room.
+		s.publishLocked(r, false)
+		if cmd.EditID != 0 {
+			p.send(arrangementResult{Type: "arrangement_result", EditID: cmd.EditID})
+		}
+		return
+	case "rtc_signal":
+		r.signal(m, cmd, now)
+		return
+	case "p2p_mode":
+		if cmd.P2P != nil && (p.legacy || m.P2P != *cmd.P2P) {
+			p.legacy = false
+			m.P2P = *cmd.P2P
+			s.publishLocked(r, false)
+		}
+		return
+	case "relay_need":
+		if message := s.relayNeed(r, m, cmd); message != "" {
+			p.send(commandError{Type: "error", Error: message})
+		}
+		return
+	case "upload_sources":
 		if r.setUploadSources(m, cmd.ClipIDs) {
 			s.publishLocked(r, false)
 		}
 		return
-	}
-	if cmd.Type == "ping" {
+	case "ping":
 		p.send(clockPong{Type: "pong", ClientTime: cmd.ClientTime, ServerTime: now.UnixMilli()})
 		return
 	}
@@ -385,62 +498,62 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 		p.send(commandError{Type: "error", Error: message})
 		return
 	}
-	if s.rooms[r.id] != r {
-		return
-	}
 	if cmd.Type != "media_progress" {
-		if cmd.Type == "delete_clip" {
-			now = s.now()
-		}
-		if now.After(r.active) {
-			r.active = now
-		}
+		r.active = now
 		r.resetPlaybackForSelection(now)
 		r.noteAction(m, cmd.Type)
-		s.publishLocked(r, cmd.Type == "select_clip" || cmd.Type == "reorder_clips")
+		s.publishLocked(r, cmd.Type == "select_clip")
 	}
 }
 
 func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 	switch cmd.Type {
 	case "select_clip":
-		if r.clip(cmd.ClipID) == nil {
+		if c := r.clip(cmd.ClipID); c == nil || c.removing {
 			return "复盘片段已删除"
 		}
+		if r.nextClip != "" && cmd.ClipID != r.activeClip {
+			r.nextClip = ""
+			r.arrangementVersion++
+		}
 		r.activeClip = cmd.ClipID
-	case "reorder_clips":
-		if len(cmd.ClipIDs) != len(r.clips) {
-			return "复盘清单已变化，请重新排序"
-		}
-		clips := make([]*clip, 0, len(r.clips))
-		seen := make(map[string]bool, len(r.clips))
-		for _, id := range cmd.ClipIDs {
-			c := r.clip(id)
-			if c == nil || seen[id] {
-				return "复盘清单已变化，请重新排序"
-			}
-			clips = append(clips, c)
-			seen[id] = true
-		}
-		r.promoteReorderedClip(clips)
-		r.clips = clips
-	case "delete_clip":
-		return s.deleteClipLocked(r, m, cmd.ClipID)
 	case "media_progress":
 		c := r.clip(cmd.ClipID)
-		if c == nil || cmd.Progress < 0 || cmd.Progress > 1 || math.IsNaN(cmd.Progress) {
+		if c == nil || cmd.Progress < 0 || cmd.Progress > 1 || math.IsNaN(cmd.Progress) ||
+			(cmd.Route != "" && cmd.Route != "direct" && cmd.Route != "relay") {
 			return "媒体进度无效"
 		}
-		if c.Progress[m.ID] == cmd.Progress && c.deferred[m.ID] == cmd.Deferred {
+		if c.Progress[m.ID] == cmd.Progress && c.deferred[m.ID] == cmd.Deferred && c.Routes[m.ID] == cmd.Route {
 			return ""
 		}
+		// A change of route or demand also changes the relay plan, which
+		// must be recomputed and distributed with a complete snapshot.
+		snapshotNeeded := c.Routes[m.ID] != cmd.Route || c.deferred[m.ID] != cmd.Deferred ||
+			(c.PreferDirect && (cmd.Progress == 1 || c.Progress[m.ID] == 1)) || !r.supportsMediaDeltas()
+		if f := &r.downloadFocus; f.id == c.ID && (f.inFlight > 0 || f.awaitingCommit) &&
+			(m.ID != c.Uploader || !c.HasSource) && cmd.Route != "direct" && cmd.Progress > c.Progress[m.ID] {
+			f.served, f.awaitingCommit = true, false
+		}
 		c.Progress[m.ID] = cmd.Progress
+		if cmd.Route == "" {
+			delete(c.Routes, m.ID)
+		} else {
+			c.Routes[m.ID] = cmd.Route
+		}
+		if cmd.Progress == 1 {
+			delete(c.requests, m.ID)
+		}
 		if cmd.Deferred {
 			c.deferred[m.ID] = true
 		} else {
 			delete(c.deferred, m.ID)
 		}
-		s.publishLocked(r, false)
+		if snapshotNeeded {
+			s.publishLocked(r, false)
+		} else {
+			r.publishProgress(c)
+			s.publishLocked(nil, false)
+		}
 		return ""
 	default:
 		return "未知房间操作"

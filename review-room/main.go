@@ -12,7 +12,15 @@ import (
 )
 
 func run() error {
-	storageLimit, err := storageLimitFromEnv()
+	storageLimit, err := storageLimitFromEnv("REVIEW_ROOM_STORAGE_LIMIT_BYTES", defaultStorageLimit)
+	if err != nil {
+		return err
+	}
+	limits, err := newStorageLimits(storageLimit)
+	if err != nil {
+		return err
+	}
+	stunURLs, err := parseSTUNURLs(os.Getenv("REVIEW_ROOM_STUN_URLS"))
 	if err != nil {
 		return err
 	}
@@ -21,7 +29,7 @@ func run() error {
 		return err
 	}
 	defer closeSpool()
-	s := &server{rooms: map[string]*room{}, root: root, key: os.Getenv("REVIEW_ROOM_CREATE_KEY"), now: time.Now, storageLimit: storageLimit}
+	s := &server{stunURLs: stunURLs, rooms: map[string]*room{}, root: root, key: os.Getenv("REVIEW_ROOM_CREATE_KEY"), now: time.Now, limits: limits}
 	addr := os.Getenv("REVIEW_ROOM_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"

@@ -284,3 +284,50 @@ test("a transient File snapshot failure retries only finalization after the last
   assert.deepEqual({fetches, writes, finalizations}, {fetches: 1, writes: 1, finalizations: 2});
   await pipeline.close();
 });
+
+test("in-flight counters are unique, cancelable, bounded by the tail and independent of commits", async t => {
+  const calls = [], observations = [], commits = [];
+  const pipeline = createDownloadPipeline({
+    store: {async open() {
+      return {ready:[true,false,false], async write() {}, async close() {}, async file() { return new Blob(); }};
+    }},
+    fetchChunk(clip,index,signal,receive) {
+      const pending = Promise.withResolvers();
+      signal.addEventListener("abort", () => pending.reject(signal.reason));
+      calls.push({index,receive,...pending});
+      return pending.promise;
+    },
+    onReceive: (_,sample) => observations.push(sample),
+    onProgress: (_,value) => commits.push(value),
+    onFile() {}, onError: (_,error) => assert.fail(error),
+  });
+  t.after(() => pipeline.close());
+  const clip = {id:"v",chunkSize:4,size:10,ready:[true,true,true]};
+  pipeline.update([clip],new Set(),{active:"v",focus:"v"});
+  const flush = () => new Promise(resolve => setImmediate(resolve));
+  await flush();
+  t.mock.timers.enable({apis:["setTimeout"]});
+  calls[0].receive(2);
+  calls[0].receive(2);
+  calls[1].receive(5);
+  calls[1].receive(1);
+  t.mock.timers.tick(180);
+  assert.deepEqual(observations.at(-1),{received:7,cached:4});
+  assert.equal(commits.at(-1),.4);
+  pipeline.pause();
+  await flush();
+  assert.deepEqual(observations.at(-1),{received:4,cached:4});
+  pipeline.resume();
+  await flush();
+  calls[0].receive(4);
+  calls[2].receive(1);
+  calls[3].receive(2);
+  calls[3].resolve();
+  await flush();
+  assert.deepEqual(observations.at(-1),{received:7,cached:6});
+  calls[2].resolve();
+  await flush();
+  assert.deepEqual(observations.at(-1),{received:10,cached:10});
+  assert.equal(commits.at(-1),1);
+  assert.deepEqual(calls.map(c => c.index),[1,2,1,2]);
+});

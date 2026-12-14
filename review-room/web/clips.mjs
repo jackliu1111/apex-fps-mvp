@@ -1,32 +1,143 @@
+import {arrival, formatBytes, percent, rateLabel} from "./clip-status.mjs";
+import {createPeerTransport} from "./peer-transport.mjs";
+import {downloadFocus, downloadRoute, mountNetwork} from "./transfer-network.mjs";
+import {uploadChunk} from "./relay-upload.mjs";
+import {createClipLibrary} from "./clip-library.mjs";
 import {fingerprintVideo} from "./file-fingerprint.mjs";
 import {inspectVideo, mediaType} from "./media-preflight.mjs";
 import {chunkRange, createChunkQueue} from "./transfer.mjs";
 
 const byId = id => document.getElementById(id);
-const percent = value => Math.floor(value * 100) + "%";
 
-export function mountClips({session, player, request, send, showNotice}) {
+export function mountClips({session, memberRows, player, request, send, showNotice, setMode: changeMode}) {
   const base = `/api/rooms/${session.room}/clips`;
   const headers = {Authorization: "Bearer " + session.token};
   const localFiles = new Map();
   const cachedFiles = new Map();
   const uploaded = new Map();
+  const arrivals = new Map();
+  const validating = new Map();
   const mediaProgress = new Map();
   const reportedProgress = new Map();
-  const rows = new Map();
-  const list = byId("clipList");
   const picker = byId("clipPicker");
   const add = byId("addClips");
+  const choose = byId("chooseVideo");
   const drop = byId("room");
-  let state, worker, workerPlan, source, sourceUrl, readyClip, dragged, resolveClose;
+  let state, worker, workerPlan, source, sourceUrl, readyClip, resolveClose;
+  let receiving = "";
   let connected = false;
   let disposed = false;
-  let adding = false;
+  const pendingFiles = [];
+  const addStatus = byId("addStatus");
+  const uploadTitle = add.title;
+  const emptyTitle = byId("emptyTitle"), emptyHint = byId("emptyHint");
+  const emptyCopy = {title: emptyTitle.textContent, hint: emptyHint.textContent};
+  let checking;
+  let etaTimer;
+  let lastNotice = "", noticeAt = -Infinity;
+
+  let peers;
+  const reads = new Map();
+  const statusFor = id => peers?.status(id) || "relay";
+  const routeFor = clip => downloadRoute(clip, session.member, statusFor);
+  const network = mountNetwork({
+    memberRows,
+    memberId: session.member, status: statusFor,
+    details: id => peers?.details(id) || {},
+    retry: id => peers?.retry(id),
+    sample: () => peers?.sample(),
+    localTiming: () => arrivals.get(state?.activeClip)?.timing,
+    setMode(value) {
+      changeMode(value);
+      // Stop sharing immediately on opt-out. Enabling waits for the
+      // server to announce the capability to the room before negotiating.
+      if (!value) stopPeers();
+      if (connected) refreshRoutes();
+    },
+  });
+
+  function stopPeers() {
+    peers?.close();
+    peers = undefined;
+    for (const [token, controller] of reads) {
+      controller.abort();
+      worker?.postMessage({type: "direct_result", token});
+    }
+    reads.clear();
+  }
+
+  function updatePeers() {
+    const self = state.members.find(m => m.id === session.member);
+    if (!session.p2p || !self?.p2p) {
+      if (peers) stopPeers();
+      return;
+    }
+    peers ??= createPeerTransport({
+      memberId: session.member, send,
+      getSource(id) {
+        const file = localFiles.get(id);
+        const clip = file && state?.clips.find(c => c.id === id);
+        if (!connected || !clip?.preferDirect || clip.uploader !== session.member) return;
+        return {file, size: clip.size, chunkSize: clip.chunkSize};
+      },
+      onBytes: network.record,
+      onChange() {
+        if (connected && !disposed) refreshRoutes();
+      },
+    });
+    peers.update(state);
+  }
+
+  async function readDirect({id, index, token}) {
+    const link = peers;
+    const clip = state.clips.find(c => c.id === id);
+    const controller = new AbortController();
+    reads.set(token, controller);
+    try {
+      if (!connected || !clip || !link || routeFor(clip) !== "direct") throw new Error();
+      const [start, end] = chunkRange(clip, index);
+      let last = -Infinity;
+      const bytes = await link.request(clip.uploader, id, index, controller.signal, (received, length) => {
+        const now = performance.now();
+        if (received !== length && now - last < 120) return;
+        last = now;
+        worker.postMessage({type: "direct_progress", token, received});
+      }, end - start);
+      if (!controller.signal.aborted) worker.postMessage({type: "direct_result", token, bytes}, [bytes]);
+    } catch {
+      if (!controller.signal.aborted && !disposed) {
+        worker.postMessage({type: "direct_result", token});
+      }
+    } finally {
+      reads.delete(token);
+    }
+  }
+
+  const library = createClipLibrary({
+    session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, showNotice,
+    async resumeUpload(id, file) {
+      try {
+        await restoreSource(id, file);
+      } catch (error) {
+        if (!disposed) showNotice(error.message);
+      }
+    },
+    removeClip(id) {
+      localFiles.delete(id);
+      cachedFiles.delete(id);
+      arrivals.delete(id);
+      validating.delete(id);
+      mediaProgress.delete(id);
+      reportedProgress.delete(id);
+      uploaded.delete(id);
+    },
+  });
 
   const uploadQueue = createChunkQueue(3, async ({clip, index, file}, signal) => {
     const [start, end] = chunkRange(clip, index);
-    await request(`${base}/${clip.id}/chunks/${index}`, {
-      method: "PUT", headers, signal, body: file.slice(start, end),
+    await uploadChunk(`${base}/${clip.id}/chunks/${index}`, {
+      headers, signal, body: file.slice(start, end),
+      onBytes: bytes => network.record({bytes, direction: "upload"}),
     });
     uploaded.get(clip.id)?.add(index);
   }, (_job, error) => showNotice(error.message));
@@ -37,30 +148,103 @@ export function mountClips({session, player, request, send, showNotice}) {
       const file = localFiles.get(clip.id);
       if (!file || clip.id !== state.uploadFocus) continue;
       clip.ready.forEach((ready, index) => {
+        if (clip.preferDirect && !clip.relayNeeded?.[index]) return;
         if (!ready && !uploaded.get(clip.id)?.has(index)) {
           jobs.push([clip.id + ":" + index, {clip, index, file}]);
         }
       });
     }
-    uploadQueue.update(jobs);
+    // Finish requests the server has already granted, without refilling
+    // the previous window after another clip has been prioritized.
+    uploadQueue.update(state?.drainUpload ? jobs.filter(([key]) => uploadQueue.hasRunning(key)) : jobs);
   }
 
   function postProgress(id, progress, deferred = false) {
     mediaProgress.set(id, {progress, deferred});
-    const signature = progress + ":" + deferred;
+    const clip = state.clips.find(c => c.id === id);
+    const route = clip && !localFiles.has(id) ? routeFor(clip) : "";
+    const signature = progress + ":" + deferred + ":" + route;
     if (connected && reportedProgress.get(id) !== signature) {
-      send({type: "media_progress", clipId: id, progress, deferred});
+      send({type: "media_progress", clipId: id, progress, deferred, route: route === "connecting" ? "" : route});
       reportedProgress.set(id, signature);
     }
+  }
+
+  // Check decoding even for background items. The worker's 100% is only
+  // a storage acknowledgement, never a room-wide playback acknowledgement.
+  async function validate(id, file) {
+    const check = {file};
+    const started = performance.now();
+    validating.set(id, check);
+    try {
+      await inspectVideo(file);
+      if (disposed || validating.get(id) !== check) return;
+      const timing = arrivals.get(id)?.timing;
+      if (timing) timing.decodeMs = performance.now() - started;
+      cachedFiles.set(id, file);
+      validating.delete(id);
+      postProgress(id, 1);
+    } catch {
+      if (disposed || validating.get(id) !== check) return;
+      check.failed = true;
+      postProgress(id, mediaProgress.get(id)?.progress || 0, true);
+    }
+    setPlayer();
+    library.render(state, connected);
+    if (connected) planDownloads();
+  }
+
+  function renderWaiting(clip, status) {
+    const {id, size} = clip;
+    const route = routeFor(clip);
+    const check = validating.get(id);
+    const blocked = mediaProgress.get(id)?.deferred;
+    const {received = 0, cached = 0, stable, sample} = arrivals.get(id) || {};
+    const complete = received === size;
+    const peer = state.members.find(m => m.id === clip.uploader);
+    const recent = sample && performance.now() - sample.at < 3000;
+    const stage = !connected ? "等待重连" : check?.failed ? "无法解码视频，请重试或更换浏览器" :
+      blocked ? "本地空间不足，请清理后重试" : complete ? "正在完成缓存" :
+      clip.interrupted && !recent ? "上传中断，等待分享者重选原文件" :
+      route === "connecting" ? "正在尝试 P2P 直连" :
+      route === "direct" ? "正在通过 P2P 直连接收" :
+      id === state.downloadFocus ? "正在通过腾讯云中转接收" : "等待传输";
+    status.dataset.received = received;
+    if (byId("receiveStage").textContent !== stage) byId("receiveStage").textContent = stage;
+    byId("receiveSource").textContent = (peer?.name || "已离房") + " · " + (clip.displayName || clip.name);
+    byId("receiveMeter").value = received / size;
+    byId("receivePercent").textContent = percent(received, size);
+    byId("receiveBytes").textContent = "已接收 " + formatBytes(received) + " / " + formatBytes(size);
+    byId("receiveCache").textContent = "已缓存 " + formatBytes(cached) + " · 断线后保留完整分片";
+    byId("receiveETA").textContent = blocked || complete || !connected ? "" :
+      "剩余 " + (recent && stable ? rateLabel(sample.rate, size - received).split(" · ")[1] : "正在计算");
+    clearTimeout(etaTimer);
+    if (recent && stable && connected && !complete) {
+      etaTimer = setTimeout(() => {
+        if (!disposed && state?.activeClip === id && !cachedFiles.has(id)) setPlayer();
+      }, Math.max(1, sample.at + 3001 - performance.now()));
+    }
+    const retry = byId("retryCache");
+    retry.hidden = !connected || !blocked || !!(check && !check.failed);
+    retry.onclick = () => {
+      if (check?.failed) validate(id, check.file);
+      else worker?.postMessage({type: "retry", id});
+      retry.hidden = true;
+    };
   }
 
   function setPlayer() {
     const id = state?.activeClip;
     const file = localFiles.get(id) || cachedFiles.get(id);
-    byId("mediaStatus").hidden = Boolean(file);
     const active = state?.clips.find(clip => clip.id === id);
-    byId("mediaStatus").textContent = active?.interrupted ? "当前复盘片段上传中断，等待上传者重选原文件" :
-      id ? "当前复盘片段正在传输…" : "添加视频开始联机复盘";
+    const empty = byId("emptyStage");
+    const status = byId("mediaStatus");
+    if (empty.hidden !== Boolean(active)) empty.hidden = Boolean(active);
+    const hideStatus = !active || Boolean(file);
+    if (status.hidden !== hideStatus) status.hidden = hideStatus;
+    if (active && !file) {
+      renderWaiting(active, status);
+    }
     if (file === source && (!file || readyClip === id)) return;
     source = file;
     readyClip = file ? id : null;
@@ -86,20 +270,55 @@ export function mountClips({session, player, request, send, showNotice}) {
         resolveClose?.();
       } else if (!disposed) {
         switch (data.type) {
+          case "read_direct":
+            readDirect(data);
+            break;
+          case "cancel_direct":
+            reads.get(data.token)?.abort();
+            break;
+          case "relay_need":
+            if (connected && state.clips.some(c => c.id === data.id)) {
+              send({type: "relay_need", clipId: data.id, indices: data.indices});
+            }
+            break;
+          case "relay_bytes":
+            network.record({direction: "download", bytes: data.bytes});
+            break;
+          case "received":
+            if (state.clips.some(c => c.id === data.id)) {
+              const next = arrival(arrivals.get(data.id), data.received, data.cached, performance.now());
+              arrivals.set(data.id, {...next, timing: data.timing});
+              setPlayer();
+              library.render(state, connected);
+            }
+            break;
           case "file":
-            if (!state.clips.some(clip => clip.id === data.id)) break;
-            cachedFiles.set(data.id, data.file);
-            setPlayer();
+            if (state.clips.some(clip => clip.id === data.id)) validate(data.id, data.file);
             break;
           case "progress":
-            if (state.clips.some(clip => clip.id === data.id)) postProgress(data.id, data.progress, data.deferred);
+            if (data.progress === 1) break;
+            if (state.clips.some(clip => clip.id === data.id)) {
+              postProgress(data.id, data.progress, data.deferred);
+              setPlayer();
+              if (connected && (data.deferred || data.id === receiving)) {
+                receiving = "";
+                planDownloads();
+              }
+            }
             break;
           case "evicted":
+            validating.delete(data.id);
+            arrivals.delete(data.id);
+            library.cancelPreview(data.id);
             cachedFiles.delete(data.id);
             setPlayer();
             break;
           case "error":
-            showNotice(data.error);
+            if (data.error !== lastNotice || performance.now() - noticeAt > 10000) {
+              lastNotice = data.error;
+              noticeAt = performance.now();
+              showNotice(data.error);
+            }
             break;
         }
       }
@@ -109,13 +328,19 @@ export function mountClips({session, player, request, send, showNotice}) {
   }
 
   function planDownloads() {
-    const clips = state.clips.map(({id, name, size, chunkSize, ready}) => ({id, name, size, chunkSize, ready}));
+    const clips = state.clips.map(clip => {
+      const {id, name, size, chunkSize, ready, preferDirect} = clip;
+      return {id, name, size, chunkSize, ready, preferDirect, route: routeFor(clip)};
+    });
     // A completed clip stays playable through OPFS if its uploader reloads.
     const localIds = state.clips.filter(clip =>
       localFiles.has(clip.id) || (clip.uploader === session.member && !clip.ready.every(Boolean))
     ).map(clip => clip.id);
+    receiving = downloadFocus(state, clips, mediaProgress, receiving);
     const update = {
-      type: "state", clips, localIds, focus: state.downloadFocus, active: state.activeClip,
+      type: "state", clips, localIds, focus: receiving, active: state.activeClip,
+      drain: !!state.drainDownload && receiving === state.downloadFocus &&
+        clips.some(clip => clip.id === receiving && clip.route === "relay"),
     };
     const signature = JSON.stringify(update);
     if (signature === workerPlan) return;
@@ -123,148 +348,18 @@ export function mountClips({session, player, request, send, showNotice}) {
     worker?.postMessage(update);
   }
 
-  function createRow(id) {
-    const row = document.createElement("li");
-    row.className = "clip-row";
-    row.draggable = true;
-    row.dataset.clipId = id;
-
-    const select = document.createElement("button");
-    select.type = "button";
-    select.className = "clip-select secondary";
-    select.onclick = () => send({type: "select_clip", clipId: id});
-    const name = document.createElement("strong");
-    const info = document.createElement("small");
-    select.append(name, info);
-
-    const remove = document.createElement("button");
-    remove.type = "button";
-    remove.className = "secondary";
-    remove.textContent = "删除";
-    remove.onclick = () => send({type: "delete_clip", clipId: id});
-
-    const resume = document.createElement("button");
-    resume.type = "button";
-    resume.className = "secondary";
-    resume.textContent = "重选原文件";
-    const resumePicker = document.createElement("input");
-    resumePicker.type = "file";
-    resumePicker.accept = ".mp4,.webm,.mkv";
-    resumePicker.className = "resume-picker";
-    resumePicker.hidden = true;
-    const elements = {row, select, name, info, remove, resume, checkingSource: false};
-    resume.onclick = () => resumePicker.click();
-    resumePicker.onchange = async () => {
-      const [file] = resumePicker.files;
-      resumePicker.value = "";
-      if (!file || !connected || disposed || resume.disabled) return;
-      elements.checkingSource = true;
-      resume.disabled = true;
-      try {
-        await resumeUpload(id, file);
-      } catch (error) {
-        showNotice(error.message);
-      } finally {
-        elements.checkingSource = false;
-        resume.disabled = !connected;
-      }
-    };
-
-    row.ondragstart = event => {
-      dragged = id;
-      event.dataTransfer.setData("text/plain", id);
-      event.dataTransfer.effectAllowed = "move";
-    };
-    row.ondragover = event => {
-      if (!dragged || dragged === id) return;
-      event.preventDefault();
-      event.dataTransfer.dropEffect = "move";
-    };
-    row.ondragend = () => { dragged = null; };
-    row.ondrop = event => {
-      if (!dragged || dragged === id) return;
-      event.preventDefault();
-      const ids = state.clips.map(clip => clip.id);
-      const from = ids.indexOf(dragged);
-      const to = ids.indexOf(id);
-      if (from >= 0 && to >= 0) {
-        ids.splice(from, 1);
-        ids.splice(to, 0, dragged);
-        send({type: "reorder_clips", clipIds: ids});
-      }
-      dragged = null;
-    };
-    row.append(select, resume, resumePicker, remove);
-    return elements;
-  }
-
-  function renderList() {
-    const ids = new Set(state.clips.map(clip => clip.id));
-    for (const [id, {row}] of rows) {
-      if (!ids.has(id)) {
-        row.remove();
-        rows.delete(id);
-        localFiles.delete(id);
-        cachedFiles.delete(id);
-        mediaProgress.delete(id);
-        reportedProgress.delete(id);
-        uploaded.delete(id);
-      }
-    }
-    state.clips.forEach((clip, index) => {
-      let elements = rows.get(clip.id);
-      if (!elements) {
-        elements = createRow(clip.id);
-        rows.set(clip.id, elements);
-      }
-      const {row, name, info, select, remove, resume} = elements;
-      const active = clip.id === state.activeClip;
-      name.textContent = clip.name;
-      const count = clip.ready.filter(Boolean).length;
-      const progress = percent(count / clip.ready.length);
-      info.textContent = count === clip.ready.length ? "已上传" :
-        (clip.interrupted ? "上传中断 · " : "上传 ") + progress;
-      resume.hidden = !clip.interrupted || clip.uploader !== session.member || localFiles.has(clip.id);
-      select.setAttribute("aria-pressed", String(active));
-      select.disabled = !connected;
-      remove.disabled = !connected;
-      remove.hidden = session.member !== state.host && session.member !== clip.uploader;
-      resume.disabled = !connected || elements.checkingSource;
-      row.draggable = connected;
-      const previous = list.children[index];
-      if (previous !== row) list.insertBefore(row, previous || null);
-    });
-
-    const active = state.clips.find(clip => clip.id === state.activeClip);
-    const readiness = byId("clipReadiness");
-    readiness.hidden = !active;
-    if (!active) return;
-    const members = state.members.filter(member => member.online);
-    const count = members.filter(member => active.progress[member.id] === 1).length;
-    byId("readinessSummary").textContent = `${count}/${members.length} 媒体就绪`;
-    byId("readinessMembers").replaceChildren(...members.map(member => {
-      const li = document.createElement("li");
-      li.style.setProperty("--member-color", member.color);
-      const progress = active.progress[member.id] ?? 0;
-      const name = document.createElement("span");
-      name.textContent = member.name + (member.id === session.member ? "（我）" : "");
-      const label = document.createElement("small");
-      label.textContent = progress === 1 ? "已就绪" : percent(progress);
-      li.append(name, label);
-      return li;
-    }));
-  }
-
   function attachSource(id, file) {
     localFiles.set(id, file);
     uploaded.set(id, new Set());
     if (connected) send({type: "upload_sources", clipIds: [...localFiles.keys()]});
     postProgress(id, 1);
+    if (state.clips.some(clip => clip.id === id)) library.render(state, connected);
     planUploads();
     setPlayer();
   }
 
-  async function resumeUpload(id, file) {
+  async function restoreSource(id, file) {
+    if (disposed || !connected) return;
     const clip = state.clips.find(item => item.id === id);
     if (!clip || clip.size !== file.size) throw new Error("所选文件与原文件不一致，请重新选择");
     const fingerprint = await fingerprintVideo(file);
@@ -276,33 +371,82 @@ export function mountClips({session, player, request, send, showNotice}) {
     if (!disposed) attachSource(id, file);
   }
 
+  function showCheck(file, index, percent = 0) {
+    checking = {file, index, percent};
+    const total = index + pendingFiles.length;
+    const position = total > 1 ? index + "/" + total + " · " : "";
+    const label = "正在校验 " + position + percent + "% · " + file.name;
+    byId("clipMessages").textContent = label;
+    emptyTitle.textContent = "正在准备录像 " + index + "/" + total;
+    emptyHint.textContent = file.name;
+    add.title = label + " · 点击可继续添加";
+    addStatus.textContent = total > 1 ? index + "/" + total : percent + "%";
+    add.style.setProperty("--checked", percent + "%");
+  }
+
+  // The stage, top bar and drag target share one serial
+  // preflight queue. Another selection during hashing joins the same batch.
   async function addFiles(files) {
-    if (!connected || adding || disposed) return;
-    adding = add.disabled = true;
+    if (!connected || disposed || !files.length) return;
+    pendingFiles.push(...files);
+    if (checking) {
+      showCheck(checking.file, checking.index, checking.percent);
+      return;
+    }
+    choose.querySelector("span").textContent = "继续添加";
     const messages = [];
+    const feedback = byId("clipMessages");
+    let index = 0;
+    addStatus.hidden = false;
+    drop.classList.add("checking");
     try {
-      for (const file of files) {
+      while (pendingFiles.length && connected && !disposed) {
+        const file = pendingFiles.shift();
+        showCheck(file, ++index);
+        feedback.hidden = false;
         try {
           const {metadata, warning} = await inspectVideo(file);
-          const fingerprint = await fingerprintVideo(file);
-          if (disposed || !connected) break;
+          let lastPercent = -1;
+          const fingerprint = await fingerprintVideo(file, bytes => {
+            if (disposed || !connected) throw new Error("复盘房连接已关闭");
+            const percent = Math.floor(bytes * 100 / file.size);
+            if (lastPercent === percent) return;
+            showCheck(file, index, percent);
+            lastPercent = percent;
+          });
+          if (disposed) return;
+          if (!connected) throw new Error("等待重连，请重新添加");
           const clip = await request(base, {
             method: "POST", headers: {...headers, "Content-Type": "application/json"},
-            body: JSON.stringify({...metadata, fingerprint}),
+            body: JSON.stringify({...metadata, fingerprint, preferDirect: !!session.p2p}),
           });
-          if (disposed) break;
+          if (disposed) return;
           attachSource(clip.id, file);
-          if (warning) messages.push(`${file.name}：此视频可能需要软件解码，部分设备播放会卡顿`);
+          if (warning) messages.push(file.name + " · 此视频可能需要软件解码，部分设备播放会卡顿");
         } catch (error) {
-          messages.push(`${file.name}：${error.message}`);
+          messages.push(file.name + " · " + error.message);
         }
       }
-      byId("clipMessages").textContent = messages.join("\n");
-      byId("clipMessages").hidden = messages.length === 0;
+      if (disposed) return;
+      if (pendingFiles.length) messages.push("连接中断，还有 " + pendingFiles.length + " 段未添加，请重连后重新选择。");
+      feedback.textContent = messages.join("\n");
+      feedback.hidden = !messages.length;
     } finally {
-      adding = false;
-      add.disabled = !connected;
+      pendingFiles.length = 0;
+      checking = null;
+      if (!disposed) clearCheck();
     }
+  }
+
+  function clearCheck() {
+    emptyTitle.textContent = emptyCopy.title;
+    emptyHint.textContent = emptyCopy.hint;
+    choose.querySelector("span").textContent = "上传录像";
+    drop.classList.remove("checking", "file-drop");
+    addStatus.hidden = true;
+    addStatus.textContent = "";
+    add.title = uploadTitle;
+    add.style.removeProperty("--checked");
   }
 
   add.onclick = () => picker.click();
@@ -314,9 +458,14 @@ export function mountClips({session, player, request, send, showNotice}) {
     if (event.dataTransfer.types.includes("Files")) {
       event.preventDefault();
       event.dataTransfer.dropEffect = connected ? "copy" : "none";
+      drop.classList.toggle("file-drop", connected);
     }
   };
+  drop.ondragleave = event => {
+    if (!drop.contains(event.relatedTarget)) drop.classList.remove("file-drop");
+  };
   drop.ondrop = event => {
+    drop.classList.remove("file-drop");
     if (!event.dataTransfer.files.length) return;
     event.preventDefault();
     addFiles([...event.dataTransfer.files]);
@@ -327,38 +476,82 @@ export function mountClips({session, player, request, send, showNotice}) {
     byId("clipMessages").hidden = false;
   }
 
+  function refreshRoutes() {
+    network.update(state, !!session.p2p);
+    library.render(state, connected);
+    for (const clip of state.clips) {
+      const update = mediaProgress.get(clip.id);
+      if (update) postProgress(clip.id, update.progress, update.deferred);
+    }
+    planUploads();
+    planDownloads();
+    setPlayer();
+  }
+
   return {
+    onMessage(message) {
+      if (!connected || !state) return;
+      if (message.type === "arrangement_result") return library.editResult(message);
+      if (message.type === "media_progress") {
+        for (const clip of state.clips) {
+          if (message.progress[clip.id]) clip.progress = message.progress[clip.id];
+        }
+      } else if (message.type === "chunk_ready") {
+        const clip = state.clips.find(c => c.id === message.clipId);
+        if (clip?.ready[message.index] !== false) return;
+        clip.ready[message.index] = true;
+        planUploads();
+        planDownloads();
+      } else return;
+      library.render(state, connected);
+    },
+    signal(message) { peers?.signal(message); },
     get readyClip() { return readyClip; },
     get sourceClipIds() { return [...localFiles.keys()]; },
     update(snapshot) {
       state = snapshot;
-      if (!connected) {
+      const restart = !connected;
+      if (restart) {
         connected = true;
+        workerPlan = undefined;
         reportedProgress.clear();
         startWorker();
-        worker?.postMessage({type: "resume"});
       }
-      add.disabled = adding;
-      renderList();
-      for (const clip of state.clips) {
-        const update = mediaProgress.get(clip.id);
-        if (update) postProgress(clip.id, update.progress, update.deferred);
-      }
-      planUploads();
-      planDownloads();
-      setPlayer();
+      choose.disabled = add.disabled = false;
+      updatePeers();
+      refreshRoutes();
+      if (restart) worker?.postMessage({type: "resume"});
     },
     stop() {
       connected = false;
-      add.disabled = true;
-      if (state) renderList();
+      receiving = "";
+      stopPeers();
+      network.stop();
+      choose.disabled = add.disabled = true;
+      if (state) library.render(state, connected);
       planUploads();
       worker?.postMessage({type: "pause"});
     },
     async dispose(remove = true) {
       disposed = true;
       connected = false;
-      add.onclick = picker.onchange = drop.ondragover = drop.ondrop = null;
+      pendingFiles.length = 0;
+      clearCheck();
+      add.onclick = picker.onchange = drop.ondragover = drop.ondragleave = drop.ondrop = null;
+      // A replaced seat can rejoin this page before its old worker shuts down.
+      // Release shared controls synchronously to keep the new session intact.
+      stopPeers();
+      clearTimeout(etaTimer);
+      network.close();
+      byId("retryCache").onclick = null;
+      library.close();
+      localFiles.clear();
+      cachedFiles.clear();
+      state = null;
+      setPlayer();
+      byId("clipMessages").textContent = "";
+      byId("clipMessages").hidden = true;
+      if (worker) worker.onerror = null;
       await uploadQueue.close();
       if (worker) {
         await new Promise(resolve => {
@@ -368,8 +561,6 @@ export function mountClips({session, player, request, send, showNotice}) {
         });
         worker.terminate();
       }
-      state = null;
-      setPlayer();
     },
   };
 }

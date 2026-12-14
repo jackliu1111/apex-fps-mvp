@@ -1,4 +1,10 @@
-import {createPlaybackSync} from "./playback.mjs";
+import {createPlaybackSync, formatTime} from "./playback.mjs";
+
+import {icon} from "./icons.mjs";
+import {displayClipName} from "./clip-status.mjs";
+import {nextInQueue} from "./arrangement-model.mjs";
+import {mountFilmstrip} from "./filmstrip.mjs";
+import {mountViewing} from "./viewing.mjs";
 
 const byId = id => document.getElementById(id);
 const now = () => performance.timeOrigin + performance.now();
@@ -8,24 +14,36 @@ const actionLabels = {
   reorder_clips: "调整了清单顺序", select_clip: "切换了片段",
 };
 
-function formatTime(value) {
-  const hundredths = Math.floor(value * 100);
-  const minutes = Math.floor(hundredths / 6000);
-  const seconds = ((hundredths % 6000) / 100).toFixed(2).padStart(5, "0");
-  return `${minutes}:${seconds}`;
-}
-
 export function mountPlayback({player, send, localClip, showNotice}) {
   const controls = byId("playbackControls");
   const playToggle = byId("playToggle");
   const forcePlay = byId("forcePlay");
   const seek = byId("playbackSeek");
+  const hint = byId("seekHint");
   const rate = byId("playbackRate");
   const volume = byId("localVolume");
   const mute = byId("localMute");
   const wait = byId("playbackWait");
   const time = byId("playbackTime");
   const action = byId("playbackAction");
+  const analysis = byId("analysisToggle");
+  const tools = byId("analysisTools");
+  const frames = mountFilmstrip(player);
+  const frameNumber = byId("frameNumber");
+  const speeds = Array.from(rate.options, option => {
+    const button = document.createElement("button");
+    button.textContent = option.textContent;
+    button.value = option.value;
+    button.onclick = () => command("set_rate", {playbackRate: Number(option.value)});
+    return button;
+  });
+  byId("quickRates").append(...speeds);
+  analysis.onclick = () => {
+    tools.hidden = !tools.hidden;
+    hint.hidden = true;
+    render();
+  };
+  let previousClip, nextClip, pingTimer;
   let clip, onlineMembers = [], connected = false, scrubbing = false, clockSamples = 0, noticeTimer;
 
   const sync = createPlaybackSync({
@@ -44,30 +62,73 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     if (connected && clip) send({type, clipId: clip.id, ...fields});
   }
 
+  const updateView = mountViewing({command, showNotice, position: () => sync.targetTime(clip.duration)});
+
   function updateTime() {
     if (!clip) return;
-    if (!scrubbing) {
-      const position = localClip() === clip.id && player.readyState
-        ? player.currentTime
-        : sync.targetTime(clip.duration);
-      seek.value = position;
+    // The slider rounds to milliseconds. At 30 fps, 0.033 s would
+    // otherwise still read as frame one after the first step.
+    const position = scrubbing ? Number(seek.value) :
+      localClip() === clip.id && player.readyState ? player.currentTime : sync.targetTime(clip.duration);
+    if (!scrubbing) seek.value = position;
+    seek.style.setProperty("--position", 100 * Number(seek.value) / clip.duration + "%");
+    if (!tools.hidden) {
+      const fps = clip.frameRate || 60;
+      const frame = Math.min(Math.ceil(clip.duration * fps), 1 + Math.floor(position * fps + 0.0001));
+      frameNumber.textContent = "第 " + frame + " 帧" + (clip.frameRate ? "" : " · 估算");
     }
-    time.value = `${formatTime(Number(seek.value))} / ${formatTime(clip.duration)}`;
+    time.value = `${formatTime(Number(seek.value), !tools.hidden)} / ${formatTime(clip.duration, !tools.hidden)}`;
+    seek.setAttribute("aria-valuetext", time.value);
   }
 
   function render() {
     controls.hidden = !clip;
+    const playing = !!clip && sync.state.state === "playing";
+    updateView(!!clip, playing && connected);
+    byId("syncSummary").textContent = !connected || !clip ? "" : playing ? "同步播放中" : "已暂停";
+    const title = byId("activeTitle");
+    title.textContent = clip ? clip.displayName || displayClipName(clip.name) : "同步播放器";
+    title.title = clip?.displayName ? clip.displayName + " · " + clip.name : clip?.name || "";
+    const fps = byId("frameStepHint");
+    fps.textContent = !clip ? "" : clip.frameRate ? Number(clip.frameRate.toFixed(3)) + " fps" : "60 fps · 估算";
+    fps.title = clip?.frameRate ? "按视频轨道帧率逐帧，变帧率视频使用平均值" : "未读取到轨道帧率，按每秒 60 帧估算";
+    if (!clip) tools.hidden = true;
+    analysis.setAttribute("aria-expanded", String(!tools.hidden));
+    analysis.title = tools.hidden ? "展开帧号、缩略图和倍速工具" : "收起精细复盘工具";
+    frameNumber.hidden = tools.hidden;
+    frames.update(!tools.hidden, playing || !connected);
     if (!clip) return;
-    const playing = sync.state.state === "playing";
-    const waiting = !playing && onlineMembers.some(member => clip.progress?.[member.id] !== 1);
-    playToggle.textContent = playing ? "暂停" : "播放";
+    const pending = onlineMembers.filter(member => clip.progress?.[member.id] !== 1);
+    const waiting = !playing && pending.length > 0;
+    const ready = byId("readyButton");
+    ready.textContent = connected ? (onlineMembers.length - pending.length) + "/" + onlineMembers.length + " 媒体就绪" : "正在重连";
+    ready.classList.toggle("pending", !!pending.length || !connected);
+    const label = playing ? "暂停" : "播放";
+    if (playToggle.getAttribute("aria-label") !== label) {
+      playToggle.setAttribute("aria-label", label);
+      icon(playToggle, playing ? "pause" : "play");
+    }
+    byId("previousClip").disabled = !previousClip || !connected;
+    byId("nextClip").disabled = !nextClip || !connected;
+    byId("stepBack").disabled = byId("stepForward").disabled = playing || !connected;
     playToggle.disabled = waiting || !connected;
-    forcePlay.disabled = !connected;
+    const playable = localClip() === clip.id;
+    forcePlay.disabled = !connected || pending.length === onlineMembers.length;
     wait.hidden = !waiting;
+    if (waiting) {
+      const who = pending.length === 1 ? pending[0].name : pending[0].name + " 等 " + pending.length + " 人";
+      const hint = playable ? "正在等 " + who + " · 先播后，队友就绪时会自动跟进" :
+        "本机尚未就绪 · 先播后，你将在就绪时自动跟进";
+      wait.querySelector("span").textContent = pending.length === onlineMembers.length ?
+        "正在准备视频，暂无成员就绪" : hint;
+    }
+    for (const button of speeds) {
+      button.disabled = !connected;
+      button.setAttribute("aria-pressed", String(Number(button.value) === sync.state.playbackRate));
+    }
     rate.disabled = seek.disabled = !connected;
     rate.value = String(sync.state.playbackRate);
     seek.max = clip.duration;
-    byId("frameStepHint").hidden = playing;
     updateTime();
   }
 
@@ -89,46 +150,67 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     }
   }
 
+  byId("previousClip").onclick = () => command("select_clip", {clipId: previousClip.id});
+  byId("nextClip").onclick = () => command("select_clip", {clipId: nextClip.id});
+  byId("stepBack").onclick = () => command("step", {direction: -1});
+  byId("stepForward").onclick = () => command("step", {direction: 1});
+  player.onclick = () => {
+    if (byId("brushCanvas").dataset.active !== "true") playToggle.click();
+  };
   playToggle.onclick = () => command(sync.state.state === "playing" ? "pause" : "play");
   forcePlay.onclick = () => command("force_play");
   rate.onchange = () => command("set_rate", {playbackRate: Number(rate.value)});
+  // A hover is private. Only change commits a seek to the shared clock.
+  seek.onpointermove = event => {
+    if (!clip || seek.disabled || event.pointerType === "touch") return;
+    const rect = seek.getBoundingClientRect();
+    const thumb = tools.hidden ? 12 : 4;
+    const fraction = Math.min(1, Math.max(0, (event.clientX - rect.left - thumb / 2) / (rect.width - thumb)));
+    hint.style.setProperty("--cursor", 100 * fraction + "%");
+    hint.textContent = formatTime(clip.duration * fraction, !tools.hidden);
+    hint.hidden = false;
+  };
+  seek.onpointerleave = () => { hint.hidden = true; };
   seek.oninput = () => { scrubbing = true; updateTime(); };
   seek.onchange = () => {
     command("seek", {mediaTime: Number(seek.value)});
     scrubbing = false;
   };
-  volume.oninput = () => { player.volume = Number(volume.value); };
+  volume.oninput = () => {
+    player.volume = Number(volume.value);
+    volume.style.setProperty("--position", player.volume * 100 + "%");
+  };
   mute.onclick = () => {
     player.muted = !player.muted;
     mute.setAttribute("aria-pressed", String(player.muted));
-    mute.textContent = player.muted ? "取消静音" : "静音";
+    mute.setAttribute("aria-label", player.muted ? "取消静音" : "静音");
+    icon(mute, player.muted ? "muted" : "volume");
   };
 
-  player.addEventListener("clipchange", () => sync.sourceReady(null));
+  player.addEventListener("clipchange", () => {
+    sync.sourceReady(null);
+    render();
+  });
   player.addEventListener("loadedmetadata", () => {
     sync.sourceReady(localClip());
     updateTime();
   });
   player.addEventListener("timeupdate", updateTime);
 
-  document.addEventListener("keydown", event => {
-    if (event.defaultPrevented || !connected || sync.state?.state !== "paused" || !clip ||
-        (event.key !== "ArrowLeft" && event.key !== "ArrowRight") ||
-        event.target?.closest?.("input, select, textarea, [contenteditable]:not([contenteditable='false'])") ||
-        event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
-    event.preventDefault();
-    const direction = event.key === "ArrowLeft" ? -1 : 1;
-    command("step", {direction});
-  });
-
   return {
     startClock() {
       sync.resetClockSamples();
+      clearInterval(pingTimer);
+      pingTimer = setInterval(() => send({type: "ping", clientTime: now()}), 15000);
       clockSamples = 3;
       nextSample();
     },
     onMessage(message) {
-      if (message.type === "pong") {
+      if (message.type === "media_progress" && clip && message.progress[clip.id]) {
+        // The clip is shared with the library. Keep the playback clock intact.
+        render();
+      } else if (message.type === "pong") {
+        byId("latency").textContent = Math.round(Math.max(0, now() - message.clientTime)) + " ms";
         sync.calibrate(message);
         nextSample();
       } else if (message.type === "playback_heartbeat") {
@@ -137,8 +219,29 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       }
     },
     updateSnapshot(snapshot) {
-      const selection = snapshot.clips.find(item => item.id === snapshot.activeClip);
-      if (clip?.id !== selection?.id) scrubbing = false;
+      const index = snapshot.clips.findIndex(item => item.id === snapshot.activeClip);
+      const selection = snapshot.clips[index];
+      previousClip = snapshot.clips[index - 1];
+      nextClip = nextInQueue(snapshot);
+      const group = snapshot.groups?.find(g => g.id === selection?.groupId);
+      const owner = snapshot.members.find(m => m.id === selection?.uploader);
+      const groupLabel = byId("activeGroup"), ownerLabel = byId("activeOwner");
+      groupLabel.textContent = groupLabel.title = group?.name || "";
+      groupLabel.hidden = !group;
+      ownerLabel.textContent = ownerLabel.title = owner?.name || "已离房";
+      ownerLabel.hidden = !selection;
+      if (owner) ownerLabel.style.setProperty("--member-color", owner.color);
+      else ownerLabel.style.removeProperty("--member-color");
+      byId("previousClip").title = previousClip ?
+        "全员切到上一段 · " + (previousClip.displayName || displayClipName(previousClip.name)) : "没有上一段";
+      const nextTitle = nextClip && (nextClip.displayName || displayClipName(nextClip.name));
+      byId("nextClip").title = nextTitle ? "全员切到下一段 · " + nextTitle : "没有下一段";
+      if (clip?.id !== selection?.id) {
+        hint.hidden = true;
+        scrubbing = false;
+        frames.reset();
+      }
+      byId("queueCount").textContent = String(snapshot.clips.length);
       clip = selection;
       onlineMembers = snapshot.members.filter(member => member.online);
       connected = true;
@@ -146,12 +249,22 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       render();
     },
     disconnect() {
+      clearInterval(pingTimer);
+      byId("latency").textContent = "—";
       connected = false;
+      hint.hidden = true;
       scrubbing = false;
       render();
     },
     clearRoom() {
+      clearInterval(pingTimer);
       clip = null;
+      byId("queueCount").textContent = "0";
+      for (const id of ["activeGroup", "activeOwner"]) {
+        const label = byId(id);
+        label.hidden = true;
+        label.textContent = label.title = "";
+      }
       sync.clearRoom();
       action.hidden = true;
       clearTimeout(noticeTimer);

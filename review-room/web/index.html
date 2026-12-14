@@ -3,96 +3,276 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#101426">
 <title>联机复盘房 · Apex Local Cut</title>
+<link rel="icon" href="/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/room.css">
+<link rel="stylesheet" href="/player.css">
+<link rel="stylesheet" href="/playlist.css">
+<link rel="stylesheet" href="/arena.css">
+<link rel="stylesheet" href="/arrangement.css">
 <script type="module" src="/room.js"></script>
 </head>
 <body>
-<header><span class="mark" aria-hidden="true">◩</span> APEX LOCAL CUT <span class="divider">/</span> 联机复盘</header>
+<header class="topbar">
+  <a class="brand" id="portal" href="https://www.fpslocalcut.top/landing.html" target="_blank" rel="noopener noreferrer">
+    <img src="/mark.svg" width="31" height="31" alt=""><span>Apex Local Cut</span>
+  </a>
+  <span class="section-name">联机复盘</span>
+  <a class="back" id="back" href="https://www.fpslocalcut.top/" target="_blank" rel="noopener noreferrer">本地选片 <i data-icon="external"></i></a>
+  <div class="crew" id="crew" hidden>
+    <div class="room-actions" role="group" aria-label="房间视频">
+      <button id="queueToggle" aria-expanded="false" aria-controls="queue" title="展开复盘清单"><i data-icon="sidebar"></i>清单 <span id="queueCount">0</span></button>
+      <button type="button" id="addClips" title="选择本机录像分享给房间成员，支持多选" aria-label="上传录像"><i data-icon="upload"></i><span>上传<span class="wide-label">录像</span></span><span id="addStatus" hidden></span></button>
+    </div>
+    <button id="roster" class="subtle" aria-label="在线成员" title="查看成员" aria-haspopup="dialog">
+      <span id="avatars" aria-hidden="true"></span><span id="count"></span><span id="routeAlert" hidden></span>
+    </button>
+    <button id="inviteButton" aria-label="邀请队友" class="invite" aria-haspopup="dialog"><i data-icon="invite"></i><span>邀请队友</span></button>
+    <button id="leave" class="subtle" aria-label="离开房间" title="离开房间"><i data-icon="leave"></i><span>离开</span></button>
+  </div>
+</header>
 <main>
 <section id="entry" hidden>
-<h1 id="title">创建复盘房</h1>
-<form>
-<label>昵称<input id="name" required maxlength="32" autocomplete="nickname" placeholder="队友怎么称呼你？"></label>
-<label id="keyField" hidden>建房密钥<input id="key" type="password" autocomplete="off"></label>
-<label id="passField" hidden>房间口令<input id="pass" autocomplete="off" spellcheck="false"></label>
-<button id="submit">创建房间</button>
-</form>
+  <div class="arena" aria-hidden="true">
+    <div class="arena-scene">
+      <i class="ring-light"></i>
+      <i class="lane-light"></i>
+      <i class="sparks"></i>
+    </div>
+  </div>
+  <div class="cover">
+    <div class="cover-copy">
+      <div class="eyebrow"><span></span> TEAM REVIEW</div>
+      <h1>和队友一起<br>回看关键一刻<span>。</span></h1>
+      <p>原画同步播放，慢放看细节，暂停画重点。</p>
+    </div>
+    <div class="cover-caption"><i data-icon="users"></i>最多 6 人 <b></b> <i data-icon="film"></i>单片段最大 2 GB</div>
+  </div>
+  <div class="admission">
+    <form id="entryForm">
+      <div class="tabs" aria-label="选择进房方式">
+        <a href="/" id="createTab">创建复盘房</a>
+        <a href="/?join=1" id="joinTab">加入复盘房</a>
+      </div>
+      <h2 id="title" class="sr-only">创建复盘房</h2>
+      <label>昵称<input id="name" required maxlength="32" autocomplete="nickname" placeholder="队友怎么称呼你？"></label>
+      <label id="keyField" hidden>建房密钥<input id="key" type="password" autocomplete="off" placeholder="输入管理员提供的密钥"></label>
+      <label id="inviteField" hidden>邀请链接<input id="roomLink" spellcheck="false" autocomplete="off" placeholder="粘贴队友发来的邀请信息"></label>
+      <label id="passField" hidden>房间口令<input id="pass" autocomplete="off" spellcheck="false" placeholder="输入队友分享的口令"></label>
+      <label class="direct-choice"><input type="checkbox" id="directEnabled" checked>优先使用 P2P 直连</label>
+      <p class="direct-info">直连会向队友和 STUN 服务提供网络地址。直连失败时，缺失的分片会由腾讯云中转。取消勾选可仅使用中转。</p>
+      <p id="entryError" class="error" role="alert" hidden></p>
+      <button id="submit" class="primary">创建房间</button>
+      <p class="privacy"><i data-icon="shield"></i><span>仅分享你主动添加的视频。全员离开或连续一小时无操作后，服务器清理房间文件。</span></p>
+    </form>
+  </div>
 </section>
-<section id="room" hidden>
-<h1>复盘房</h1>
-<div class="panel audio-banner" id="audioWarning" hidden>
-<span>浏览器未允许自动有声播放，请手动解锁原声。</span>
-<button type="button" id="unlockAudio">解锁有声播放</button>
-</div>
-<div class="review-layout">
-<div class="review-main">
-<div class="video-stage" id="videoStage">
-<!-- The same element is first used to unlock audible playback. -->
-<video hidden playsinline preload="auto" id="player" src="/silence.wav"></video>
-<canvas id="brushCanvas" aria-hidden="true"></canvas>
-<p id="mediaStatus">添加视频开始联机复盘</p>
-<p id="playbackAction" class="stage-action" role="status" hidden></p>
-</div>
-<div id="playbackControls" class="playback-controls" hidden>
-<div class="playback-timeline">
-<input id="playbackSeek" type="range" aria-label="播放进度" min="0" max="0" step="0.001" value="0">
-<output id="playbackTime" for="playbackSeek">0:00.00 / 0:00.00</output>
-</div>
-<div class="playback-toolbar">
-<button type="button" id="playToggle">播放</button>
-<label class="inline-control">倍速
-<select id="playbackRate">
-<option value="0.25">0.25×</option>
-<option value="0.5">0.5×</option>
-<option value="0.75">0.75×</option>
-<option value="1" selected>1×</option>
-<option value="1.5">1.5×</option>
-<option value="2">2×</option>
-</select>
-</label>
-<button type="button" id="localMute" class="secondary" aria-pressed="false">静音</button>
-<label class="inline-control volume-control">本地音量
-<input id="localVolume" type="range" min="0" max="1" step="0.01" value="1">
-</label>
-<span id="frameStepHint" class="hint">暂停时按 ← / → 逐帧</span>
-</div>
-<div class="brush-toolbar" role="group" aria-label="暂停帧画笔">
-<button type="button" id="brushToggle" class="secondary" aria-pressed="false" disabled>画笔</button>
-<button type="button" id="brushUndo" class="secondary" disabled>撤销我的上一笔</button>
-<button type="button" id="brushClear" class="secondary" disabled>清空画笔</button>
-</div>
-<div id="playbackWait" class="playback-wait" hidden>
-<span>正在等待队友媒体就绪</span>
-<button type="button" id="forcePlay" class="secondary">直接开播</button>
-</div>
-</div>
-</div>
-<aside class="review-sidebar">
-<section class="panel" id="clipPanel">
-<h2>复盘清单</h2>
-<input type="file" id="clipPicker" multiple accept=".mp4,.webm,.mkv" hidden>
-<button type="button" id="addClips">添加视频</button>
-<p class="hint">也可拖入视频文件，拖动片段可重新排序。</p>
-<p role="status" id="clipMessages" hidden></p>
-<ol id="clipList"></ol>
-<div id="clipReadiness" hidden>
-<strong id="readinessSummary"></strong>
-<ul id="readinessMembers"></ul>
-</div>
+<section id="room" aria-label="复盘房" hidden>
+  <div class="review-layout">
+    <section class="review-main" id="cinema" aria-label="同步播放器">
+      <div class="player-head">
+        <i data-icon="film"></i>
+        <span id="activeGroup" hidden></span>
+        <strong id="activeTitle">同步播放器</strong>
+        <span id="activeOwner" hidden></span>
+        <span id="frameStepHint"></span>
+        <button id="shortcuts" class="subtle" aria-label="快捷键" title="快捷键 (?)" aria-haspopup="dialog"><i data-icon="keyboard"></i></button>
+      </div>
+      <div class="video-stage" id="videoStage">
+        <div class="arena" aria-hidden="true">
+          <div class="arena-scene">
+            <i class="ring-light"></i>
+            <i class="lane-light"></i>
+            <i class="sparks"></i>
+          </div>
+        </div>
+        <video hidden playsinline preload="auto" id="player" src="/silence.wav"></video>
+        <canvas id="brushCanvas" aria-hidden="true"></canvas>
+        <div id="emptyStage">
+          <div class="drop-art"><i data-icon="film"></i><i data-icon="play"></i></div>
+          <h2 id="emptyTitle">拖入视频，开始复盘</h2>
+          <p id="emptyHint">MP4、MKV 或 WebM · 每段不超过 2 GB</p>
+          <button id="chooseVideo" class="primary"><i data-icon="upload"></i><span>上传录像</span></button>
+        </div>
+        <div id="mediaStatus" hidden>
+          <div class="receive-heading"><strong id="receiveStage"></strong><b id="receivePercent"></b></div>
+          <p id="receiveSource"></p>
+          <progress id="receiveMeter" aria-label="已接收" max="1" value="0"></progress>
+          <div class="receive-heading"><span id="receiveBytes"></span><span id="receiveETA"></span></div>
+          <p id="receiveCache"></p>
+          <button id="retryCache" class="primary" hidden>重试缓存</button>
+        </div>
+        <div class="audio-banner" id="audioWarning" hidden><button type="button" id="unlockAudio"><i data-icon="volume"></i>解锁有声播放</button></div>
+      </div>
+      <div id="playbackControls" class="playback-controls" hidden>
+        <div id="playbackWait" hidden>
+          <span>正在等待队友媒体就绪</span><button id="forcePlay">让已就绪的队友先播</button>
+        </div>
+        <div class="playback-info">
+          <output id="playbackTime" for="playbackSeek">0:00.00 / 0:00.00</output>
+          <span id="frameNumber" hidden></span>
+          <div id="analysisTools" hidden>
+            <span class="sync-label">同步倍速</span>
+            <div id="quickRates" role="group" aria-label="同步倍速"></div>
+          </div>
+          <p id="playbackAction" role="status" hidden></p>
+          <button id="readyButton" class="subtle" aria-haspopup="dialog" title="查看成员和传输进度"></button>
+        </div>
+        <div class="timeline">
+          <div id="filmstrip" aria-hidden="true" hidden></div>
+          <input id="playbackSeek" type="range" aria-label="全员播放进度" min="0" max="0" step="0.001" value="0">
+          <span id="stripStatus"></span>
+          <span id="seekHint" aria-hidden="true" hidden></span>
+        </div>
+        <div class="playback-toolbar">
+          <div class="controls transport" role="group" aria-label="全员同步播放">
+            <button id="previousClip" aria-label="上一段" title="全员切到上一段"><i data-icon="prev"></i></button>
+            <button id="stepBack" aria-label="上一帧" title="上一帧 (←)"><i data-icon="stepBack"></i></button>
+            <button id="playToggle" class="primary" aria-label="播放" title="全员播放 / 暂停 (空格)"><i data-icon="play"></i></button>
+            <button id="stepForward" aria-label="下一帧" title="下一帧 (→)"><i data-icon="stepNext"></i></button>
+            <button id="nextClip" aria-label="下一段" title="全员切到下一段"><i data-icon="next"></i></button>
+          </div>
+          <div class="controls brush-toolbar" role="group" aria-label="精细复盘与暂停帧画笔">
+            <button id="analysisToggle" aria-label="精细复盘" aria-expanded="false" aria-controls="analysisTools filmstrip" title="展开帧号、缩略图和倍速工具"><i data-icon="strip"></i><span>精细复盘</span></button>
+            <button id="brushToggle" aria-label="画笔" title="暂停时开启画笔 (B)" aria-pressed="false" disabled><i data-icon="brush"></i><span>画笔</span></button>
+            <button id="brushUndo" aria-label="撤销我的上一笔" title="撤销我的上一笔 (Ctrl / ⌘ + Z)" disabled><i data-icon="undo"></i></button>
+            <button id="brushClear" aria-label="清空所有人的画笔" title="清空所有人的画笔" disabled><i data-icon="eraser"></i></button>
+          </div>
+          <div class="player-options">
+            <div class="controls speed-control">
+              <select id="playbackRate" aria-label="同步倍速" title="同步倍速 · 对全员生效">
+                <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+                <option value="0.75">0.75×</option><option value="1" selected>1×</option>
+                <option value="1.5">1.5×</option><option value="2">2×</option>
+              </select>
+            </div>
+            <div class="controls volume-control" role="group" aria-label="本机音量">
+              <span class="sync-label">本机</span>
+              <button id="localMute" aria-label="静音" title="本地静音 (M)" aria-pressed="false"><i data-icon="volume"></i></button>
+              <input id="localVolume" aria-label="本地音量" type="range" min="0" max="1" step="0.01" value="1">
+            </div>
+            <div class="controls viewing">
+              <button id="theater" aria-pressed="false" aria-label="影院模式" title="影院模式 (T)"><i data-icon="cinema"></i></button>
+              <button id="fullscreen" aria-pressed="false" aria-label="全屏" title="全屏 (F)"><i data-icon="expand"></i></button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <aside class="review-sidebar" id="queue" aria-labelledby="queueTitle" hidden>
+      <section id="clipPanel">
+        <div class="panel-head">
+          <h2 id="queueTitle">复盘清单 <span id="clipCount">0</span></h2>
+          <input type="file" id="clipPicker" multiple accept=".mp4,.webm,.mkv" hidden>
+          <button id="arrangeCreate" title="新建分组"><i data-icon="plus"></i>新建组</button>
+          <button id="arrangeCompact" class="subtle" aria-label="紧凑列表" aria-pressed="false" title="紧凑列表"><i data-icon="compact"></i></button>
+          <button id="queueClose" class="subtle" aria-label="收起复盘清单" title="收起复盘清单"><i data-icon="x"></i></button>
+        </div>
+        <div id="clipFilters" role="group" aria-label="筛选复盘清单" hidden>
+          <button data-filter="all" aria-pressed="true">全部</button>
+          <button data-filter="mine" aria-pressed="false">我分享的 <span id="mineCount"></span></button>
+          <button data-filter="pending" aria-pressed="false">待就绪 <span id="pendingCount"></span></button>
+        </div>
+        <form id="arrangeEdit" aria-labelledby="arrangeEditTitle" hidden>
+          <h3 id="arrangeEditTitle"></h3>
+          <p id="arrangeEditHint" class="hint"></p>
+          <input id="arrangeName" aria-label="名称" maxlength="60" autocomplete="off">
+          <select id="arrangeMergeTarget" aria-label="合并到" hidden></select>
+          <p id="arrangeEditNotice" role="alert"></p>
+          <div class="confirm-row">
+            <button id="arrangeCancel" type="button">取消</button>
+            <button id="arrangeConfirm" class="primary">确定</button>
+          </div>
+        </form>
+        <div id="queueBody">
+          <details id="arrangeSuggestions" hidden>
+            <summary></summary>
+            <p>按文件名估算，未标时区时采用分享者的设备时区。请核对后再分组。</p>
+            <div id="arrangeCandidates"></div>
+          </details>
+          <div id="clipList"></div>
+          <div class="arr-welcome" id="queueEmpty">
+            <i data-icon="groups"></i>
+            <h3>还没有录像</h3>
+            <p>先建组，再拖入队友的录像。</p>
+          </div>
+          <p id="filterEmpty" hidden></p>
+        </div>
+        <div id="arrangeBatch" hidden>
+          <button class="subtle" id="arrangeClear" aria-label="清空选择" title="清空选择"><i data-icon="x"></i><span></span></button>
+          <select id="arrangeTarget" aria-label="移入分组"></select>
+          <button id="arrangeMove">移动</button>
+        </div>
+        <div class="queue-foot" hidden>
+          <details id="clipReadiness" hidden>
+            <summary class="readiness-heading"><i data-icon="users"></i><span>当前片段</span><strong id="readinessSummary"></strong><i data-icon="chevron"></i></summary>
+            <ul id="readinessMembers"></ul>
+          </details>
+          <div id="queueSummary">
+            <span id="arrangeStats"></span>
+            <button id="arrangeStart" class="subtle" hidden><i data-icon="play"></i><span></span></button>
+          </div>
+        </div>
+      </section>
+    </aside>
+  </div>
+  <div class="clip-feedback">
+    <p role="status" id="clipMessages" hidden></p>
+    <button id="dismissMessage" class="subtle" aria-label="关闭提示"><i data-icon="x"></i></button>
+  </div>
+  <footer><span class="connection"><b></b><span id="connection">连接中</span></span>
+    <span id="syncSummary"></span>
+    <button type="button" class="subtle" id="network" aria-haspopup="dialog" title="查看传输路径与速度">
+      <i data-icon="signal"></i><span id="networkMode">等待队友</span>
+      <span id="transferSpeed"></span>
+      <span class="server-ping" title="到房间服务的往返延迟">服务器 <span id="latency">测速中</span></span>
+    </button>
+  </footer>
 </section>
-<div class="panel"><h2>邀请队友</h2>
-<label>邀请链接<input id="invite" readonly></label>
-<label>房间口令<input id="sharePass" readonly></label>
-<button type="button" id="copy">复制邀请信息</button>
-</div>
-<div class="panel"><h2>在线成员 <small id="count"></small></h2><ul id="members"></ul></div>
-<button type="button" class="secondary" id="leave">离开房间</button>
-</aside>
-</div>
-</section>
-<p role="status" aria-live="polite" id="status">正在连接…</p>
-<p role="status" aria-live="polite" id="notice" hidden></p>
+<p role="status" id="status">正在连接…</p>
 <a href="/" id="home" hidden>返回建房页</a>
+<p role="status" id="notice" hidden></p>
 </main>
-</body></html>
+<dialog id="networkDialog" aria-labelledby="networkTitle">
+  <div class="dialog-head"><h2 id="networkTitle">传输与连接</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <label class="direct-choice"><input type="checkbox" id="useDirect">优先使用 P2P 直连</label>
+  <p class="hint">直连会向队友和 STUN 服务提供网络地址。关闭后只用腾讯云中转。切换时保留已缓存的分片。</p>
+  <h3>与队友的连接</h3>
+  <p id="noPeers" class="hint">等待队友加入</p>
+  <ul id="peerRoutes"></ul>
+  <details id="diagnostic">
+    <summary>网络诊断（已脱敏）</summary>
+    <pre id="diagnosticText"></pre>
+    <button id="copyDiagnostic">复制诊断信息</button>
+  </details>
+  <h3>腾讯云中转总速度</h3>
+  <p id="relaySpeed"></p>
+  <p class="hint">↑ 发送　↓ 接收。按最近 3 秒本机收发的视频数据计算。房间操作和播放同步始终经过服务器。</p>
+</dialog>
+<dialog id="inviteDialog" aria-labelledby="inviteTitle">
+  <div class="dialog-head"><h2 id="inviteTitle">邀请队友</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <p class="hint">将以下两项发给队友，凭链接和口令进入房间。</p>
+  <label>邀请链接<input id="invite" readonly></label>
+  <label>房间口令<input id="sharePass" readonly></label>
+  <button id="copy" class="primary"><i data-icon="copy"></i>复制邀请信息</button>
+  <p id="copyResult" role="status"></p>
+</dialog>
+<dialog id="memberDialog" aria-labelledby="membersTitle">
+  <div class="dialog-head"><h2 id="membersTitle">房间成员</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <p class="hint">当前片段的媒体就绪状态和你与队友的连接方式</p>
+  <ul id="members"></ul>
+  <button id="memberNetwork"><i data-icon="signal"></i>传输与连接详情</button>
+</dialog>
+<dialog id="clearDialog" aria-labelledby="clearTitle">
+  <div class="dialog-head"><h2 id="clearTitle">清空所有人的画笔？</h2></div>
+  <p class="hint">当前暂停画面上的所有笔迹都会消失。只想撤销自己的一笔，请使用撤销。</p>
+  <div class="confirm-row"><button data-close autofocus>取消</button><button id="confirmClear" class="primary">清空全部</button></div>
+</dialog>
+<dialog id="shortcutDialog" aria-labelledby="keysTitle">
+  <div class="dialog-head"><h2 id="keysTitle">快捷键</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <dl id="keys"></dl>
+</dialog>
+</body>
+</html>

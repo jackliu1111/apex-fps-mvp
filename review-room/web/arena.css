@@ -1,0 +1,122 @@
+:root { --arena-image: url(/arena-4k.avif); }
+
+/* The same crop applies to the artwork and the lights, including on phones. */
+.arena {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  container-type: size;
+}
+.arena-scene {
+  position: absolute;
+  width: max(100cqw, calc(100cqh * 16 / 9));
+  aspect-ratio: 16 / 9;
+  left: 73%;
+  top: 50%;
+  translate: -73% -50%;
+  background: var(--arena-image) center/cover;
+}
+#entry .arena { top: -60px; }
+.arena::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(115deg, #080e23cf, #080e2355 32%, transparent 54%),
+              linear-gradient(transparent 67%, #080e22c9);
+}
+.video-stage .arena::after {
+  background: radial-gradient(ellipse at center, #070b2030 25%, #070c22a1);
+}
+.video-stage:has(#player:not([hidden])) .arena,
+.theater .arena, .review-main:fullscreen .arena { display: none; }
+
+@media (prefers-reduced-motion: no-preference) {
+  .arena-scene i { position: absolute; }
+  .arena-scene::before {
+    content: "";
+    position: absolute;
+    left: 18.7%;
+    top: 40%;
+    width: 28%;
+    height: 18%;
+    background: conic-gradient(from 90deg at 0 50%, #7edbff66, transparent 11deg 349deg, #7edbff66);
+    mask-image: linear-gradient(90deg, black, transparent);
+    transform-origin: 0 50%;
+    translate: 0 -50%;
+    animation: floodlight 5s ease-in-out infinite alternate;
+  }
+  .ring-light, .lane-light {
+    background: radial-gradient(ellipse, #fffdee 1%, #ffd883a1 9%, #ff672c5c 34%, transparent 70%);
+  }
+  .ring-light {
+    width: 15%;
+    height: 12%;
+    left: 51.5%;
+    top: 35%;
+    animation: charge 4.6s linear infinite;
+  }
+  .lane-light {
+    width: 12%;
+    height: 8%;
+    left: 45%;
+    top: 66.5%;
+    animation: rush 2.8s cubic-bezier(.55,.05,.84,.37) infinite;
+  }
+  .sparks {
+    left: 52%;
+    top: 77%;
+    width: 2px;
+    height: 3px;
+    color: #ffd28a;
+    background: currentColor;
+    box-shadow: -22cqmin -3cqmin, -18cqmin 1cqmin, -8cqmin -6cqmin, 3cqmin -2cqmin,
+                15cqmin -4cqmin, 19cqmin 4cqmin, 27cqmin -7cqmin, 32cqmin 2cqmin;
+    filter: drop-shadow(0 0 3px #ff742d);
+    animation: drift 5s linear infinite;
+  }
+  .sparks::before {
+    content: "";
+    position: absolute;
+    inset: 0;
+    box-shadow: inherit;
+    transform: translate(7cqmin, 6cqmin) scale(.65);
+  }
+}
+/* Trace the inner edge of the ring from the left bank to the upper right. */
+@keyframes charge {
+  0%, 82%, 100% { opacity: 0; }
+  14%, 64% { opacity: 1; }
+  0% { transform: translate(0, 0); }
+  10% { transform: translate(5%, -38%); }
+  22% { transform: translate(28%, -81%); }
+  36% { transform: translate(64%, -123%); }
+  51% { transform: translate(101%, -146%); }
+  65% { transform: translate(147%, -162%); }
+  74% { transform: translate(172%, -154%); }
+  82%, 100% { transform: translate(183%, -131%); }
+}
+@keyframes floodlight {
+  from { transform: rotate(12deg); opacity: .35; }
+  to { transform: rotate(34deg); opacity: .9; }
+}
+@keyframes rush {
+  0%, 85%, 100% { opacity: 0; }
+  0% { transform: scale(.18); }
+  32%, 67% { opacity: 1; }
+  85%, 100% { transform: translate(292%, 398%) scale(1.6); }
+}
+@keyframes drift {
+  0%, 100% { opacity: 0; }
+  25%, 60% { opacity: .9; }
+  to { transform: translate(3cqmin, -26cqmin); }
+}
+@media (max-width: 720px) {
+  #entry .arena { bottom: auto; height: clamp(480px, 75svh, 720px); }
+  #entry .arena-scene { left: 63%; translate: -63% -50%; }
+  #entry .arena::after {
+    background: linear-gradient(105deg, #060c24e0, transparent 72%),
+                linear-gradient(transparent 55%, var(--bg));
+  }
+}

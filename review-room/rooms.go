@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/subtle"
 	"encoding/base64"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -36,8 +37,12 @@ type member struct {
 }
 
 type peer struct {
-	updates chan any
-	ended   chan websocket.StatusCode
+	mediaDeltas     bool
+	pendingProgress *progressUpdate
+	legacy          bool // Did not declare support for relay_need in the authentication frame.
+	signals         signalLimit
+	updates         chan any
+	ended           chan websocket.StatusCode
 }
 
 func (p *peer) end(code websocket.StatusCode) {
@@ -48,6 +53,10 @@ func (p *peer) end(code websocket.StatusCode) {
 }
 
 func (p *peer) send(update any) {
+	if _, ok := update.(snapshot); ok {
+		// A snapshot is an ordering boundary. Later progress must follow it.
+		p.pendingProgress = nil
+	}
 	select {
 	case p.updates <- update:
 	default:
@@ -56,10 +65,53 @@ func (p *peer) send(update any) {
 	}
 }
 
+// A mixed-version room keeps full snapshots until every connected tab
+// can apply transfer deltas. Rejoining always starts with a snapshot.
+func (r *room) supportsMediaDeltas() bool {
+	for _, m := range r.members {
+		if m.peer != nil && !m.peer.mediaDeltas {
+			return false
+		}
+	}
+	return true
+}
+
+type progressUpdate struct {
+	Type     string                        `json:"type"`
+	Progress map[string]map[string]float64 `json:"progress"`
+}
+
+// Each socket has at most one queued progress message between snapshots.
+// A newer report replaces only the corresponding clip's member percentages.
+// The writer detaches this batch under s.mu before encoding it.
+func (r *room) publishProgress(c *clip) {
+	progress := r.onlineProgress(c)
+	for _, m := range r.members {
+		p := m.peer
+		if p == nil {
+			continue
+		}
+		if p.pendingProgress == nil {
+			p.pendingProgress = &progressUpdate{Type: "media_progress", Progress: make(map[string]map[string]float64)}
+			p.send(p.pendingProgress)
+		}
+		p.pendingProgress.Progress[c.ID] = progress
+	}
+}
+
 type snapshot struct {
+	Groups             []clipGroup `json:"groups"`
+	ArrangementVersion uint64      `json:"arrangementVersion"`
+	RejectedPairs      [][2]string `json:"rejectedPairs"`
+	NextClip           string      `json:"nextClip"`
+	PreloadOrder       []string    `json:"preloadOrder"`
+
+	StunURLs      []string       `json:"stunUrls"`
 	Strokes       []brushStroke  `json:"strokes"`
 	UploadFocus   string         `json:"uploadFocus"`
 	DownloadFocus string         `json:"downloadFocus"`
+	DrainUpload   bool           `json:"drainUpload,omitempty"`
+	DrainDownload bool           `json:"drainDownload,omitempty"`
 	Clips         []publicClip   `json:"clips"`
 	ActiveClip    string         `json:"activeClip"`
 	Playback      playbackState  `json:"playback"`
@@ -68,20 +120,29 @@ type snapshot struct {
 }
 
 type publicMember struct {
-	ID     string `json:"id"`
-	Name   string `json:"name"`
-	Color  string `json:"color"`
-	Online bool   `json:"online"`
+	RetryP2P bool   `json:"retryP2P,omitempty"`
+	P2P      bool   `json:"p2p"`
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Color    string `json:"color"`
+	Online   bool   `json:"online"`
 	// Pending marks an admitted seat that has not connected yet. It still
 	// counts toward maxMembers, so it is published to keep the seat count honest.
 	Pending bool `json:"pending"`
 }
 
 type room struct {
+	stunURLs                   []string
 	id, pass, host             string
 	members                    []*member // Admission order determines host succession.
 	active                     time.Time
 	clips                      []*clip
+	groups                     []clipGroup
+	arrangementVersion         uint64
+	rejectedPairs              [][2]string
+	nextClip                   string
+	usesArrangement            bool
+	storageBytes               int64
 	activeClip                 string
 	uploadFocus, downloadFocus transferFocus
 	playback                   playbackState
@@ -90,16 +151,21 @@ type room struct {
 }
 
 type server struct {
+	stunURLs                 []string
 	mu                       sync.Mutex // Serializes admission, presence changes and publication order.
+	admissionLimits          admissionLimits
 	rooms                    map[string]*room
 	root, key                string
 	now                      func() time.Time
 	sweepInterval            time.Duration
-	storageLimit             int64
+	limits                   storageLimits
 	storageBytes             int64
+	sourceBytes              map[netip.Addr]int64
 	retiredStorage           []retiredStorage
 	cleanupMu                sync.Mutex
 	uploadRoom, downloadRoom *room
+
+	slowUploadRoom, slowDownloadRoom *room
 }
 
 func secretEqual(a, b string) bool {
@@ -162,10 +228,7 @@ func (r *room) session(token string) *member {
 }
 
 func (r *room) remove(m *member) {
-	for _, clip := range r.clips {
-		delete(clip.Progress, m.ID)
-		delete(clip.deferred, m.ID)
-	}
+	r.resetTransfers(m)
 	if m.peer != nil {
 		m.peer.end(sessionEnded)
 	}
@@ -186,10 +249,18 @@ func (r *room) publish() {
 			}
 		}
 	}
+	r.broadcast(r.snapshot())
+}
+
+func (r *room) snapshot() snapshot {
 	state := snapshot{
-		Host: r.host, Members: make([]publicMember, 0, len(r.members)),
+		Groups: append([]clipGroup{}, r.groups...), ArrangementVersion: r.arrangementVersion,
+		RejectedPairs: append([][2]string{}, r.rejectedPairs...), NextClip: r.nextClip, PreloadOrder: r.preloadOrder(),
+		StunURLs: append([]string{}, r.stunURLs...),
+		Host:     r.host, Members: make([]publicMember, 0, len(r.members)),
 		Clips: r.snapshotClips(), ActiveClip: r.activeClip, Playback: r.playback,
 		UploadFocus: r.uploadFocus.id, DownloadFocus: r.downloadFocus.id,
+		DrainUpload: r.uploadFocus.draining, DrainDownload: r.downloadFocus.draining,
 		Strokes: r.snapshotStrokes(),
 	}
 	for _, m := range r.members {
@@ -198,7 +269,7 @@ func (r *room) publish() {
 		pm.Pending = !m.everConnected
 		state.Members = append(state.Members, pm)
 	}
-	r.broadcast(state)
+	return state
 }
 
 func (r *room) broadcast(update any) {
@@ -211,8 +282,8 @@ func (r *room) broadcast(update any) {
 
 func (s *server) destroyLocked(r *room) {
 	delete(s.rooms, r.id)
-	r.uploadFocus.assign("")
-	r.downloadFocus.assign("")
+	r.uploadFocus.assign("", time.Time{})
+	r.downloadFocus.assign("", time.Time{})
 	s.publishLocked(nil, false)
 	retired := retiredStorage{dir: filepath.Join(s.root, r.id), clips: r.clips}
 	for _, m := range r.members {
@@ -230,6 +301,12 @@ func (s *server) expireLocked(r *room, now time.Time) bool {
 		return true
 	}
 	changed := false
+	for _, c := range r.clips {
+		if !c.announceUntil.IsZero() && !now.Before(c.announceUntil) {
+			c.announceUntil = time.Time{}
+			changed = true
+		}
+	}
 	for i := len(r.members) - 1; i >= 0; i-- {
 		m := r.members[i]
 		if m.peer == nil && !now.Before(m.graceUntil) {
@@ -266,8 +343,24 @@ func (s *server) lockRoom(id string) *room {
 
 func (s *server) sweepLocked() {
 	now := s.now()
+	reschedule := false
 	for _, r := range s.rooms {
-		s.expireLocked(r, now)
+		if s.expireLocked(r, now) {
+			continue
+		}
+		// Reconsider stalled requests even without a competing room. Normal
+		// grant reassignment cancels an expired drain's HTTP reads/writes.
+		if r.uploadFocus.drainExpired(now) || r.downloadFocus.drainExpired(now) {
+			reschedule = true
+		}
+		if f := &r.downloadFocus; !f.draining && f.awaitingCommit && now.Sub(f.since) >= maxFirstChunkWait {
+			f.awaitingCommit = false
+			reschedule = true
+		}
+	}
+	if reschedule || len(s.rooms) > 1 {
+		// A peer that never starts a transfer cannot hold an idle lane.
+		s.publishLocked(nil, false)
 	}
 }
 

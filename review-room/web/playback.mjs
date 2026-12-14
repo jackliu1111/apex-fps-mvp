@@ -1,6 +1,15 @@
+export function formatTime(value, precise = false) {
+  const units = precise ? 1000 : 100;
+  const ticks = precise ? Math.round(value * units) : Math.floor(value * units);
+  const minutes = Math.floor(ticks / (60 * units));
+  const seconds = ((ticks % (60 * units)) / units).toFixed(precise ? 3 : 2);
+  return minutes + ":" + seconds.padStart(precise ? 6 : 5, "0");
+}
+
 const SOFT_DRIFT = 0.12;
 const HARD_DRIFT = 0.4;
 const RATE_ADJUSTMENT = 0.05;
+const MICROSECOND = 1e-6;
 
 function clampTime(time, duration) {
   return Math.max(0, Math.min(time, duration));
@@ -26,7 +35,13 @@ export function createPlaybackSync({player, now, onPlayError}) {
     const playing = state.state === "playing";
     if (playing && offset === undefined) return;
 
-    const target = targetTime(player.duration);
+    // Chromium truncates seek times to microseconds. At 2/30 s it can display
+    // the previous frame. Seek just inside the frame without changing the
+    // shared clock or accumulating an offset on subsequent steps.
+    const position = targetTime(player.duration);
+    const target = !playing && position > 0
+      ? Math.min(player.duration, position + 2 * MICROSECOND)
+      : position;
     const delta = target - player.currentTime;
     const drift = Math.abs(delta);
     const newSeek = state.version !== lastAppliedVersion && state.action === "seek";
@@ -36,7 +51,7 @@ export function createPlaybackSync({player, now, onPlayError}) {
       : state.playbackRate;
 
     if (!playing || target >= player.duration) player.pause();
-    if (precise && delta !== 0) player.currentTime = target;
+    if (precise && drift > MICROSECOND) player.currentTime = target;
     if (player.playbackRate !== rate) player.playbackRate = rate;
     needsInitialSeek = false;
     lastAppliedVersion = state.version;

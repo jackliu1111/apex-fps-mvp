@@ -18,6 +18,9 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	defer conn.CloseNow()
 	conn.SetReadLimit(64 * 1024)
 	var auth struct {
+		MediaDeltas   bool
+		RetryP2P      bool
+		P2P           *bool
 		Token         string
 		SourceClipIDs []string
 	}
@@ -41,14 +44,13 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	if m.peer != nil {
 		m.peer.end(socketReplaced)
 	}
-	p := &peer{updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
+	p := &peer{mediaDeltas: auth.MediaDeltas, legacy: auth.P2P == nil, updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
 	m.peer = p
+	m.RetryP2P = auth.RetryP2P
+	m.P2P = auth.P2P != nil && *auth.P2P
 	m.everConnected = true
+	r.resetTransfers(m)
 	r.setUploadSources(m, auth.SourceClipIDs)
-	for _, c := range r.clips {
-		delete(c.Progress, m.ID)
-		delete(c.deferred, m.ID)
-	}
 	s.publishLocked(r, false)
 	s.mu.Unlock()
 	defer func() {
@@ -56,6 +58,8 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		defer s.mu.Unlock()
 		if s.rooms[r.id] == r && r.session(auth.Token) == m && m.peer == p {
 			m.peer = nil
+			m.P2P = false
+			r.resetTransfers(m)
 			m.graceUntil = s.now().Add(reconnectGrace)
 			s.publishLocked(r, false)
 		}
@@ -84,6 +88,13 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		case <-readCtx.Done():
 			return
 		case state := <-p.updates:
+			if batch, ok := state.(*progressUpdate); ok {
+				s.mu.Lock()
+				if p.pendingProgress == batch {
+					p.pendingProgress = nil
+				}
+				s.mu.Unlock()
+			}
 			ctx, cancel := context.WithTimeout(readCtx, 5*time.Second)
 			err := wsjson.Write(ctx, conn, state)
 			cancel()

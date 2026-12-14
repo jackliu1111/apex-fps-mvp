@@ -81,8 +81,14 @@ func (r *room) applyPlaybackCommand(cmd roomCommand, now time.Time) string {
 		if cmd.Direction != -1 && cmd.Direction != 1 {
 			return "逐帧方向无效"
 		}
-		position = max(0, min(position+float64(cmd.Direction)/60, c.Duration))
-		p.FrameVersion++
+		rate := c.FrameRate
+		if rate == 0 {
+			rate = 60 // Legacy clients and files without usable track timing.
+		}
+		position = max(0, min(position+float64(cmd.Direction)/rate, c.Duration))
+		if position != p.MediaTime {
+			p.FrameVersion++
+		}
 	case "seek":
 		if cmd.MediaTime == nil || math.IsNaN(*cmd.MediaTime) || math.IsInf(*cmd.MediaTime, 0) {
 			return "播放时间无效"

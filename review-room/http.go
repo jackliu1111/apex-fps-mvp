@@ -93,6 +93,18 @@ func (s *server) createRoom(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	key := admissionKey{source: admissionSource(req)}
+	s.mu.Lock()
+	now := s.now()
+	wait := s.admissionLimits.create.retryAfter(key, now)
+	if wait == 0 {
+		s.admissionLimits.create.record(key, now)
+	}
+	s.mu.Unlock()
+	if wait > 0 {
+		rejectLimitedAdmission(w, wait)
+		return
+	}
 	if s.key != "" && !secretEqual(input.Key, s.key) {
 		reject(w, http.StatusForbidden, "建房密钥错误")
 		return
@@ -103,7 +115,7 @@ func (s *server) createRoom(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r := &room{
-		id: roomID, pass: randomPass(8),
+		id: roomID, pass: randomPass(8), stunURLs: s.stunURLs,
 		playback: playbackState{State: playbackPaused, PlaybackRate: 1},
 	}
 	s.mu.Lock()
@@ -121,12 +133,21 @@ func (s *server) joinRoom(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	pass := strings.TrimSpace(input.Pass)
+	source := admissionSource(req)
 	r := s.lockRoom(req.PathValue("id"))
 	if r == nil {
 		reject(w, http.StatusNotFound, "房间已销毁或不存在")
 		return
 	}
+	key := admissionKey{source: source, room: r.id}
+	now := s.now()
+	if wait := s.admissionLimits.passcode.retryAfter(key, now); wait > 0 {
+		s.mu.Unlock()
+		rejectLimitedAdmission(w, wait)
+		return
+	}
 	if !secretEqual(pass, r.pass) {
+		s.admissionLimits.passcode.record(key, now)
 		s.mu.Unlock()
 		reject(w, http.StatusForbidden, "房间口令错误")
 		return
@@ -160,11 +181,19 @@ func (s *server) leave(w http.ResponseWriter, req *http.Request) {
 	r.active = s.now()
 	if len(r.members) == 0 {
 		s.destroyLocked(r)
+		hasMedia := len(r.clips) > 0
 		s.mu.Unlock()
+		// Membership is already revoked. Slow media unlink must not delay
+		// the response past the browser's leave deadline. Keep cleanup in
+		// this handler and retain reservations until the final close.
+		w.WriteHeader(http.StatusNoContent)
+		if hasMedia {
+			_ = http.NewResponseController(w).Flush()
+		}
 		s.cleanupStorage()
-	} else {
-		s.publishLocked(r, false)
-		s.mu.Unlock()
+		return
 	}
+	s.publishLocked(r, false)
+	s.mu.Unlock()
 	w.WriteHeader(http.StatusNoContent)
 }
