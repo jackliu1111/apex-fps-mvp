@@ -183,7 +183,7 @@
 #room.file-drop #videoStage::after {
   content:"松开鼠标，上传到复盘房"; position:absolute; z-index:6; inset:10px;
   border:2px dashed var(--accent); border-radius:12px; pointer-events:none; display:grid;
-  place-items:center; background:#f7f9ffed; font-size:18px; font-weight:650; color:var(--text);
+  place-items:center; background:var(--drop-bg); font-size:18px; font-weight:650; color:var(--text);
 }
 @media(max-width:1050px) {
   .room-actions .wide-label { display:none; }

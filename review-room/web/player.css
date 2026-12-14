@@ -119,7 +119,8 @@ body.theater #room {height:100dvh;min-height:0}
 /* Only immersive video and the controls overlaid on it use a dark surface. */
 body.theater .review-main,.review-main:fullscreen {
   border:0;border-radius:0;background:#090a0e;color-scheme:dark;
-  --panel:#101218;--text:#fafaff;--muted:#c0c5d1;--ink:#fff;--on-ink:#171820;
+  --bg:#171a24;--panel:#101218;--border:#3a4052;--drop-bg:#0d111fed;
+  --text:#fafaff;--muted:#c0c5d1;--ink:#fff;--on-ink:#171820;
   --control:#252937;--hover:#363a4a;--line:#ffffff38;--accent:#b9c9ff;
   --wash:#314069;--green:#82e1bb;--warning:#ffbf96;
   color:var(--text);

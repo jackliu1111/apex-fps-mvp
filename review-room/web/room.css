@@ -2,7 +2,7 @@
   color-scheme:light; --bg:#fcfcfd; --panel:#fff; --line:#e1e4eb;
   --control:#f3f5f8; --hover:#ebedf3; --border:#cfd4df;
   --text:#1a1c23; --muted:#62697b; --ink:#191b22; --on-ink:#fff;
-  --accent:#3054dd; --wash:#edf1ff; --focus:#335bea20;
+  --accent:#3054dd; --wash:#edf1ff; --focus:#335bea20; --drop-bg:#f7f9ffed;
   --green:#16795c; --warning:#9c531c; --error:#b23130; --cursor:#ff895f;
   --gutter:clamp(18px,2.5vw,50px); --header:76px;
   font:14px/1.5 system-ui,-apple-system,"PingFang SC","Microsoft YaHei",sans-serif;

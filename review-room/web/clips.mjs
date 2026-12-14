@@ -402,6 +402,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     const feedback = byId("clipMessages");
     let index = 0;
     addStatus.hidden = false;
+    example.disabled = true;
     drop.classList.add("checking");
     try {
       while (pendingFiles.length && connected && !disposed) {
@@ -455,6 +456,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     addStatus.textContent = "";
     add.title = uploadTitle;
     add.style.removeProperty("--checked");
+    example.disabled = !connected || loadingExample;
   }
 
   add.onclick = () => picker.click();
@@ -477,7 +479,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     } finally {
       loadingExample = false;
       if (!disposed) {
-        example.disabled = false;
+        example.disabled = !connected || !!checking;
         setPlayer();
       }
     }
@@ -555,6 +557,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         }
       }
       choose.disabled = add.disabled = false;
+      example.disabled = loadingExample || !!checking;
       updatePeers();
       refreshRoutes();
       if (restart) worker?.postMessage({type: "resume"});
@@ -565,7 +568,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       receiving = "";
       stopPeers();
       network.stop();
-      choose.disabled = add.disabled = true;
+      choose.disabled = add.disabled = example.disabled = true;
       if (state) library.render(state, connected);
       planUploads();
       worker?.postMessage({type: "pause"});
