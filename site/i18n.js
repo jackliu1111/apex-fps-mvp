@@ -6,6 +6,8 @@ export const translations = {
     nav_portal: 'Portal',
     nav_analysis: 'Clip',
     nav_exports: 'Exports',
+    nav_room: 'Team review',
+    room_title: 'Open a review room in a new tab',
     session_notice: 'Re-import videos after refresh or close',
     session_notice_watching: 'Session only · Watch folder restores in 1 click',
     diagnostics_btn: 'Diagnostics',
@@ -261,6 +263,9 @@ export const translations = {
 
     // Exports section
     exports_heading: 'Export Tasks',
+    review_saved: 'Review with teammates',
+    review_saved_hint: 'In the room, choose saved clips from your output folder to share. Opening the room won’t upload any files.',
+    export_count_one: '1 batch',
     export_count: '{count} batches',
     choose_directory: 'Choose Output Folder',
     change_directory: 'Change Output Folder',
@@ -449,6 +454,7 @@ export const translations = {
     batch_empty: 'No export tasks yet.',
     batch_view_files: 'View clip files · {count}',
     batch_ranges_info: 'Submitted at {time} · Fixed ranges: {ranges} · {format} / {video} + {audio} · Source default audio',
+    batch_title_one: '{name} · 1 clip',
     batch_title_text: '{name} · {count} clips',
     batch_dest_dir: 'Save folder: {name}',
     batch_dest_awaiting: 'Save folder: Waiting for selection',
@@ -503,6 +509,8 @@ export const translations = {
     nav_portal: '官网入口',
     nav_analysis: '选片',
     nav_exports: '导出任务',
+    nav_room: '联机复盘',
+    room_title: '在新标签页打开复盘房',
     session_notice: '刷新或关闭后需重新导入录像',
     session_notice_watching: '仅保留本会话 · 监听目录刷新后可一键恢复',
     diagnostics_btn: '诊断',
@@ -758,6 +766,9 @@ export const translations = {
 
     // Exports section
     exports_heading: '导出任务',
+    review_saved: '与队友复盘',
+    review_saved_hint: '进入复盘房后，从输出目录手动选择要分享的已保存成片。打开房间不会自动上传文件。',
+    export_count_one: '1 个批次',
     export_count: '{count} 个批次',
     choose_directory: '选择输出目录',
     change_directory: '更换输出目录',
@@ -946,6 +957,7 @@ export const translations = {
     batch_empty: '尚无导出任务。',
     batch_view_files: '查看成片文件 · {count} 个',
     batch_ranges_info: '提交于 {time} · 固定请求范围：{ranges} · {format} / {video} + {audio} · 原片默认声音',
+    batch_title_one: '{name} · 1 段',
     batch_title_text: '{name} · {count} 段',
     batch_dest_dir: '保存目录：{name}',
     batch_dest_awaiting: '保存目录：等待选择',

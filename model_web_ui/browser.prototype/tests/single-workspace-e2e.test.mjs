@@ -500,6 +500,17 @@ function createSingleWorkspaceHarness({ durationByName = {}, pcmByName = {}, now
   };
 }
 
+async function feedScoredRecording(worklet, buckets, nowRef) {
+  // A live score window is at most 10 s, advanced on the worklet's 2 s hop.
+  const hopPairs = Math.round(2 / ENVELOPE_STEP_SECONDS);
+  for (let i = 0; i < buckets.length; i += hopPairs * 2) {
+    nowRef.value += 2_000;
+    worklet.emitEnvelope(buckets.subarray(i, i + hopPairs * 2));
+    worklet.emitWindow(new Float32Array(16000 * 10));
+    await new Promise(setImmediate);
+  }
+}
+
 test('Path A E2E: live monitor -> watch folder auto-intake exact conform with New badge (no focus/review switch) -> review -> isolated export increments saved count & suppresses self-ingestion', async (t) => {
   const nowRef = { value: 1_700_000_000_000 };
   const durationSec = 24;
@@ -538,13 +549,9 @@ test('Path A E2E: live monitor -> watch folder auto-intake exact conform with Ne
   const worklet = harness.audioHw.workletNodes[0];
   assert.ok(worklet);
 
-  // Feed 24s of envelope buckets and 2 inference windows into live monitor
   const liveStartMs = nowRef.value;
-  nowRef.value = liveStartMs + durationSec * 1000;
-  worklet.emitEnvelope(pattern.buckets, 0);
-  worklet.emitWindow(new Float32Array(16000 * 10));
-  await new Promise((r) => setTimeout(r, 20));
-  assert.ok(harness.bridge.getState().liveMonitor.inferenceCount >= 1);
+  await feedScoredRecording(worklet, pattern.buckets, nowRef);
+  assert.equal(harness.bridge.getState().liveMonitor.inferenceCount, durationSec / 2);
 
   // 4. External recorder saves matching recording in watch folder (lastModified = end of recording + 300ms write delay)
   const newRecording = makeFinalizedMp4('2026-11-26_15-20_Olympus_Win.mp4', {
@@ -687,10 +694,7 @@ test('Coarse-aligned conform -> right-header Re-analyze Offline replaces coarse 
   await harness.bridge.toggleLiveMonitor();
   const worklet = harness.audioHw.workletNodes[0];
   const liveStartMs = nowRef.value;
-  nowRef.value = liveStartMs + durationSec * 1000;
-  worklet.emitEnvelope(livePattern.buckets, 0);
-  worklet.emitWindow(new Float32Array(16000 * 10));
-  await new Promise((r) => setTimeout(r, 20));
+  await feedScoredRecording(worklet, livePattern.buckets, nowRef);
 
   const coarseFile = makeFinalizedMp4('coarse-match.mp4', {
     lastModified: liveStartMs + durationSec * 1000 + 250,

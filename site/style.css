@@ -160,7 +160,7 @@ strong { font-weight: 600; }
 }
 .brand-mark { width: 22px; height: 22px; fill: currentColor; stroke: none; }
 .navigation { display: flex; align-items: center; gap: 4px; white-space: nowrap; margin-right: auto; }
-.navigation .nav-portal-link {
+.navigation a {
   display: inline-flex;
   align-items: center;
   gap: 5px;
@@ -176,14 +176,14 @@ strong { font-weight: 600; }
   margin-right: 4px;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
-.navigation .nav-portal-icon {
+.navigation svg, #review-saved-link svg {
   width: 14px;
   height: 14px;
   stroke-width: 1.85;
   stroke-linecap: round;
   stroke-linejoin: round;
 }
-.navigation .nav-portal-link:hover {
+.navigation a:hover {
   background: var(--surface-low);
   border-color: var(--border);
   color: var(--text);
@@ -996,7 +996,7 @@ canvas { display: block; width: 100%; aspect-ratio: 16 / 9; }
 }
 @media (max-width: 1340px) {
   .header-inner { gap: 12px; padding-inline: 20px; }
-  .navigation button, .navigation .nav-portal-link { padding-inline: 10px; }
+  .navigation button, .navigation a { padding-inline: 10px; }
 }
 @media (max-width: 1024px) {
   .diag-toggle { width: 30px; padding: 0; }
@@ -1007,8 +1007,8 @@ canvas { display: block; width: 100%; aspect-ratio: 16 / 9; }
   .brand { gap: 6px; font-size: 13.5px; }
   .brand-badge { width: 24px; height: 24px; }
   .navigation { gap: 2px; }
-  .navigation .nav-portal-link { margin-right: 2px; }
-  .navigation button, .navigation .nav-portal-link { padding: 5px 10px; font-size: 12.5px; }
+  .navigation a { margin-right: 2px; }
+  .navigation button, .navigation a { padding: 5px 10px; font-size: 12.5px; }
   .lang-toggle { padding: 3px 9px; }
 }
 @media (max-width: 1100px) {
@@ -1040,8 +1040,8 @@ canvas { display: block; width: 100%; aspect-ratio: 16 / 9; }
   .intake-control { min-height: 34px; }
   .intake-control-main, .intake-caret { height: 32px; min-height: 32px; }
   .intake-mini-btn, .intake-live-action-btn { min-height: 32px; }
-  .navigation { margin-top: 2px; }
-  .navigation button { min-height: 40px; }
+  .navigation { margin-top: 2px; gap: 2px; justify-content: space-between; }
+  .navigation a, .navigation button { margin-right: 0; padding-inline: 6px; min-height: 40px; font-size: 13px; }
   main { padding: 16px 20px 22px; }
   h1 { font-size: 22px; }
   .page-heading { align-items: start; flex-direction: column; gap: 10px; margin-bottom: 14px; }

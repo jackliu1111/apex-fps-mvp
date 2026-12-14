@@ -23,10 +23,10 @@ import {
 } from '../../../site/recording-library-preview.mjs';
 import { translations, setLang } from '../../../site/i18n.js';
 
-test('merged 4-status model maps offline complete and exact conform both to ready, and coarse to conformed-coarse', () => {
-  assert.deepEqual(LIBRARY_STATUSES, ['unanalyzed', 'analyzing', 'ready', 'conformed-coarse']);
+test('library statuses merge exact and offline results into ready and keep failures distinct', () => {
+  assert.deepEqual(LIBRARY_STATUSES, ['unanalyzed', 'analyzing', 'ready', 'conformed-coarse', 'failed']);
 
-  // Both offline complete and exact conform MUST merge into 'ready' (no 5th badge)
+  // Both offline complete and exact conform MUST merge into 'ready'
   assert.equal(projectRecordingStatus('complete', null), 'ready');
   assert.equal(projectRecordingStatus('completed', null), 'ready');
   assert.equal(projectRecordingStatus('ready', null), 'ready');
@@ -43,11 +43,17 @@ test('merged 4-status model maps offline complete and exact conform both to read
   assert.equal(projectRecordingStatus('queued', null), 'analyzing');
   assert.equal(projectRecordingStatus('analyzing', null), 'analyzing');
 
-  // Idle / unanalyzed / stopped / failed -> unanalyzed
+  // Idle / unanalyzed / stopped -> unanalyzed
   assert.equal(projectRecordingStatus('unanalyzed', null), 'unanalyzed');
   assert.equal(projectRecordingStatus('idle', null), 'unanalyzed');
   assert.equal(projectRecordingStatus('stopped', null), 'unanalyzed');
-  assert.equal(projectRecordingStatus('failed', null), 'unanalyzed');
+
+  assert.equal(projectRecordingStatus('failed', null), 'failed');
+  assert.equal(projectRecordingStatus('error', null), 'failed');
+  const failed = projectRecordingLibrary({ records: [{ id: 'bad', status: 'failed', error: 'Unreadable file' }] });
+  assert.equal(failed.counts.failed, 1);
+  assert.equal(failed.counts.unanalyzed, 0);
+  assert.equal(failed.items[0].primaryAction, 'remove');
 });
 
 test('extractBasename strips Unix and Windows directory paths cleanly', () => {
@@ -263,6 +269,7 @@ test('projectRecordingLibrary projects workspace sources, runtime records, saved
     coarse: 1,
     analyzing: 1,
     unanalyzed: 1,
+    failed: 0,
   });
 
   // Topbar slots: watch directory stripped to basename ONLY
@@ -680,7 +687,7 @@ test('library preview harness provides pure mock snapshots across all scenarios 
 
   const mixed = createLibraryPreviewSnapshot('mixed');
   const statuses = new Set(mixed.items.map((item) => item.status));
-  assert.deepEqual([...statuses].sort(), [...LIBRARY_STATUSES].sort());
+  assert.deepEqual(statuses, new Set(['ready', 'conformed-coarse', 'analyzing', 'unanalyzed']));
   assert.equal(mixed.counts.ready >= 2, true);
   assert.equal(mixed.items.some((item) => item.exportedCount > 0), true);
 

@@ -1,10 +1,19 @@
 // Presentation only: counts come from recorded results, never from progress.
-export function batchSummary(batch) {
+export function batchSummary(batch, lang = 'zh') {
   const results = batch.clipResults || [];
   const completed = results.filter((result) => result.status === 'completed').length;
   const failed = results.filter((result) => result.status === 'failed').length;
+  if (lang === 'en') {
+    if (!results.length) return { text: `Completion details unavailable · ${batch.clips.length} total`, failed: 0 };
+    return { text: `Completed ${completed} / ${batch.clips.length}${failed ? ` · ${failed} failed` : ''}`, failed };
+  }
   if (!results.length) return { text: `${batch.clips.length} 段 · 完成明细未记录`, failed: 0 };
   return { text: `已完成 ${completed} / ${batch.clips.length} 段${failed ? ` · ${failed} 段失败` : ''}`, failed };
+}
+
+// A partial batch can contain saved clips, even if a later export failed.
+export function hasSavedClips(batches) {
+  return batches.some(batch => batch.outputs?.some(output => output.saved === true));
 }
 
 export function justCompleted(previous, next) {

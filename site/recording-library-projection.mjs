@@ -6,6 +6,7 @@ export const LIBRARY_STATUSES = Object.freeze([
   'analyzing',
   'ready',
   'conformed-coarse',
+  'failed',
 ]);
 
 const VALID_LIVE_STATUSES = new Set([

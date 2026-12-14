@@ -1,4 +1,5 @@
 {
+  "name": "apex-fps-mvp",
   "private": true,
   "type": "module",
   "devDependencies": {
@@ -9,6 +10,9 @@
     "zod": "^4.1.8"
   },
   "scripts": {
+    "serve": "python3 model_web_ui/browser.prototype/serve.py --port 8793",
+    "test:unit": "node --test model_web_ui/browser.prototype/tests/*.test.mjs site/tests/*.test.mjs",
+    "test:real": "node model_web_ui/browser.prototype/tests/verify-real-recording-export.cjs tests/fixtures/recordings-v1 --watch",
     "test:e2e": "e2e run"
   }
 }

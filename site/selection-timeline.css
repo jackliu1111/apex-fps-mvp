@@ -2801,8 +2801,9 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
     min-height: calc(100dvh - 54px);
     overflow: visible;
   }
-  #review-page[data-empty="true"] > .workspace {
-    display: none;
+  /* Let the page scroll as one column so the toolbar cannot clip the welcome actions. */
+  #review-page .review-welcome {
+    flex: 1 0 auto;
   }
   #review-page .workspace,
   #review-page .player-panel.review-workbench,

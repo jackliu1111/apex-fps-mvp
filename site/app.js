@@ -18,7 +18,7 @@ import {
   renderWorkspacePreviewCanvas,
 } from './split-workspace-preview.mjs';
 import { createSelectionTimeline, selectionWindow, syncReviewToolbarEmptyState } from './selection-timeline.mjs';
-import { batchSummary, justCompleted, taskFeedback, createFrameSignal } from './task-feedback.mjs';
+import { batchSummary, hasSavedClips, justCompleted, taskFeedback, createFrameSignal } from './task-feedback.mjs';
 import * as MB from '/assets/vendor/mediabunny.mjs';
 import { createReviewWorkspace } from './review-workspace.mjs';
 import { identifyFile } from './media-identity.mjs';
@@ -340,9 +340,13 @@ async function chooseOutputDirectory() {
   if (permission !== 'granted') permission = await selected.requestPermission({ mode: 'readwrite' });
   if (permission !== 'granted') throw new Error(t('err_dir_permission'));
   directoryHandle = selected;
+  renderOutputDirectory();
+  return selected;
+}
+function renderOutputDirectory() {
+  if (!directoryHandle) return;
   $('output-directory').textContent = t('output_dir_next', { name: directoryHandle.name });
   $('choose-directory').textContent = t('change_directory');
-  return selected;
 }
 async function submitExport() {
   const saved = source(), record = bindings.get(activeSourceId);
@@ -910,7 +914,8 @@ function renderExports() {
     failed: t('batch_failed'),
     interrupted: t('batch_interrupted')
   };
-  $('export-count').textContent = t('export_count', { count: view.batches.length });
+  $('export-count').textContent = t(view.batches.length === 1 ? 'export_count_one' : 'export_count', { count: view.batches.length });
+  $('review-saved').hidden = !hasSavedClips(view.batches);
   $('export-batches').querySelector('.empty-batches')?.remove();
   if (!view.batches.length && !$('export-batches').children.length) $('export-batches').append(element('p', t('batch_empty'), 'muted empty-batches'));
   for (const batch of view.batches) {
@@ -940,7 +945,7 @@ function renderExports() {
     const live = exportQueue.getBatch(batch.id);
     const completedNow = justCompleted(row.dataset.status, batch.status);
     row.dataset.status = batch.status;
-    const summary = batchSummary(batch);
+    const summary = batchSummary(batch, getLang());
     row.querySelector('.batch-summary').textContent = batch.status === 'awaiting-destination' ? t('batch_summary_awaiting', { summary: summary.text }) : summary.text;
     const failures = (batch.clipResults || []).filter((result) => result.status === 'failed');
     const attention = row.querySelector('.batch-attention');
@@ -951,7 +956,7 @@ function renderExports() {
     files.hidden = !(batch.outputs || []).length;
     files.querySelector('summary').textContent = t('batch_view_files', { count: (batch.outputs || []).length });
     if (completedNow) taskFeedback(row, 'completed');
-    row.querySelector('.batch-title').textContent = t('batch_title_text', { name: batch.source.name, count: batch.clips.length });
+    row.querySelector('.batch-title').textContent = t(batch.clips.length === 1 ? 'batch_title_one' : 'batch_title_text', { name: batch.source.name, count: batch.clips.length });
     row.querySelector('.batch-destination').textContent = batch.destination?.mode === 'directory' ? t('batch_dest_dir', { name: batch.destination.name }) : batch.status === 'awaiting-destination' ? t('batch_dest_awaiting') : t('batch_dest_unrecorded');
     if (live?.pendingDestination && live.pendingDestination.name !== batch.destination?.name) row.querySelector('.batch-destination').textContent += t('batch_dest_pending', { name: live.pendingDestination.name });
     row.querySelector('.batch-state').textContent = `${batchStatusMap[batch.status] || batch.status}${batch.status === 'running' ? ` · ${Math.round(batch.progress * 100)}%` : ''}${live?.waitingReason ? ` · ${live.waitingReason}` : ''}${batch.error ? ` · ${batch.error}` : ''}`;
@@ -970,7 +975,7 @@ function renderExports() {
     row.querySelector('.batch-start').textContent = bindings.has(batch.sourceId) ? t('batch_start_btn') : t('batch_resume_link_btn');
     row.querySelector('.batch-review').textContent = t('batch_back_review_btn');
     row.querySelector('.batch-details summary').textContent = t('batch_detail_summary');
-    const resultKey = JSON.stringify(batch.clipResults || []);
+    const resultKey = JSON.stringify([getLang(), batch.clipResults || []]);
     if (row.resultKey !== resultKey) {
       row.resultKey = resultKey;
       const labels = {
@@ -983,7 +988,7 @@ function renderExports() {
       };
       row.querySelector('.clip-outcomes').replaceChildren(...(batch.clipResults || []).map((result) => element('li', `${result.start.toFixed(2)}—${result.end.toFixed(2)} s · ${labels[result.status]}${result.error ? `: ${result.error}` : ''}`, 'clip-outcome')));
     }
-    const outputKey = JSON.stringify(batch.outputs || []);
+    const outputKey = JSON.stringify([getLang(), batch.outputs || []]);
     if (row.outputKey !== outputKey) {
       row.outputKey = outputKey; const outputList = row.querySelector('.batch-outputs'); outputList.replaceChildren();
       for (const output of batch.outputs || []) {
@@ -1480,6 +1485,7 @@ document.addEventListener('visibilitychange', () => {
 onLanguageChange(() => {
   readyNotifier.syncTitle();
   aimReviewModal?.syncLanguage();
+  renderOutputDirectory();
   render();
 });
 
