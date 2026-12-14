@@ -337,7 +337,10 @@ func TestEmbeddedEntryAndGateConfiguration(t *testing.T) {
 		if err != nil || cfg.KeyRequired != (key != "") {
 			t.Fatalf("config: %v, %v", cfg, err)
 		}
-		for _, path := range []string{"/?room=example", "/room.css", "/room.js", "/silence.wav"} {
+		for _, path := range []string{
+			"/?room=example", "/room.css", "/room.js", "/silence.wav",
+			"/arena.css", "/flow.js", "/preview.mjs", "/replay.mp4", "/replay-poster.jpg", "/replay-strip.jpg",
+		} {
 			resp, err := http.Get(f.url + path)
 			if err != nil {
 				t.Fatal(err)

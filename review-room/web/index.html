@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#101426">
+<meta name="theme-color" content="#fcfcfd">
 <title>联机复盘房 · Apex Local Cut</title>
 <link rel="icon" href="/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/room.css">
@@ -14,7 +14,7 @@
 <link rel="stylesheet" href="/arrangement.css">
 <script type="module" src="/room.js"></script>
 </head>
-<body>
+<body class="lobby">
 <header class="topbar">
   <a class="brand" id="portal" href="https://www.fpslocalcut.top/landing.html" target="_blank" rel="noopener noreferrer">
     <img src="/mark.svg" width="31" height="31" alt=""><span>Apex Local Cut</span>
@@ -35,20 +35,35 @@
 </header>
 <main>
 <section id="entry" hidden>
-  <div class="arena" aria-hidden="true">
-    <div class="arena-scene">
-      <i class="ring-light"></i>
-      <i class="lane-light"></i>
-      <i class="sparks"></i>
-    </div>
-  </div>
   <div class="cover">
     <div class="cover-copy">
-      <div class="eyebrow"><span></span> TEAM REVIEW</div>
-      <h1>和队友一起<br>回看关键一刻<span>。</span></h1>
-      <p>原画同步播放，慢放看细节，暂停画重点。</p>
+      <h1>和队友一起回看关键帧</h1>
+      <p>同步播放录像，慢放或逐帧查看，暂停时一起圈出细节。</p>
     </div>
-    <div class="cover-caption"><i data-icon="users"></i>最多 6 人 <b></b> <i data-icon="film"></i>单片段最大 2 GB</div>
+    <figure class="tour" aria-label="联机复盘示例">
+      <div class="tour-picture">
+        <video id="preview" playsinline muted preload="none" poster="/replay-poster.jpg" disablepictureinpicture aria-hidden="true"></video>
+        <svg id="demoInk" viewBox="0 0 960 540" aria-hidden="true">
+          <path pathLength="1" d="M571 105 C509 68 447 109 445 173 S532 252 579 217 C636 173 610 98 534 95"/>
+          <path pathLength="1" d="M342 346 Q398 319 453 324 T550 311"/>
+        </svg>
+        <span class="ink-label first" aria-hidden="true">小林</span>
+        <span class="ink-label second" aria-hidden="true">小北</span>
+        <span class="example-label">复盘示例</span>
+      </div>
+      <div class="tour-transport">
+        <button type="button" id="previewToggle" aria-label="播放示例"><i data-icon="play"></i></button>
+        <div class="tour-track">
+          <input id="previewSeek" type="range" aria-label="示例播放进度" min="0" max="6.8" value="0" step="0.01">
+        </div>
+        <span id="previewClock">00:00</span>
+      </div>
+    </figure>
+    <div class="chapters" role="group" aria-label="选择示例演示内容">
+      <button type="button" data-scene="play"><i data-icon="users"></i>同步播放</button>
+      <button type="button" data-scene="slow"><i data-icon="strip"></i>0.5× 慢放</button>
+      <button type="button" data-scene="draw"><i data-icon="brush"></i>暂停标注</button>
+    </div>
   </div>
   <div class="admission">
     <form id="entryForm">
@@ -57,15 +72,16 @@
         <a href="/?join=1" id="joinTab">加入复盘房</a>
       </div>
       <h2 id="title" class="sr-only">创建复盘房</h2>
+      <p class="entry-hint" id="entryHint"></p>
       <label>昵称<input id="name" required maxlength="32" autocomplete="nickname" placeholder="队友怎么称呼你？"></label>
       <label id="keyField" hidden>建房密钥<input id="key" type="password" autocomplete="off" placeholder="输入管理员提供的密钥"></label>
       <label id="inviteField" hidden>邀请链接<input id="roomLink" spellcheck="false" autocomplete="off" placeholder="粘贴队友发来的邀请信息"></label>
-      <label id="passField" hidden>房间口令<input id="pass" autocomplete="off" spellcheck="false" placeholder="输入队友分享的口令"></label>
+      <label id="passField" hidden>房间口令<input id="pass" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入队友分享的口令"></label>
       <label class="direct-choice"><input type="checkbox" id="directEnabled" checked>优先使用 P2P 直连</label>
-      <p class="direct-info">直连会向队友和 STUN 服务提供网络地址。直连失败时，缺失的分片会由腾讯云中转。取消勾选可仅使用中转。</p>
+      <p class="direct-info">直连会向队友和 STUN 服务提供网络地址，失败时自动中转。取消勾选则仅使用中转。</p>
       <p id="entryError" class="error" role="alert" hidden></p>
       <button id="submit" class="primary">创建房间</button>
-      <p class="privacy"><i data-icon="shield"></i><span>仅分享你主动添加的视频。全员离开或连续一小时无操作后，服务器清理房间文件。</span></p>
+      <p class="privacy"><i data-icon="shield"></i><span>仅分享你主动添加的录像。全员离开或空闲 1 小时后，服务器自动清理房间文件。</span></p>
     </form>
   </div>
 </section>
@@ -81,27 +97,33 @@
         <button id="shortcuts" class="subtle" aria-label="快捷键" title="快捷键 (?)" aria-haspopup="dialog"><i data-icon="keyboard"></i></button>
       </div>
       <div class="video-stage" id="videoStage">
-        <div class="arena" aria-hidden="true">
-          <div class="arena-scene">
-            <i class="ring-light"></i>
-            <i class="lane-light"></i>
-            <i class="sparks"></i>
-          </div>
-        </div>
         <video hidden playsinline preload="auto" id="player" src="/silence.wav"></video>
         <canvas id="brushCanvas" aria-hidden="true"></canvas>
         <div id="emptyStage">
-          <div class="drop-art"><i data-icon="film"></i><i data-icon="play"></i></div>
-          <h2 id="emptyTitle">拖入视频，开始复盘</h2>
+          <div id="team" role="group" aria-label="房间成员">
+            <button id="inviteSeat" aria-label="邀请新成员" aria-haspopup="dialog">
+              <span class="avatar"><i data-icon="plus"></i></span>邀请
+            </button>
+          </div>
+          <h2 id="emptyTitle">拖入录像，开始复盘</h2>
           <p id="emptyHint">MP4、MKV 或 WebM · 每段不超过 2 GB</p>
-          <button id="chooseVideo" class="primary"><i data-icon="upload"></i><span>上传录像</span></button>
+          <div class="stage-actions">
+            <button id="chooseVideo" class="primary"><i data-icon="upload"></i><span>上传录像</span></button>
+            <button id="addExample" title="把内置的 6.8 秒样片分享给房间成员"><i data-icon="film"></i>添加示例片段</button>
+          </div>
         </div>
         <div id="mediaStatus" hidden>
           <div class="receive-heading"><strong id="receiveStage"></strong><b id="receivePercent"></b></div>
           <p id="receiveSource"></p>
-          <progress id="receiveMeter" aria-label="已接收" max="1" value="0"></progress>
+          <div class="receive-track">
+            <progress id="receiveMeter" aria-label="已接收" max="1" value="0"></progress>
+            <canvas id="flow" aria-hidden="true" hidden></canvas>
+          </div>
           <div class="receive-heading"><span id="receiveBytes"></span><span id="receiveETA"></span></div>
-          <p id="receiveCache"></p>
+          <div class="receive-foot">
+            <p id="receiveCache"></p>
+            <button type="button" id="motion" class="subtle" hidden><i data-icon="pause"></i><span>暂停动效</span></button>
+          </div>
           <button id="retryCache" class="primary" hidden>重试缓存</button>
         </div>
         <div class="audio-banner" id="audioWarning" hidden><button type="button" id="unlockAudio"><i data-icon="volume"></i>解锁有声播放</button></div>
@@ -196,7 +218,7 @@
           <div class="arr-welcome" id="queueEmpty">
             <i data-icon="groups"></i>
             <h3>还没有录像</h3>
-            <p>先建组，再拖入队友的录像。</p>
+            <p>所有人都能添加录像。添加后可在这里分组、排序和切换片段。</p>
           </div>
           <p id="filterEmpty" hidden></p>
         </div>
@@ -224,6 +246,7 @@
   </div>
   <footer><span class="connection"><b></b><span id="connection">连接中</span></span>
     <span id="syncSummary"></span>
+    <span role="status" id="presenceEvent"></span>
     <button type="button" class="subtle" id="network" aria-haspopup="dialog" title="查看传输路径与速度">
       <i data-icon="signal"></i><span id="networkMode">等待队友</span>
       <span id="transferSpeed"></span>
