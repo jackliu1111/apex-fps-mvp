@@ -65,9 +65,9 @@ function seat(t, memberId, options = {}) {
   };
 }
 
-async function pair(t, file = new Blob(["content"])) {
+async function pair(t, file = new Blob(["content"]), options = {}) {
   const getSource = id => id === "video" && {file, chunkSize: CHUNK};
-  const a = seat(t, "A", {getSource}), b = seat(t, "B", {getSource});
+  const a = seat(t, "A", {getSource,...options}), b = seat(t, "B", {getSource});
   await flush();
   b.signal(a.sent[0].signal);
   await flush();
@@ -435,4 +435,22 @@ test("first ICE timeout gets a bounded second chance while relay remains availab
   await flush();
   t.mock.timers.tick(60000);
   assert.equal(a.connections.length, 2, "no repeated probes after an initial failure");
+});
+
+test("intentional upload pause survives the direct idle deadline without reporting a missing file", async t => {
+  t.mock.timers.enable({apis:["Date","setTimeout"]});
+  let paused=true;
+  const {a,b,left}=await pair(t,undefined,{isUploadPaused:()=>paused});
+  const pending=b.request(0);
+  for(let i=0;i<22;i++){
+    await flush();
+    t.mock.timers.tick(500);
+  }
+  assert.equal(left.frames.length,0);
+  assert.equal(b.status(),"direct");
+  paused=false;
+  await flush();
+  t.mock.timers.tick(500);
+  assert.equal(new TextDecoder().decode(await pending),"content");
+  assert.equal(a.status(),"direct");
 });

@@ -38,6 +38,9 @@ async function synchronized(label, predicate) {
 }
 async function join(name, url = base.href, pass = "") {
   const page = await browser.newPage({viewport: {width: 1440, height: 900}, timezoneId: "Asia/Shanghai"});
+  // Exercise the HTML file input through both visible openers. Playwright's
+  // filechooser event does not intercept the native File System Access picker.
+  await page.addInitScript(() => { delete window.showOpenFilePicker; });
   const client = {page};
   clients.push(client);
   page.setDefaultTimeout(20000);

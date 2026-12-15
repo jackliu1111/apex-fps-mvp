@@ -73,9 +73,13 @@ def report_assets(assets, stream, model_assets=MODEL_ASSETS):
 class StaticServer(ThreadingHTTPServer):
     # A cold workspace loads many ES modules together, including during a reload.
     request_queue_size = socket.SOMAXCONN
+    daemon_threads = True
 
 
 class StaticHandler(SimpleHTTPRequestHandler):
+    # Reuse persistent HTTP/1.1 connections so cold ES module bursts do not
+    # exhaust Windows ephemeral loopback buffers (net::ERR_NO_BUFFER_SPACE).
+    protocol_version = 'HTTP/1.1'
     # Module loading requires JavaScript MIME even on hosts with custom file associations.
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map,
                       '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm'}
@@ -117,7 +121,7 @@ class StaticHandler(SimpleHTTPRequestHandler):
         self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
         self.send_header('Cross-Origin-Embedder-Policy', 'require-corp')
         self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; media-src 'self' blob:; img-src 'self' blob: data:; style-src 'self'; connect-src 'self'; object-src 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; media-src 'self' blob:; img-src 'self' blob: data:; style-src 'self'; connect-src 'self' https://review.fpslocalcut.top wss://review.fpslocalcut.top https://www.fpslocalcut.top:8443 wss://www.fpslocalcut.top:8443 http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; object-src 'none'")
         super().end_headers()
 
     def list_directory(self, path):

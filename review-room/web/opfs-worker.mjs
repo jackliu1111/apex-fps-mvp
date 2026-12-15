@@ -175,6 +175,7 @@ function measureDownload(stream, receive) {
 }
 
 let initialized, store;
+let downloadRateBytesPerSec = 0;
 self.onmessage = async ({data}) => {
   try {
     if (data.type === "direct_progress") {
@@ -197,7 +198,8 @@ self.onmessage = async ({data}) => {
           onReceive: (id, sample, timing) => self.postMessage({type: "received", id, ...sample, timing}),
           async fetchChunk(clip, index, signal, receive) {
             if (clip.route === "direct") return readDirect(clip, index, signal, receive);
-            const response = await fetch(`/api/rooms/${session.room}/clips/${clip.id}/chunks/${index}`, {
+            const rateQuery = downloadRateBytesPerSec > 0 ? `?rate=${Math.round(downloadRateBytesPerSec)}` : "";
+            const response = await fetch(`/api/rooms/${session.room}/clips/${clip.id}/chunks/${index}${rateQuery}`, {
               signal, headers: {Authorization: "Bearer " + session.token},
             });
             if (!response.ok) throw new Error(`分片下载失败 (${response.status})`);
@@ -218,6 +220,14 @@ self.onmessage = async ({data}) => {
       case "state":
         if (Number.isInteger(data.limit)) pipeline.setConcurrency(data.limit);
         pipeline.update(data.clips, new Set(data.localIds), data);
+        break;
+      case "rate_control":
+        downloadRateBytesPerSec = Math.max(0, Number(data.downloadBytesPerSec) || 0);
+        pipeline.setRateControl({
+          concurrency: downloadRateBytesPerSec > 0 ? 1 : 4,
+          pauseAutoDownload: !!data.pauseAutoDownload,
+          manualIds: data.manualIds || [],
+        });
         break;
       case "retry":
         pipeline.retry(data.id);

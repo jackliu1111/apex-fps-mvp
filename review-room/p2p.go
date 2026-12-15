@@ -140,11 +140,16 @@ func (r *room) signal(sender *member, cmd roomCommand, now time.Time) {
 // reconnect will discover its own current OPFS bitmap and request new gaps.
 func (r *room) resetTransfers(m *member) {
 	for _, c := range r.clips {
+		if !m.ingest {
+			c.purgeAt = time.Time{}
+		}
 		delete(c.Progress, m.ID)
 		delete(c.Routes, m.ID)
+		delete(c.paused, m.ID)
 		delete(c.deferred, m.ID)
 		delete(c.requests, m.ID)
-		if c.Uploader == m.ID {
+		if c.isSourceOwner(m) {
+			c.activeRestorer = ""
 			c.HasSource = false
 			c.announceUntil = time.Time{}
 		}
@@ -192,7 +197,7 @@ func (r *room) refreshRelayNeeds() {
 		}
 		clear(c.RelayNeeded)
 		for _, m := range r.members {
-			if m.peer == nil || c.Progress[m.ID] >= 1 || c.deferred[m.ID] ||
+			if m.peer == nil || c.Progress[m.ID] >= 1 || c.paused[m.ID] || c.deferred[m.ID] ||
 				(m.ID == c.Uploader && (c.HasSource || !c.fullyUploaded())) {
 				continue
 			}

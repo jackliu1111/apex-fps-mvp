@@ -86,9 +86,10 @@ export function memberTransfer(clip, member, {available, downloading, connected,
   const progress = clip.progress[member.id] || 0;
   const bytes = Math.round(clip.size * progress);
   if (!connected) return {status: "等待重连"};
-  if (original || (member.id === clip.uploader && clip.hasSource)) return {status: "本地原文件", ready: true};
+  if (original || (member.id === (clip.sender ?? clip.uploader) && clip.hasSource && (clip.sender == null || progress === 1))) return {status: "本地原文件", ready: true};
   if (cached || progress === 1) return {status: "本地缓存", ready: true};
   if (deferred) return {status: "缓存空间不足"};
+  if (clip.cloudPurged) return {status: "中转缓存已清理（待补传）", bytes};
   if (clip.interrupted && member.id === clip.uploader) return {status: "待重选原文件"};
   if (clip.interrupted && bytes >= available) return {status: "上传中断", bytes};
   if (clip.preferDirect) {

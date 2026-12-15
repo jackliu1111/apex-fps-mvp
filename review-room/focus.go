@@ -89,7 +89,7 @@ func (c *clip) fullyUploaded() bool {
 // Source availability is independent of whether any peer needs cloud bytes.
 // Disconnecting and replacing an uploader's socket clears HasSource.
 func (r *room) interrupted(c *clip) bool {
-	if c.removing || c.HasSource || !c.announceUntil.IsZero() || c.fullyUploaded() {
+	if c.removing || c.CloudPurged || c.HasSource || !c.announceUntil.IsZero() || c.fullyUploaded() {
 		return false
 	}
 	if !c.PreferDirect {
@@ -101,7 +101,7 @@ func (r *room) interrupted(c *clip) bool {
 }
 
 func (r *room) canUpload(c *clip) bool {
-	if c.removing || !c.HasSource {
+	if c.removing || c.CloudPurged || !c.HasSource {
 		return false
 	}
 	for index, ready := range c.Ready {
@@ -113,7 +113,7 @@ func (r *room) canUpload(c *clip) bool {
 }
 
 func (r *room) needsDownload(c *clip, foreground, uploading bool) bool {
-	if c.removing {
+	if c.removing || c.CloudPurged {
 		return false
 	}
 	target := 1.0
@@ -129,8 +129,8 @@ func (r *room) needsDownload(c *clip, foreground, uploading bool) bool {
 		target = float64(available) / float64(c.Size)
 	}
 	for _, m := range r.members {
-		skipOwner := m.ID == c.Uploader && (!complete || c.HasSource)
-		if m.peer == nil || skipOwner || (!foreground && c.deferred[m.ID]) {
+		skipOwner := c.isSourceOwner(m) && (c.HasSource || !complete && !c.Recoverable)
+		if m.peer == nil || c.paused[m.ID] || skipOwner || (!foreground && c.deferred[m.ID]) {
 			continue
 		}
 		if c.PreferDirect && !m.peer.legacy {
@@ -357,10 +357,10 @@ func (f *transferFocus) grant(r *room, regular, protected focusTarget, now time.
 		f.drainSince = now
 	}
 	f.draining = target.drain
-	used := map[string]bool{r.clip(f.id).Uploader: true}
+	used := map[string]bool{r.clip(f.id).laneOwner(): true}
 	keep := make(map[string]bool)
 	for c := range r.preloads {
-		if used[c.Uploader] || c.removing {
+		if used[c.laneOwner()] || c.removing {
 			continue
 		}
 		if f == &r.uploadFocus {
@@ -373,7 +373,7 @@ func (f *transferFocus) grant(r *room, regular, protected focusTarget, now time.
 				continue
 			}
 		}
-		used[c.Uploader] = true
+		used[c.laneOwner()] = true
 		keep[c.ID] = true
 		if f.extra[c.ID] == nil {
 			lane := &transferFocus{}
@@ -397,6 +397,9 @@ func (f *transferFocus) grant(r *room, regular, protected focusTarget, now time.
 func (s *server) publishLocked(updated *room, preempt bool) {
 	if updated != nil {
 		updated.refreshRelayNeeds()
+		for _, c := range updated.clips {
+			s.refreshAutoPurgeLocked(updated, c, s.now())
+		}
 	}
 	var preferred *room
 	if preempt {

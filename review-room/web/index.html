@@ -250,8 +250,9 @@
   <footer><span class="connection"><b></b><span id="connection">连接中</span></span>
     <span id="syncSummary"></span>
     <span role="status" id="presenceEvent"></span>
-    <button type="button" class="subtle" id="network" aria-haspopup="dialog" title="查看传输路径与速度">
+    <button type="button" class="subtle" id="network" aria-haspopup="dialog" title="查看传输路径、速度与限速设置">
       <i data-icon="signal"></i><span id="networkMode">等待队友</span>
+      <span id="rateControlBadge" class="rate-badge" hidden></span>
       <span id="transferSpeed"></span>
       <span class="server-ping" title="到房间服务的往返延迟">服务器 <span id="latency">测速中</span></span>
     </button>
@@ -265,6 +266,37 @@
   <div class="dialog-head"><h2 id="networkTitle">传输与连接</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
   <label class="direct-choice"><input type="checkbox" id="useDirect">优先使用 P2P 直连</label>
   <p class="hint">直连会向队友和 STUN 服务提供网络地址。关闭后只用腾讯云中转。切换时保留已缓存的分片。</p>
+  <h3>传输流控（本机生效，防抢占游戏资源）</h3>
+  <div class="rate-control-grid">
+    <label class="rate-row">
+      <span>下载限速</span>
+      <span class="rate-inputs">
+        <select id="downloadRatePreset" aria-label="下载限速">
+          <option value="0">不限速</option>
+          <option value="10">10 MB/s</option>
+          <option value="5">5 MB/s</option>
+          <option value="2">2 MB/s</option>
+          <option value="custom">自定义</option>
+        </select>
+        <input id="downloadRateCustom" type="number" min="0.25" max="200" step="0.25" value="2" aria-label="自定义下载限速 MB/s" hidden>
+      </span>
+    </label>
+    <label class="direct-choice"><input type="checkbox" id="pauseAutoDownload">暂停后台自动下载（游戏中免打扰，仍可手动点选拉取）</label>
+    <label class="rate-row">
+      <span>上传限速</span>
+      <span class="rate-inputs">
+        <select id="uploadRatePreset" aria-label="上传限速">
+          <option value="0">不限速</option>
+          <option value="10">10 MB/s</option>
+          <option value="5">5 MB/s</option>
+          <option value="2">2 MB/s</option>
+          <option value="custom">自定义</option>
+        </select>
+        <input id="uploadRateCustom" type="number" min="0.25" max="200" step="0.25" value="2" aria-label="自定义上传限速 MB/s" hidden>
+      </span>
+    </label>
+    <label class="direct-choice"><input type="checkbox" id="pauseUpload">暂停上传（让出上行带宽）</label>
+  </div>
   <h3>与队友的连接</h3>
   <p id="noPeers" class="hint">等待队友加入</p>
   <ul id="peerRoutes"></ul>

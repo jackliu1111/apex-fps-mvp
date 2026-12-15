@@ -238,6 +238,7 @@ async function mixed(browser, base, size) {
     await until("all three local files", async () => (await Promise.all(pages.map(page =>
       page.locator("#player").evaluate(v => v.readyState >= 2)))).every(Boolean));
     phase = "mixed routes";
+    console.log("Mixed chunks", {puts:h.puts, gets:c.gets, ready:h.room.clips[0].ready});
     const expected = h.room.clips[0].ready.map((_, i) => i);
     assert.equal(p.gets.length, 0);
     assert.equal(p.needs.size, 0);
@@ -317,6 +318,11 @@ async function scenario(browser, edge, base, size, kind) {
       await guest.waitForFunction(() => document.hidden, null, {polling: 200});
       console.log("Receiver visibility", await guest.evaluate(() => document.visibilityState));
     }
+    if (kind === "direct" && !switching && !edge) {
+      await host.click("#network");
+      await host.check("#pauseUpload");
+      await host.click("#networkDialog [data-close]");
+    }
     phase = "add the fixture";
     assert(new URL(host.url()).origin === base && new URL(guest.url()).origin === base, "Unexpected origin");
     await host.locator("#clipPicker").setInputFiles(fixture);
@@ -338,6 +344,19 @@ async function scenario(browser, edge, base, size, kind) {
     const clip = g.room.clips[0];
     assert(clip.size === size && clip.chunkSize === chunkSize, "Unexpected clip size or chunk size");
     assert(clip.preferDirect, "The clip should request direct transfer");
+    if (kind === "direct" && !switching && !edge) {
+      // Outlast the protocol's eight-second no-progress deadline.
+      await sleep(9000);
+      await waitMode(pages,direct);
+      assert.equal(h.puts.length,0);
+      assert.equal(g.gets.length,0);
+      const guestId=g.room.members.find(m=>m.name==="Guest").id;
+      assert.equal(g.room.clips[0].progress[guestId] || 0,0);
+      await host.click("#network");
+      await host.uncheck("#pauseUpload");
+      await host.click("#networkDialog [data-close]");
+      console.log("PASS intentional P2P pause without relay or false readiness");
+    }
     if (switching) {
       const quota = await guest.evaluate(async () => (await navigator.storage.estimate()).quota);
       console.log("Registered", size, "bytes,", clip.ready.length, "chunks, OPFS quota",quota);

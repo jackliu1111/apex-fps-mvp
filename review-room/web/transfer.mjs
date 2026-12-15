@@ -10,6 +10,7 @@ export function createChunkQueue(limit, run, onError) {
   let desired = new Map();
   const running = new Map();
   const retries = new Map();
+  const attempts = new Map();
 
   function pump() {
     for (const [key, job] of desired) {
@@ -20,10 +21,17 @@ export function createChunkQueue(limit, run, onError) {
         try {
           controller.signal.throwIfAborted();
           await run(job, controller.signal);
+          attempts.delete(key);
           if (!controller.signal.aborted) desired.delete(key);
         } catch (error) {
           if (!controller.signal.aborted && desired.has(key)) {
-            onError(job, error);
+            const attempt = (attempts.get(key) || 0) + 1;
+            attempts.set(key,attempt);
+            if (onError(job, error, attempt) === false) {
+              attempts.delete(key);
+              desired.delete(key);
+              return;
+            }
             retries.set(key, setTimeout(() => {
               retries.delete(key);
               pump();
@@ -40,6 +48,7 @@ export function createChunkQueue(limit, run, onError) {
 
   function update(jobs, finishRunning) {
     desired = new Map(jobs);
+    for (const key of attempts.keys()) if (!desired.has(key)) attempts.delete(key);
     for (const [key, {controller, job}] of running) {
       if (!desired.has(key) && !finishRunning?.(job)) controller.abort();
     }
@@ -75,6 +84,10 @@ export function createChunkQueue(limit, run, onError) {
 export function createDownloadPipeline({store, fetchChunk, onReceive = () => {}, onProgress, onFile, onError, onEvict = () => {}, onRelayNeed = () => {}}) {
   let paused = false;
   let closed = false;
+  let budgetLimit = 4;
+  let rateLimit = 4;
+  let autoDownloadPaused = false;
+  let manualPullIds = new Set();
   let active = "", focus = "", parallel = [], drain = false, recovering, storageVersion = 0;
   const evicted = new Set();
   const entries = new Map();
@@ -235,13 +248,17 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
     clearTimeout(entry.finalizeRetry);
   }
 
+  function allowDownload(id) {
+    return !autoDownloadPaused || manualPullIds.has(id);
+  }
+
   // A direct clip may have no server chunks. Only ask the relay for holes
   // in our durable bitmap, including after a transport change or reload.
   function updateRelay(entry) {
     const {clip} = entry;
     if (!clip.preferDirect) return;
     const indices = [];
-    if (!paused && !closed && entry.cache && !entry.blocked && clip.route === "relay") {
+    if (!paused && !closed && entry.cache && !entry.blocked && clip.route === "relay" && allowDownload(clip.id)) {
       clip.ready.forEach((_, i) => { if (!entry.ready[i]) indices.push(i); });
     }
     const signature = indices.join(",");
@@ -265,7 +282,7 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
     const lanes = [];
     for (const id of new Set([focus, ...parallel])) {
       const entry = entries.get(id);
-      if (paused || !entry?.cache || entry.complete || entry.blocked) continue;
+      if (paused || !entry?.cache || entry.complete || entry.blocked || entry.clip.cloudPurged || !allowDownload(id)) continue;
       const batch = [];
       entry.clip.ready.forEach((ready, index) => {
         const available = entry.clip.route === "direct" || (entry.clip.route !== "connecting" && ready);
@@ -282,7 +299,7 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
     // On a background reorder the bounded set of outstanding direct reads
     // can finish. Never keep a removed clip, a revoked relay lease, or a
     // stale transport alive. Foreground seeks still take over immediately.
-    queue.update(jobs, job => !paused && !closed && focus !== active && job.route === "direct" &&
+    queue.update(jobs, job => !paused && !closed && allowDownload(job.entry.clip.id) && focus !== active && job.route === "direct" &&
       job.entry.clip.route === "direct" && entries.get(job.entry.clip.id) === job.entry && !job.entry.blocked);
   }
 
@@ -410,7 +427,7 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
         open(existing);
         continue;
       }
-      if (evicted.has(clip.id) || (!clip.preferDirect && !clip.ready.some(Boolean))) continue;
+      if (evicted.has(clip.id) || (!clip.preferDirect && !clip.recoverable && !clip.cloudPurged && !clip.ready.some(Boolean))) continue;
       const entry = {clip, cache: null, ready: [], partial: new Map(), complete: false};
       entries.set(clip.id, entry);
       open(entry);
@@ -418,9 +435,23 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
     plan();
   }
 
+  function applyLimit() {
+    if (!closed) queue.setLimit(Math.min(budgetLimit, rateLimit));
+  }
+
   return {
     update,
-    setConcurrency(limit) { if (!closed) queue.setLimit(limit); },
+    setConcurrency(limit) {
+      budgetLimit = Math.max(1, Math.floor(limit) || 1);
+      applyLimit();
+    },
+    setRateControl({concurrency = 4, pauseAutoDownload = false, manualIds = []} = {}) {
+      autoDownloadPaused = !!pauseAutoDownload;
+      manualPullIds = new Set(manualIds);
+      rateLimit = Math.max(1, Math.floor(concurrency) || 1);
+      applyLimit();
+      plan();
+    },
     retry(id) { unblock(id); plan(); },
     pause() { paused = true; plan(); },
     resume() { if (!closed) { paused = false; plan(); } },

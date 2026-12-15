@@ -39,6 +39,9 @@ import {
 } from './background-readiness-controller.mjs';
 import { createDiagnosticLog, collectDiagnostics, copyTextToClipboard } from './diagnostics.mjs';
 import { createAimReviewModal } from './aim-review-modal.mjs';
+import { createUploadStager } from './room-upload-staging.mjs';
+import { createRoomUploadQueue } from './room-upload-queue.mjs';
+import { mountRoomUploadUI } from './room-upload-ui.mjs';
 
 const $ = (id) => document.getElementById(id);
 const syncAimReviewButton = (expanded) => {
@@ -281,13 +284,14 @@ const player = createSourcePlayer({ MB, canvas: $('source-canvas'), onState(next
 } });
 
 let outputSettings = DEFAULT_EXPORT_SETTINGS;
+const browserConverter = createBrowserConverter({
+  MB,
+  onOutputFileCreated(name) {
+    engineBridge?.registerExportedFilename(name);
+  },
+});
 exportQueue = createExportQueue({
-  convert: createBrowserConverter({
-    MB,
-    onOutputFileCreated(name) {
-      engineBridge?.registerExportedFilename(name);
-    },
-  }),
+  convert: browserConverter,
   onChange({ id, status, outputs, error, progress, clipResults, destination }) {
     if (error && recordedErrors.get(`export:${id}`) !== error) {
       recordedErrors.set(`export:${id}`, error);
@@ -300,6 +304,35 @@ exportQueue = createExportQueue({
       engineBridge?.registerExportedFilename(output.name);
     }
   },
+});
+let roomUploadUI = null;
+const roomUploadStager = createUploadStager({
+  convert: browserConverter,
+  findSavedClip: (opts) => exportQueue.findReusableFile(opts),
+});
+const roomUploadQueue = createRoomUploadQueue({
+  stager: roomUploadStager,
+  onChange(state) {
+    roomUploadUI?.renderTray(state);
+    if (!isRendering && source()) {
+      const saved = source();
+      const record = bindings.get(saved.id);
+      const clip = selectedClip();
+      roomUploadUI?.syncToolbarState({
+        hasFile: Boolean(record?.file),
+        hasValidClip: Boolean(clip && !clip.provisional && !clip.excluded && clip.end > clip.start),
+        hasAnyClip: saved.clips.some((c) => !c.provisional && !c.excluded && c.end > c.start),
+      });
+    }
+  },
+});
+roomUploadUI = mountRoomUploadUI({
+  queue: roomUploadQueue,
+  getSource: source,
+  getRecord: (id) => bindings.get(id),
+  getSelectedClip: selectedClip,
+  getOutputSettings: () => outputSettings,
+  notify: (message, tone) => note(message, tone),
 });
 
 engineBridge = createWorkspaceEngineBridge({
@@ -718,6 +751,12 @@ function renderRange(saved) {
     const toggleLabel = toggleBtn.querySelector?.('.btn-label') || toggleBtn;
     toggleLabel.textContent = !valid ? t('toggle_clip_export') : clip.selected ? t('toggle_clip_export_on') : t('toggle_clip_export_off');
   }
+  const record = bindings.get(saved.id);
+  roomUploadUI?.syncToolbarState({
+    hasFile: Boolean(record?.file),
+    hasValidClip: Boolean(valid && !clip.excluded && clip.end > clip.start),
+    hasAnyClip: saved.clips.some((c) => !c.provisional && !c.excluded && c.end > c.start),
+  });
 }
 function renderPlayer() {
   const saved = source();
@@ -1484,6 +1523,7 @@ document.addEventListener('visibilitychange', () => {
 
 onLanguageChange(() => {
   readyNotifier.syncTitle();
+  roomUploadUI?.renderTray(roomUploadQueue.snapshot());
   aimReviewModal?.syncLanguage();
   renderOutputDirectory();
   render();
@@ -1494,13 +1534,18 @@ const shouldWarnOnLeave = () => !preview && !libraryPreview && !workspacePreview
   identifyingImports.size > 0 || pendingImports.size > 0 || (engineBridge?.watchDirState.processingCount || 0) > 0 ||
   queue.records.some(record => ['preparing', 'queued', 'analyzing'].includes(record.status)) ||
   view.sources.some(item => item.hasUnexportedChanges) ||
-  view.batches.some(batch => ['awaiting-destination', 'queued', 'running'].includes(batch.status))
+  view.batches.some(batch => ['awaiting-destination', 'queued', 'running'].includes(batch.status)) ||
+  roomUploadQueue.hasActiveWork()
 );
 window.addEventListener('beforeunload', event => {
   if (!shouldWarnOnLeave()) return;
   event.preventDefault(); event.returnValue = '';
 });
-window.addEventListener('pagehide', () => { player.pause(); selectionTimeline?.suspend(); });
+window.addEventListener('pagehide', event => {
+  player.pause();
+  selectionTimeline?.suspend();
+  if (!event.persisted) void roomUploadQueue.dispose();
+});
 const ready = Promise.resolve();
 function buildDiagnosticState() {
   const sources = view.sources.map((saved) => {

@@ -152,6 +152,21 @@ export function createExportQueue({ convert, canRun = () => true, onChange = () 
       } else { job.state.status = 'cancelled'; job.state.waitingReason = null; }
       notify(job);
     },
+    async findReusableFile({ batch, clip, source }) {
+      if (!source?.file || !clip) return null;
+      const key = artifactKey({ batch, source }, clip);
+      const held = artifacts.get(key);
+      if (!held?.artifact?.fileHandle) return null;
+      try {
+        const file = await held.artifact.fileHandle.getFile();
+        if (file.size === held.artifact.size && file.lastModified === held.artifact.lastModified) {
+          return { file, name: held.output?.name || file.name, bytes: file.size, measuredDuration: held.output?.measuredDuration ?? null };
+        }
+      } catch {
+        // Removed disk file or revoked permission falls back cleanly to OPFS staging.
+      }
+      return null;
+    },
     async whenIdle() { while (running) await running; },
     getBatch(id) { return jobs.has(id) ? copy(jobs.get(id).state) : null; },
     list() { return [...jobs.values()].map((job) => copy(job.state)); },

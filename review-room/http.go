@@ -42,14 +42,19 @@ func (s *server) handler() http.Handler {
 		reply(w, http.StatusOK, map[string]bool{"keyRequired": s.key != ""})
 	})
 	mux.HandleFunc("POST /api/rooms", s.createRoom)
+	mux.HandleFunc("POST /api/rooms/workspace", s.createWorkspaceRoom)
 	mux.HandleFunc("POST /api/rooms/{id}/join", s.joinRoom)
+	mux.HandleFunc("POST /api/rooms/{id}/ingest", s.joinWorkspaceIngest)
+	mux.HandleFunc("POST /api/rooms/{id}/handoff", s.claimHostHandoff)
 	mux.HandleFunc("POST /api/rooms/{id}/leave", s.leave)
 	mux.HandleFunc("GET /api/rooms/{id}/socket", s.socket)
+	mux.HandleFunc("POST /api/rooms/{id}/cancel-upload", s.cancelUpload)
 	mux.HandleFunc("POST /api/rooms/{id}/clips", s.registerClip)
 	mux.HandleFunc("POST /api/rooms/{id}/clips/{clip}/source", s.validateUploadSource)
+	mux.HandleFunc("POST /api/rooms/{id}/clips/{clip}/restore", s.restoreClipSource)
 	mux.HandleFunc("PUT /api/rooms/{id}/clips/{clip}/chunks/{index}", s.uploadChunk)
 	mux.HandleFunc("GET /api/rooms/{id}/clips/{clip}/chunks/{index}", s.downloadChunk)
-	return mux
+	return s.withCORS(mux)
 }
 
 func embeddedETags(files fs.FS) map[string]string {
@@ -188,6 +193,9 @@ func (s *server) joinRoom(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	m := r.admit(input.Name, s.now())
+	for _, c := range r.clips {
+		s.refreshAutoPurgeLocked(r, c, now)
+	}
 	s.publishLocked(r, false)
 	res := newAdmission(r, m)
 	s.mu.Unlock()
@@ -208,8 +216,9 @@ func (s *server) leave(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r.remove(m)
-	r.active = s.now()
-	if len(r.members) == 0 {
+	now := s.now()
+	r.active = now
+	if r.shouldDestroy(now) {
 		s.destroyLocked(r)
 		hasMedia := len(r.clips) > 0
 		s.mu.Unlock()
@@ -222,6 +231,9 @@ func (s *server) leave(w http.ResponseWriter, req *http.Request) {
 		}
 		s.cleanupStorage()
 		return
+	}
+	for _, c := range r.clips {
+		s.refreshAutoPurgeLocked(r, c, now)
 	}
 	s.publishLocked(r, false)
 	s.mu.Unlock()

@@ -18,6 +18,8 @@ import (
 type receivedClip struct {
 	HasSource   bool               `json:"hasSource"`
 	Interrupted bool               `json:"interrupted"`
+	CloudPurged bool               `json:"cloudPurged"`
+	CloudGen    uint64             `json:"cloudGen"`
 	ID          string             `json:"id"`
 	Uploader    string             `json:"uploader"`
 	ChunkSize   int64              `json:"chunkSize"`
