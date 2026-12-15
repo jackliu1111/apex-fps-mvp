@@ -56,7 +56,6 @@ export function mountRoomUploadUI({
   const tray = $('room-upload-tray');
   const trayHeaderBtn = $('room-upload-tray-toggle');
   const trayBadge = $('room-upload-tray-badge');
-  const trayBody = $('room-upload-tray-body');
   const trayRoomLabel = $('room-upload-room-label');
   const trayCopyInvite = $('room-upload-copy-invite');
   const trayOpenRoom = $('room-upload-open-room');
@@ -66,7 +65,6 @@ export function mountRoomUploadUI({
   const trayPauseBtn = $('room-upload-pause-btn');
   const trayTasks = $('room-upload-tasks');
 
-  let collapsed = false;
   let keyRequired = false;
   let configChecked = false;
   let checkedClipIds = new Set();
@@ -223,9 +221,6 @@ export function mountRoomUploadUI({
     }
     const batch = buildBatchFor(saved, record, [clip]);
     queue.enqueue({ batch, clips: [clip], source: { file: record.file, origin: record.origin || 0, video: record.video } });
-    collapsed = false;
-    renderTray(queue.snapshot());
-    notify(t('room_upload_enqueued', { count: 1 }));
   }
 
   if (mainBtn) {
@@ -323,22 +318,12 @@ export function mountRoomUploadUI({
           clips: chosen,
           source: { file: record.file, origin: record.origin || 0, video: record.video },
         });
-        collapsed = false;
         dialog?.close();
-        notify(t('room_upload_enqueued', { count: chosen.length }));
       } catch (error) {
         showError(error?.message || String(error));
       } finally {
         if (submitBtn) submitBtn.disabled = false;
       }
-    };
-  }
-
-  if (trayHeaderBtn) {
-    trayHeaderBtn.onclick = () => {
-      collapsed = !collapsed;
-      if (trayBody) trayBody.hidden = collapsed;
-      trayHeaderBtn.setAttribute('aria-expanded', String(!collapsed));
     };
   }
 
@@ -410,18 +395,22 @@ export function mountRoomUploadUI({
   }
 
   function renderTray(state) {
-    if (!tray) return;
+    if (!tray || !trayHeaderBtn) return;
     const hasContent = Boolean(state.target) || state.tasks.length > 0;
-    tray.hidden = !hasContent;
-    if (!hasContent) return;
-    const activeCount = state.tasks.filter((item) => ['queued', 'encoding', 'uploading'].includes(item.status)).length;
-    if (trayBadge) {
-      trayBadge.textContent = activeCount > 0
-        ? t('room_upload_tray_active', { count: activeCount })
-        : t('room_upload_tray_done', { count: state.tasks.length });
+    trayHeaderBtn.hidden = !hasContent;
+    if (!hasContent) {
+      tray.hidePopover?.();
+      return;
     }
-    if (trayBody) trayBody.hidden = collapsed;
-    if (trayHeaderBtn) trayHeaderBtn.setAttribute('aria-expanded', String(!collapsed));
+    const activeCount = state.tasks.filter((item) => ['queued', 'encoding', 'uploading'].includes(item.status)).length;
+    const failedCount = state.tasks.filter(item => item.status === 'failed').length;
+    const count = failedCount || activeCount || state.tasks.length;
+    const summary = t(failedCount ? 'room_upload_tray_failed' : activeCount ? 'room_upload_tray_active' : 'room_upload_tray_done', { count });
+    trayHeaderBtn.setAttribute('aria-label', t('room_upload_tray_title') + ' · ' + summary);
+    if (trayBadge) {
+      if (trayBadge.textContent !== summary) trayBadge.textContent = summary;
+      trayBadge.dataset.state = failedCount ? 'failed' : activeCount ? 'active' : 'idle';
+    }
     if (trayRoomLabel) {
       trayRoomLabel.textContent = state.target
         ? `${state.target.nickname} · #${state.target.room.slice(0, 6)}`

@@ -210,7 +210,7 @@ self.onmessage = async ({data}) => {
     if (data.type === "direct_result") {
       const pending = directReads.get(data.token);
       if (data.bytes) pending?.resolve(data.bytes);
-      else pending?.reject(new Error("直连中断，切换至腾讯云中转"));
+      else pending?.reject(new Error("直连中断，切换至服务器中转"));
       return;
     }
     if (data.type === "init") {

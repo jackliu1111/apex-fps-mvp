@@ -1471,7 +1471,7 @@ window.addEventListener('keydown', (event) => {
     itemCount: latestLibrarySnapshot?.items.length ?? 0,
     forceStandaloneLibrary: libraryPreview,
   });
-  const hasOpenDialog = Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]:not([hidden])'));
+  const hasOpenDialog = Boolean(document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]:not([hidden]), #room-upload-tray:is(:popover-open)'));
 
   const esc = resolveDrawerEscape({
     event,

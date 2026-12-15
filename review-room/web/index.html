@@ -253,7 +253,7 @@
     <button type="button" class="subtle" id="network" aria-haspopup="dialog" title="查看传输路径、速度与限速设置">
       <i data-icon="signal"></i><span id="networkMode">等待队友</span>
       <span id="rateControlBadge" class="rate-badge" hidden></span>
-      <span id="transferSpeed"></span>
+      <span id="transferSpeed" title="当前复盘房页面近 3 秒的平均视频收发速度，包含等待分片的时间"></span>
       <span class="server-ping" title="到房间服务的往返延迟">服务器 <span id="latency">测速中</span></span>
     </button>
   </footer>
@@ -265,7 +265,7 @@
 <dialog id="networkDialog" aria-labelledby="networkTitle">
   <div class="dialog-head"><h2 id="networkTitle">传输与连接</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
   <label class="direct-choice"><input type="checkbox" id="useDirect">优先使用 P2P 直连</label>
-  <p class="hint">直连会向队友和 STUN 服务提供网络地址。关闭后只用腾讯云中转。切换时保留已缓存的分片。</p>
+  <p class="hint">直连会向队友和 STUN 服务提供网络地址。关闭后只用服务器中转。切换时保留已缓存的分片。</p>
   <h3>传输流控（本机生效，防抢占游戏资源）</h3>
   <div class="rate-control-grid">
     <label class="rate-row">
@@ -305,9 +305,10 @@
     <pre id="diagnosticText"></pre>
     <button id="copyDiagnostic">复制诊断信息</button>
   </details>
-  <h3>腾讯云中转总速度</h3>
+  <h3>服务器中转 · 近 3 秒平均速度</h3>
+  <p id="relayHost" class="hint"></p>
   <p id="relaySpeed"></p>
-  <p class="hint">↑ 发送　↓ 接收。按最近 3 秒本机收发的视频数据计算。房间操作和播放同步始终经过服务器。</p>
+  <p class="hint">↑ 发送　↓ 接收。仅统计当前复盘房页面的视频流量，包含等待上传的时间。工作区直传固定走服务器中转，工作区的上传流量不计入此处。</p>
 </dialog>
 <dialog id="inviteDialog" aria-labelledby="inviteTitle">
   <div class="dialog-head"><h2 id="inviteTitle">邀请队友</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>

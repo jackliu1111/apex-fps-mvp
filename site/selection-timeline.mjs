@@ -860,7 +860,7 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
   bindWheel(axis, (source) => windowFor(source), (start, end) => workspace.setReview(getSource().id, { zoomStart: start, zoomEnd: end }));
   const keydown = (event) => {
     if (!isActive() || event.defaultPrevented || event.isComposing || !(event.target instanceof Element)) return;
-    if (event.target.closest('input,select,textarea,[contenteditable]:not([contenteditable="false"])') || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]:not([hidden])')) return;
+    if (event.target.closest('input,select,textarea,[contenteditable]:not([contenteditable="false"])') || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]:not([hidden]), #room-upload-tray:is(:popover-open)')) return;
     const source = getSource(); if (!source) return;
     const command = event.metaKey || event.ctrlKey;
     if (event.altKey || (command && event.key.toLowerCase() !== 'z')) return;

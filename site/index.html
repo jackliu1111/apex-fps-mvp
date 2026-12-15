@@ -29,6 +29,11 @@
         <a id="nav-room" data-room-link="create" target="_blank" rel="noopener noreferrer" data-i18n-title="room_title"><span data-i18n="nav_room">Team review</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M7 5h12v12"/></svg></a>
       </nav>
       <div id="session-notice" class="session-notice" data-i18n="session_notice">Re-import videos after refresh or close</div>
+      <button id="room-upload-tray-toggle" class="room-upload-tray-toggle" type="button" popovertarget="room-upload-tray" data-i18n-title="room_upload_tray_title" title="Direct Room Uploads" hidden>
+        <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg>
+        <span class="room-upload-tray-label" data-i18n="room_upload_tray_short">Uploads</span>
+        <span id="room-upload-tray-badge" class="room-upload-tray-badge" aria-live="polite" aria-atomic="true"></span>
+      </button>
       <button id="copy-diagnostics" class="quiet diag-toggle" type="button" title="Copy sanitized environment & runtime diagnostics (no file names or paths)" aria-label="Copy diagnostics to clipboard" data-i18n-title="diagnostics_title" data-i18n-aria="diagnostics_aria"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/><path d="M8 14h2l1.5-3 2 6 1.5-3h1"/></svg><span class="diag-label" data-i18n="diagnostics_btn">Diagnostics</span></button>
       <button id="lang-toggle" class="quiet lang-toggle" type="button" disabled aria-label="Switch language to Chinese" data-i18n="lang_toggle" data-i18n-aria="lang_toggle_aria">中文</button>
     </div>
@@ -509,12 +514,10 @@
       </div>
     </form>
   </dialog>
-  <aside id="room-upload-tray" class="room-upload-tray" aria-label="Direct Room Uploads" data-i18n-aria="room_upload_tray_title" hidden>
+  <aside id="room-upload-tray" class="room-upload-tray" popover="auto" aria-labelledby="room-upload-tray-title">
     <div class="room-upload-tray-head">
-      <button id="room-upload-tray-toggle" type="button" class="room-upload-tray-toggle" aria-expanded="true">
-        <strong data-i18n="room_upload_tray_title">Direct Room Uploads</strong>
-        <span id="room-upload-tray-badge" class="room-upload-tray-badge"></span>
-      </button>
+      <strong id="room-upload-tray-title" data-i18n="room_upload_tray_title">Direct Room Uploads</strong>
+      <button type="button" class="quiet icon-button" popovertarget="room-upload-tray" popovertargetaction="hide" aria-label="Close uploads" data-i18n-aria="room_upload_tray_close">×</button>
     </div>
     <div id="room-upload-tray-body" class="room-upload-tray-body">
       <div class="room-upload-tray-room">

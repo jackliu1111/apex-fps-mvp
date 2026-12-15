@@ -16,7 +16,7 @@ const endpoint = (background ? process.env.REVIEW_SMOKE_BACKGROUND_CDP : process
 const pin = process.env.REVIEW_SMOKE_TLS_SPKI;
 const timeout = Number(process.env.REVIEW_SMOKE_TIMEOUT_MS || 30_000);
 const chunkSize = 4 * 1024 * 1024;
-const direct = "P2P 直连", relay = "腾讯云中转";
+const direct = "P2P 直连", relay = "服务器中转";
 let phase = "configuration";
 
 function origin(value, loopbackOnly) {
