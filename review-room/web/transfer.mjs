@@ -68,7 +68,7 @@ export function createChunkQueue(limit, run, onError) {
 export function createDownloadPipeline({store, fetchChunk, onReceive = () => {}, onProgress, onFile, onError, onEvict = () => {}, onRelayNeed = () => {}}) {
   let paused = false;
   let closed = false;
-  let active = "", focus = "", drain = false, recovering, storageVersion = 0;
+  let active = "", focus = "", parallel = [], drain = false, recovering, storageVersion = 0;
   const evicted = new Set();
   const entries = new Map();
   const relayRequests = new Map();
@@ -253,18 +253,29 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
         if (evicted.has(id)) onRelayNeed(id, []);
       }
     }
-    const entry = entries.get(focus);
-    if (!paused && entry?.cache && !entry.complete && !entry.blocked) {
+    // Interleave senders inside the same four-request budget. A stalled
+    // primary clip must not leave other senders' committed chunks idle.
+    const lanes = [];
+    for (const id of new Set([focus, ...parallel])) {
+      const entry = entries.get(id);
+      if (paused || !entry?.cache || entry.complete || entry.blocked) continue;
+      const batch = [];
       entry.clip.ready.forEach((ready, index) => {
         const available = entry.clip.route === "direct" || (entry.clip.route !== "connecting" && ready);
-        if (available && !entry.ready[index]) jobs.push([keyFor(entry.clip.id, index), {entry, index, route: entry.clip.route}]);
+        const key = keyFor(id, index);
+        if (available && !entry.ready[index] && (!drain || id !== focus || queue.hasRunning(key))) {
+          batch.push([key, {entry, index, route: entry.clip.route}]);
+        }
       });
+      if (batch.length) lanes.push(batch);
+    }
+    for (let i = 0; lanes.some(lane => i < lane.length); i++) {
+      for (const lane of lanes) if (lane[i]) jobs.push(lane[i]);
     }
     // On a background reorder the bounded set of outstanding direct reads
     // can finish. Never keep a removed clip, a revoked relay lease, or a
     // stale transport alive. Foreground seeks still take over immediately.
-    const requests = drain ? jobs.filter(([key]) => queue.hasRunning(key)) : jobs;
-    queue.update(requests, job => !paused && !closed && focus !== active && job.route === "direct" &&
+    queue.update(jobs, job => !paused && !closed && focus !== active && job.route === "direct" &&
       job.entry.clip.route === "direct" && entries.get(job.entry.clip.id) === job.entry && !job.entry.blocked);
   }
 
@@ -372,6 +383,7 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
     if (focus !== selection.focus) unblock(selection.focus);
     active = selection.active;
     focus = selection.focus;
+    parallel = selection.parallel ?? [];
     drain = !!selection.drain;
     evicted.delete(active);
     const known = new Set(clips.map(clip => clip.id));

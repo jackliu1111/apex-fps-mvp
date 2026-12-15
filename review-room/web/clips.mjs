@@ -146,7 +146,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     const jobs = [];
     if (connected) for (const clip of state?.clips ?? []) {
       const file = localFiles.get(clip.id);
-      if (!file || clip.id !== state.uploadFocus) continue;
+      if (!file || (clip.id !== state.uploadFocus && !state.parallelUploads?.includes(clip.id))) continue;
       clip.ready.forEach((ready, index) => {
         if (clip.preferDirect && !clip.relayNeeded?.[index]) return;
         if (!ready && !uploaded.get(clip.id)?.has(index)) {
@@ -156,7 +156,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     }
     // Finish requests the server has already granted, without refilling
     // the previous window after another clip has been prioritized.
-    uploadQueue.update(state?.drainUpload ? jobs.filter(([key]) => uploadQueue.hasRunning(key)) : jobs);
+    uploadQueue.update(state?.drainUpload ? jobs.filter(([key, job]) => job.clip.id !== state.uploadFocus || uploadQueue.hasRunning(key)) : jobs);
   }
 
   function postProgress(id, progress, deferred = false) {
@@ -208,7 +208,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       clip.interrupted && !recent ? "上传中断，等待分享者重选原文件" :
       route === "connecting" ? "正在尝试 P2P 直连" :
       route === "direct" ? "正在通过 P2P 直连接收" :
-      id === state.downloadFocus ? "正在通过腾讯云中转接收" : "等待传输";
+      (id === state.downloadFocus || state.parallelDownloads?.includes(id)) ? "正在通过腾讯云中转接收" : "等待传输";
     status.dataset.received = received;
     if (byId("receiveStage").textContent !== stage) byId("receiveStage").textContent = stage;
     byId("receiveSource").textContent = (peer?.name || "已离房") + " · " + (clip.displayName || clip.name);
@@ -339,6 +339,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     receiving = downloadFocus(state, clips, mediaProgress, receiving);
     const update = {
       type: "state", clips, localIds, focus: receiving, active: state.activeClip,
+      parallel: (state.parallelDownloads ?? []).filter(id => !localIds.includes(id) &&
+        clips.some(c => c.id === id && c.route === "relay")),
       drain: !!state.drainDownload && receiving === state.downloadFocus &&
         clips.some(clip => clip.id === receiving && clip.route === "relay"),
     };
