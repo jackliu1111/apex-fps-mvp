@@ -5,11 +5,12 @@ import {uploadChunk} from "./relay-upload.mjs";
 import {createClipLibrary} from "./clip-library.mjs";
 import {fingerprintVideo} from "./file-fingerprint.mjs";
 import {inspectVideo, mediaType} from "./media-preflight.mjs";
+import {updateFlow} from "./flow.js";
 import {chunkRange, createChunkQueue} from "./transfer.mjs";
 
 const byId = id => document.getElementById(id);
 
-export function mountClips({session, memberRows, player, request, send, showNotice, setMode: changeMode}) {
+export function mountClips({session, memberRows, player, request, send, showNotice, setMode: changeMode, saveSession}) {
   const base = `/api/rooms/${session.room}/clips`;
   const headers = {Authorization: "Bearer " + session.token};
   const localFiles = new Map();
@@ -22,11 +23,13 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   const picker = byId("clipPicker");
   const add = byId("addClips");
   const choose = byId("chooseVideo");
+  const example = byId("addExample");
   const drop = byId("room");
   let state, worker, workerPlan, source, sourceUrl, readyClip, resolveClose;
   let receiving = "";
   let connected = false;
   let disposed = false;
+  let loadingExample = false;
   const pendingFiles = [];
   const addStatus = byId("addStatus");
   const uploadTitle = add.title;
@@ -203,7 +206,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     const complete = received === size;
     const peer = state.members.find(m => m.id === clip.uploader);
     const recent = sample && performance.now() - sample.at < 3000;
-    const stage = !connected ? "等待重连" : check?.failed ? "无法解码视频，请重试或更换浏览器" :
+    const stage = !connected ? "等待重连" : loadingExample && id === session.exampleClip ? "正在载入示例片段" :
+      check?.failed ? "无法解码视频，请重试或更换浏览器" :
       blocked ? "本地空间不足，请清理后重试" : complete ? "正在完成缓存" :
       clip.interrupted && !recent ? "上传中断，等待分享者重选原文件" :
       route === "connecting" ? "正在尝试 P2P 直连" :
@@ -213,6 +217,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     if (byId("receiveStage").textContent !== stage) byId("receiveStage").textContent = stage;
     byId("receiveSource").textContent = (peer?.name || "已离房") + " · " + (clip.displayName || clip.name);
     byId("receiveMeter").value = received / size;
+    updateFlow(connected && !blocked && !check?.failed ? id : "", received, cached, size);
     byId("receivePercent").textContent = percent(received, size);
     byId("receiveBytes").textContent = "已接收 " + formatBytes(received) + " / " + formatBytes(size);
     byId("receiveCache").textContent = "已缓存 " + formatBytes(cached) + " · 断线后保留完整分片";
@@ -242,9 +247,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     if (empty.hidden !== Boolean(active)) empty.hidden = Boolean(active);
     const hideStatus = !active || Boolean(file);
     if (status.hidden !== hideStatus) status.hidden = hideStatus;
-    if (active && !file) {
-      renderWaiting(active, status);
-    }
+    if (active && !file) renderWaiting(active, status);
+    else updateFlow("");
     if (file === source && (!file || readyClip === id)) return;
     source = file;
     readyClip = file ? id : null;
@@ -388,7 +392,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   // The stage, top bar and drag target share one serial
   // preflight queue. Another selection during hashing joins the same batch.
-  async function addFiles(files) {
+  async function addFiles(files, isExample = false) {
     if (!connected || disposed || !files.length) return;
     pendingFiles.push(...files);
     if (checking) {
@@ -400,6 +404,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     const feedback = byId("clipMessages");
     let index = 0;
     addStatus.hidden = false;
+    example.disabled = true;
     drop.classList.add("checking");
     try {
       while (pendingFiles.length && connected && !disposed) {
@@ -423,6 +428,10 @@ export function mountClips({session, memberRows, player, request, send, showNoti
             body: JSON.stringify({...metadata, fingerprint, preferDirect: !!session.p2p}),
           });
           if (disposed) return;
+          if (isExample && index === 1) {
+            session.exampleClip = clip.id;
+            saveSession();
+          }
           attachSource(clip.id, file);
           if (warning) messages.push(file.name + " · 此视频可能需要软件解码，部分设备播放会卡顿");
         } catch (error) {
@@ -449,9 +458,35 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     addStatus.textContent = "";
     add.title = uploadTitle;
     add.style.removeProperty("--checked");
+    example.disabled = !connected || loadingExample;
   }
 
   add.onclick = () => picker.click();
+  // Restore only an explicitly added example from this seat. A direct-only
+  // sender loses its File on reload. The server verifies the original digest
+  // on resume, even if the clip has been renamed or the example has changed.
+  async function loadExample(id) {
+    if (!connected || disposed || loadingExample || (!id && checking)) return;
+    loadingExample = true;
+    example.disabled = true;
+    try {
+      const response = await fetch("/replay.mp4");
+      if (!response.ok) throw new Error();
+      const file = new File([await response.blob()], "复盘示例.mp4", {type: "video/mp4"});
+      if (disposed || !connected) return;
+      if (id) await restoreSource(id, file);
+      else if (!state.activeClip && !checking) await addFiles([file], true);
+    } catch {
+      if (!disposed) showNotice("示例加载失败，请重试或选择本机录像");
+    } finally {
+      loadingExample = false;
+      if (!disposed) {
+        example.disabled = !connected || !!checking;
+        setPlayer();
+      }
+    }
+  }
+  example.onclick = () => loadExample();
   picker.onchange = () => {
     addFiles([...picker.files]);
     picker.value = "";
@@ -518,18 +553,24 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         workerPlan = undefined;
         reportedProgress.clear();
         startWorker();
+        const sample = state.clips.find(clip => clip.id === session.exampleClip);
+        if (sample?.uploader === session.member && !localFiles.has(sample.id) && !sample.ready.every(Boolean)) {
+          loadExample(sample.id);
+        }
       }
       choose.disabled = add.disabled = false;
+      example.disabled = loadingExample || !!checking;
       updatePeers();
       refreshRoutes();
       if (restart) worker?.postMessage({type: "resume"});
     },
     stop() {
       connected = false;
+      updateFlow("");
       receiving = "";
       stopPeers();
       network.stop();
-      choose.disabled = add.disabled = true;
+      choose.disabled = add.disabled = example.disabled = true;
       if (state) library.render(state, connected);
       planUploads();
       worker?.postMessage({type: "pause"});
@@ -539,7 +580,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       connected = false;
       pendingFiles.length = 0;
       clearCheck();
-      add.onclick = picker.onchange = drop.ondragover = drop.ondragleave = drop.ondrop = null;
+      example.disabled = false;
+      add.onclick = example.onclick = picker.onchange = drop.ondragover = drop.ondragleave = drop.ondrop = null;
       // A replaced seat can rejoin this page before its old worker shuts down.
       // Release shared controls synchronously to keep the new session intact.
       stopPeers();
