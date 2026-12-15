@@ -5,19 +5,19 @@
 .panel-head h2 {font-size:15px;letter-spacing:.02em;white-space:nowrap;margin-right:auto}
 #clipCount {color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;margin-left:4px;font-weight:500}
 .panel-head button,.queue-menu button {font-size:12px;min-height:30px}
-#arrangeCreate {padding:4px 8px;gap:3px;border-color:#ff9b723b;background:#ff966413;color:#ffb18b}
-#arrangeCreate:hover {background:#ff996f26}
+#arrangeCreate {padding:4px 8px;gap:3px;border-color:transparent;background:var(--control);color:var(--text);border-radius:9px}
+#arrangeCreate:hover {background:var(--hover)}
 #arrangeCreate .icon {width:15px;height:15px}
-#arrangeCompact[aria-pressed=true] {color:var(--accent);background:#ff996f15}
+#arrangeCompact[aria-pressed=true] {color:var(--accent);background:var(--wash)}
 #arrangeCompact .icon,#queueClose .icon {width:16px;height:16px}
 #queueBody {flex:1;overflow:auto;min-height:0;overscroll-behavior:contain;padding:3px 10px 10px;scroll-padding:8px}
 #clipPanel :is(h3,p) {margin:0}
-#queueBody,#arrangeEdit,#clipReadiness {scrollbar-width:thin;scrollbar-color:#525768 transparent}
+#queueBody,#arrangeEdit,#clipReadiness {scrollbar-width:thin;scrollbar-color:#c4c9d5 transparent}
 #queueEmpty,.arr-empty {color:var(--muted);text-align:center;font-size:12px;line-height:1.7}
 #queueEmpty {margin:22% auto 0;max-width:190px}
-#queueEmpty .icon {width:30px;height:30px;margin:0 auto 13px;color:#8790ad;stroke-width:1.5}
+#queueEmpty .icon {width:30px;height:30px;margin:0 auto 13px;color:#8991a6;stroke-width:1.5}
 #queueEmpty h3 {color:var(--text);font-size:14px;font-weight:550;margin-bottom:5px}
-.arr-empty {border:1px dashed #ffffff26;border-radius:8px;padding:12px;margin:3px 0 6px}
+.arr-empty {border:1px dashed var(--border);border-radius:8px;padding:12px;margin:3px 0 6px}
 .arr-group+.arr-group {border-top:1px solid var(--line);margin-top:7px}
 .arr-group-head,.arr-group-head button,.group-clips,.arr-candidate,#arrangeBatch,.queue-foot summary,#queueSummary {
   display:flex;align-items:center;min-width:0
@@ -25,11 +25,11 @@
 .arr-group-head {gap:2px;min-height:38px;padding:3px 1px}
 .arr-group-head[draggable=true],.arr-group-head[draggable=true] [data-action=collapse] {cursor:grab}
 .arr-group-head h3 {min-width:0;flex:1}
-.arr-group-head [data-action=collapse] {justify-content:flex-start;width:100%;gap:6px;font-size:13px;min-height:30px;padding:3px 4px;color:#e5e8f3}
+.arr-group-head [data-action=collapse] {justify-content:flex-start;width:100%;gap:6px;font-size:13px;min-height:30px;padding:3px 4px;color:var(--text)}
 .group-name,.group-summary {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.group-summary {font-size:11px;color:#ffb290}
-.arr-count {padding:0 6px;border-radius:6px;background:#ffffff0e;font-size:11px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
-.grip {display:none;color:#8892a6}
+.group-summary {font-size:11px;color:var(--accent)}
+.arr-count {padding:0 6px;border-radius:6px;background:var(--control);font-size:11px;font-weight:500;color:var(--muted);font-variant-numeric:tabular-nums}
+.grip {display:none;color:#777f95}
 .grip .icon {width:14px;height:16px;stroke-width:3}
 .arr-group-head[draggable=true] .grip {display:block}
 .chevron .icon,.readiness-heading .icon {width:15px;height:15px;color:var(--muted)}
@@ -37,39 +37,39 @@
 .group-clips {list-style:none;flex-direction:column;align-items:stretch;gap:3px;margin:0;padding:0}
 #clipPanel [data-action=more] {padding:0;min-width:24px;width:24px;min-height:28px;color:var(--muted)}
 [data-action=more] .icon {stroke-width:3.4}
-#clipPanel [data-action=more]:is([aria-expanded=true],:hover) {background:#ffffff14;color:white}
+#clipPanel [data-action=more]:is([aria-expanded=true],:hover) {background:var(--hover);color:var(--text)}
 .queue-menu {
   padding:5px;max-height:calc(100dvh - 20px);width:156px;border-radius:11px;overflow:auto;
-  border:1px solid #ffffff30;color:var(--text);background:#22283b;box-shadow:0 12px 40px #03061699;
+  border:1px solid var(--line);color:var(--text);background:var(--panel);box-shadow:0 12px 40px #1e263a1c,0 2px 5px #1e263a09;
 }
 @supports (position-area:bottom span-left) {
   .queue-menu {position-area:bottom span-left;position-try-fallbacks:flip-block;justify-self:end;inset:auto;margin:4px 0}
 }
 .queue-menu button.subtle {width:100%;min-height:34px;justify-content:flex-start;padding-inline:11px;font-size:13px}
-.queue-menu button:focus-visible {outline-offset:-2px;background:#ffffff0c}
-.queue-menu button:is([data-action=dissolve],[data-action=delete]) {color:#ffae99;border-top:1px solid var(--line)}
-.arr-group[data-drop=inside] {background:#ff996f0f;outline:1px dashed var(--accent);border-radius:8px}
+.queue-menu button:focus-visible {outline-offset:-2px;background:var(--control)}
+.queue-menu button:is([data-action=dissolve],[data-action=delete]) {color:var(--error);border-top:1px solid var(--line)}
+.arr-group[data-drop=inside] {background:var(--wash);outline:1px dashed var(--accent);border-radius:8px}
 :is(.clip-row,.arr-group)[data-drop=before] {box-shadow:0 -2px var(--accent)}
 :is(.clip-row,.arr-group)[data-drop=after] {box-shadow:0 2px var(--accent)}
-#arrangeBatch,#arrangeEdit {flex:none;background:#21283c;border-block:1px solid #ffffff1f}
+#arrangeBatch,#arrangeEdit {flex:none;background:#f8f9fc;border-block:1px solid var(--line)}
 #arrangeBatch {padding:8px 12px;gap:6px;border-bottom:0}
 #arrangeBatch:not([hidden])+.queue-foot {display:none}
 #arrangeBatch :is(button,select),#arrangeEdit :is(button,select) {min-height:30px;padding:4px 9px;font-size:12px}
-#arrangeBatch #arrangeClear {color:#a2c8ff;gap:4px;padding:4px}
+#arrangeBatch #arrangeClear {color:var(--accent);gap:4px;padding:4px}
 #arrangeClear .icon {width:15px;height:15px}
 #arrangeTarget {flex:1;min-width:0}
-#arrangeMove {color:#ffc2a2;border-color:#ff996f55}
+#arrangeMove {color:var(--on-ink);background:var(--ink);border-color:transparent}
 #arrangeEdit {padding:12px 15px;max-height:68%;overflow:auto}
 #arrangeEdit h3,#arrangeEdit p {overflow-wrap:anywhere}
 #arrangeEdit h3 {font-size:14px;margin-bottom:4px}
 #arrangeEdit .hint,#arrangeEditNotice {font-size:12px}
 #arrangeEdit :is(input,select) {margin-top:10px;width:100%;height:36px;padding:6px 10px;font-size:13px}
 #arrangeEdit .confirm-row {margin-top:10px}
-#arrangeEditNotice:not(:empty) {color:#ffb28d;margin-top:8px}
+#arrangeEditNotice:not(:empty) {color:var(--error);margin-top:8px}
 #clipPanel:has(#arrangeEdit:not([hidden])) :is(#clipFilters,.queue-foot) {display:none}
 #queueBody[inert] {opacity:.55}
-#arrangeSuggestions {background:#21293f;border:1px solid #353f59;border-radius:9px;margin:6px 0 3px;padding:0 11px;font-size:12px}
-#arrangeSuggestions summary {padding:9px 0;cursor:pointer;color:#b7d2ff;font-weight:550}
+#arrangeSuggestions {background:#f6f8ff;border:1px solid #d8e0ff;border-radius:9px;margin:6px 0 3px;padding:0 11px;font-size:12px}
+#arrangeSuggestions summary {padding:9px 0;cursor:pointer;color:var(--accent);font-weight:550}
 #arrangeSuggestions p,.arr-reason span {color:var(--muted);overflow-wrap:anywhere}
 #arrangeSuggestions p {padding-bottom:9px}
 .arr-candidate {gap:5px;flex-wrap:wrap;justify-content:flex-end;border-top:1px solid var(--line);padding:8px 0}
@@ -77,8 +77,8 @@
 .arr-reason span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .arr-reason span:first-of-type {white-space:normal}
 .arr-candidate button.subtle {padding:4px 8px;min-height:28px;font-size:12px}
-.arr-candidate button[data-action=accept] {background:#ff996f17;color:#ffbc99}
-.queue-foot {flex:none;background:#111626;border-top:1px solid var(--line);font-size:12px}
+.arr-candidate button[data-action=accept] {background:var(--wash);color:var(--accent)}
+.queue-foot {flex:none;background:#f9fafc;border-top:1px solid var(--line);font-size:12px}
 #queueSummary,.readiness-heading {padding:0 15px;gap:7px;min-height:33px;color:var(--muted)}
 #queueSummary {justify-content:space-between;min-height:34px;font-variant-numeric:tabular-nums}
 #arrangeStart {font-size:12px;gap:4px;min-height:26px;padding:2px 4px;color:var(--text)}
@@ -101,7 +101,7 @@
   #queueSummary {gap:12px}
   .readiness-heading span {display:none}
   #readinessSummary {margin-left:0}
-  #clipReadiness[open] .readiness-heading {position:sticky;top:0;background:#111626}
+  #clipReadiness[open] .readiness-heading {position:sticky;top:0;background:#f9fafc}
   #arrangeStats:has(+button:not([hidden])) {display:none}
   #queueEmpty {margin-top:10px;max-width:100%}
   #queueEmpty .icon {display:none}

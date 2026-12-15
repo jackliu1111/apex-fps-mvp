@@ -189,7 +189,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       const fraction = clip.preferDirect ? recipientProgress(clip, online) : null;
       const up = clip.preferDirect ? (fraction ?? 0) * size : uploadedBytes(clip);
       const complete = clip.preferDirect ? count === online.length : up === size;
-      const uploading = connected && !clip.interrupted && !clip.preferDirect && id === state.uploadFocus;
+      const uploading = connected && !clip.interrupted && !clip.preferDirect && (id === state.uploadFocus || state.parallelUploads?.includes(id));
       const stage = clip.interrupted ? "传输中断" : clip.preferDirect ? "传输" :
         uploading ? "上传" : "等待上传";
       const waiting = clip.preferDirect && fraction === null && !clip.interrupted;
@@ -240,7 +240,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
         const self = member.id === session.member;
         let {status, ready, bytes, measuring} = memberTransfer(active, member, {
           route: self ? routeFor(active) : active.routes?.[member.id],
-          available, connected, downloading: id === state.downloadFocus,
+          available, connected, downloading: (id === state.downloadFocus || state.parallelDownloads?.includes(id)),
           original: self && localFiles.has(id), cached: self && cachedFiles.has(id),
           deferred: self && mediaProgress.get(id)?.deferred,
         });

@@ -331,3 +331,19 @@ test("in-flight counters are unique, cancelable, bounded by the tail and indepen
   assert.equal(commits.at(-1),1);
   assert.deepEqual(calls.map(c => c.index),[1,2,1,2]);
 });
+
+test("a waiting primary upload does not block another sender's ready chunks", async () => {
+  const fetched = [];
+  const pipeline = createDownloadPipeline({
+    store, fetchChunk: async clip => {
+      fetched.push(clip.id);
+      return new Response(Uint8Array.of(1)).body;
+    }, onProgress() {}, onFile() {}, onError: (_, e) => assert.fail(e),
+  });
+  const clip = {id: "a", route:"relay", size: 2, chunkSize: 1, ready: [true, false]};
+  pipeline.update([clip, {...clip, id: "b"}, {...clip, id:"own"}], new Set(["own"]),
+    {active:"a", focus:"a", parallel:["b","own"]});
+  await new Promise(resolve => setImmediate(resolve));
+  await pipeline.close();
+  assert.deepEqual(fetched.sort(), ["a","b"]);
+});

@@ -106,17 +106,19 @@ type snapshot struct {
 	NextClip           string      `json:"nextClip"`
 	PreloadOrder       []string    `json:"preloadOrder"`
 
-	StunURLs      []string       `json:"stunUrls"`
-	Strokes       []brushStroke  `json:"strokes"`
-	UploadFocus   string         `json:"uploadFocus"`
-	DownloadFocus string         `json:"downloadFocus"`
-	DrainUpload   bool           `json:"drainUpload,omitempty"`
-	DrainDownload bool           `json:"drainDownload,omitempty"`
-	Clips         []publicClip   `json:"clips"`
-	ActiveClip    string         `json:"activeClip"`
-	Playback      playbackState  `json:"playback"`
-	Host          string         `json:"host"`
-	Members       []publicMember `json:"members"`
+	StunURLs          []string       `json:"stunUrls"`
+	Strokes           []brushStroke  `json:"strokes"`
+	ParallelUploads   []string       `json:"parallelUploads,omitempty"`
+	ParallelDownloads []string       `json:"parallelDownloads,omitempty"`
+	UploadFocus       string         `json:"uploadFocus"`
+	DownloadFocus     string         `json:"downloadFocus"`
+	DrainUpload       bool           `json:"drainUpload,omitempty"`
+	DrainDownload     bool           `json:"drainDownload,omitempty"`
+	Clips             []publicClip   `json:"clips"`
+	ActiveClip        string         `json:"activeClip"`
+	Playback          playbackState  `json:"playback"`
+	Host              string         `json:"host"`
+	Members           []publicMember `json:"members"`
 }
 
 type publicMember struct {
@@ -259,6 +261,7 @@ func (r *room) snapshot() snapshot {
 		StunURLs: append([]string{}, r.stunURLs...),
 		Host:     r.host, Members: make([]publicMember, 0, len(r.members)),
 		Clips: r.snapshotClips(), ActiveClip: r.activeClip, Playback: r.playback,
+		ParallelUploads: r.uploadFocus.parallelIDs(), ParallelDownloads: r.downloadFocus.parallelIDs(),
 		UploadFocus: r.uploadFocus.id, DownloadFocus: r.downloadFocus.id,
 		DrainUpload: r.uploadFocus.draining, DrainDownload: r.downloadFocus.draining,
 		Strokes: r.snapshotStrokes(),
@@ -282,8 +285,8 @@ func (r *room) broadcast(update any) {
 
 func (s *server) destroyLocked(r *room) {
 	delete(s.rooms, r.id)
-	r.uploadFocus.assign("", time.Time{})
-	r.downloadFocus.assign("", time.Time{})
+	r.uploadFocus.revokeAll(time.Time{})
+	r.downloadFocus.revokeAll(time.Time{})
 	s.publishLocked(nil, false)
 	retired := retiredStorage{dir: filepath.Join(s.root, r.id), clips: r.clips}
 	for _, m := range r.members {

@@ -269,7 +269,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if r.uploadFocus.id != c.ID || (c.PreferDirect && !c.RelayNeeded[index]) {
+	if r.uploadFocus.lane(c.ID) == nil || (c.PreferDirect && !c.RelayNeeded[index]) {
 		s.mu.Unlock()
 		reject(w, http.StatusConflict, "此片段正在等待上传许可")
 		return
@@ -287,7 +287,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 	}
 	c.writing[index] = true
 	c.openFiles++
-	lease := r.uploadFocus.begin()
+	lease := r.uploadFocus.lane(c.ID).begin()
 	s.mu.Unlock()
 
 	// Give an authenticated transfer longer than the metadata request timeout.
@@ -305,7 +305,9 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 	deleted := s.rooms[r.id] != r || c.removing || r.clip(c.ID) != c
 	preempted := lease.Err() != nil || (c.PreferDirect && !c.RelayNeeded[index])
 	success := !deleted && !preempted && writeErr == nil && closeErr == nil && n == size
-	r.uploadFocus.finish(lease, success)
+	if lane := r.uploadFocus.lane(c.ID); lane != nil {
+		lane.finish(lease, success)
+	}
 	if success {
 		c.Ready[index] = true
 		r.active = s.now()
@@ -345,7 +347,7 @@ func (s *server) downloadChunk(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusNotFound, "分片尚未就绪")
 		return
 	}
-	if r.downloadFocus.id != c.ID {
+	if r.downloadFocus.lane(c.ID) == nil {
 		s.mu.Unlock()
 		reject(w, http.StatusConflict, "此片段正在等待下载许可")
 		return
@@ -357,7 +359,7 @@ func (s *server) downloadChunk(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	c.openFiles++
-	lease := r.downloadFocus.begin()
+	lease := r.downloadFocus.lane(c.ID).begin()
 	s.mu.Unlock()
 	offset, size := c.chunkRange(index)
 	w.Header().Set("Content-Type", "application/octet-stream")
@@ -368,7 +370,9 @@ func (s *server) downloadChunk(w http.ResponseWriter, req *http.Request) {
 	stop()
 	file.Close()
 	s.mu.Lock()
-	r.downloadFocus.finishDownload(lease, copyErr == nil && n == size)
+	if lane := r.downloadFocus.lane(c.ID); lane != nil {
+		lane.finishDownload(lease, copyErr == nil && n == size)
+	}
 	s.closeClipFileLocked(c)
 	if r.downloadFocus.draining && r.downloadFocus.inFlight == 0 {
 		s.publishLocked(nil, false)
@@ -530,7 +534,7 @@ func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 		// must be recomputed and distributed with a complete snapshot.
 		snapshotNeeded := c.Routes[m.ID] != cmd.Route || c.deferred[m.ID] != cmd.Deferred ||
 			(c.PreferDirect && (cmd.Progress == 1 || c.Progress[m.ID] == 1)) || !r.supportsMediaDeltas()
-		if f := &r.downloadFocus; f.id == c.ID && (f.inFlight > 0 || f.awaitingCommit) &&
+		if f := r.downloadFocus.lane(c.ID); f != nil && (f.inFlight > 0 || f.awaitingCommit) &&
 			(m.ID != c.Uploader || !c.HasSource) && cmd.Route != "direct" && cmd.Progress > c.Progress[m.ID] {
 			f.served, f.awaitingCommit = true, false
 		}

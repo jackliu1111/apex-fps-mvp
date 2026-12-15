@@ -337,19 +337,40 @@ func TestEmbeddedEntryAndGateConfiguration(t *testing.T) {
 		if err != nil || cfg.KeyRequired != (key != "") {
 			t.Fatalf("config: %v, %v", cfg, err)
 		}
-		for _, path := range []string{"/?room=example", "/room.css", "/room.js", "/silence.wav"} {
+		for _, path := range []string{
+			"/?room=example", "/room.css", "/room.js", "/silence.wav",
+			"/arena.css", "/flow.js", "/preview.mjs", "/replay.mp4", "/replay-poster.jpg", "/replay-strip.jpg",
+		} {
 			resp, err := http.Get(f.url + path)
 			if err != nil {
 				t.Fatal(err)
 			}
 			data, err := io.ReadAll(resp.Body)
 			cc := resp.Header.Get("Cache-Control")
+			etag := resp.Header.Get("ETag")
 			resp.Body.Close()
 			if err != nil || resp.StatusCode != 200 || len(data) == 0 {
 				t.Fatalf("missing embedded resource %s: %d, %v", path, resp.StatusCode, err)
 			}
 			if !strings.Contains(cc, "no-cache") {
 				t.Fatalf("embedded resource %s Cache-Control = %q, want no-cache", path, cc)
+			}
+			if etag == "" {
+				t.Fatalf("embedded resource %s missing ETag", path)
+			}
+			req, err := http.NewRequest("GET", f.url+path, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("If-None-Match", etag)
+			reval, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			revalBody, err := io.ReadAll(reval.Body)
+			reval.Body.Close()
+			if err != nil || reval.StatusCode != http.StatusNotModified || len(revalBody) != 0 {
+				t.Fatalf("conditional GET %s = %d (%d bytes), want 304 empty", path, reval.StatusCode, len(revalBody))
 			}
 		}
 	}

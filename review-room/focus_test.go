@@ -37,7 +37,7 @@ func expectClipFocus(t *testing.T, ws *websocket.Conn, active, up, down string) 
 	}
 }
 
-func TestUploadRelaysImmediatelyWhilePlaybackClipRemainsDownloadFocus(t *testing.T) {
+func TestConcurrentUploadersRelayBeforeFirstClipFinishes(t *testing.T) {
 	f := setup(t, "")
 	host := f.create(t, "")
 	hostSocket := f.connect(t, host)
@@ -50,11 +50,9 @@ func TestUploadRelaysImmediatelyWhilePlaybackClipRemainsDownloadFocus(t *testing
 	next := addClip(t, f, guest, 4, "next.mp4")
 	base := "/api/rooms/" + host.Room + "/clips/"
 	expectClipFocus(t, hostSocket, first.ID, first.ID, first.ID)
-	clipRequest(t, f, "PUT", base+next.ID+"/chunks/0", guest.Token, []byte("next"), 409)
-	clipRequest(t, f, "PUT", base+first.ID+"/chunks/0", host.Token, []byte("first"), 204)
-	expectClipFocus(t, guestSocket, first.ID, next.ID, first.ID)
 	clipRequest(t, f, "PUT", base+next.ID+"/chunks/0", guest.Token, []byte("next"), 204)
-	clipRequest(t, f, "GET", base+next.ID+"/chunks/0", host.Token, nil, 409)
+	clipRequest(t, f, "GET", base+next.ID+"/chunks/0", host.Token, nil, 200)
+	clipRequest(t, f, "PUT", base+first.ID+"/chunks/0", host.Token, []byte("first"), 204)
 	sendClipCommand(t, guestSocket, map[string]any{"type": "media_progress", "clipId": first.ID, "progress": 1})
 	expectClipFocus(t, hostSocket, first.ID, "", next.ID)
 	clipRequest(t, f, "GET", base+next.ID+"/chunks/0", host.Token, nil, 200)

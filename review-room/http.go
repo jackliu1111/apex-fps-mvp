@@ -1,11 +1,14 @@
 package main
 
 import (
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"encoding/json"
 	"io/fs"
 	"net/http"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
@@ -21,8 +24,18 @@ func (s *server) handler() http.Handler {
 		panic(err)
 	}
 	static := http.FileServerFS(files)
+	etags := embeddedETags(files)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
+		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
+		if name == "" {
+			name = "index.html"
+		}
+		if name != "index.html" || r.URL.Path == "/" {
+			if tag, ok := etags[name]; ok {
+				w.Header().Set("ETag", tag)
+			}
+		}
 		static.ServeHTTP(w, r)
 	})
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
@@ -37,6 +50,23 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /api/rooms/{id}/clips/{clip}/chunks/{index}", s.uploadChunk)
 	mux.HandleFunc("GET /api/rooms/{id}/clips/{clip}/chunks/{index}", s.downloadChunk)
 	return mux
+}
+
+func embeddedETags(files fs.FS) map[string]string {
+	etags := make(map[string]string)
+	_ = fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(files, name)
+		if err != nil {
+			return err
+		}
+		sum := sha256.Sum256(data)
+		etags[name] = `"` + hex.EncodeToString(sum[:16]) + `"`
+		return nil
+	})
+	return etags
 }
 
 func reply(w http.ResponseWriter, status int, v any) {

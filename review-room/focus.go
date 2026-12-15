@@ -15,6 +15,7 @@ const (
 // A focus lease is shared by every streaming HTTP request for one direction.
 // Reassigning it cancels the old streams even if a proxy keeps them connected.
 type transferFocus struct {
+	extra          map[string]*transferFocus
 	id             string
 	ctx            context.Context
 	cancel         context.CancelFunc
@@ -288,6 +289,32 @@ func precedes(a, b, current *room) bool {
 	return a.id < b.id
 }
 
+// The room still takes one turn in the global ring. Within that turn
+// each uploader can supply one clip. Keep live contexts when another
+// sender becomes primary so an unfinished PUT is never restarted for it.
+func (f *transferFocus) lane(id string) *transferFocus {
+	if id == f.id {
+		return f
+	}
+	return f.extra[id]
+}
+
+func (f *transferFocus) parallelIDs() []string {
+	var ids []string
+	for id := range f.extra {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
+func (f *transferFocus) revokeAll(now time.Time) {
+	for _, lane := range f.extra {
+		lane.assign("", now)
+	}
+	f.assign("", now)
+}
+
 func (f *transferFocus) grant(r *room, regular, protected focusTarget, now time.Time) bool {
 	var target focusTarget
 	if regular.room == r {
@@ -296,11 +323,72 @@ func (f *transferFocus) grant(r *room, regular, protected focusTarget, now time.
 		target = protected
 	}
 	changed := target.clip != f.id || target.drain != f.draining
-	f.assign(target.clip, now)
+	if target.clip == "" {
+		f.revokeAll(now)
+		return changed
+	}
+	if f.extra == nil {
+		f.extra = make(map[string]*transferFocus)
+	}
+	if target.clip != f.id {
+		spare := f.extra
+		since, served := f.since, f.served
+		if f.id != "" {
+			old := *f
+			old.extra = nil
+			old.draining = false
+			spare[old.id] = &old
+		} else {
+			since = now
+			served = false
+		}
+		next := spare[target.clip]
+		delete(spare, target.clip)
+		if next == nil {
+			next = &transferFocus{}
+			next.assign(target.clip, now)
+		}
+		*f = *next
+		f.extra = spare
+		f.since = since
+		f.served = served || next.served
+	}
 	if target.drain && !f.draining {
 		f.drainSince = now
 	}
 	f.draining = target.drain
+	used := map[string]bool{r.clip(f.id).Uploader: true}
+	keep := make(map[string]bool)
+	for c := range r.preloads {
+		if used[c.Uploader] || c.removing {
+			continue
+		}
+		if f == &r.uploadFocus {
+			if !r.canUpload(c) {
+				continue
+			}
+		} else {
+			uploading := r.uploadFocus.lane(c.ID) != nil
+			if (!uploading && !slices.Contains(c.Ready, true)) || !r.needsDownload(c, c.ID == r.activeClip, uploading) {
+				continue
+			}
+		}
+		used[c.Uploader] = true
+		keep[c.ID] = true
+		if f.extra[c.ID] == nil {
+			lane := &transferFocus{}
+			lane.assign(c.ID, now)
+			f.extra[c.ID] = lane
+			changed = true
+		}
+	}
+	for id, lane := range f.extra {
+		if !keep[id] {
+			lane.assign("", now)
+			delete(f.extra, id)
+			changed = true
+		}
+	}
 	return changed
 }
 
