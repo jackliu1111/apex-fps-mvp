@@ -17,7 +17,7 @@ function text(el, value) {
   if (el.textContent !== value) el.textContent = value;
 }
 
-function createRow(clip, send, resumeUpload) {
+function createRow(clip, send, resumeUpload, restoreCloud) {
   const {id} = clip;
   const row = node("li", "clip-row");
   row.dataset.clipId = id;
@@ -48,6 +48,9 @@ function createRow(clip, send, resumeUpload) {
 
   const resume = node("button", "clip-resume", "重选原文件");
   resume.type = "button";
+  const restore = node("button", "clip-restore", "一键补传");
+  restore.type = "button";
+  restore.hidden = true;
   const picker = node("input", "resume-picker");
   picker.type = "file";
   picker.accept = ".mp4,.webm,.mkv";
@@ -55,11 +58,28 @@ function createRow(clip, send, resumeUpload) {
   resume.onclick = () => picker.click();
   const rate = node("span", "clip-rate");
   const bar = node("span", "transfer-bar");
-  const parts = {row, name, select, details, canvas, owner, info, resume, bar, rate,
-    check, badge, more, next, remove, up, down, checking: false};
+  const parts = {row, name, select, details, canvas, owner, info, resume, restore, bar, rate,
+    check, badge, more, next, remove, up, down, checking: false, restoring: false};
+  restore.onclick = async () => {
+    if (restore.disabled || parts.restoring || !row.isConnected) return;
+    parts.restoring = restore.disabled = true;
+    text(restore, "校验补传中…");
+    try {
+      const ok = await restoreCloud(id);
+      if (ok === false) {
+        picker.hidden = false;
+        if (navigator.userActivation?.isActive) picker.click();
+      }
+    } finally {
+      parts.restoring = false;
+      restore.disabled = select.disabled;
+      text(restore, "一键补传");
+    }
+  };
   picker.onchange = async () => {
     const [file] = picker.files;
     picker.value = "";
+    picker.hidden = true;
     if (!file || resume.disabled || !row.isConnected) return;
     parts.checking = resume.disabled = true;
     text(resume, "校验中…");
@@ -71,7 +91,7 @@ function createRow(clip, send, resumeUpload) {
       text(resume, "重选原文件");
     }
   };
-  row.append(check, select, more, menu, rate, bar, resume, picker);
+  row.append(check, select, more, menu, rate, bar, restore, resume, picker);
   return parts;
 }
 
@@ -97,7 +117,7 @@ function meter(parts, bytes, size, label) {
   text(parts.rate, label);
 }
 
-export function createClipLibrary({session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, showNotice, resumeUpload, removeClip}) {
+export function createClipLibrary({session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, showNotice, resumeUpload, restoreCloud, removeClip}) {
   const list = byId("clipList");
   const members = byId("readinessMembers");
   const rows = new Map(), people = new Map();
@@ -164,10 +184,10 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       const owner = clip.uploader === session.member;
       let parts = rows.get(id);
       if (!parts) {
-        parts = createRow(clip, send, resumeUpload);
+        parts = createRow(clip, send, resumeUpload, restoreCloud);
         rows.set(id, parts);
       }
-      const {row, select, info, remove, resume, canvas} = parts;
+      const {row, select, info, remove, resume, restore, canvas} = parts;
       row.hidden = !visible.has(id);
       select.title = (active ? "当前片段" : "全员切换") + " · " + parts.details +
         (canSort ? " · 拖动或按 Alt + ↑ / ↓ 排序" : "");
@@ -184,30 +204,37 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       parts.down.disabled = !canSort || index === state.clips.length - 1;
       parts.more.disabled = parts.check.disabled = !connected;
       thumbnails.add(canvas, localFiles.get(id) || cachedFiles.get(id));
-      text(parts.owner, owner ? "我" : uploader?.name || "已离房");
+      text(parts.owner, owner ? "我" : uploader?.name || clip.uploaderName || "已离房");
       const count = online.filter(member => clip.progress[member.id] === 1).length;
+      const purged = !!clip.cloudPurged;
       const fraction = clip.preferDirect ? recipientProgress(clip, online) : null;
       const up = clip.preferDirect ? (fraction ?? 0) * size : uploadedBytes(clip);
-      const complete = clip.preferDirect ? count === online.length : up === size;
-      const uploading = connected && !clip.interrupted && !clip.preferDirect && (id === state.uploadFocus || state.parallelUploads?.includes(id));
-      const stage = clip.interrupted ? "传输中断" : clip.preferDirect ? "传输" :
+      const complete = purged ? count === online.length : clip.preferDirect ? count === online.length : up === size;
+      const uploading = connected && !purged && !clip.interrupted && !clip.preferDirect && (id === state.uploadFocus || state.parallelUploads?.includes(id));
+      const stage = purged ? "中转缓存已清理" : clip.interrupted ? "传输中断" : clip.preferDirect ? "传输" :
         uploading ? "上传" : "等待上传";
-      const waiting = clip.preferDirect && fraction === null && !clip.interrupted;
-      const incoming = !owner && !cachedFiles.has(id) && arrivals.get(id);
+      const waiting = !purged && clip.preferDirect && fraction === null && !clip.interrupted;
+      const incoming = !purged && !localFiles.has(id) && !cachedFiles.has(id) && arrivals.get(id);
       const label = incoming && incoming.received === size ? "正在完成缓存" :
         incoming && !clip.interrupted ? "接收 " + percent(incoming.received, size) : "";
-      text(info, !connected ? "等待重连" : label || (waiting ? "等待队友" :
+      const purgedStatus = purged
+        ? (count === online.length ? count + "/" + online.length + " 就绪" : "中转缓存已清理 · " + count + "/" + online.length + " 就绪")
+        : "";
+      text(info, !connected ? "等待重连" : purgedStatus || label || (waiting ? "等待队友" :
         complete ? count + "/" + online.length + " 就绪" : stage + " " + percent(up, size)));
       info.classList.toggle("is-ready", connected && complete && count === online.length && !waiting);
-      info.classList.toggle("is-interrupted", clip.interrupted && !complete);
-      meter(parts, incoming ? incoming.received : complete || waiting ? null : up, size, uploading ? estimate(id, up, size) : "");
+      info.classList.toggle("is-interrupted", (clip.interrupted && !complete) || (purged && count < online.length));
+      meter(parts, purged ? null : incoming ? incoming.received : complete || waiting ? null : up, size, uploading ? estimate(id, up, size) : "");
       row.classList.toggle("is-active", active);
       row.classList.toggle("is-next", next === clip);
       if (select.getAttribute("aria-pressed") !== String(active)) select.setAttribute("aria-pressed", String(active));
-      const canResume = clip.interrupted && owner && !localFiles.has(id);
+      const canResume = clip.interrupted && owner && !clip.recoverable;
+      const canRestore = (purged || (clip.recoverable && clip.interrupted)) && count < online.length;
       const canRemove = session.member === state.host || owner;
       if (resume.hidden !== !canResume) resume.hidden = !canResume;
       if (resume.disabled !== (!connected || parts.checking)) resume.disabled = !connected || parts.checking;
+      if (restore.hidden !== !canRestore) restore.hidden = !canRestore;
+      if (restore.disabled !== (!connected || parts.restoring)) restore.disabled = !connected || parts.restoring;
       if (select.disabled !== !connected) select.disabled = !connected;
       if (remove.hidden !== !canRemove) remove.hidden = !canRemove;
       if (row.draggable !== canSort) row.draggable = canSort;

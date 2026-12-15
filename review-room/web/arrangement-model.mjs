@@ -78,7 +78,7 @@ export function filterQueue({clips, members}, self, filter) {
   let mine = 0, pending = 0;
   for (const clip of clips) {
     const own = clip.uploader === self;
-    const waiting = clip.interrupted || (!clip.preferDirect && !clip.ready.every(Boolean)) ||
+    const waiting = clip.interrupted || (!clip.preferDirect && !clip.cloudPurged && !clip.ready.every(Boolean)) ||
       online.some(member => clip.progress[member.id] !== 1);
     if (own) mine++;
     if (waiting) pending++;

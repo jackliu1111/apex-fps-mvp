@@ -66,3 +66,8 @@ test("member transfer status separates original files, cache recovery, waiting a
   clip.progress.a = 1;
   assert.deepEqual(view(), {status: "本地缓存", ready: true});
 });
+
+test("ownership after handoff does not imply a local file",()=>{
+  const clip={uploader:"host",sender:"workspace",hasSource:true,progress:{host:0},size:32};
+  assert.equal(!!memberTransfer(clip,{id:"host"},{connected:true,available:0}).ready,false);
+});

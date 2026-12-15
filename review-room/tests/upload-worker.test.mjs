@@ -1004,3 +1004,200 @@ test("upload client retires all idle workers once local clips finish uploading w
   while (!pool.handles[0].terminated) await flush();
   assert.equal(pool.handles[0].terminated, true);
 });
+
+test("upload client respects clip.sender, cloudPurged, cloudGen headers, and generation resets on restore", {timeout: 5000}, async t => {
+  const requests = [];
+  const gen1Done = Promise.withResolvers();
+  const gen2Done = Promise.withResolvers();
+  const pool = createWorkerPool({
+    byteFlushMs: 0,
+    async uploadChunk(url, {headers, signal}) {
+      signal.throwIfAborted();
+      requests.push({url, gen: headers["X-Clip-Generation"] ?? null});
+    },
+  });
+
+  let uploadedCount = 0;
+  const client = createUploadClient({
+    session: {room: "r-gen", token: "tok", member: "alice"},
+    hardwareConcurrency: 4,
+    createWorker: pool.createWorker,
+    onUploaded() {
+      uploadedCount++;
+      if (uploadedCount === 1) gen1Done.resolve();
+      if (uploadedCount === 2) gen2Done.resolve();
+    },
+    onError: message => assert.fail(message),
+  });
+  t.after(() => client.close());
+
+  client.attachSource("c1", new File([Uint8Array.of(1, 2, 3, 4)], "gen.mp4"));
+
+  // Purged clip or clip owned by another restorer (bob) must NOT trigger PUTs from alice.
+  client.sync({
+    members: [{id: "alice", online: true}, {id: "bob", online: true}],
+    clips: [{id: "c1", uploader: "alice", sender: "bob", cloudGen: 2, cloudPurged: false, size: 4, chunkSize: 4, ready: [false]}],
+    uploadFocus: "c1",
+  }, true);
+  client.sync({
+    members: [{id: "alice", online: true}, {id: "bob", online: true}],
+    clips: [{id: "c1", uploader: "alice", sender: "alice", cloudGen: 1, cloudPurged: true, size: 4, chunkSize: 4, ready: [false]}],
+    uploadFocus: "c1",
+  }, true);
+  await flush();
+  assert.equal(requests.length, 0);
+
+  // Generation 1 upload owned by alice sends X-Clip-Generation: 1.
+  client.sync({
+    members: [{id: "alice", online: true}],
+    clips: [{id: "c1", uploader: "alice", sender: "alice", cloudGen: 1, cloudPurged: false, size: 4, chunkSize: 4, ready: [false]}],
+    uploadFocus: "c1",
+  }, true);
+  await gen1Done.promise;
+  assert.deepEqual(requests, [{url: "/api/rooms/r-gen/clips/c1/chunks/0", gen: "1"}]);
+
+  // After purge + restore to generation 2, same attached file re-uploads chunk 0 with X-Clip-Generation: 2.
+  client.sync({
+    members: [{id: "alice", online: true}],
+    clips: [{id: "c1", uploader: "alice", sender: "alice", cloudGen: 2, cloudPurged: false, size: 4, chunkSize: 4, ready: [false]}],
+    uploadFocus: "c1",
+  }, true);
+  await gen2Done.promise;
+  assert.deepEqual(requests, [
+    {url: "/api/rooms/r-gen/clips/c1/chunks/0", gen: "1"},
+    {url: "/api/rooms/r-gen/clips/c1/chunks/0", gen: "2"},
+  ]);
+});
+
+test("upload client applies rate limit cap, pause/resume, and stops retrying on fatal HTTP status", {timeout: 5000}, async t => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const seen = [];
+  const holdChunk0 = Promise.withResolvers();
+  const chunk0Started = Promise.withResolvers();
+  const resumedDone = Promise.withResolvers();
+  const errors = [];
+  let fatalMode = false;
+
+  const pool = createWorkerPool({
+    byteFlushMs: 0,
+    async uploadChunk(url, {rateBytesPerSec, signal}) {
+      const index = Number(url.split("/").at(-1));
+      seen.push({index, rateBytesPerSec});
+      if (fatalMode) {
+        throw Object.assign(new Error("存储配额已满"), {status: 507});
+      }
+      if (index === 0 && seen.length === 1) {
+        chunk0Started.resolve();
+        await new Promise((resolve, reject) => {
+          signal.addEventListener("abort", () => reject(signal.reason), {once: true});
+          holdChunk0.promise.then(resolve, reject);
+        });
+      }
+    },
+  });
+
+  const client = createUploadClient({
+    session: {room: "r-rate", token: "tok", member: "alice"},
+    hardwareConcurrency: 8,
+    createWorker: pool.createWorker,
+    onUploaded(_id, index) {
+      if (index === 1) resumedDone.resolve();
+    },
+    onError(message, id, error, attempt) {
+      errors.push({message, id, status: error?.status, attempt});
+      if (error?.status === 507) return false;
+    },
+  });
+  t.after(() => { holdChunk0.resolve(); return client.close(); });
+
+  // Rate limit caps worker concurrency to 1 and forwards rateBytesPerSec.
+  client.setRateControl({bytesPerSec: 1048576, paused: false});
+  client.attachSource("c1", new File([new Uint8Array(8)], "rate.mp4"));
+  const snap = {
+    members: [{id: "alice", online: true}, {id: "bob", online: true}, {id: "carol", online: true}],
+    clips: [{id: "c1", uploader: "alice", sender: "alice", size: 8, chunkSize: 4, ready: [false, false]}],
+    uploadFocus: "c1",
+  };
+  client.sync(snap, true);
+  await chunk0Started.promise;
+  await flush();
+  assert.equal(pool.handles.length, 1);
+  assert.deepEqual(seen, [{index: 0, rateBytesPerSec: 1048576}]);
+
+  // Pausing upload aborts in-flight chunk 0 and retires idle worker.
+  client.setRateControl({bytesPerSec: 1048576, paused: true});
+  while (!pool.handles[0].terminated) await flush();
+
+  // Resuming upload completes both chunks sequentially with the configured rate.
+  client.setRateControl({bytesPerSec: 2097152, paused: false});
+  await resumedDone.promise;
+  assert(seen.some(item => item.index === 1 && item.rateBytesPerSec === 2097152));
+
+  // Fatal HTTP 507 propagates status through worker and halts retries when onError returns false.
+  fatalMode = true;
+  client.attachSource("c2", new File([new Uint8Array(4)], "full.mp4"));
+  client.sync({
+    members: [{id: "alice", online: true}],
+    clips: [{id: "c2", uploader: "alice", sender: "alice", size: 4, chunkSize: 4, ready: [false]}],
+    uploadFocus: "c2",
+  }, true);
+  while (errors.length < 1) await flush();
+  assert.deepEqual(errors, [{message: "存储配额已满", id: "c2", status: 507, attempt: 1}]);
+  const callsAfterFatal = seen.length;
+  t.mock.timers.tick(5000);
+  await flush();
+  assert.equal(seen.length, callsAfterFatal);
+});
+
+test("download pipeline combines HTTP/1.1 budget concurrency and user rate-control concurrency with Math.min", async t => {
+  const started = [];
+  const pending = new Map();
+  const pipeline = createDownloadPipeline({
+    store: {
+      async open(clip) {
+        return {
+          ready: clip.ready.map(() => false),
+          async write() {},
+          async file() { return new Blob(); },
+          async close() {},
+        };
+      },
+      async remove() {},
+    },
+    async fetchChunk(_clip, index, signal) {
+      started.push(index);
+      const gate = Promise.withResolvers();
+      pending.set(index, gate);
+      signal.addEventListener("abort", () => gate.reject(signal.reason), {once: true});
+      await gate.promise;
+      return new Response(new Uint8Array(4)).body;
+    },
+    onProgress() {},
+    onFile() {},
+    onError: (_id, error) => assert.fail(error),
+  });
+  t.after(() => pipeline.close());
+
+  // User sets rate limit (concurrency=1), then state update sends budget concurrency=4 -> effective limit stays 1.
+  pipeline.setRateControl({concurrency: 1, pauseAutoDownload: false, manualIds: []});
+  pipeline.setConcurrency(4);
+  pipeline.update(
+    [{id: "c1", name: "a.mp4", size: 16, chunkSize: 4, ready: [true, true, true, true], route: "relay"}],
+    new Set(),
+    {active: "c1", focus: "c1", parallel: []},
+  );
+  while (started.length < 1) await flush();
+  await flush();
+  assert.deepEqual(started, [0]);
+
+  // Clearing rate limit while upload budget caps downloads at 3 raises effective limit to 3 (not 4).
+  pipeline.setConcurrency(3);
+  pipeline.setRateControl({concurrency: 4, pauseAutoDownload: false, manualIds: []});
+  await flush();
+  assert.deepEqual(started, [0, 1, 2]);
+
+  // Releasing upload budget back to 4 allows chunk 3 immediately.
+  pipeline.setConcurrency(4);
+  await flush();
+  assert.deepEqual(started, [0, 1, 2, 3]);
+});

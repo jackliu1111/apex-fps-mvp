@@ -105,7 +105,8 @@
 }
 .clip-info::before { content: "·"; margin-right: 6px; color: var(--muted); }
 .clip-info.is-interrupted { color: var(--error); }
-.clip-row .clip-resume {
+.clip-row .clip-resume,
+.clip-row .clip-restore {
   grid-column: 1/-1;
   justify-self: end;
   padding: 4px 9px;
@@ -116,7 +117,8 @@
   border: 1px solid var(--line);
   border-radius: 5px;
 }
-.clip-row .clip-resume:hover { border-color: var(--accent); }
+.clip-row .clip-resume:hover,
+.clip-row .clip-restore:hover { border-color: var(--accent); }
 
 .ready-member {
   display: grid;

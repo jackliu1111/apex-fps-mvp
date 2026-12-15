@@ -170,3 +170,42 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 @media(max-width:410px) {
   #syncSummary {display:none}
 }
+
+.rate-control-grid {
+  display: grid;
+  gap: 8px;
+  margin: 8px 0 12px;
+}
+.rate-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 13px;
+}
+.rate-inputs {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.rate-inputs select,
+.rate-inputs input {
+  font: inherit;
+  padding: 4px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--line, #d0d7de);
+  background: var(--surface, #fff);
+  color: inherit;
+}
+.rate-inputs input {
+  width: 78px;
+}
+.rate-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 11px;
+  background: rgba(245, 158, 11, 0.16);
+  color: #b45309;
+}

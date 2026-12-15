@@ -64,6 +64,7 @@ export function createUploadPipeline({
 }) {
   const sources = new Map();
   const uploaded = new Map();
+  const uploadedGen = new Map();
   let state = {clips: [], focus: "", parallel: [], drain: false};
   let paused = false;
   let closed = false;
@@ -81,11 +82,11 @@ export function createUploadPipeline({
         bytes.flush();
       }
     }
-    if (!signal.aborted && sources.get(clip.id) === file) {
+    if (!signal.aborted && sources.get(clip.id) === file && uploadedGen.get(clip.id) === (clip.cloudGen || 0)) {
       uploaded.get(clip.id)?.add(index);
       onUploaded(clip.id, index);
     }
-  }, ({clip}, error) => onError(clip.id, error));
+  }, ({clip}, error, attempt) => onError(clip.id, error, attempt));
 
   function plan() {
     if (paused || closed) {
@@ -99,11 +100,16 @@ export function createUploadPipeline({
       const clip = byId.get(id);
       const file = clip && sources.get(id);
       if (!file) continue;
+      const gen = clip.cloudGen || 0;
+      if (uploadedGen.get(id) !== gen) {
+        uploadedGen.set(id, gen);
+        uploaded.set(id, new Set());
+      }
       const done = uploaded.get(id);
       clip.ready.forEach((ready, index) => {
         if (clip.preferDirect && !clip.relayNeeded?.[index]) return;
         if (!ready && !done?.has(index)) {
-          jobs.push([id + ":" + index, {clip, index, file}]);
+          jobs.push([`${id}:${gen}:${index}`, {clip, index, file}]);
         }
       });
     }
@@ -115,20 +121,29 @@ export function createUploadPipeline({
     // let its finishing PUT complete instead of tearing down the socket.
     queue.update(next, job => {
       const current = byId.get(job.clip.id);
-      return Boolean(current && sources.get(job.clip.id) === job.file && current.ready[job.index]);
+      return Boolean(
+        current &&
+        sources.get(job.clip.id) === job.file &&
+        (current.cloudGen || 0) === (job.clip.cloudGen || 0) &&
+        current.ready[job.index]
+      );
     });
   }
 
   return {
     attachSource(id, file) {
       if (closed) return;
-      sources.set(id, file);
-      uploaded.set(id, new Set());
+      if (sources.get(id) !== file) {
+        sources.set(id, file);
+        uploaded.set(id, new Set());
+        uploadedGen.delete(id);
+      }
       plan();
     },
     removeSource(id) {
       sources.delete(id);
       uploaded.delete(id);
+      uploadedGen.delete(id);
       plan();
     },
     update(nextState = {}) {
@@ -162,6 +177,7 @@ export function createUploadPipeline({
       bytes.flush();
       sources.clear();
       uploaded.clear();
+      uploadedGen.clear();
     },
   };
 }
@@ -201,7 +217,7 @@ export function bindUploadWorker(scope, {
           }
           break;
         case "upload": {
-          const {taskId, clip, index} = data;
+          const {taskId, clip, index, rateBytesPerSec = 0} = data;
           const file = sources.get(clip.id);
           if (closed || !file) {
             scope.postMessage({type: "failed", taskId, id: clip.id, index, error: "原文件不可用"});
@@ -210,13 +226,15 @@ export function bindUploadWorker(scope, {
           const controller = new AbortController();
           const [start, end] = chunkRange(clip, index);
           const body = file.slice(start, end);
+          const reqHeaders = clip.cloudGen ? {...headers, "X-Clip-Generation": String(clip.cloudGen)} : headers;
           const done = (async () => {
             try {
               await uploadChunk(`${base}/${clip.id}/chunks/${index}`, {
-                headers,
+                headers: reqHeaders,
                 body,
                 signal: controller.signal,
                 onBytes: bytes.record,
+                ...(rateBytesPerSec > 0 ? {rateBytesPerSec} : {}),
               });
               bytes.flush();
               if (!controller.signal.aborted) {
@@ -231,6 +249,7 @@ export function bindUploadWorker(scope, {
                   id: clip.id,
                   index,
                   error: error?.message || "中转上传失败",
+                  ...(error?.status !== undefined ? {status: error.status} : {}),
                 });
               }
             } finally {

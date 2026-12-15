@@ -544,6 +544,12 @@ for (const tab of [byId("createTab"), byId("joinTab")]) {
   };
 }
 
+const hashParams = new URLSearchParams(location.hash.replace(/^#/, ""));
+const handoffCode = hashParams.get("handoff") || "";
+if (handoffCode) {
+  history.replaceState(null, "", location.pathname + location.search);
+}
+
 if (session) {
   document.body.classList.remove("lobby");
   connect();
@@ -551,6 +557,27 @@ if (session) {
     () => { byId("audioWarning").hidden = true; },
     () => { byId("audioWarning").hidden = false; }
   );
+} else if (roomId && handoffCode) {
+  status.textContent = "正在进入复盘房…";
+  try {
+    session = await request(`/api/rooms/${encodeURIComponent(roomId)}/handoff`, {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({code: handoffCode, attempt: hashParams.get("attempt")}),
+    });
+    session.p2p = supportsDirect;
+    roomId = session.room;
+    saveSession();
+    history.replaceState(null, "", session.invite);
+    document.body.classList.remove("lobby");
+    connect();
+    byId("player").play().then(
+      () => { byId("audioWarning").hidden = true; },
+      () => { byId("audioWarning").hidden = false; }
+    );
+  } catch (error) {
+    showEntry(error.message);
+  }
 } else {
   try {
     if (!joining()) keyRequired = (await request("/api/config")).keyRequired;

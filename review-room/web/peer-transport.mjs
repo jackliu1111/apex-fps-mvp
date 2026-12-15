@@ -28,7 +28,7 @@ const validRequest = (clipId, index) => typeof clipId === "string" && clipId.len
   Number.isSafeInteger(index) && index >= 0;
 const unavailable = () => new Error("直连不可用，改用云中转");
 
-function createTransfers(channel, memberId, {getSource, onBytes}, fallback, metrics) {
+function createTransfers(channel, memberId, {getSource, onBytes, getUploadRate = () => 0, isUploadPaused = () => false}, fallback, metrics) {
   const downloads = new Map(), uploads = new Map();
   let nextId = 0, lastRequest = 0, incoming, closed = false;
   let wake, sending = false, uploadDeadline, lastProgress, idle;
@@ -60,7 +60,7 @@ function createTransfers(channel, memberId, {getSource, onBytes}, fallback, metr
     else idle = setTimeout(watch, remaining);
   }
 
-  async function request(clipId, index, signal, progress) {
+  async function request(clipId, index, signal, progress, maxRate = 0) {
     signal?.throwIfAborted();
     if (closed || downloads.size >= WINDOW || !validRequest(clipId, index)) throw unavailable();
     const id = ++nextId;
@@ -76,7 +76,9 @@ function createTransfers(channel, memberId, {getSource, onBytes}, fallback, metr
       };
       downloads.set(id, {started: Date.now(), clipId, resolve, reject, signal, abort, progress});
       signal?.addEventListener("abort", abort, {once: true});
-      try { control({type: "get", id, clipId, index}); } catch { fallback(); }
+      const msg = {type: "get", id, clipId, index};
+      if (maxRate > 0) msg.maxRate = Math.round(maxRate);
+      try { control(msg); } catch { fallback(); }
     });
   }
 
@@ -97,6 +99,7 @@ function createTransfers(channel, memberId, {getSource, onBytes}, fallback, metr
     if (body.byteLength !== length) throw unavailable();
     if (!uploads.has(id)) return;
     if (getSource(clipId)?.file !== file) throw unavailable();
+    let paceStart = performance.now(), pacedBytes = 0;
     for (let offset = 0; offset < length; offset += FRAME) {
       while (uploads.has(id) && channel.bufferedAmount >= BUFFER_LIMIT) {
         const before = Date.now();
@@ -106,6 +109,16 @@ function createTransfers(channel, memberId, {getSource, onBytes}, fallback, metr
         if (uploads.has(id) && getSource(clipId)?.file !== file) throw unavailable();
       }
       if (!uploads.has(id)) return;
+      while (isUploadPaused()) {
+        if (!uploads.has(id)) return;
+        control({type:"paused", id});
+        uploadDeadline?.();
+        uploadDeadline = bodyBudget(() => job.sent, fallback);
+        await new Promise(resolve => setTimeout(resolve, 500));
+        paceStart = performance.now();
+        pacedBytes = 0;
+      }
+      if (!uploads.has(id)) return;
       if (offset === 0) control({type: "chunk", id, length});
       const bytes = Math.min(FRAME, length - offset);
       channel.send(new Uint8Array(body, offset, bytes));
@@ -113,6 +126,17 @@ function createTransfers(channel, memberId, {getSource, onBytes}, fallback, metr
       metrics.sent += bytes;
       metrics.lastSend = Date.now();
       onBytes({memberId, clipId, direction: "upload", bytes});
+      const localCap = Number(getUploadRate?.()) || 0;
+      const remoteCap = Number(job.maxRate) || 0;
+      const effectiveCap = localCap > 0 && remoteCap > 0 ? Math.min(localCap, remoteCap) : (localCap || remoteCap);
+      if (effectiveCap > 0) {
+        pacedBytes += bytes;
+        const targetMs = (pacedBytes / effectiveCap) * 1000;
+        const waitMs = targetMs - (performance.now() - paceStart);
+        if (waitMs > 4) {
+          await new Promise(resolve => setTimeout(resolve, Math.min(waitMs, 250)));
+        }
+      }
     }
   }
 
@@ -152,10 +176,20 @@ function createTransfers(channel, memberId, {getSource, onBytes}, fallback, metr
     const {type, id, clipId, index, length} = message;
     if (!validId(id)) throw unavailable();
     switch (type) {
+      case "paused": {
+        const request = downloads.get(id);
+        if (!request) break;
+        lastProgress = Date.now();
+        if (incoming?.id === id) {
+          request.stopBudget?.();
+          request.stopBudget = bodyBudget(() => incoming?.id === id ? incoming.offset : 0, fallback);
+        }
+        break;
+      }
       case "get":
         if (id <= lastRequest || uploads.size >= WINDOW || !validRequest(clipId, index)) throw unavailable();
         lastRequest = id;
-        uploads.set(id, {id, clipId, index, queued: Date.now(), sent: 0});
+        uploads.set(id, {id, clipId, index, maxRate: Number(message.maxRate) > 0 ? Number(message.maxRate) : 0, queued: Date.now(), sent: 0});
         pump();
         break;
       case "cancel":
@@ -373,9 +407,9 @@ function createLink(id, options, urls, changed, generation, metrics) {
 
   return {
     get status() { return status; },
-    request(clipId, index, abort, progress) {
+    request(clipId, index, abort, progress, maxRate = 0) {
       if (status !== "direct") return Promise.reject(unavailable());
-      return transfers.request(clipId, index, abort, progress);
+      return transfers.request(clipId, index, abort, progress, maxRate);
     },
     signal, fallback, sample,
     get buffered() { return channel?.bufferedAmount ?? 0; },
@@ -502,10 +536,10 @@ export function createPeerTransport({onChange = () => {}, onBytes = () => {}, ..
         canRetry: capable && link.status === "relay"};
     },
     sample() { for (const {link} of pairs.values()) link.sample(); },
-    async request(id, clipId, index, signal, progress, expected) {
+    async request(id, clipId, index, signal, progress, expected, maxRate = 0) {
       const link = pairs.get(id)?.link;
       if (!link || link.status !== "direct") throw unavailable();
-      const bytes = await link.request(clipId, index, signal, progress).catch(error => {
+      const bytes = await link.request(clipId, index, signal, progress, maxRate).catch(error => {
         if (expected != null && !signal?.aborted && pairs.get(id)?.link === link)
           link.fallback("分享者暂时无法读取原文件");
         throw error;

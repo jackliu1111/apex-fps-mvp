@@ -1,3 +1,5 @@
+import {createUploadBudget} from "./relay-upload.mjs";
+import {chunkRange} from "./transfer.mjs";
 import {computeUploadConcurrency, createUploadPipeline} from "./upload-pipeline.mjs";
 
 const DEFAULT_CLOSE_TIMEOUT_MS = 1500;
@@ -15,8 +17,11 @@ export function createUploadClient({
   const sources = new Map();
   const workers = [];
   const retiring = new Set();
+  const reserveUpload = createUploadBudget();
   let targetWorkers = computeUploadConcurrency({hardwareConcurrency});
   let workerCap = targetWorkers;
+  let uploadRateBytesPerSec = 0;
+  let uploadPaused = false;
   let nextTaskId = 0;
   let closed = false;
   let lastState = null;
@@ -81,7 +86,9 @@ export function createUploadClient({
           const task = slot.pending.get(data.taskId);
           if (!task) break;
           slot.pending.delete(data.taskId);
-          task.reject(new Error(data.error || "中转上传失败"));
+          const err = new Error(data.error || "中转上传失败");
+          if (data.status !== undefined) err.status = data.status;
+          task.reject(err);
           retireExcessWorkers();
           break;
         }
@@ -122,10 +129,15 @@ export function createUploadClient({
     return workers.reduce((best, slot) => slot.pending.size < best.pending.size ? slot : best);
   }
 
-  function dispatchChunk({clip, index, signal}) {
+  async function dispatchChunk({clip, index, signal}) {
     signal.throwIfAborted();
+    if (uploadRateBytesPerSec > 0) {
+      const [start, end] = chunkRange(clip, index);
+      await reserveUpload(end - start, () => uploadRateBytesPerSec, signal);
+      signal.throwIfAborted();
+    }
     const slot = acquireWorker();
-    if (!slot) return Promise.reject(new Error(WORKER_ERROR_MESSAGE));
+    if (!slot) throw new Error(WORKER_ERROR_MESSAGE);
     const taskId = ++nextTaskId;
     return new Promise((resolve, reject) => {
       const abort = () => {
@@ -143,8 +155,14 @@ export function createUploadClient({
       slot.worker.postMessage({
         type: "upload",
         taskId,
-        clip: {id: clip.id, size: clip.size, chunkSize: clip.chunkSize},
+        clip: {
+          id: clip.id,
+          size: clip.size,
+          chunkSize: clip.chunkSize,
+          ...(clip.cloudGen ? {cloudGen: clip.cloudGen} : {}),
+        },
         index,
+        ...(uploadRateBytesPerSec > 0 ? {rateBytesPerSec: uploadRateBytesPerSec} : {}),
       });
     });
   }
@@ -153,17 +171,18 @@ export function createUploadClient({
     concurrency: targetWorkers,
     dispatchChunk,
     onUploaded,
-    onError: (id, error) => onError(error?.message || "中转上传失败", id),
+    onError: (id, error, attempt) => onError(error?.message || "中转上传失败", id, error, attempt),
   });
 
   function computeAdaptiveTarget(state, connected) {
-    if (!connected || !state) return targetWorkers;
+    if (uploadRateBytesPerSec > 0) return 1;
+    if (!connected || !state) return computeUploadConcurrency({hardwareConcurrency});
     const members = Array.isArray(state.members) ? state.members : [];
     const onlineMembers = members.filter(member => member.online).length || 1;
     const uploadLaneIds = new Set([state.uploadFocus, ...(state.parallelUploads ?? [])].filter(Boolean));
     const uploaders = new Set();
     for (const clip of state.clips ?? []) {
-      if (uploadLaneIds.has(clip.id)) uploaders.add(clip.uploader || clip.id);
+      if (uploadLaneIds.has(clip.id)) uploaders.add(clip.sender || clip.uploader || clip.id);
     }
     const activeUploaders = Math.max(1, uploaders.size);
     const downloadLaneIds = new Set([state.downloadFocus, ...(state.parallelDownloads ?? [])].filter(Boolean));
@@ -187,28 +206,35 @@ export function createUploadClient({
       targetWorkers = nextTarget;
       pipeline.setConcurrency(targetWorkers);
     }
-    const clips = lastConnected && lastState
-      ? lastState.clips.filter(clip => sources.has(clip.id)).map(clip => ({
+    const clips = lastConnected && lastState && !uploadPaused
+      ? lastState.clips.filter(clip =>
+        sources.has(clip.id) &&
+        !clip.cloudPurged &&
+        (clip.sender === undefined || clip.sender === session.member)
+      ).map(clip => ({
         id: clip.id,
         size: clip.size,
         chunkSize: clip.chunkSize,
+        cloudGen: clip.cloudGen || 0,
         ready: clip.ready,
         preferDirect: !!clip.preferDirect,
         relayNeeded: clip.preferDirect ? clip.relayNeeded : undefined,
       }))
       : [];
-    const focus = lastConnected && lastState?.uploadFocus && sources.has(lastState.uploadFocus)
+    const eligibleIds = new Set(clips.map(clip => clip.id));
+    const focus = lastConnected && !uploadPaused && lastState?.uploadFocus && eligibleIds.has(lastState.uploadFocus)
       ? lastState.uploadFocus : "";
-    const parallel = lastConnected && Array.isArray(lastState?.parallelUploads)
-      ? lastState.parallelUploads.filter(id => sources.has(id)) : [];
-    const drain = !!(lastConnected && lastState?.drainUpload && focus);
+    const parallel = lastConnected && !uploadPaused && Array.isArray(lastState?.parallelUploads)
+      ? lastState.parallelUploads.filter(id => eligibleIds.has(id)) : [];
+    const drain = !!(lastConnected && !uploadPaused && lastState?.drainUpload && focus);
     const hasRemainingWork = clips.some(clip =>
       clip.ready.some((ready, index) => !ready && (!clip.preferDirect || clip.relayNeeded?.[index]))
     );
     // Keep workers warm during temporary focus rotations while chunks remain,
     // but retire all idle workers once local uploads are 100% committed on server.
-    workerCap = !lastConnected || !lastState || focus || parallel.length || hasRemainingWork
-      ? targetWorkers : 0;
+    workerCap = uploadPaused
+      ? 0
+      : (!lastConnected || !lastState || focus || parallel.length || hasRemainingWork ? targetWorkers : 0);
     retireExcessWorkers();
     const plan = {clips, focus, parallel, drain};
     const signature = JSON.stringify(plan);
@@ -220,11 +246,13 @@ export function createUploadClient({
   return {
     attachSource(id, file) {
       if (closed) return;
-      sources.set(id, file);
-      for (const slot of workers) {
-        slot.worker.postMessage({type: "attach_source", id, file});
+      if (sources.get(id) !== file) {
+        sources.set(id, file);
+        for (const slot of workers) {
+          slot.worker.postMessage({type: "attach_source", id, file});
+        }
+        pipeline.attachSource(id, file);
       }
-      pipeline.attachSource(id, file);
       applySync();
     },
     removeSource(id) {
@@ -233,6 +261,15 @@ export function createUploadClient({
       for (const slot of workers) {
         slot.worker.postMessage({type: "remove_source", id});
       }
+      applySync();
+    },
+    setRateControl({bytesPerSec = 0, paused = false} = {}) {
+      if (closed) return;
+      const nextRate = Math.max(0, Number(bytesPerSec) || 0);
+      const nextPaused = !!paused;
+      if (nextRate === uploadRateBytesPerSec && nextPaused === uploadPaused) return;
+      uploadRateBytesPerSec = nextRate;
+      uploadPaused = nextPaused;
       applySync();
     },
     sync(state, connected) {
