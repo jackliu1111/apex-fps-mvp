@@ -25,3 +25,16 @@ test("vertical bars and resized or detached players use the actual displayed vid
   assert.equal(videoContentRect({...box, width: 0}, 2100, 900), null);
   assert.equal(videoContentRect(box, 0, 0), null);
 });
+
+test("full-viewport 16:9 stages at standard and high-DPI CSS sizes align 1080p and 4K coordinates cleanly", () => {
+  const full1080At150 = videoContentRect({left: 0, top: 0, width: 1280, height: 720}, 1920, 1080);
+  const full4kAt200 = videoContentRect({left: 0, top: 0, width: 1920, height: 1080}, 3840, 2160);
+  const retina16x10 = videoContentRect({left: 0, top: 0, width: 1440, height: 900}, 1920, 1080);
+  assert.deepEqual(full1080At150, {left: 0, top: 0, width: 1280, height: 720});
+  assert.deepEqual(full4kAt200, {left: 0, top: 0, width: 1920, height: 1080});
+  assert.deepEqual(retina16x10, {left: 0, top: 45, width: 1440, height: 810});
+  assert.equal(normalizePoint(retina16x10, 720, 20), null);
+  const point = normalizePoint(full1080At150, 320, 540);
+  assert.deepEqual(point, {x: 0.25, y: 0.75});
+  assert.deepEqual(projectPoint(retina16x10, point), {x: 360, y: 652.5});
+});

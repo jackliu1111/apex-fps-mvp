@@ -27,8 +27,27 @@ export function mountBrush({player, localClip, memberId, send}) {
       player.paused && !player.seeking && Boolean(contentRect());
   }
 
+  function needsCanvas() {
+    return ready() && (enabled || Boolean(drawing || preview || strokes.length));
+  }
+
+  function releaseCanvas() {
+    if (paintFrame !== undefined) {
+      cancelAnimationFrame(paintFrame);
+      paintFrame = undefined;
+    }
+    delete canvas.dataset.drawing;
+    canvas.hidden = true;
+    if (canvas.width) canvas.width = 0;
+    if (canvas.height) canvas.height = 0;
+  }
+
   function paint() {
     paintFrame = undefined;
+    if (!needsCanvas()) {
+      releaseCanvas();
+      return;
+    }
     const box = canvas.getBoundingClientRect();
     if (!context || !box.width || !box.height) return;
     const scale = window.devicePixelRatio || 1;
@@ -38,9 +57,9 @@ export function mountBrush({player, localClip, memberId, send}) {
     if (canvas.height !== height) canvas.height = height;
     context.setTransform(width / box.width, 0, 0, height / box.height, 0, 0);
     context.clearRect(0, 0, box.width, box.height);
-    if (!ready()) return;
 
     const rect = contentRect();
+    if (!rect) return;
     rect.left -= box.left;
     rect.top -= box.top;
     const local = drawing?.stroke || preview;
@@ -86,7 +105,12 @@ export function mountBrush({player, localClip, memberId, send}) {
     clear.disabled = !available || strokes.length === 0;
     toggle.setAttribute("aria-pressed", String(enabled && available));
     canvas.dataset.active = String(enabled && available);
-    redraw();
+    if (needsCanvas()) {
+      canvas.hidden = false;
+      redraw();
+    } else {
+      releaseCanvas();
+    }
   }
 
   function sendStroke(type, data = {}) {
@@ -116,14 +140,16 @@ export function mountBrush({player, localClip, memberId, send}) {
       flush();
       sendStroke("stroke_end", {strokeId: drawing.stroke.id});
       preview = drawing.stroke;
-      previewTimer = setTimeout(() => { preview = undefined; redraw(); }, 1500);
+      previewTimer = setTimeout(() => { preview = undefined; controls(); }, 1500);
     }
     const {pointer} = drawing;
     drawing = undefined;
+    delete canvas.dataset.drawing;
     clearTimeout(sendTimer);
     sendTimer = undefined;
     if (canvas.hasPointerCapture(pointer)) canvas.releasePointerCapture(pointer);
-    redraw();
+    if (needsCanvas()) redraw();
+    else releaseCanvas();
   }
 
   function collect(event) {
@@ -145,6 +171,7 @@ export function mountBrush({player, localClip, memberId, send}) {
       id: crypto.randomUUID(), memberId: member.id, color: member.color, points: [point],
     };
     drawing = {pointer: event.pointerId, stroke, sent: 1};
+    canvas.dataset.drawing = "true";
     canvas.setPointerCapture(event.pointerId);
     sendStroke("stroke_start", {strokeId: stroke.id, points: stroke.points});
     redraw();
@@ -189,8 +216,19 @@ export function mountBrush({player, localClip, memberId, send}) {
   for (const event of ["clipchange", "loadeddata", "emptied", "pause", "play", "seeking", "seeked", "resize"]) {
     player.addEventListener(event, controls);
   }
-  new ResizeObserver(controls).observe(canvas);
+  const observer = new ResizeObserver(controls);
+  observer.observe(player);
+  if (canvas.parentElement) observer.observe(canvas.parentElement);
   window.addEventListener("resize", controls);
+  document.addEventListener("fullscreenchange", controls);
+  function watchDpr() {
+    window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`)
+      ?.addEventListener?.("change", () => {
+        watchDpr();
+        controls();
+      }, {once: true});
+  }
+  watchDpr();
 
   function applyPlayback(next) {
     if (!next || (playback && next.version < playback.version)) return;
