@@ -73,9 +73,13 @@ def report_assets(assets, stream, model_assets=MODEL_ASSETS):
 class StaticServer(ThreadingHTTPServer):
     # A cold workspace loads many ES modules together, including during a reload.
     request_queue_size = socket.SOMAXCONN
+    daemon_threads = True
 
 
 class StaticHandler(SimpleHTTPRequestHandler):
+    # Reuse persistent HTTP/1.1 connections so cold ES module bursts do not
+    # exhaust Windows ephemeral loopback buffers (net::ERR_NO_BUFFER_SPACE).
+    protocol_version = 'HTTP/1.1'
     # Module loading requires JavaScript MIME even on hosts with custom file associations.
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map,
                       '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm'}
