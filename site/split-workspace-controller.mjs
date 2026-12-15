@@ -592,6 +592,8 @@ const REVIEW_TOOLBAR_ALL_CONTROL_IDS = Object.freeze([
   'player-volume',
   'player-fullscreen',
   'toggle-current-clip',
+  'upload-to-room-btn',
+  'upload-to-room-menu-btn',
   'aim-review-btn',
   'quick-manual',
   'undo-selection',

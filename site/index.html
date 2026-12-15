@@ -248,6 +248,10 @@
               <div class="timeline-tools-left">
                 <span id="selection-readout" data-i18n="click_to_adjust">Click a predicted candidate below to start adjusting</span>
                 <button id="toggle-current-clip" disabled title="Toggle whether selected clip is included in export (K)" data-i18n-title="toggle_clip_export_title" aria-keyshortcuts="K" aria-pressed="false"><svg class="btn-icon icon-keep-state" viewBox="0 0 24 24" aria-hidden="true"><path class="icon-keep-on" d="M5 13l4 4L19 7"/><circle class="icon-keep-off" cx="12" cy="12" r="7"/></svg><span class="btn-label" data-i18n="toggle_clip_export">Keep</span></button>
+                <div class="room-upload-split-btn">
+                  <button id="upload-to-room-btn" class="quiet" type="button" disabled title="Trim and upload the current clip directly to a review room without picking a local folder" data-i18n-title="upload_to_room_title"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 16V4m0 0-4 4m4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3"/></svg><span class="btn-label" data-i18n="upload_to_room">Send to Room</span></button>
+                  <button id="upload-to-room-menu-btn" class="quiet icon-only" type="button" disabled title="Choose multiple clips or change target review room" aria-label="Choose multiple clips or change target review room" data-i18n-title="upload_to_room_menu_title" data-i18n-aria="upload_to_room_menu_title"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button>
+                </div>
                 <button id="aim-review-btn" class="quiet" type="button" disabled title="Analyze selected clip aiming on demand (in-memory only, not saved)" data-i18n-title="aim_review_btn_title"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2"/><path d="M12 2v3m0 14v3M2 12h3m14 0h3"/></svg><span class="btn-label" data-i18n="aim_review_btn">Aim Review</span></button>
                 <button id="quick-manual" class="quiet icon-only" disabled title="Add a 5s manual clip at current playhead (N)" aria-label="Add a 5s manual clip at current playhead (N)" data-i18n-title="quick_manual_title" data-i18n-aria="quick_manual_title" aria-keyshortcuts="N"><svg class="btn-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></button>
                 <div class="timeline-icon-group">
@@ -458,6 +462,83 @@
       </div>
     </div>
   </div>
+  <dialog id="room-upload-dialog" class="room-upload-dialog" aria-labelledby="room-upload-dialog-title">
+    <form id="room-upload-form" class="room-upload-form">
+      <div class="room-upload-dialog-head">
+        <h2 id="room-upload-dialog-title" data-i18n="room_upload_dialog_title">Send Clips to Review Room</h2>
+        <button id="room-upload-close" type="button" class="quiet icon-only" aria-label="Close" title="Close">×</button>
+      </div>
+      <div class="room-upload-section">
+        <div class="room-upload-section-head">
+          <strong data-i18n="room_upload_clips_heading">Clips to Upload</strong>
+          <button id="room-upload-sync-selected" type="button" class="quiet" data-i18n="room_upload_sync_kept" data-i18n-count="0">Select kept clips (0)</button>
+        </div>
+        <div id="room-upload-clip-list" class="room-upload-clip-list"></div>
+        <p id="room-upload-clip-summary" class="muted"></p>
+      </div>
+      <div class="room-upload-mode-row" role="radiogroup">
+        <label><input id="room-upload-mode-join" type="radio" name="room-upload-mode" value="join" checked> <span data-i18n="room_upload_mode_join">Join Existing Room</span></label>
+        <label><input id="room-upload-mode-create" type="radio" name="room-upload-mode" value="create"> <span data-i18n="room_upload_mode_create">Create New Room</span></label>
+      </div>
+      <div class="room-upload-fields">
+        <label class="room-upload-field">
+          <span data-i18n="room_upload_nickname_label">Nickname</span>
+          <input id="room-upload-nickname" type="text" maxlength="32" required autocomplete="nickname">
+        </label>
+        <div id="room-upload-join-fields" class="room-upload-fields">
+          <label class="room-upload-field">
+            <span data-i18n="room_upload_invite_label">Invite Link (paste full invite text to auto-fill passcode)</span>
+            <input id="room-upload-invite" type="text" autocomplete="off">
+          </label>
+          <label class="room-upload-field">
+            <span data-i18n="room_upload_pass_label">Room Passcode</span>
+            <input id="room-upload-pass" type="text" maxlength="32" autocomplete="off">
+          </label>
+        </div>
+        <div id="room-upload-create-fields" class="room-upload-fields" hidden>
+          <label id="room-upload-key-field" class="room-upload-field" hidden>
+            <span data-i18n="room_upload_key_label">Room Creation Key</span>
+            <input id="room-upload-create-key" type="password" autocomplete="off">
+          </label>
+        </div>
+      </div>
+      <p id="room-upload-error" class="room-upload-error" role="alert" hidden></p>
+      <div class="room-upload-dialog-actions">
+        <button id="room-upload-cancel-dialog" type="button" class="quiet" data-i18n="room_upload_cancel">Cancel</button>
+        <button id="room-upload-submit" type="submit" class="primary" data-i18n="room_upload_submit">Start Direct Upload</button>
+      </div>
+    </form>
+  </dialog>
+  <aside id="room-upload-tray" class="room-upload-tray" aria-label="Direct Room Uploads" data-i18n-aria="room_upload_tray_title" hidden>
+    <div class="room-upload-tray-head">
+      <button id="room-upload-tray-toggle" type="button" class="room-upload-tray-toggle" aria-expanded="true">
+        <strong data-i18n="room_upload_tray_title">Direct Room Uploads</strong>
+        <span id="room-upload-tray-badge" class="room-upload-tray-badge"></span>
+      </button>
+    </div>
+    <div id="room-upload-tray-body" class="room-upload-tray-body">
+      <div class="room-upload-tray-room">
+        <span id="room-upload-room-label" class="room-upload-room-label"></span>
+        <div class="room-upload-tray-room-actions">
+          <button id="room-upload-copy-invite" type="button" class="quiet" data-i18n="room_upload_copy_invite">Copy Invite</button>
+          <button id="room-upload-open-room" type="button" class="primary" data-i18n="room_upload_open_room">Open Room</button>
+          <button id="room-upload-config-room" type="button" class="quiet" data-i18n="room_upload_config_room">Room</button>
+        </div>
+      </div>
+      <div class="room-upload-tray-rate">
+        <select id="room-upload-rate-preset" aria-label="Upload speed limit" data-i18n-aria="room_upload_rate_aria">
+          <option value="0" data-i18n="room_upload_rate_unlimited">Unlimited</option>
+          <option value="10">10 MB/s</option>
+          <option value="5">5 MB/s</option>
+          <option value="2">2 MB/s</option>
+          <option value="custom" data-i18n="room_upload_rate_custom">Custom</option>
+        </select>
+        <input id="room-upload-rate-custom" type="number" min="0.25" max="200" step="0.25" value="2" aria-label="Upload speed limit" data-i18n-aria="room_upload_rate_aria" hidden>
+        <button id="room-upload-pause-btn" type="button" class="quiet" aria-pressed="false" data-i18n="room_upload_pause">Pause</button>
+      </div>
+      <ul id="room-upload-tasks" class="room-upload-tasks"></ul>
+    </div>
+  </aside>
   <script type="module" src="i18n.js"></script>
   <script type="module" src="app.js"></script>
 </body>
