@@ -255,6 +255,7 @@ export function mapLiveHistoryToMaster({
       start: Math.max(0, start),
       end: Math.min(duration, end),
       scores: [...win.scores],
+      ...(Number(win.grenadeScore) > 0 ? { grenadeScore: Number(win.grenadeScore) } : {}),
     });
   }
 
@@ -274,8 +275,8 @@ export function mapLiveHistoryToMaster({
   }
   updateAudioPeakPyramid(waveform, 0, waveform.peaks.length);
 
-  // Map 4-group live scores into a reusable session scoreTimeline for offline review layers,
-  // and map 40 ms per-frame gunshot scores for fine-grained candidate generation.
+  // Map display-group live scores into a reusable session scoreTimeline for offline review layers,
+  // and map 40 ms per-frame gunshot & grenade scores for region-based combat candidate generation.
   const groupCount = DISPLAY_GROUPS.length;
   const frameSeconds = 0.2;
   const totalFrames = Math.max(1, Math.ceil(duration / frameSeconds));
@@ -285,7 +286,9 @@ export function mapLiveHistoryToMaster({
   const scoreFrameSeconds = 0.04;
   const totalScoreFrames = Math.max(1, Math.ceil(duration / scoreFrameSeconds));
   const frameScores = new Float32Array(totalScoreFrames * 2);
+  const frameGrenadeScores = new Float32Array(totalScoreFrames);
   let hasFrameScores = false;
+  let hasGrenadeScores = false;
 
   for (const win of liveHistory.scoreWindows || []) {
     const start = toMediaSec(win.wallStartMs);
@@ -310,29 +313,67 @@ export function mapLiveHistoryToMaster({
       }
     }
 
-    if (win.frameGroupScores && win.frameGroupScores.length >= groupCount) {
-      const srcFrames = Math.floor(win.frameGroupScores.length / groupCount);
+    if (win.frameGrenadeScores && win.frameGrenadeScores.length >= 1) {
+      const srcFrames = win.frameGrenadeScores.length;
+      for (let f = 0; f < srcFrames; f++) {
+        const t = end - (srcFrames - f) * srcStep;
+        if (t < start - 1e-6 || t < 0 || t >= duration) continue;
+        const dstF = Math.min(totalScoreFrames - 1, Math.floor(t / scoreFrameSeconds));
+        const gv = win.frameGrenadeScores[f] || 0;
+        if (gv > frameGrenadeScores[dstF]) frameGrenadeScores[dstF] = gv;
+        hasGrenadeScores = true;
+      }
+    }
+
+    const refFrames = win.frameGunshotScores && win.frameGunshotScores.length >= 2
+      ? Math.floor(win.frameGunshotScores.length / 2)
+      : (win.frameGrenadeScores?.length || 0);
+    let srcGroupCount = win.groupScores && win.groupScores.length > 0
+      ? win.groupScores.length
+      : groupCount;
+    if (!(win.groupScores && win.groupScores.length > 0) && win.frameGroupScores && refFrames > 0 && win.frameGroupScores.length === refFrames * 4) {
+      srcGroupCount = 4;
+    }
+    // Map legacy 4-group layout [gunshot, speech, music, impact] onto 5-group layout [gunshot, grenade, speech, music, impact].
+    const legacy4ToCurrent = srcGroupCount === 4 && groupCount === 5 ? [0, 2, 3, 4] : null;
+
+    if (win.frameGroupScores && win.frameGroupScores.length >= srcGroupCount) {
+      const srcFrames = Math.floor(win.frameGroupScores.length / srcGroupCount);
       for (let f = 0; f < srcFrames; f++) {
         const t = end - (srcFrames - f) * srcStep;
         if (t < start - 1e-6 || t < 0 || t >= duration) continue;
         const dstF = Math.min(totalFrames - 1, Math.floor(t / frameSeconds));
         if (dstF + 1 > analyzedFrames) analyzedFrames = dstF + 1;
         const dstBase = dstF * groupCount;
-        const srcBase = f * groupCount;
-        for (let g = 0; g < groupCount; g++) {
+        const srcBase = f * srcGroupCount;
+        for (let g = 0; g < srcGroupCount; g++) {
+          const dstG = legacy4ToCurrent ? legacy4ToCurrent[g] : g;
+          if (dstG >= groupCount) continue;
           const v = win.frameGroupScores[srcBase + g];
-          if (v > groupScores[dstBase + g]) groupScores[dstBase + g] = v;
+          if (v > groupScores[dstBase + dstG]) groupScores[dstBase + dstG] = v;
+        }
+        if (legacy4ToCurrent && win.frameGrenadeScores && f < win.frameGrenadeScores.length) {
+          const gv = win.frameGrenadeScores[f] || 0;
+          if (gv > groupScores[dstBase + 1]) groupScores[dstBase + 1] = gv;
         }
       }
     } else {
-      const gs = win.groupScores || [Math.max(...(win.scores || [0])), 0, 0, 0];
+      const maxGun = Math.max(...(win.scores || [0]));
+      const greVal = Number(win.grenadeScore) || 0;
+      const gs = win.groupScores || Array.from({ length: groupCount }, (_, idx) => (idx === 0 ? maxGun : idx === 1 ? greVal : 0));
       const f0 = Math.max(0, Math.floor(start / frameSeconds));
       const f1 = Math.min(totalFrames, Math.ceil(end / frameSeconds));
       if (f1 > analyzedFrames) analyzedFrames = f1;
       for (let f = f0; f < f1; f++) {
         const base = f * groupCount;
-        for (let g = 0; g < groupCount; g++) {
-          if (gs[g] > groupScores[base + g]) groupScores[base + g] = gs[g];
+        for (let g = 0; g < gs.length; g++) {
+          const dstG = legacy4ToCurrent ? legacy4ToCurrent[g] : g;
+          if (dstG >= groupCount) continue;
+          const v = gs[g] || 0;
+          if (v > groupScores[base + dstG]) groupScores[base + dstG] = v;
+        }
+        if (legacy4ToCurrent && greVal > groupScores[base + 1]) {
+          groupScores[base + 1] = greVal;
         }
       }
     }
@@ -357,7 +398,8 @@ export function mapLiveHistoryToMaster({
     waveform,
     scoreTimeline,
     scores: hasFrameScores ? frameScores : null,
-    scoreFrames: hasFrameScores ? totalScoreFrames : 0,
+    grenadeScores: hasGrenadeScores ? frameGrenadeScores : null,
+    scoreFrames: (hasFrameScores || hasGrenadeScores) ? totalScoreFrames : 0,
     frameSeconds: scoreFrameSeconds,
     coveredSeconds,
     coverageRatio,

@@ -1096,27 +1096,58 @@ canvas { display: block; width: 100%; aspect-ratio: 16 / 9; }
 .room-upload-split-btn {
   display: inline-flex;
   align-items: stretch;
-  gap: 2px;
+  gap: 0;
+  border: 1px solid var(--control);
+  border-radius: 8px;
+  background: var(--surface);
+  overflow: hidden;
+  flex: none;
+}
+
+.room-upload-split-btn > button {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  color: var(--text);
+}
+
+.room-upload-split-btn > button + button {
+  border-left: 1px solid var(--border);
+}
+
+.room-upload-split-btn > button:hover:not(:disabled) {
+  background: #f4f4f5;
+  color: #09090b;
+}
+
+.room-upload-split-btn > button:disabled {
+  background: transparent;
+  color: #a1a1aa;
 }
 
 .room-upload-dialog {
   width: min(480px, calc(100vw - 24px));
+  max-height: 90dvh;
+  overflow-y: auto;
   padding: 0;
-  border: 1px solid var(--border, #2b3441);
-  border-radius: 12px;
-  background: var(--surface, #161b22);
-  color: var(--ink, #e6edf3);
-  box-shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-card);
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 24px 64px rgba(24, 24, 27, 0.16), 0 4px 16px rgba(24, 24, 27, 0.08);
 }
 
 .room-upload-dialog::backdrop {
-  background: rgba(0, 0, 0, 0.52);
+  background: rgba(24, 24, 27, 0.36);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
 }
 
 .room-upload-form {
   display: grid;
-  gap: 12px;
-  padding: 16px;
+  gap: 14px;
+  padding: 18px 20px;
+  color: var(--text);
 }
 
 .room-upload-dialog-head,
@@ -1127,144 +1158,289 @@ canvas { display: block; width: 100%; aspect-ratio: 16 / 9; }
   gap: 8px;
 }
 
+.room-upload-dialog-head {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
+}
+
 .room-upload-dialog-head h2 {
   margin: 0;
   font-size: 16px;
+  font-weight: 650;
+  color: var(--text);
+}
+
+#room-upload-close {
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border-radius: var(--radius-pill);
+  font-size: 16px;
+  line-height: 1;
+  color: var(--muted);
+}
+
+.room-upload-section {
+  display: grid;
+  gap: 8px;
+}
+
+.room-upload-section-head strong {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+#room-upload-sync-selected {
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: 12px;
+  border-radius: var(--radius-pill);
 }
 
 .room-upload-clip-list {
   display: grid;
-  gap: 6px;
-  max-height: 150px;
+  gap: 4px;
+  max-height: 156px;
   overflow-y: auto;
-  padding: 8px;
-  border: 1px solid var(--border, #2b3441);
-  border-radius: 8px;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--ground);
 }
 
 .room-upload-clip-item {
   display: flex;
   align-items: center;
   gap: 8px;
+  padding: 5px 8px;
+  border-radius: 7px;
   font-size: 13px;
+  color: var(--text);
   cursor: pointer;
+  transition: background-color 120ms ease;
+}
+
+.room-upload-clip-item:hover {
+  background: var(--surface);
+}
+
+.room-upload-clip-item input[type="checkbox"] {
+  flex: none;
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 .room-upload-kept-tag {
   font-style: normal;
   font-size: 11px;
-  padding: 1px 6px;
-  border-radius: 999px;
-  background: rgba(56, 189, 248, 0.16);
-  color: #38bdf8;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: var(--radius-pill);
+  background: #ecfdf5;
+  color: #15803d;
+  border: 1px solid #a7f3d0;
 }
 
 .room-upload-mode-row {
   display: flex;
-  gap: 16px;
+  flex-wrap: wrap;
+  gap: 10px;
   font-size: 13px;
+}
+
+.room-upload-mode-row label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-control);
+  background: var(--ground);
+  color: var(--text);
+  font-weight: 500;
+  cursor: pointer;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.room-upload-mode-row label.is-active {
+  background: var(--surface);
+  border-color: var(--accent);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(24, 24, 27, 0.06);
+}
+
+.room-upload-mode-row input[type="radio"] {
+  margin: 0;
+  accent-color: var(--accent);
 }
 
 .room-upload-fields {
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
 
 .room-upload-field {
   display: grid;
-  gap: 4px;
-  font-size: 12px;
+  gap: 5px;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--muted);
 }
 
 .room-upload-field input {
   width: 100%;
+  min-height: 36px;
   box-sizing: border-box;
-  padding: 7px 10px;
-  border-radius: 7px;
-  border: 1px solid var(--border, #2b3441);
-  background: var(--bg, #0d1117);
-  color: inherit;
+  padding: 7px 11px;
+  border-radius: var(--radius-control);
+  border: 1px solid var(--control);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 400;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.room-upload-field input::placeholder {
+  color: var(--faint);
+}
+
+.room-upload-field input:hover {
+  border-color: #a1a1aa;
+}
+
+.room-upload-field input:focus {
+  outline: 0;
+  border-color: var(--selection-handle-hover);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.14);
 }
 
 .room-upload-error {
   margin: 0;
-  font-size: 12px;
-  color: #f87171;
+  padding: 8px 11px;
+  border-radius: 8px;
+  border: 1px solid #fecaca;
+  background: #fef2f2;
+  font-size: 12.5px;
+  color: #991b1b;
 }
 
 .room-upload-dialog-actions {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
 }
 
 .room-upload-tray {
   position: fixed;
   right: 16px;
   bottom: 16px;
-  z-index: 45;
-  width: min(370px, calc(100vw - 24px));
-  border: 1px solid var(--border, #2b3441);
-  border-radius: 12px;
-  background: var(--surface, #161b22);
-  color: var(--ink, #e6edf3);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42);
+  z-index: 950;
+  width: min(380px, calc(100vw - 32px));
+  max-height: calc(100dvh - 32px);
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.97);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgba(24, 24, 27, 0.14), 0 2px 8px rgba(24, 24, 27, 0.06);
   overflow: hidden;
 }
 
 .room-upload-tray-toggle {
   width: 100%;
+  min-height: 40px;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 10px 12px;
+  padding: 9px 14px;
   border: 0;
+  border-radius: 0;
   background: transparent;
-  color: inherit;
+  color: var(--text);
   cursor: pointer;
   font-size: 13px;
+  font-weight: 600;
+}
+
+.room-upload-tray-toggle:hover:not(:disabled) {
+  background: var(--ground);
+  color: var(--text);
 }
 
 .room-upload-tray-badge {
   font-size: 11px;
-  padding: 2px 7px;
-  border-radius: 999px;
-  background: rgba(56, 189, 248, 0.18);
-  color: #38bdf8;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: var(--radius-pill);
+  background: var(--selection-tint);
+  color: var(--selection-ink);
+  border: 1px solid rgba(59, 130, 246, 0.24);
 }
 
 .room-upload-tray-body {
   display: grid;
-  gap: 8px;
-  padding: 0 12px 12px;
-  border-top: 1px solid var(--border, #2b3441);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 10px 14px 12px;
+  border-top: 1px solid var(--border);
+  background: var(--surface);
 }
 
 .room-upload-tray-room {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
-  padding-top: 8px;
+  gap: 6px 8px;
+  min-width: 0;
   font-size: 12px;
+  color: var(--text);
+}
+
+.room-upload-room-label {
+  flex: 1 1 110px;
+  min-width: 0;
+  font-weight: 600;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .room-upload-tray-room-actions,
 .room-upload-tray-rate {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
+}
+
+.room-upload-tray-room-actions button,
+.room-upload-tray-rate button,
+.room-upload-task-actions button {
+  min-height: 26px;
+  padding: 2px 9px;
+  font-size: 12px;
 }
 
 .room-upload-tray-rate select,
 .room-upload-tray-rate input {
   font: inherit;
   font-size: 12px;
-  padding: 4px 7px;
-  border-radius: 6px;
-  border: 1px solid var(--border, #2b3441);
-  background: var(--bg, #0d1117);
-  color: inherit;
+  min-height: 28px;
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid var(--control);
+  background: var(--surface);
+  color: var(--text);
 }
 
 .room-upload-tray-rate input {
@@ -1276,6 +1452,7 @@ canvas { display: block; width: 100%; aspect-ratio: 16 / 9; }
   margin: 0;
   padding: 0;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   max-height: 220px;
   overflow-y: auto;
@@ -1283,46 +1460,83 @@ canvas { display: block; width: 100%; aspect-ratio: 16 / 9; }
 
 .room-upload-task {
   display: grid;
-  gap: 4px;
-  padding: 8px;
-  border-radius: 8px;
-  border: 1px solid var(--border, #2b3441);
+  grid-template-columns: minmax(0, 1fr);
+  gap: 5px;
+  min-width: 0;
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--ground);
+  color: var(--text);
   font-size: 12px;
 }
 
 .room-upload-task-head {
   display: flex;
-  align-items: center;
+  flex-wrap: wrap;
+  align-items: baseline;
   justify-content: space-between;
-  gap: 8px;
+  gap: 2px 8px;
+  min-width: 0;
 }
 
 .room-upload-task-title {
+  flex: 1 1 140px;
+  min-width: 0;
+  max-width: 100%;
+  font-weight: 500;
+  color: var(--text);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 190px;
+}
+
+.room-upload-task-status {
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  color: var(--muted);
+  font-weight: 500;
+  text-align: right;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.room-upload-task.is-encoding .room-upload-task-status,
+.room-upload-task.is-uploading .room-upload-task-status {
+  color: var(--selection-ink);
+}
+
+.room-upload-task.is-completed .room-upload-task-status {
+  color: #15803d;
+}
+
+.room-upload-task.is-failed .room-upload-task-status {
+  flex-basis: 100%;
+  text-align: left;
+  line-height: 1.4;
+  color: var(--negative);
 }
 
 .room-upload-progress {
-  height: 4px;
-  border-radius: 999px;
-  background: rgba(148, 163, 184, 0.2);
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-high);
   overflow: hidden;
 }
 
 .room-upload-progress-fill {
   height: 100%;
-  background: #38bdf8;
+  background: var(--selection-handle-hover);
   transition: width 120ms linear;
 }
 
 .room-upload-task.is-completed .room-upload-progress-fill {
-  background: #34d399;
+  background: var(--signal-lime);
 }
 
 .room-upload-task.is-failed .room-upload-progress-fill {
-  background: #f87171;
+  background: var(--negative);
 }
 
 .room-upload-task-actions {

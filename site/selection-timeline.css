@@ -1895,7 +1895,8 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
   padding: 2px 5px;
   justify-content: center;
 }
-.timeline-icon-group {
+.timeline-icon-group,
+.room-upload-split-btn {
   display: inline-flex;
   align-items: center;
   border: 1px solid var(--control);
@@ -1904,15 +1905,18 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
   overflow: hidden;
   flex: none;
 }
-.timeline-icon-group > button {
+.timeline-icon-group > button,
+.room-upload-split-btn > button {
   border: 0;
   border-radius: 0;
   background: transparent;
 }
-.timeline-icon-group > button + button {
+.timeline-icon-group > button + button,
+.room-upload-split-btn > button + button {
   border-left: 1px solid var(--border);
 }
-.timeline-icon-group > button:disabled {
+.timeline-icon-group > button:disabled,
+.room-upload-split-btn > button:disabled {
   border-color: var(--border);
   background: transparent;
 }

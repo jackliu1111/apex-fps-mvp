@@ -70,14 +70,21 @@ export function paintOverviewDistribution({
     if (col.waveHeight > 0 && w > 0) context.fillRect(x, col.waveTop, w, col.waveHeight);
   }
 
-  const gunshot = DISPLAY_GROUPS[0];
-  context.fillStyle = gunshot.color;
+  const defaultCombatColor = DISPLAY_GROUPS[0].color;
   context.globalAlpha = 0.92;
+  let lastColor = null;
   for (let i = 0; i < columns.length; i++) {
     const col = columns[i];
     const x = i * layout.barStride;
     const w = Math.min(layout.barWidth, canvas.width - x);
-    if (col.gunshotHeight > 0 && w > 0) context.fillRect(x, col.gunshotY, w, col.gunshotHeight);
+    if (col.gunshotHeight > 0 && w > 0) {
+      const color = col.combatColor || defaultCombatColor;
+      if (color !== lastColor) {
+        context.fillStyle = color;
+        lastColor = color;
+      }
+      context.fillRect(x, col.gunshotY, w, col.gunshotHeight);
+    }
   }
   context.globalAlpha = 1;
 }
@@ -129,9 +136,9 @@ export function paintLayeredWaveform({
     if (w > 0) context.fillRect(x, col.waveTop, w, col.waveHeight);
   }
 
-  // Non-gunshot bottom-up translucent layers first, gunshot top-down high-contrast foreground last.
-  for (let pass = 1; pass <= DISPLAY_GROUPS.length; pass++) {
-    const group = DISPLAY_GROUPS[pass === DISPLAY_GROUPS.length ? 0 : pass];
+  // Bottom-up translucent layers first.
+  for (const group of DISPLAY_GROUPS) {
+    if (group.anchor === 'top') continue;
     let styleSet = false;
     for (let i = 0; i < columns.length; i++) {
       const layer = columns[i].layers.find((item) => item.id === group.id);
@@ -147,11 +154,28 @@ export function paintLayeredWaveform({
       context.fillRect(x, layer.y, w, layer.height);
     }
   }
+  // Top-down combat foreground layers (gunshot & grenade): when both fire in a column,
+  // draw the taller bar first so the shorter foreground cap stays visible on top.
+  for (let i = 0; i < columns.length; i++) {
+    const topLayers = columns[i].layers.filter((item) => item.anchor === 'top');
+    if (!topLayers.length) continue;
+    const x = i * layout.barStride;
+    const w = Math.min(layout.barWidth, canvas.width - x);
+    if (!(w > 0)) continue;
+    if (topLayers.length > 1) {
+      topLayers.sort((a, b) => b.height - a.height || (a.id === 'gunshot' ? 1 : -1));
+    }
+    for (const layer of topLayers) {
+      context.globalAlpha = layer.alpha;
+      context.fillStyle = layer.color;
+      context.fillRect(x, layer.y, w, layer.height);
+    }
+  }
   context.globalAlpha = 1;
 }
 
 /**
- * Shared DISPLAY_GROUPS layer toggle bar controller (gunshot / speech / music / impact).
+ * Shared DISPLAY_GROUPS layer toggle bar controller (gunshot / grenade / speech / music / impact).
  */
 export function createGroupToggleBar({ host, enabledGroups, onToggle = () => {} }) {
   const buttons = new Map();
@@ -212,7 +236,7 @@ export function createGroupToggleBar({ host, enabledGroups, onToggle = () => {} 
 }
 
 /**
- * Format raw 4-group prediction scores at a timeline timestamp for hover inspection.
+ * Format raw display-group prediction scores at a timeline timestamp for hover inspection.
  */
 export function formatHoverGroupScores(scoreTimeline, time) {
   const probe = groupScoresAtTime(scoreTimeline, time);

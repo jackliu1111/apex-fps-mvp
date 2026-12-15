@@ -67,8 +67,12 @@ export function resolveWaveBarLayout(
   return { barCount, barStride: stride, barWidth };
 }
 
-const NON_GUNSHOT_ORDER = Object.freeze(
-  Array.from({ length: Math.max(0, DISPLAY_GROUPS.length - 1) }, (_, idx) => idx + 1),
+const BOTTOM_GROUP_INDICES = Object.freeze(
+  DISPLAY_GROUPS.map((group, idx) => (group.anchor === 'top' ? -1 : idx)).filter((idx) => idx >= 0),
+);
+// Keep top-anchored combat groups (e.g. grenade, gunshot) ordered so gunshot sits last in foreground order.
+const TOP_GROUP_INDICES = Object.freeze(
+  DISPLAY_GROUPS.map((group, idx) => (group.anchor === 'top' ? idx : -1)).filter((idx) => idx >= 0).reverse(),
 );
 
 /** Preallocate a session-only multi-resolution max pyramid over preallocated groupScores. */
@@ -276,17 +280,21 @@ export function layeredWaveColumns({
     const layers = [];
 
     if (scores) {
-      for (const index of NON_GUNSHOT_ORDER) {
+      for (const index of BOTTOM_GROUP_INDICES) {
+        if (index >= scores.length) continue;
         const group = DISPLAY_GROUPS[index];
         const score = scores[index];
         if (isGroupEnabled(enabledGroups, group.id) && score >= threshold) {
           layers.push(independentLayer(group, score, waveHeight, waveTop, canvasHeight, usableHeight, minOverlayPx, minOverlayPx));
         }
       }
-      const gunshot = DISPLAY_GROUPS[0];
-      const gunshotScore = scores[0];
-      if (isGroupEnabled(enabledGroups, gunshot.id) && gunshotScore >= threshold) {
-        layers.push(independentLayer(gunshot, gunshotScore, waveHeight, waveTop, canvasHeight, usableHeight, minOverlayPx, minGunshotPx));
+      for (const index of TOP_GROUP_INDICES) {
+        if (index >= scores.length) continue;
+        const group = DISPLAY_GROUPS[index];
+        const score = scores[index];
+        if (isGroupEnabled(enabledGroups, group.id) && score >= threshold) {
+          layers.push(independentLayer(group, score, waveHeight, waveTop, canvasHeight, usableHeight, minOverlayPx, minGunshotPx));
+        }
       }
     }
 
@@ -328,7 +336,7 @@ export function groupScoresAtTime(scoreTimeline, videoTime) {
   return { status: 'ok', videoTime, audioTime, frameIndex, scores };
 }
 
-/** Build full-recording [0, duration] overview gunshot distribution columns using peak-preserving pyramid slices. */
+/** Build full-recording [0, duration] overview combat (gunshot + grenade) distribution columns using peak-preserving pyramid slices. */
 export function overviewDistributionColumns({
   wave = null,
   scoreTimeline = null,
@@ -349,29 +357,61 @@ export function overviewDistributionColumns({
   const scoreCols = groupScoreColumns(scoreTimeline, 0, duration, count, { threshold, gapBridgeMs });
   const usableHeight = Math.max(0, canvasHeight - pad);
   const minGunshotPx = Math.max(2, Math.round(minBar) * 2);
-  const gunshotEnabled = isGroupEnabled(enabledGroups, DISPLAY_GROUPS[0].id);
+  const topGroups = DISPLAY_GROUPS
+    .map((group, idx) => ({ group, idx }))
+    .filter(({ group }) => group.anchor === 'top');
+  const grenadeIdx = topGroups.find(({ group }) => group.id === 'grenade')?.idx ?? -1;
 
   return Array.from({ length: count }, (_, x) => {
     const peak = peaks[x];
     const scores = scoreCols[x];
     if (peak === null && !scores) {
-      return { state: 'unanalyzed', waveTop: null, waveHeight: 0, gunshotScore: 0, gunshotHeight: 0, gunshotY: null };
+      return {
+        state: 'unanalyzed',
+        waveTop: null,
+        waveHeight: 0,
+        gunshotScore: 0,
+        grenadeScore: 0,
+        combatScore: 0,
+        combatGroupId: null,
+        combatColor: null,
+        gunshotHeight: 0,
+        gunshotY: null,
+      };
     }
     const amplitude = peak === null ? 0 : (smooth ? Math.pow(peak, 0.56) * 0.92 : Math.sqrt(peak));
     const waveHeight = peak === null ? 0 : Math.max(minBar, Math.round(amplitude * usableHeight));
     const waveTop = peak === null ? null : canvasHeight - waveHeight;
-    const gunshotScore = scores ? scores[0] : 0;
-    const gunshotActive = gunshotEnabled && gunshotScore >= threshold;
-    const gunshotHeight = gunshotActive
-      ? Math.min(usableHeight, Math.max(minGunshotPx, Math.round(gunshotScore * usableHeight)))
+    const gunshotScore = scores ? (scores[0] || 0) : 0;
+    const grenadeScore = scores && grenadeIdx >= 0 && grenadeIdx < scores.length ? (scores[grenadeIdx] || 0) : 0;
+
+    let combatScore = 0;
+    let dominantGroup = null;
+    if (scores) {
+      for (const { group, idx } of topGroups) {
+        if (idx >= scores.length || !isGroupEnabled(enabledGroups, group.id)) continue;
+        const value = scores[idx] || 0;
+        if (value >= threshold && value > combatScore) {
+          combatScore = value;
+          dominantGroup = group;
+        }
+      }
+    }
+    const combatActive = Boolean(dominantGroup);
+    const gunshotHeight = combatActive
+      ? Math.min(usableHeight, Math.max(minGunshotPx, Math.round(combatScore * usableHeight)))
       : 0;
     return {
-      state: gunshotActive ? 'active' : 'neutral',
+      state: combatActive ? 'active' : 'neutral',
       waveTop,
       waveHeight,
       gunshotScore,
+      grenadeScore,
+      combatScore,
+      combatGroupId: combatActive ? dominantGroup.id : null,
+      combatColor: combatActive ? dominantGroup.color : null,
       gunshotHeight,
-      gunshotY: gunshotActive ? canvasHeight - gunshotHeight : null,
+      gunshotY: combatActive ? canvasHeight - gunshotHeight : null,
     };
   });
 }

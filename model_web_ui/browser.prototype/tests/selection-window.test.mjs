@@ -370,7 +370,7 @@ test('selection timeline paints layered group overlays, invalidates waveKey on g
     // 3. Advancing groupScoreFrames while decodedUntil is unchanged invalidates waveKey and draws layered overlays & overview gunshot spike
     const groupScores = new Float32Array(125 * 5);
     groupScores[25 * 5 + 0] = 0.7; // gunshot at 1.0s (column x=10)
-    groupScores[25 * 5 + 1] = 0.9; // speech at 1.0s (column x=10)
+    groupScores[25 * 5 + 2] = 0.9; // speech at 1.0s (column x=10)
     record = {
       ...record,
       scoreTimeline: {
@@ -702,11 +702,11 @@ test('selection timeline group toggles isolate rendered waveform & overview laye
     const waveCanvas = getNode('prediction-wave');
     const overviewCanvas = getNode('player-overview-distribution');
     const peaks = new Array(200).fill(0.25);
-    const groupScores = new Float32Array(250 * 4);
+    const groupScores = new Float32Array(250 * 5);
     // At t = 1.0s (frame 25, col x = 10): gunshot 0.65, speech 0.85, impact 0.50
-    groupScores[25 * 4 + 0] = 0.65;
-    groupScores[25 * 4 + 1] = 0.85;
-    groupScores[25 * 4 + 3] = 0.50;
+    groupScores[25 * 5 + 0] = 0.65;
+    groupScores[25 * 5 + 2] = 0.85;
+    groupScores[25 * 5 + 4] = 0.50;
     const rawSnapshot = groupScores.slice();
 
     const workspaceCalls = [];
@@ -731,7 +731,7 @@ test('selection timeline group toggles isolate rendered waveform & overview laye
         audioDuration: 10,
         audioOffset: 0,
         frameSeconds: 0.04,
-        groupCount: 4,
+        groupCount: 5,
         groupScores,
         groupScoreFrames: 250,
       },
@@ -763,10 +763,10 @@ test('selection timeline group toggles isolate rendered waveform & overview laye
     const toggleGroup = getNode('waveform-group-toggles');
     assert.equal(toggleGroup.getAttribute('role'), 'group');
     assert.ok(toggleGroup.getAttribute('aria-label'));
-    assert.equal(toggleGroup.children.length, 4);
-    assert.deepEqual(toggleGroup.children.map((b) => b.dataset.groupId), ['gunshot', 'speech', 'music', 'impact']);
+    assert.equal(toggleGroup.children.length, 5);
+    assert.deepEqual(toggleGroup.children.map((b) => b.dataset.groupId), ['gunshot', 'grenade', 'speech', 'music', 'impact']);
     assert.ok(toggleGroup.children.every((b) => b.getAttribute('aria-pressed') === 'true'));
-    assert.deepEqual(toggleGroup.children.map((b) => b.textContent), ['Gunshot', 'Speech', 'Music', 'Impact']);
+    assert.deepEqual(toggleGroup.children.map((b) => b.textContent), ['Gunshot', 'Grenade / Blast', 'Speech', 'Music', 'Impact']);
 
     // Baseline layers at col 10: neutral + speech + impact + gunshot
     const baseCol10 = waveCanvas.drawOps.filter((op) => op.x === 10);
@@ -776,7 +776,7 @@ test('selection timeline group toggles isolate rendered waveform & overview laye
     const overviewClearBefore = overviewCanvas.clearCount;
 
     // 1. Toggle speech off: only speech disappears; impact & gunshot keep identical y and height; overview unaffected
-    const speechBtn = toggleGroup.children[1];
+    const speechBtn = toggleGroup.children[2];
     speechBtn.onclick();
     assert.equal(speechBtn.getAttribute('aria-pressed'), 'false');
     assert.equal(overviewCanvas.clearCount, overviewClearBefore);
@@ -797,8 +797,8 @@ test('selection timeline group toggles isolate rendered waveform & overview laye
     assert.equal(noGunshotCol10.length, 2); // neutral + impact only
     assert.equal(noGunshotCol10[1].h, baseImpact.h);
 
-    // 3. Toggle all 4 off: only opaque neutral waveform remains
-    for (const btn of toggleGroup.children.slice(2)) btn.onclick();
+    // 3. Toggle remaining groups (grenade, music, impact) off: only opaque neutral waveform remains
+    for (const idx of [1, 3, 4]) toggleGroup.children[idx].onclick();
     assert.ok(toggleGroup.children.every((b) => b.getAttribute('aria-pressed') === 'false'));
     assert.ok(waveCanvas.drawOps.length === 100 && waveCanvas.drawOps.every((op) => op.fillStyle === '#7b8391' && op.globalAlpha === 1));
 
@@ -823,7 +823,7 @@ test('selection timeline group toggles isolate rendered waveform & overview laye
     // 5. Language switching updates toggle labels & aria-label
     setLang('zh');
     timeline.render(source);
-    assert.deepEqual(toggleGroup.children.map((b) => b.textContent), ['枪声', '语音', '音乐', '冲击／碎裂']);
+    assert.deepEqual(toggleGroup.children.map((b) => b.textContent), ['枪声', '手雷／爆炸', '语音', '音乐', '冲击／碎裂']);
   } finally {
     timeline?.suspend();
     setLang(prevLang);

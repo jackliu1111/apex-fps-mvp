@@ -239,7 +239,7 @@ async function createBrowserDriver({ rootDir, assetsDir, samplePath }) {
     });
     assert.equal(customWorkerResult.status, 'complete', customWorkerResult.error);
     assert.equal(customWorkerResult.model, 'custom-efficientsed-e2e');
-    assert.equal(customWorkerResult.groupCount, 4);
+    assert.equal(customWorkerResult.groupCount, 5);
     assert.equal(customWorkerResult.groupScoreFrames, 250);
 
     // 3. Default EfficientSED single-pass analysis on real combat sample (or synthetic fallback)
@@ -284,7 +284,7 @@ async function createBrowserDriver({ rootDir, assetsDir, samplePath }) {
     assert.equal(analysisSummary.status, 'complete', analysisSummary.error);
     assert.equal(analysisSummary.model, 'efficientsed');
     assert.equal(analysisSummary.decoderPasses, 1);
-    assert.equal(analysisSummary.groupCount, 4);
+    assert.equal(analysisSummary.groupCount, 5);
     assert.ok(analysisSummary.groupScoreFrames > 0);
     assert.ok(analysisSummary.pyramidLevels > 0);
     assert.ok(analysisSummary.peakLevels > 0);
@@ -339,7 +339,7 @@ async function createBrowserDriver({ rootDir, assetsDir, samplePath }) {
     assert.ok(canvasBaseline.wave.groupScoreFrames === analysisSummary.groupScoreFrames);
     assert.deepEqual(
       canvasBaseline.toggleIds,
-      ['gunshot', 'speech', 'music', 'impact'].map((id) => ({ id, pressed: 'true' })),
+      ['gunshot', 'grenade', 'speech', 'music', 'impact'].map((id) => ({ id, pressed: 'true' })),
     );
     if (samplePath) {
       assert.ok(canvasBaseline.wave.colorCount > 1, 'Expected multi-color layered rendering on combat sample');
@@ -462,6 +462,10 @@ async function createBrowserDriver({ rootDir, assetsDir, samplePath }) {
     await driver.waitFor(() => !document.getElementById('selection-player-axis').dataset.transitioning, 5000);
 
     // 6. #waveform-group-toggles isolation (speech off keeps overview identical; all off -> pure neutral #7b8391)
+    await driver.evaluate(() => {
+      const menu = document.getElementById('timeline-layers-menu');
+      if (menu && !menu.open) menu.open = true;
+    });
     const beforeToggleSnapshot = await driver.evaluate(() => {
       const rec = reviewApp.queue.records[0];
       const src = reviewApp.workspace.getSource(reviewApp.activeSourceId);
@@ -489,7 +493,7 @@ async function createBrowserDriver({ rootDir, assetsDir, samplePath }) {
     assert.equal(afterGunshotToggle.pressed, 'false');
     assert.ok(afterGunshotToggle.overviewPaint > beforeToggleSnapshot.overviewPaint);
 
-    for (const id of ['music', 'impact']) {
+    for (const id of ['grenade', 'music', 'impact']) {
       await driver.clickSelector(`#waveform-group-toggles [data-group-id="${id}"]`);
     }
     const allDisabledCheck = await driver.evaluate(() => {
@@ -512,15 +516,19 @@ async function createBrowserDriver({ rootDir, assetsDir, samplePath }) {
         decisions: src.decisions,
       };
     });
-    assert.deepEqual(allDisabledCheck.nonNeutral, [], 'With all 4 groups off, waveform canvas must render only #7b8391 neutral contour');
+    assert.deepEqual(allDisabledCheck.nonNeutral, [], 'With all 5 groups off, waveform canvas must render only #7b8391 neutral contour');
     assert.deepEqual(allDisabledCheck.groupScores, beforeToggleSnapshot.groupScores);
     assert.equal(allDisabledCheck.candidateCount, beforeToggleSnapshot.candidateCount);
     assert.deepEqual(allDisabledCheck.decisions, beforeToggleSnapshot.decisions);
 
-    // Re-enable 3 groups (leaving speech off briefly so Step 7 also checks hover shows raw scores regardless of toggle!)
-    for (const id of ['gunshot', 'music', 'impact']) {
+    // Re-enable 4 groups (leaving speech off briefly so Step 7 also checks hover shows raw scores regardless of toggle!)
+    for (const id of ['gunshot', 'grenade', 'music', 'impact']) {
       await driver.clickSelector(`#waveform-group-toggles [data-group-id="${id}"]`);
     }
+    await driver.evaluate(() => {
+      const menu = document.getElementById('timeline-layers-menu');
+      if (menu && menu.open) menu.open = false;
+    });
 
     // 7. #source-hover timestamp & 4-group raw scores (even while speech toggle is off)
     const hoverTarget = await driver.evaluate(() => {
@@ -541,7 +549,7 @@ async function createBrowserDriver({ rootDir, assetsDir, samplePath }) {
       return {
         x: box.left + ratio * box.width,
         y: box.top + box.height * 0.5,
-        expectedScores: Array.from(tl.groupScores.slice(bestFrame * 4, bestFrame * 4 + 4)).map((v) => v.toFixed(2)),
+        expectedScores: Array.from(tl.groupScores.slice(bestFrame * tl.groupCount, bestFrame * tl.groupCount + tl.groupCount)).map((v) => v.toFixed(2)),
       };
     });
     await driver.mouseMove(hoverTarget.x, hoverTarget.y);
@@ -563,12 +571,20 @@ async function createBrowserDriver({ rootDir, assetsDir, samplePath }) {
     assert.equal(hoverCheck.hidden, false);
     assert.equal(hoverCheck.scoreStatus, 'ok');
     assert.match(hoverCheck.label, /^\d{2}:\d{2}\.\d/);
-    assert.equal(hoverCheck.rows.length, 4);
+    assert.equal(hoverCheck.rows.length, 5);
     assert.equal(hoverCheck.rows.find((r) => r.groupId === 'speech')?.enabled, 'false');
     assert.deepEqual(hoverCheck.rows.map((r) => r.value), hoverTarget.expectedScores);
 
     // Re-enable speech toggle & move pointer off axis
+    await driver.evaluate(() => {
+      const menu = document.getElementById('timeline-layers-menu');
+      if (menu && !menu.open) menu.open = true;
+    });
     await driver.clickSelector('#waveform-group-toggles [data-group-id="speech"]');
+    await driver.evaluate(() => {
+      const menu = document.getElementById('timeline-layers-menu');
+      if (menu && menu.open) menu.open = false;
+    });
     await driver.mouseMove(2, 2);
     await driver.waitFor(() => document.getElementById('source-hover').hidden, 5000);
 
@@ -599,11 +615,22 @@ async function createBrowserDriver({ rootDir, assetsDir, samplePath }) {
       const clip = src.clips.find((c) => c.id === src.review.selectedClipId);
       return clip && clip.start > window.__e2eBeforeTrimStart && reviewApp.player.state.status === 'paused';
     }, 10000);
-    await driver.clickSelector('#source-fit');
-    await driver.waitFor(() => !document.getElementById('selection-player-axis').dataset.transitioning, 5000);
+    const fitEnabled = await driver.evaluate(() => !document.getElementById('source-fit')?.disabled);
+    if (fitEnabled) {
+      await driver.clickSelector('#source-fit');
+      await driver.waitFor(() => !document.getElementById('selection-player-axis').dataset.transitioning, 5000);
+    }
     await driver.clickSelector('#overview-markers button:last-of-type');
     await driver.waitFor(() => !document.getElementById('selection-player-axis').dataset.transitioning && reviewApp.player.state.status === 'paused', 10000);
+    await driver.evaluate(() => {
+      const menu = document.getElementById('timeline-more-menu');
+      if (menu && !menu.open) menu.open = true;
+    });
     await driver.clickSelector('#exclude-selection');
+    await driver.evaluate(() => {
+      const menu = document.getElementById('timeline-more-menu');
+      if (menu && menu.open) menu.open = false;
+    });
 
     const decisionsState = await driver.evaluate(() => {
       const rec = reviewApp.queue.records[0];
