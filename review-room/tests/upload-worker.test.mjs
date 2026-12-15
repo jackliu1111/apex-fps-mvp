@@ -3,16 +3,16 @@ import {test} from "node:test";
 import {MessageChannel} from "node:worker_threads";
 import {createDownloadPipeline} from "../web/transfer.mjs";
 import {createTrafficMeter} from "../web/transfer-network.mjs";
-import {bindUploadWorker, createUploadPipeline} from "../web/upload-pipeline.mjs";
+import {bindUploadWorker, computeUploadConcurrency, createUploadPipeline} from "../web/upload-pipeline.mjs";
 import {createUploadClient} from "../web/upload-client.mjs";
 
 const flush = () => new Promise(resolve => setImmediate(resolve));
 
-function createChannelWorker({uploadChunk, concurrency, byteFlushMs, now} = {}) {
+function createChannelWorker({uploadChunk, byteFlushMs, now} = {}) {
   const {port1, port2} = new MessageChannel();
   const posted = [];
   let terminated = false;
-  bindUploadWorker(port2, {uploadChunk, concurrency, byteFlushMs, now});
+  bindUploadWorker(port2, {uploadChunk, byteFlushMs, now});
   const worker = {
     onmessage: null,
     onerror: null,
@@ -28,6 +28,22 @@ function createChannelWorker({uploadChunk, concurrency, byteFlushMs, now} = {}) 
   };
   port1.onmessage = event => worker.onmessage?.(event);
   return {worker, posted, get terminated() { return terminated; }};
+}
+
+function createWorkerPool(options = {}) {
+  const handles = [];
+  return {
+    handles,
+    createWorker() {
+      const id = handles.length;
+      const handle = createChannelWorker({
+        ...options,
+        uploadChunk: (url, opts) => options.uploadChunk(url, opts, id),
+      });
+      handles.push(handle);
+      return handle.worker;
+    },
+  };
 }
 
 test("upload pipeline slices 4 MiB and tail chunks, skips ready bitmap entries, and reports batched upload bytes", async () => {
@@ -224,23 +240,24 @@ test("upload pipeline retries a transient chunk failure after one second without
   assert.deepEqual(uploaded, [["c1", 0]]);
 });
 
-test("upload client runs chunked uploads across the worker message boundary and ignores unrelated room updates", async () => {
+test("upload client runs chunked uploads across parallel worker message boundaries and ignores unrelated room updates", {timeout: 5000}, async t => {
   const requests = [];
   const bytes = [];
   const uploaded = [];
   const done = Promise.withResolvers();
-  const handle = createChannelWorker({
+  const pool = createWorkerPool({
     byteFlushMs: 0,
-    async uploadChunk(url, {headers, body, signal, onBytes}) {
+    async uploadChunk(url, {headers, body, signal, onBytes}, workerId) {
       signal.throwIfAborted();
       const data = [...new Uint8Array(await body.arrayBuffer())];
-      requests.push({url, auth: headers.Authorization, data});
+      requests.push({url, auth: headers.Authorization, data, workerId});
       onBytes(data.length);
     },
   });
   const client = createUploadClient({
     session: {room: "room-42", token: "secret-tok", pass: "must-not-leak"},
-    createWorker: () => handle.worker,
+    hardwareConcurrency: 8,
+    createWorker: pool.createWorker,
     onBytes: n => bytes.push(n),
     onUploaded(id, index) {
       uploaded.push([id, index]);
@@ -248,6 +265,7 @@ test("upload client runs chunked uploads across the worker message boundary and 
     },
     onError(message) { assert.fail(message); },
   });
+  t.after(() => client.close());
 
   // View-only room updates before attaching any file never spawn a worker.
   client.sync({
@@ -255,7 +273,7 @@ test("upload client runs chunked uploads across the worker message boundary and 
     uploadFocus: "peer-clip",
     downloadFocus: "peer-clip",
   }, true);
-  assert.equal(handle.posted.length, 0);
+  assert.equal(pool.handles.length, 0);
 
   const file = new File([Uint8Array.of(10, 20, 30, 40, 50, 60)], "own.mp4");
   client.attachSource("own", file);
@@ -270,8 +288,8 @@ test("upload client runs chunked uploads across the worker message boundary and 
   client.sync(snapshot, true);
   await done.promise;
 
-  // Unrelated teammate progress / downloadFocus changes must not post to the upload worker.
-  const postedBefore = handle.posted.length;
+  // Unrelated teammate progress / downloadFocus changes must not post to any upload worker.
+  const postedBefore = pool.handles.map(h => h.posted.length);
   client.sync({
     ...snapshot,
     clips: [
@@ -280,19 +298,23 @@ test("upload client runs chunked uploads across the worker message boundary and 
     ],
     downloadFocus: "",
   }, true);
-  assert.equal(handle.posted.length, postedBefore);
+  assert.deepEqual(pool.handles.map(h => h.posted.length), postedBefore);
 
-  // Worker init must carry only room/token, never room passphrase.
-  assert.deepEqual(handle.posted[0], {type: "init", session: {room: "room-42", token: "secret-tok"}});
-  assert.deepEqual(requests, [
+  // Two distinct workers handled the two chunks in parallel, carrying only room/token (never passphrase).
+  assert.equal(pool.handles.length, 2);
+  for (const h of pool.handles) {
+    assert.deepEqual(h.posted[0], {type: "init", session: {room: "room-42", token: "secret-tok"}});
+  }
+  assert.deepEqual(requests.toSorted((a, b) => a.url.localeCompare(b.url)).map(({url, auth, data}) => ({url, auth, data})), [
     {url: "/api/rooms/room-42/clips/own/chunks/0", auth: "Bearer secret-tok", data: [10, 20, 30, 40]},
     {url: "/api/rooms/room-42/clips/own/chunks/1", auth: "Bearer secret-tok", data: [50, 60]},
   ]);
-  assert.deepEqual(uploaded, [["own", 0], ["own", 1]]);
+  assert.equal(new Set(requests.map(r => r.workerId)).size, 2);
+  assert.deepEqual(uploaded.toSorted((a, b) => a[1] - b[1]), [["own", 0], ["own", 1]]);
   assert.equal(bytes.reduce((sum, n) => sum + n, 0), 6);
 
   await client.close();
-  assert.equal(handle.terminated, true);
+  assert(pool.handles.every(h => h.terminated));
 });
 
 test("upload worker and OPFS download pipeline advance asynchronously without blocking each other", async t => {
@@ -307,7 +329,7 @@ test("upload worker and OPFS download pipeline advance asynchronously without bl
   const allUploaded = Promise.withResolvers();
   const uploadedIndices = [];
 
-  const handle = createChannelWorker({
+  const pool = createWorkerPool({
     byteFlushMs: 0,
     async uploadChunk(url, {body, signal, onBytes}) {
       const index = Number(url.split("/").at(-1));
@@ -326,7 +348,8 @@ test("upload worker and OPFS download pipeline advance asynchronously without bl
 
   const upload = createUploadClient({
     session: {room: "r1", token: "tok"},
-    createWorker: () => handle.worker,
+    hardwareConcurrency: 8,
+    createWorker: pool.createWorker,
     onBytes: bytes => meter.record({direction: "upload", bytes}),
     onUploaded(_id, index) {
       uploadedIndices.push(index);
@@ -412,7 +435,7 @@ test("upload worker and OPFS download pipeline advance asynchronously without bl
   assert.deepEqual([...new Uint8Array(await cachedFile.arrayBuffer())], [101, 102, 103, 104, 105, 106]);
 });
 
-test("upload client reconnect syncs updated server bitmap before resuming and aborts cleanly on close", async () => {
+test("upload client reconnect syncs updated server bitmap before resuming and aborts cleanly on close", {timeout: 5000}, async t => {
   const started = [];
   const aborted = [];
   const uploaded = [];
@@ -421,7 +444,7 @@ test("upload client reconnect syncs updated server bitmap before resuming and ab
   const resumedDone = Promise.withResolvers();
   const errors = [];
 
-  const handle = createChannelWorker({
+  const pool = createWorkerPool({
     byteFlushMs: 0,
     async uploadChunk(url, {signal}) {
       const index = Number(url.split("/").at(-1));
@@ -441,13 +464,15 @@ test("upload client reconnect syncs updated server bitmap before resuming and ab
 
   const client = createUploadClient({
     session: {room: "r2", token: "t2"},
-    createWorker: () => handle.worker,
+    hardwareConcurrency: 1,
+    createWorker: pool.createWorker,
     onUploaded(_id, index) {
       uploaded.push(index);
       if (index === 1) resumedDone.resolve();
     },
     onError: message => errors.push(message),
   });
+  t.after(() => { holdChunk0.resolve(); return client.close(); });
 
   client.attachSource("c1", new File([new Uint8Array(8)], "reconnect.mp4"));
   const clip = {id: "c1", size: 8, chunkSize: 4, ready: [false, false]};
@@ -469,10 +494,422 @@ test("upload client reconnect syncs updated server bitmap before resuming and ab
   assert.deepEqual(uploaded, [1]);
 
   // Worker error forwards cleanly to onError.
-  handle.worker.onerror(new Event("error"));
+  pool.handles[0].worker.onerror(new Event("error"));
   assert.deepEqual(errors, ["无法启动后台上传线程"]);
 
   holdChunk0.resolve();
   await client.close();
-  assert.equal(handle.terminated, true);
+  assert(pool.handles.every(h => h.terminated));
+});
+
+test("computeUploadConcurrency adapts worker count to online members, active uploaders, concurrent downloads, and CPU cap", () => {
+  // Solo room uses 2 workers; more waiting teammates scale single uploader up to 4.
+  assert.equal(computeUploadConcurrency({onlineMembers: 1, activeUploaders: 1, hasActiveDownload: false, hardwareConcurrency: 8}), 2);
+  assert.equal(computeUploadConcurrency({onlineMembers: 2, activeUploaders: 1, hasActiveDownload: false, hardwareConcurrency: 8}), 3);
+  assert.equal(computeUploadConcurrency({onlineMembers: 4, activeUploaders: 1, hasActiveDownload: false, hardwareConcurrency: 8}), 4);
+  assert.equal(computeUploadConcurrency({onlineMembers: 6, activeUploaders: 1, hasActiveDownload: false, hardwareConcurrency: 8}), 4);
+
+  // Multiple concurrent uploaders share room bandwidth fairly while keeping >= 2 workers each.
+  assert.equal(computeUploadConcurrency({onlineMembers: 2, activeUploaders: 2, hasActiveDownload: false, hardwareConcurrency: 8}), 3);
+  assert.equal(computeUploadConcurrency({onlineMembers: 3, activeUploaders: 3, hasActiveDownload: false, hardwareConcurrency: 8}), 2);
+  assert.equal(computeUploadConcurrency({onlineMembers: 6, activeUploaders: 6, hasActiveDownload: false, hardwareConcurrency: 8}), 2);
+
+  // Active download reserves HTTP/1.1 connection headroom without starving upload.
+  assert.equal(computeUploadConcurrency({onlineMembers: 4, activeUploaders: 1, hasActiveDownload: true, hardwareConcurrency: 8}), 3);
+  assert.equal(computeUploadConcurrency({onlineMembers: 2, activeUploaders: 2, hasActiveDownload: true, hardwareConcurrency: 8}), 2);
+  assert.equal(computeUploadConcurrency({onlineMembers: 6, activeUploaders: 6, hasActiveDownload: true, hardwareConcurrency: 8}), 2);
+
+  // Respects low hardwareConcurrency ceilings cleanly.
+  assert.equal(computeUploadConcurrency({onlineMembers: 6, activeUploaders: 1, hasActiveDownload: false, hardwareConcurrency: 1}), 1);
+  assert.equal(computeUploadConcurrency({onlineMembers: 6, activeUploaders: 1, hasActiveDownload: false, hardwareConcurrency: 2}), 2);
+});
+
+test("upload pipeline scales concurrency up immediately and scales down without aborting in-flight chunks", async t => {
+  const started = [];
+  const aborted = [];
+  const pending = new Map();
+  const pipeline = createUploadPipeline({
+    concurrency: 2,
+    async uploadChunk({index, signal}) {
+      started.push(index);
+      const gate = Promise.withResolvers();
+      pending.set(index, gate);
+      signal.addEventListener("abort", () => {
+        aborted.push(index);
+        gate.reject(signal.reason);
+      }, {once: true});
+      await gate.promise;
+    },
+    onError(_id, error) { assert.fail(error); },
+  });
+  t.after(() => pipeline.close());
+
+  pipeline.attachSource("c1", new File([new Uint8Array(24)], "scale.mp4"));
+  pipeline.update({
+    clips: [{id: "c1", size: 24, chunkSize: 4, ready: [false, false, false, false, false, false]}],
+    focus: "c1",
+  });
+  await flush();
+  assert.deepEqual(started, [0, 1]);
+
+  // Scale up from 2 -> 4 immediately dispatches chunks 2 and 3.
+  pipeline.setConcurrency(4);
+  await flush();
+  assert.deepEqual(started, [0, 1, 2, 3]);
+
+  // Scale down from 4 -> 2 does NOT abort chunks 0..3.
+  pipeline.setConcurrency(2);
+  await flush();
+  assert.deepEqual(aborted, []);
+
+  // Finishing chunk 0 leaves 3 running (>= 2), so chunk 4 must wait.
+  pending.get(0).resolve();
+  await flush();
+  assert.deepEqual(started, [0, 1, 2, 3]);
+
+  // Finishing chunk 1 leaves 2 running (>= 2), chunk 4 still waits.
+  pending.get(1).resolve();
+  await flush();
+  assert.deepEqual(started, [0, 1, 2, 3]);
+
+  // Finishing chunk 2 drops to 1 running (< 2), so chunk 4 starts now.
+  pending.get(2).resolve();
+  await flush();
+  assert.deepEqual(started, [0, 1, 2, 3, 4]);
+
+  pending.get(3).resolve();
+  pending.get(4).resolve();
+  await flush();
+  assert.deepEqual(started, [0, 1, 2, 3, 4, 5]);
+  pending.get(5).resolve();
+  await flush();
+});
+
+test("multi-worker upload pool scales up with online members and retires surplus idle workers without aborting in-flight chunks", {timeout: 5000}, async t => {
+  const inFlight = new Map();
+  const assignments = [];
+  const aborted = [];
+  const uploaded = [];
+  let waitFour = Promise.withResolvers();
+  let allDone = Promise.withResolvers();
+
+  const pool = createWorkerPool({
+    byteFlushMs: 0,
+    async uploadChunk(url, {signal}, workerId) {
+      const index = Number(url.split("/").at(-1));
+      assignments.push({index, workerId});
+      const gate = Promise.withResolvers();
+      inFlight.set(index, gate);
+      if (inFlight.size === 4) waitFour.resolve();
+      signal.addEventListener("abort", () => {
+        aborted.push(index);
+        gate.reject(signal.reason);
+      }, {once: true});
+      await gate.promise;
+    },
+  });
+
+  const client = createUploadClient({
+    session: {room: "r-scale", token: "tok", member: "alice"},
+    hardwareConcurrency: 8,
+    createWorker: pool.createWorker,
+    onUploaded(_id, index) {
+      uploaded.push(index);
+      if (uploaded.length === 6) allDone.resolve();
+    },
+    onError: message => assert.fail(message),
+  });
+  t.after(() => client.close());
+
+  const clipA = {id: "A", uploader: "alice", size: 24, chunkSize: 4, ready: [false, false, false, false, false, false], progress: {alice: 1}};
+  client.attachSource("A", new File([new Uint8Array(24)], "a.mp4"));
+
+  // Start solo (1 member -> 2 workers): chunks 0 and 1 run on 2 distinct workers.
+  client.sync({
+    members: [{id: "alice", online: true}],
+    clips: [clipA],
+    uploadFocus: "A",
+    parallelUploads: [],
+  }, true);
+  while (inFlight.size < 2) await flush();
+  assert.equal(pool.handles.length, 2);
+  assert.equal(new Set(assignments.map(a => a.workerId)).size, 2);
+
+  // 3 more members join (4 online, 1 uploader -> scales up to 4 workers): chunks 2 and 3 start immediately on workers 2 & 3!
+  client.sync({
+    members: ["alice", "bob", "carol", "dave"].map(id => ({id, online: true})),
+    clips: [clipA],
+    uploadFocus: "A",
+    parallelUploads: [],
+  }, true);
+  await waitFour.promise;
+  assert.equal(pool.handles.length, 4);
+  assert.equal(new Set(assignments.map(a => a.workerId)).size, 4);
+
+  // Bob and Carol also start uploading while Alice starts downloading -> target drops from 4 -> 2!
+  // In-flight chunks 0..3 must NOT abort!
+  const clipB = {id: "B", uploader: "bob", size: 8, chunkSize: 4, ready: [true, false], progress: {bob: 1}};
+  const clipC = {id: "C", uploader: "carol", size: 8, chunkSize: 4, ready: [true, false], progress: {carol: 1}};
+  client.sync({
+    members: ["alice", "bob", "carol", "dave"].map(id => ({id, online: true})),
+    clips: [clipA, clipB, clipC],
+    uploadFocus: "A",
+    parallelUploads: ["B", "C"],
+    downloadFocus: "A",
+    parallelDownloads: ["B", "C"],
+  }, true);
+  await flush();
+  assert.deepEqual(aborted, []);
+
+  // Release chunks 0 and 1: two surplus workers become idle and are gracefully terminated!
+  inFlight.get(0).resolve();
+  inFlight.get(1).resolve();
+  while (pool.handles.filter(h => h.terminated).length < 2) await flush();
+  assert.equal(pool.handles.filter(h => !h.terminated).length, 2);
+  // Chunks 4 and 5 must NOT have started while chunks 2 and 3 occupy the 2 remaining workers.
+  assert.equal(assignments.length, 4);
+
+  // Release chunks 2 and 3 -> remaining 2 workers immediately finish chunks 4 and 5!
+  inFlight.get(2).resolve();
+  inFlight.get(3).resolve();
+  while (inFlight.size < 6) await flush();
+  inFlight.get(4).resolve();
+  inFlight.get(5).resolve();
+  await allDone.promise;
+
+  assert.deepEqual(aborted, []);
+  assert.deepEqual(uploaded.toSorted((a, b) => a - b), [0, 1, 2, 3, 4, 5]);
+  // No new workers were spawned beyond the 4 peak workers.
+  assert.equal(pool.handles.length, 4);
+});
+
+test("a crashing upload worker isolates failure, terminates itself, and retries cleanly on a fresh worker", {timeout: 5000}, async t => {
+  t.mock.timers.enable({apis: ["setTimeout"]});
+  const errors = [];
+  const uploaded = [];
+  const worker0Started = Promise.withResolvers();
+  const retriedDone = Promise.withResolvers();
+  const pool = createWorkerPool({
+    byteFlushMs: 0,
+    async uploadChunk(url, _opts, workerId) {
+      if (workerId === 0) {
+        worker0Started.resolve();
+        await new Promise(() => {});
+      }
+    },
+  });
+
+  const client = createUploadClient({
+    session: {room: "r-err", token: "tok", member: "alice"},
+    hardwareConcurrency: 1,
+    createWorker: pool.createWorker,
+    onUploaded(_id, index) {
+      uploaded.push(index);
+      retriedDone.resolve();
+    },
+    onError: message => errors.push(message),
+  });
+  t.after(() => client.close());
+
+  client.attachSource("c1", new File([Uint8Array.of(1, 2, 3, 4)], "crash.mp4"));
+  client.sync({
+    members: [{id: "alice", online: true}],
+    clips: [{id: "c1", uploader: "alice", size: 4, chunkSize: 4, ready: [false]}],
+    uploadFocus: "c1",
+  }, true);
+  await worker0Started.promise;
+
+  // Crash worker 0 while chunk 0 is in flight.
+  pool.handles[0].worker.onerror(new Event("error"));
+  await flush();
+  assert.equal(pool.handles[0].terminated, true);
+  assert.deepEqual(errors, ["无法启动后台上传线程"]);
+
+  // Retry timer fires after 1s and succeeds on fresh worker 1.
+  t.mock.timers.tick(1000);
+  await retriedDone.promise;
+  assert.equal(pool.handles.length, 2);
+  assert.deepEqual(uploaded, [0]);
+});
+
+test("three room members concurrently upload via multi-worker pools and cross-download without serial blocking", {timeout: 5000}, async t => {
+  const members = ["alice", "bob", "carol"];
+  const chunkSize = 4;
+  const payloads = {
+    A: Uint8Array.from({length: 12}, (_, i) => 10 + i),
+    B: Uint8Array.from({length: 12}, (_, i) => 40 + i),
+    C: Uint8Array.from({length: 12}, (_, i) => 70 + i),
+  };
+  const ownerOf = {A: "alice", B: "bob", C: "carol"};
+
+  // Shared in-memory relay store matching focus.go parallel upload/download lanes.
+  const serverChunks = new Map([["A", new Map()], ["B", new Map()], ["C", new Map()]]);
+  const clips = {
+    A: {id: "A", uploader: "alice", size: 12, chunkSize, ready: [false, false, false], progress: {alice: 1, bob: 0, carol: 0}},
+    B: {id: "B", uploader: "bob", size: 12, chunkSize, ready: [false, false, false], progress: {alice: 0, bob: 1, carol: 0}},
+    C: {id: "C", uploader: "carol", size: 12, chunkSize, ready: [false, false, false], progress: {alice: 0, bob: 0, carol: 1}},
+  };
+
+  // Hold Alice's chunk 0 to prove Bob & Carol finish uploading AND Alice downloads B & C BEFORE Alice finishes A!
+  const holdAlice0 = Promise.withResolvers();
+  const alice0Started = Promise.withResolvers();
+  const alice1Uploaded = Promise.withResolvers();
+  const bobAndCarolUploaded = Promise.withResolvers();
+  const aliceDownloadedPeers = Promise.withResolvers();
+  const allReady = Promise.withResolvers();
+
+  const seats = new Map();
+  let now = 1000;
+
+  function buildSnapshot() {
+    const clipList = [clips.A, clips.B, clips.C].map(c => ({
+      ...c,
+      ready: [...c.ready],
+      progress: {...c.progress},
+    }));
+    const uploadLanes = clipList.filter(c => c.ready.some(r => !r)).map(c => c.id);
+    const downloadLanes = clipList.filter(c =>
+      (c.ready.some(Boolean) || uploadLanes.includes(c.id)) &&
+      members.some(m => m !== c.uploader && c.progress[m] < 1)
+    ).map(c => c.id);
+    return {
+      members: members.map(id => ({id, online: true})),
+      clips: clipList,
+      activeClip: "A",
+      uploadFocus: uploadLanes[0] || "",
+      parallelUploads: uploadLanes.slice(1),
+      downloadFocus: downloadLanes[0] || "",
+      parallelDownloads: downloadLanes.slice(1),
+    };
+  }
+
+  function broadcast() {
+    const snap = buildSnapshot();
+    for (const seat of seats.values()) seat.apply(snap);
+    if (clips.B.ready.every(Boolean) && clips.C.ready.every(Boolean)) bobAndCarolUploaded.resolve();
+    if (clips.B.progress.alice === 1 && clips.C.progress.alice === 1) aliceDownloadedPeers.resolve();
+    if (Object.values(clips).every(c => c.ready.every(Boolean) && members.every(m => c.progress[m] === 1))) {
+      allReady.resolve();
+    }
+  }
+
+  for (const id of members) {
+    const ownClipId = Object.keys(ownerOf).find(cid => ownerOf[cid] === id);
+    const meter = createTrafficMeter(() => now);
+    const cached = new Map();
+    const pool = createWorkerPool({
+      byteFlushMs: 0,
+      async uploadChunk(url, {body, signal, onBytes}) {
+        const [, clipId, indexStr] = url.match(/\/clips\/([^/]+)\/chunks\/(\d+)$/);
+        const index = Number(indexStr);
+        const bytes = new Uint8Array(await body.arrayBuffer());
+        onBytes(bytes.byteLength);
+        if (clipId === "A" && index === 0) {
+          alice0Started.resolve();
+          await new Promise((resolve, reject) => {
+            signal.addEventListener("abort", () => reject(signal.reason), {once: true});
+            holdAlice0.promise.then(resolve, reject);
+          });
+        }
+        serverChunks.get(clipId).set(index, bytes);
+        clips[clipId].ready[index] = true;
+        broadcast();
+      },
+    });
+
+    const upload = createUploadClient({
+      session: {room: "multi", token: "tok-" + id, member: id},
+      hardwareConcurrency: 8,
+      createWorker: pool.createWorker,
+      onBytes: bytes => meter.record({direction: "upload", bytes}),
+      onUploaded(clipId, index) {
+        if (id === "alice" && clipId === "A" && index === 1) alice1Uploaded.resolve();
+      },
+      onError: message => assert.fail(`${id} upload error: ${message}`),
+    });
+
+    const storeChunks = new Map();
+    const download = createDownloadPipeline({
+      store: {
+        async open(clip) {
+          const map = storeChunks.get(clip.id) || new Map();
+          storeChunks.set(clip.id, map);
+          return {
+            ready: clip.ready.map((_, i) => map.has(i)),
+            async write(index, stream) {
+              map.set(index, new Uint8Array(await new Response(stream).arrayBuffer()));
+            },
+            async file() {
+              return new Blob(Array.from({length: clip.ready.length}, (_, i) => map.get(i)));
+            },
+            async close() {},
+          };
+        },
+        async remove() {},
+      },
+      async fetchChunk(clip, index) {
+        const data = serverChunks.get(clip.id).get(index);
+        assert(data, `missing server chunk ${clip.id}:${index}`);
+        meter.record({direction: "download", bytes: data.byteLength});
+        return new Response(data).body;
+      },
+      onProgress(clipId, fraction) {
+        clips[clipId].progress[id] = fraction;
+        broadcast();
+      },
+      onFile(clipId, file) {
+        cached.set(clipId, file);
+      },
+      onError: (_id, error) => assert.fail(`${id} download error: ${error.message}`),
+    });
+
+    upload.attachSource(ownClipId, new File([payloads[ownClipId]], ownClipId + ".mp4"));
+    seats.set(id, {
+      pool, upload, download, meter, cached,
+      apply(snap) {
+        upload.sync(snap, true);
+        const dlClips = snap.clips.map(c => ({...c, route: "relay"}));
+        const focus = snap.downloadFocus && snap.downloadFocus !== ownClipId ? snap.downloadFocus : "";
+        const parallel = snap.parallelDownloads.filter(cid => cid !== ownClipId);
+        download.update(dlClips, new Set([ownClipId]), {active: snap.activeClip, focus, parallel});
+      },
+    });
+  }
+
+  t.after(async () => {
+    holdAlice0.resolve();
+    await Promise.all([...seats.values()].flatMap(s => [s.upload.close(), s.download.close()]));
+  });
+
+  broadcast();
+
+  // While Alice's chunk 0 is still held, Alice's chunk 1 finishes on Worker 1, Bob & Carol finish uploading,
+  // AND Alice finishes downloading BOTH B and C!
+  await Promise.all([alice0Started.promise, alice1Uploaded.promise, bobAndCarolUploaded.promise, aliceDownloadedPeers.promise]);
+  await flush();
+  assert.equal(clips.A.ready[0], false, "Alice chunk 0 is still blocked");
+  assert.equal(clips.B.ready.every(Boolean), true, "Bob finished uploading without waiting for Alice");
+  assert.equal(clips.C.ready.every(Boolean), true, "Carol finished uploading without waiting for Alice");
+  assert.equal(clips.B.progress.alice, 1, "Alice finished downloading Bob's clip while uploading her own");
+  assert.equal(clips.C.progress.alice, 1, "Alice finished downloading Carol's clip while uploading her own");
+
+  // Every seat used >= 2 parallel upload workers and measured both upload & download throughput.
+  for (const [id, seat] of seats) {
+    assert(seat.pool.handles.length >= 2, `${id} should spawn >= 2 parallel upload workers`);
+    const rates = seat.meter.read();
+    assert(rates.upload > 0, `${id} should report nonzero upload throughput`);
+    assert(rates.download > 0, `${id} should report nonzero download throughput`);
+  }
+
+  // Release Alice's chunk 0 -> all 3 members reach 100% media readiness on all 3 clips with exact bytes.
+  holdAlice0.resolve();
+  await allReady.promise;
+  for (const [id, seat] of seats) {
+    for (const [clipId, expected] of Object.entries(payloads)) {
+      if (ownerOf[clipId] === id) continue;
+      const file = seat.cached.get(clipId);
+      assert(file, `${id} missing cached file for ${clipId}`);
+      assert.deepEqual(new Uint8Array(await file.arrayBuffer()), expected);
+    }
+  }
 });
