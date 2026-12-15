@@ -303,3 +303,37 @@ func TestLaserQueueBackpressureNeverDisconnectsSlowPeer(t *testing.T) {
 	default:
 	}
 }
+
+func TestLaserClearsStateWhenActiveClipIsDeleted(t *testing.T) {
+	dir := t.TempDir()
+	hostPeer := &peer{updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
+	guestPeer := &peer{updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
+	host := &member{publicMember: publicMember{ID: "m1", Name: "Host", Color: colors[0]}, token: "t1", peer: hostPeer}
+	guest := &member{publicMember: publicMember{ID: "m2", Name: "Guest", Color: colors[1]}, token: "t2", peer: guestPeer}
+	r := &room{
+		id:         "r1",
+		host:       host.ID,
+		members:    []*member{host, guest},
+		activeClip: "c1",
+	}
+	c1 := &clip{room: r, path: dir + "/c1.part", publicClip: publicClip{ID: "c1", Uploader: host.ID, Ready: []bool{true}, RelayNeeded: []bool{false}, Progress: map[string]float64{}, Routes: map[string]string{}}, writing: []bool{false}, deferred: map[string]bool{}, requests: map[string][]bool{}}
+	c2 := &clip{room: r, path: dir + "/c2.part", publicClip: publicClip{ID: "c2", Uploader: host.ID, Ready: []bool{true}, RelayNeeded: []bool{false}, Progress: map[string]float64{}, Routes: map[string]string{}}, writing: []bool{false}, deferred: map[string]bool{}, requests: map[string][]bool{}}
+	r.clips = []*clip{c1, c2}
+	s := &server{rooms: map[string]*room{r.id: r}, root: dir, now: func() time.Time { return time.Unix(1, 0) }}
+	s.reserveClipStorageLocked(c1)
+	s.reserveClipStorageLocked(c2)
+
+	x, y := 0.4, 0.5
+	r.applyLaserCommand(guest, roomCommand{Type: "laser_move", ClipID: "c1", X: &x, Y: &y}, time.Unix(1, 0))
+	if len(r.lasers) != 1 {
+		t.Fatalf("expected 1 active laser entry before delete, got %d", len(r.lasers))
+	}
+
+	s.deleteClip(r, host, hostPeer, "c1")
+	if r.activeClip != "c2" {
+		t.Fatalf("expected activeClip to switch to c2, got %q", r.activeClip)
+	}
+	if len(r.lasers) != 0 {
+		t.Fatalf("deleting active clip left %d stale laser entries: %+v", len(r.lasers), r.lasers)
+	}
+}

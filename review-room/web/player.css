@@ -171,8 +171,8 @@ body.theater .shortcut-hints-more:hover:not(:disabled),.review-main:fullscreen .
 body.theater .review-main.idle .playback-controls,.review-main:fullscreen.idle .playback-controls {
   opacity:0;visibility:hidden;pointer-events:none;transition:opacity .2s,visibility 0s linear .2s;
 }
-body.theater .review-main:has(#brushCanvas[data-drawing=true]) .playback-controls,
-.review-main:fullscreen:has(#brushCanvas[data-drawing=true]) .playback-controls {
+body.theater .review-main:has(#brushCanvas[data-drawing=true],#laserCanvas[data-pointing=true]) .playback-controls,
+.review-main:fullscreen:has(#brushCanvas[data-drawing=true],#laserCanvas[data-pointing=true]) .playback-controls {
   opacity:0;pointer-events:none;
 }
 .review-main.idle {cursor:none}
@@ -233,10 +233,13 @@ body.theater .review-main:has(#brushCanvas[data-drawing=true]) .playback-control
 @container (width < 455px) {
   #analysisToggle span {display:none}
   .controls {gap:1px}
-  #localVolume {width:44px}
+  #localVolume {width:36px}
   #frameNumber {font-size:10px}
   #playbackRate {font-size:12px;padding:2px 4px;min-height:30px}
   #readyButton {font-size:11px;gap:4px}
+}
+@container (width < 395px) {
+  .playback-controls:has(#analysisTools[hidden]) #localVolume {display:none}
 }
 @container (width < 370px) {
   #quickRates button {padding:2px 3px;font-size:11px}
@@ -250,8 +253,9 @@ body.theater .review-main:has(#brushCanvas[data-drawing=true]) .playback-control
   .shortcut-hint[data-tier="2"] {display:none}
 }
 @container (width < 337px) {
-  .playback-controls:has(#analysisTools[hidden]) #localVolume {display:none}
-  .controls button:not(.primary),#analysisToggle {min-width:26px;padding:2px}
+  .playback-toolbar {gap:2px}
+  .player-options {gap:2px}
+  .controls button:not(.primary),#analysisToggle {min-width:24px;padding:2px}
   #playbackRate {padding:2px}
 }
 @media(max-width:920px) {

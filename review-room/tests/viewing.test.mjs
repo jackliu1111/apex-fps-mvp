@@ -58,6 +58,7 @@ test("hint bar and full shortcut dialog derive consistent entries from the singl
       ["本地静音", "M"],
       ["影院模式", "T"],
       ["全屏", "F"],
+      ["关闭激光笔 / 退出影院", "Esc"],
       ["快捷键", "?"],
     ]
   );

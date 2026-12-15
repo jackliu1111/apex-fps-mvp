@@ -153,7 +153,7 @@ try {
   await page.locator("#shortcutHintsMore").click();
   await page.locator("#shortcutDialog").waitFor({state: "visible"});
   const keysText = await page.locator("#keys").innerText();
-  for (const expected of ["空格", "← / →", "Shift + ← / →", "J / L", "1 / 2 / 3 / 4", "开关激光笔", "P", "B", "Ctrl / ⌘ + Z", "Alt + ↑ / ↓", "M", "T", "F", "?"]) {
+  for (const expected of ["空格", "← / →", "Shift + ← / →", "J / L", "1 / 2 / 3 / 4", "开关激光笔", "P", "B", "Ctrl / ⌘ + Z", "Alt + ↑ / ↓", "M", "T", "F", "Esc", "?"]) {
     assert(keysText.includes(expected), `#shortcutDialog must include "${expected}"`);
   }
   assert(await page.locator("#keys kbd").count() >= 15, "#shortcutDialog must style keycaps with <kbd>");
@@ -239,8 +239,11 @@ try {
     {w: 805, h: 768, minItems: 5, sidebar: true},
     {w: 760, h: 768, minItems: 9, sidebar: false},
     {w: 540, h: 768, minItems: 7, sidebar: false},
+    {w: 410, h: 768, minItems: 5, sidebar: false},
     {w: 390, h: 768, minItems: 5, sidebar: false},
+    {w: 375, h: 700, minItems: 4, sidebar: false},
     {w: 320, h: 600, minItems: 4, sidebar: true, analysis: true},
+    {w: 310, h: 600, minItems: 4, sidebar: false},
   ];
   for (const cfg of widths) {
     await page.setViewportSize({width: cfg.w, height: cfg.h});

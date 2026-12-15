@@ -294,6 +294,7 @@ const playback = mountPlayback({
 const brush = mountBrush({
   player: byId("player"), send, localClip: () => clips?.readyClip, memberId: () => session?.member,
   onEnable: () => laser.disable(),
+  pausePending: () => playback.pausePending,
 });
 const laser = mountLaser({
   player: byId("player"), send, localClip: () => clips?.readyClip, memberId: () => session?.member,

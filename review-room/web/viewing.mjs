@@ -114,7 +114,11 @@ export function mountViewing({command, position, showNotice}) {
     theater.disabled = expanded();
     wake();
   });
-  for (const type of ["pointermove", "pointerdown", "focusin"]) cinema.addEventListener(type, wake);
+  cinema.addEventListener("pointermove", event => {
+    if (event.target === byId("laserCanvas") && event.target.dataset.active === "true") return;
+    wake();
+  });
+  for (const type of ["pointerdown", "focusin"]) cinema.addEventListener(type, wake);
 
   renderDialogShortcuts(byId("keys"));
   renderShortcutHints(byId("shortcutHints"), () => byId("shortcuts")?.click());
@@ -123,8 +127,11 @@ export function mountViewing({command, position, showNotice}) {
     const roomHidden = byId("room").hidden;
     const modalOpen = Boolean(document.querySelector("dialog[open], :popover-open"));
     if (event.defaultPrevented || event.isComposing || event.altKey || roomHidden || modalOpen) return;
+    const target = event.target;
+    const editable = Boolean(target?.closest?.("input, select, textarea, [contenteditable=true]"));
     const key = event.key.toLowerCase();
     if (key === "escape") {
+      if (editable) return;
       if (byId("laserToggle")?.getAttribute("aria-pressed") === "true") {
         event.preventDefault();
         byId("laserToggle").click();
@@ -136,11 +143,10 @@ export function mountViewing({command, position, showNotice}) {
         return;
       }
     }
-    const target = event.target;
     const resolved = resolveShortcut(event, {
       roomHidden,
       modalOpen,
-      editable: Boolean(target?.closest?.("input, select, textarea, [contenteditable=true]")),
+      editable,
       controlsHidden: byId("playbackControls").hidden,
       playing,
       focusedInteractive: Boolean(target?.closest?.("button,a,summary")?.matches(":focus-visible")),

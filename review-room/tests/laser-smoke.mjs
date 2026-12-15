@@ -267,13 +267,45 @@ try {
     await host.locator("#player").evaluate(v => v.paused));
   assert.equal(await host.locator("#laserToggle").getAttribute("aria-pressed"), "true", "pausing keeps laser ON");
 
+  // Holding pointerdown on #laserCanvas hides overlaid .playback-controls so the bottom HUD (ny=0.92) is reachable!
+  const theaterFrame = await videoContentBox(host);
+  await host.mouse.move(theaterFrame.left + theaterFrame.width * 0.50, theaterFrame.top + theaterFrame.height * 0.50);
+  await host.mouse.down();
+  await host.waitForFunction(() =>
+    document.getElementById("laserCanvas").dataset.pointing === "true" &&
+    getComputedStyle(document.getElementById("playbackControls")).pointerEvents === "none"
+  );
+  await host.mouse.move(theaterFrame.left + theaterFrame.width * 0.50, theaterFrame.top + theaterFrame.height * 0.92, { steps: 8 });
+  await until("guest receives theater bottom-HUD laser at ny=0.92", async () =>
+    (await sampleCanvasPixel(guest, "laserCanvas", 0.50, 0.92, 8)).painted);
+  await host.mouse.up();
+  await host.waitForFunction(() => !document.getElementById("laserCanvas").dataset.pointing);
+
+  // During playback in Theater mode, hovering laser over the video must not prevent .playback-controls from auto-hiding.
+  await host.locator("#playToggle").click();
+  await until("theater playback resumed", async () => !(await host.locator("#player").evaluate(v => v.paused)));
+  for (let i = 0; i < 6; i++) {
+    await host.mouse.move(theaterFrame.left + theaterFrame.width * (0.35 + i * 0.05), theaterFrame.top + theaterFrame.height * 0.42);
+    await host.waitForTimeout(480);
+  }
+  await host.waitForFunction(() => document.getElementById("cinema").classList.contains("idle"), null, { timeout: 3000 });
+  await host.keyboard.press(" ");
+  await until("theater playback paused via Space", async () => await host.locator("#player").evaluate(v => v.paused));
+
+  // Pressing Escape while a form control (<select>) is focused must not accidentally disable laser.
+  await host.locator("#playbackRate").focus();
+  await host.keyboard.press("Escape");
+  assert.equal(await host.locator("#laserToggle").getAttribute("aria-pressed"), "true",
+    "Esc inside focused <select> must not turn off laser");
+  await host.locator("body").click({ position: { x: 3, y: 3 } });
+
   // First Escape exits laser mode while staying in Theater; second Escape exits Theater!
   await host.keyboard.press("Escape");
   assert.equal(await host.locator("#laserToggle").getAttribute("aria-pressed"), "false", "first Esc exits laser");
   assert.equal(await host.locator("body.theater").count(), 1, "first Esc must keep Theater open");
   await host.keyboard.press("Escape");
   assert.equal(await host.locator("body.theater").count(), 0, "second Esc exits Theater");
-  console.log("PASS theater mode alignment, clickable overlay controls, and clean Escape layering");
+  console.log("PASS theater mode alignment, bottom-HUD hold-to-point, idle hide during playback, clickable controls, and clean Escape layering");
 
   // 5. Fullscreen cross-viewport alignment + pointerleave fade-out + 0x0 canvas release!
   await guest.keyboard.press("f");
@@ -291,6 +323,8 @@ try {
   await host.mouse.move(5, 5); // pointerleave
   await until("guest #laserCanvas fades out and releases to hidden 0x0 within ~1.2s", async () =>
     guest.locator("#laserCanvas").evaluate(c => c.hidden && c.width === 0 && c.height === 0), 3000);
+  await until("host enabled-but-idle #laserCanvas stays hit-testable with 0x0 backing store", async () =>
+    host.locator("#laserCanvas").evaluate(c => !c.hidden && c.width === 0 && c.height === 0), 3000);
   console.log("PASS fullscreen alignment, pointerleave auto-fade, and #121 0x0 compositor release");
 
   // 6. Touch drag (pointerdown -> pointermove -> pointerup) works cleanly!

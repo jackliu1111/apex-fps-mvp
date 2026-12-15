@@ -173,6 +173,7 @@ func (s *server) deleteClip(r *room, m *member, p *peer, id string) {
 		r.nextClip = ""
 	}
 	if r.activeClip == c.ID {
+		r.clearAllLasers()
 		r.activeClip, r.nextClip = r.nextClip, ""
 		if r.activeClip == "" && len(r.clips) > 0 {
 			r.activeClip = r.clips[min(index, len(r.clips)-1)].ID

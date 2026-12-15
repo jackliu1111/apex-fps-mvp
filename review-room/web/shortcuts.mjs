@@ -136,6 +136,13 @@ export const SHORTCUT_DEFINITIONS = [
     action: {type: "click", buttonId: "fullscreen"},
   },
   {
+    id: "escape",
+    label: "关闭激光笔 / 退出影院",
+    keys: [{key: "escape", display: "Esc"}],
+    scope: "room",
+    action: null,
+  },
+  {
     id: "shortcuts",
     label: "快捷键",
     hintLabel: "全部",

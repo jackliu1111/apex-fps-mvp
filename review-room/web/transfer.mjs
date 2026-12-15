@@ -420,6 +420,7 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
 
   return {
     update,
+    setConcurrency(limit) { if (!closed) queue.setLimit(limit); },
     retry(id) { unblock(id); plan(); },
     pause() { paused = true; plan(); },
     resume() { if (!closed) { paused = false; plan(); } },

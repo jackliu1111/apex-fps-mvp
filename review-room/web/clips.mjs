@@ -177,7 +177,10 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     }
     setPlayer();
     library.render(state, connected);
-    if (connected) planDownloads();
+    if (connected) {
+      planUploads();
+      planDownloads();
+    }
   }
 
   function renderWaiting(clip, status) {
@@ -314,6 +317,16 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     worker.postMessage({type: "init", session});
   }
 
+  function hasActiveRelayUpload() {
+    if (!connected || !state) return false;
+    const laneIds = new Set([state.uploadFocus, ...(state.parallelUploads ?? [])].filter(Boolean));
+    return state.clips.some(clip =>
+      laneIds.has(clip.id) &&
+      localFiles.has(clip.id) &&
+      clip.ready.some((ready, index) => !ready && (!clip.preferDirect || clip.relayNeeded?.[index]))
+    );
+  }
+
   function planDownloads() {
     const clips = state.clips.map(clip => {
       const {id, name, size, chunkSize, ready, preferDirect} = clip;
@@ -324,12 +337,16 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       localFiles.has(clip.id) || (clip.uploader === session.member && !clip.ready.every(Boolean))
     ).map(clip => clip.id);
     receiving = downloadFocus(state, clips, mediaProgress, receiving);
+    const parallel = (state.parallelDownloads ?? []).filter(id => !localIds.includes(id) &&
+      clips.some(c => c.id === id && c.route === "relay"));
+    const relayDownloadActive = parallel.length > 0 ||
+      clips.some(c => c.id === receiving && c.route === "relay");
     const update = {
       type: "state", clips, localIds, focus: receiving, active: state.activeClip,
-      parallel: (state.parallelDownloads ?? []).filter(id => !localIds.includes(id) &&
-        clips.some(c => c.id === id && c.route === "relay")),
+      parallel,
       drain: !!state.drainDownload && receiving === state.downloadFocus &&
         clips.some(clip => clip.id === receiving && clip.route === "relay"),
+      limit: hasActiveRelayUpload() && relayDownloadActive ? 3 : 4,
     };
     const signature = JSON.stringify(update);
     if (signature === workerPlan) return;
@@ -513,15 +530,25 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       if (!connected || !state) return;
       if (message.type === "arrangement_result") return library.editResult(message);
       if (message.type === "media_progress") {
+        let selfCompleted = false;
         for (const clip of state.clips) {
-          if (message.progress[clip.id]) clip.progress = message.progress[clip.id];
+          if (message.progress[clip.id]) {
+            const wasReady = clip.progress?.[session.member] === 1;
+            clip.progress = message.progress[clip.id];
+            if (!wasReady && clip.progress?.[session.member] === 1) selfCompleted = true;
+          }
         }
+        if (selfCompleted) planUploads();
       } else if (message.type === "chunk_ready") {
         const clip = state.clips.find(c => c.id === message.clipId);
         if (clip?.ready[message.index] !== false) return;
         clip.ready[message.index] = true;
-        if (localFiles.has(clip.id)) planUploads();
-        else planDownloads();
+        if (localFiles.has(clip.id)) {
+          planUploads();
+          if (clip.ready.every(Boolean)) planDownloads();
+        } else {
+          planDownloads();
+        }
       } else return;
       library.render(state, connected);
     },

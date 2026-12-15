@@ -171,6 +171,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
         return;
       }
       command("pause", sync.pauseLocally() || undefined);
+      player.dispatchEvent(new Event("pausepending"));
       updateTime();
       return;
     }
@@ -216,6 +217,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   player.addEventListener("timeupdate", updateTime);
 
   return {
+    get pausePending() { return sync.pausePending; },
     startClock() {
       sync.resetClockSamples();
       clearInterval(pingTimer);

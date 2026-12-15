@@ -23,8 +23,9 @@ export function computeUploadConcurrency({
   }
 
   if (hasActiveDownload) {
-    const downloadSafeCap = uploaders > 1 ? 2 : 3;
-    target = Math.min(target, downloadSafeCap);
+    // Keep relay uploads at <= 2 while downloading (paired with 3 relay downloads)
+    // so total in-flight chunk requests stay at 5 < Chrome's 6-connection HTTP/1.1 cap.
+    target = Math.min(target, 2);
   }
 
   return Math.max(1, Math.min(target, cpuCap));
@@ -109,12 +110,12 @@ export function createUploadPipeline({
     const next = state.drain
       ? jobs.filter(([key, job]) => job.clip.id !== state.focus || queue.hasRunning(key))
       : jobs;
-    // Server broadcasts chunk_ready right before writing HTTP 204. Let the
-    // finishing PUT complete its response instead of tearing down the socket.
+    // Server broadcasts chunk_ready (and revokes uploadFocus on the final chunk)
+    // before HTTP 204 reaches the client. Once the server bitmap commits a chunk,
+    // let its finishing PUT complete instead of tearing down the socket.
     queue.update(next, job => {
       const current = byId.get(job.clip.id);
-      return Boolean(current && allowed.has(job.clip.id) && sources.get(job.clip.id) === job.file &&
-        current.ready[job.index] && (!current.preferDirect || current.relayNeeded?.[job.index]));
+      return Boolean(current && sources.get(job.clip.id) === job.file && current.ready[job.index]);
     });
   }
 

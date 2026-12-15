@@ -514,8 +514,8 @@ test("computeUploadConcurrency adapts worker count to online members, active upl
   assert.equal(computeUploadConcurrency({onlineMembers: 3, activeUploaders: 3, hasActiveDownload: false, hardwareConcurrency: 8}), 2);
   assert.equal(computeUploadConcurrency({onlineMembers: 6, activeUploaders: 6, hasActiveDownload: false, hardwareConcurrency: 8}), 2);
 
-  // Active download reserves HTTP/1.1 connection headroom without starving upload.
-  assert.equal(computeUploadConcurrency({onlineMembers: 4, activeUploaders: 1, hasActiveDownload: true, hardwareConcurrency: 8}), 3);
+  // Active download caps uploads to 2 workers so 3 relay GET + 2 relay PUT stays below Chrome's 6-connection HTTP/1.1 limit.
+  assert.equal(computeUploadConcurrency({onlineMembers: 4, activeUploaders: 1, hasActiveDownload: true, hardwareConcurrency: 8}), 2);
   assert.equal(computeUploadConcurrency({onlineMembers: 2, activeUploaders: 2, hasActiveDownload: true, hardwareConcurrency: 8}), 2);
   assert.equal(computeUploadConcurrency({onlineMembers: 6, activeUploaders: 6, hasActiveDownload: true, hardwareConcurrency: 8}), 2);
 
@@ -912,4 +912,95 @@ test("three room members concurrently upload via multi-worker pools and cross-do
       assert.deepEqual(new Uint8Array(await file.arrayBuffer()), expected);
     }
   }
+});
+
+test("final chunk PUT is not aborted when completion snapshot revokes uploadFocus before HTTP 204 returns", async t => {
+  const aborted = [];
+  const uploaded = [];
+  const holdFinal204 = Promise.withResolvers();
+  const finalStarted = Promise.withResolvers();
+  const pipeline = createUploadPipeline({
+    async uploadChunk({clip, index, signal}) {
+      if (index === 1) {
+        finalStarted.resolve();
+        await new Promise((resolve, reject) => {
+          signal.addEventListener("abort", () => {
+            aborted.push(`${clip.id}:${index}`);
+            reject(signal.reason);
+          }, {once: true});
+          holdFinal204.promise.then(resolve, reject);
+        });
+      }
+    },
+    onUploaded(id, index) { uploaded.push([id, index]); },
+    onError(_id, error) { assert.fail(error); },
+  });
+  t.after(() => { holdFinal204.resolve(); return pipeline.close(); });
+
+  pipeline.attachSource("c1", new File([new Uint8Array(8)], "final-race.mp4"));
+  pipeline.update({
+    clips: [{id: "c1", size: 8, chunkSize: 4, ready: [true, false]}],
+    focus: "c1",
+    parallel: [],
+  });
+  await finalStarted.promise;
+
+  // Server commits final chunk 1, revokes uploadFocus, and broadcasts snapshot before HTTP 204 arrives.
+  pipeline.update({
+    clips: [{id: "c1", size: 8, chunkSize: 4, ready: [true, true]}],
+    focus: "",
+    parallel: [],
+  });
+  await flush();
+  assert.deepEqual(aborted, [], "finishing PUT for a server-committed final chunk must not be aborted");
+
+  holdFinal204.resolve();
+  await flush();
+  assert.deepEqual(uploaded, [["c1", 1]]);
+});
+
+test("upload client retires all idle workers once local clips finish uploading while keeping warm during rotation", {timeout: 5000}, async t => {
+  const pool = createWorkerPool({
+    byteFlushMs: 0,
+    async uploadChunk() {},
+  });
+  const done = Promise.withResolvers();
+  const client = createUploadClient({
+    session: {room: "r-idle", token: "tok", member: "alice"},
+    hardwareConcurrency: 8,
+    createWorker: pool.createWorker,
+    onUploaded() { done.resolve(); },
+    onError: message => assert.fail(message),
+  });
+  t.after(() => client.close());
+
+  client.attachSource("c1", new File([new Uint8Array(8)], "idle.mp4"));
+  client.sync({
+    members: [{id: "alice", online: true}, {id: "bob", online: true}],
+    clips: [{id: "c1", uploader: "alice", size: 8, chunkSize: 4, ready: [false, true]}],
+    uploadFocus: "c1",
+    parallelUploads: [],
+  }, true);
+  await done.promise;
+  assert.equal(pool.handles.length, 1);
+
+  // Temporary focus rotation with remaining un-uploaded chunks keeps worker warm.
+  client.sync({
+    members: [{id: "alice", online: true}, {id: "bob", online: true}],
+    clips: [{id: "c1", uploader: "alice", size: 8, chunkSize: 4, ready: [false, true]}],
+    uploadFocus: "",
+    parallelUploads: [],
+  }, true);
+  await flush();
+  assert.equal(pool.handles[0].terminated, false);
+
+  // Once all local clips are 100% ready on server, idle upload workers retire cleanly to 0.
+  client.sync({
+    members: [{id: "alice", online: true}, {id: "bob", online: true}],
+    clips: [{id: "c1", uploader: "alice", size: 8, chunkSize: 4, ready: [true, true]}],
+    uploadFocus: "",
+    parallelUploads: [],
+  }, true);
+  while (!pool.handles[0].terminated) await flush();
+  assert.equal(pool.handles[0].terminated, true);
 });

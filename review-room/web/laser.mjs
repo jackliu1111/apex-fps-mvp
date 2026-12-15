@@ -381,7 +381,8 @@ export function mountLaser({player, localClip, memberId, send, onEnable}) {
   let connected = false;
   let enabled = false;
   let paintFrame;
-  let activeTouchPointer = null;
+  let activePointer = null;
+  let activePointerType = "";
 
   function contentRect() {
     if (player.hidden || !player.isConnected) return null;
@@ -404,6 +405,7 @@ export function mountLaser({player, localClip, memberId, send, onEnable}) {
       cancelAnimationFrame(paintFrame);
       paintFrame = undefined;
     }
+    delete canvas.dataset.pointing;
     canvas.dataset.active = "false";
     canvas.hidden = true;
     if (canvas.width) canvas.width = 0;
@@ -416,6 +418,13 @@ export function mountLaser({player, localClip, memberId, send, onEnable}) {
     const trails = state.snapshot(now);
     if (!ready() || (!enabled && trails.length === 0)) {
       releaseCanvas();
+      return;
+    }
+    if (trails.length === 0) {
+      // Keep canvas.hidden = false while enabled for pointer hit-testing,
+      // but release the GPU backing store when no trail is active.
+      if (canvas.width) canvas.width = 0;
+      if (canvas.height) canvas.height = 0;
       return;
     }
     const box = canvas.getBoundingClientRect();
@@ -451,18 +460,20 @@ export function mountLaser({player, localClip, memberId, send, onEnable}) {
     paintFrame ??= requestAnimationFrame(paint);
   }
 
-  function releaseTouchPointer() {
-    if (activeTouchPointer === null) return;
+  function releaseActivePointer() {
+    delete canvas.dataset.pointing;
+    if (activePointer === null) return;
     try {
-      if (canvas.hasPointerCapture?.(activeTouchPointer)) {
-        canvas.releasePointerCapture(activeTouchPointer);
+      if (canvas.hasPointerCapture?.(activePointer)) {
+        canvas.releasePointerCapture(activePointer);
       }
     } catch {}
-    activeTouchPointer = null;
+    activePointer = null;
+    activePointerType = "";
   }
 
   function endLocal() {
-    releaseTouchPointer();
+    releaseActivePointer();
     sender.end();
     const id = memberId();
     if (id) state.endMember(id, performance.now());
@@ -472,7 +483,7 @@ export function mountLaser({player, localClip, memberId, send, onEnable}) {
   function controls() {
     const available = ready();
     if (!available) {
-      activeTouchPointer = null;
+      releaseActivePointer();
       sender.reset();
     }
     toggle.disabled = !available;
@@ -517,40 +528,42 @@ export function mountLaser({player, localClip, memberId, send, onEnable}) {
 
   canvas.onpointerdown = event => {
     if (!enabled || !ready()) return;
+    document.activeElement?.closest?.("input, select, textarea, button, [contenteditable=true]")?.blur?.();
     event.preventDefault();
     event.stopPropagation();
-    if (event.pointerType === "touch" || event.pointerType === "pen") {
-      activeTouchPointer = event.pointerId;
-      try {
-        canvas.setPointerCapture?.(event.pointerId);
-      } catch {}
-      emitLocal(event, true);
-    } else if (event.button === 0) {
-      emitLocal(event, false);
-    }
+    const isTouchOrPen = event.pointerType === "touch" || event.pointerType === "pen";
+    if (!isTouchOrPen && event.button !== 0) return;
+    activePointer = event.pointerId;
+    activePointerType = event.pointerType;
+    canvas.dataset.pointing = "true";
+    try {
+      canvas.setPointerCapture?.(event.pointerId);
+    } catch {}
+    emitLocal(event, isTouchOrPen);
   };
 
   canvas.onpointermove = event => {
     if (!enabled || !ready()) return;
     if (event.pointerType === "touch") {
-      if (activeTouchPointer !== event.pointerId) return;
+      if (activePointer !== event.pointerId) return;
       event.preventDefault();
     }
     emitLocal(event, false);
   };
 
   canvas.onpointerup = event => {
-    if (activeTouchPointer !== event.pointerId) return;
-    releaseTouchPointer();
-    if (event.pointerType === "touch") endLocal();
+    if (activePointer !== event.pointerId) return;
+    const type = activePointerType;
+    releaseActivePointer();
+    if (type === "touch") endLocal();
   };
 
   canvas.onpointercancel = canvas.onlostpointercapture = event => {
-    if (activeTouchPointer === event.pointerId) endLocal();
+    if (activePointer === event.pointerId) endLocal();
   };
 
   canvas.onpointerleave = event => {
-    if (event.pointerType !== "touch" || activeTouchPointer === null) {
+    if (activePointer === null) {
       endLocal();
     }
   };
@@ -595,7 +608,7 @@ export function mountLaser({player, localClip, memberId, send, onEnable}) {
     const normalized = nextClip || "";
     if (normalized === clipId) return;
     clipId = normalized;
-    activeTouchPointer = null;
+    releaseActivePointer();
     sender.reset();
     state.clear();
     if (!clipId) enabled = false;
@@ -644,7 +657,7 @@ export function mountLaser({player, localClip, memberId, send, onEnable}) {
     disconnect() {
       connected = false;
       enabled = false;
-      activeTouchPointer = null;
+      releaseActivePointer();
       sender.reset();
       state.clear();
       controls();

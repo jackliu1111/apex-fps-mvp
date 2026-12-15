@@ -16,6 +16,7 @@ export function createUploadClient({
   const workers = [];
   const retiring = new Set();
   let targetWorkers = computeUploadConcurrency({hardwareConcurrency});
+  let workerCap = targetWorkers;
   let nextTaskId = 0;
   let closed = false;
   let lastState = null;
@@ -42,7 +43,7 @@ export function createUploadClient({
   }
 
   function retireExcessWorkers() {
-    while (workers.length > targetWorkers) {
+    while (workers.length > workerCap) {
       const idleIndex = workers.findLastIndex(slot => slot.pending.size === 0);
       if (idleIndex < 0) return;
       closeSlot(workers[idleIndex]);
@@ -185,7 +186,6 @@ export function createUploadClient({
     if (nextTarget !== targetWorkers) {
       targetWorkers = nextTarget;
       pipeline.setConcurrency(targetWorkers);
-      retireExcessWorkers();
     }
     const clips = lastConnected && lastState
       ? lastState.clips.filter(clip => sources.has(clip.id)).map(clip => ({
@@ -202,6 +202,14 @@ export function createUploadClient({
     const parallel = lastConnected && Array.isArray(lastState?.parallelUploads)
       ? lastState.parallelUploads.filter(id => sources.has(id)) : [];
     const drain = !!(lastConnected && lastState?.drainUpload && focus);
+    const hasRemainingWork = clips.some(clip =>
+      clip.ready.some((ready, index) => !ready && (!clip.preferDirect || clip.relayNeeded?.[index]))
+    );
+    // Keep workers warm during temporary focus rotations while chunks remain,
+    // but retire all idle workers once local uploads are 100% committed on server.
+    workerCap = !lastConnected || !lastState || focus || parallel.length || hasRemainingWork
+      ? targetWorkers : 0;
+    retireExcessWorkers();
     const plan = {clips, focus, parallel, drain};
     const signature = JSON.stringify(plan);
     if (signature === lastPlanSignature) return;
