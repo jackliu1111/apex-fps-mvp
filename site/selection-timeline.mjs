@@ -135,13 +135,16 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
   }
   function paintOverviewDistribution(source) {
     if (!source || !(source.duration > 0)) return;
-    const gunshotEnabled = enabledGroups.has(DISPLAY_GROUPS[0].id);
+    const combatToggleKey = DISPLAY_GROUPS
+      .filter((group) => group.anchor === 'top')
+      .map((group) => (enabledGroups.has(group.id) ? '1' : '0'))
+      .join('');
     const state = prepareCanvasRender(source, {
       canvasId: 'player-overview-distribution',
       fallbackWidth: 1200,
       fallbackHeight: 16,
       colorCanvas: $('prediction-wave'),
-      extraKey: `${source.duration}:${gunshotEnabled}`,
+      extraKey: `${source.duration}:${combatToggleKey}`,
     });
     if (!state) return;
     const { canvas, context, dpr, waveColor, wave, scoreTimeline, renderKey, syncDataset } = state;

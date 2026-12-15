@@ -315,6 +315,7 @@ export function createAutoIntakeService({
           audioDuration: conformAttempt.audioDuration,
           audioOffset: 0,
           scores: aligned.mapped.scores || null,
+          grenadeScores: aligned.mapped.grenadeScores || null,
           scoreFrames: aligned.mapped.scoreFrames || 0,
           frameSeconds: aligned.mapped.frameSeconds || 0.04,
           coveredSeconds: aligned.mapped.coveredSeconds,

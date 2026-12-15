@@ -31,10 +31,11 @@ function hueDegrees([r, g, b]) {
   return h < 0 ? h + 360 : h;
 }
 
-test('display groups define the four fixed groups (excluding footsteps as background) with speech separated from selection sky-blue and max-per-group reduction', () => {
-  assert.deepEqual(DISPLAY_GROUPS.map((g) => g.id), ['gunshot', 'speech', 'music', 'impact']);
+test('display groups define the five fixed groups (gunshot, grenade, speech, music, impact) with speech separated from selection sky-blue and max-per-group reduction', () => {
+  assert.deepEqual(DISPLAY_GROUPS.map((g) => g.id), ['gunshot', 'grenade', 'speech', 'music', 'impact']);
   assert.equal(DISPLAY_GROUPS[0].anchor, 'top');
-  for (let i = 1; i < DISPLAY_GROUPS.length; i++) assert.equal(DISPLAY_GROUPS[i].anchor, 'bottom');
+  assert.equal(DISPLAY_GROUPS[1].anchor, 'top');
+  for (let i = 2; i < DISPLAY_GROUPS.length; i++) assert.equal(DISPLAY_GROUPS[i].anchor, 'bottom');
 
   // Speech color must stay well clear of selection sky-blue (#60a5fa / #3b82f6, hue ~215deg) and legacy #568bc8.
   const speechGroup = DISPLAY_GROUPS.find((g) => g.id === 'speech');
@@ -44,36 +45,38 @@ test('display groups define the four fixed groups (excluding footsteps as backgr
   const hueGap = Math.min(Math.abs(speechHue - selectionHue), 360 - Math.abs(speechHue - selectionHue));
   assert.ok(hueGap >= 60, `Expected speech hue (${speechHue}deg) >= 60deg away from selection sky-blue (${selectionHue}deg)`);
 
-  // Distinct colors across all 4 groups
-  assert.equal(new Set(DISPLAY_GROUPS.map((g) => g.color.toLowerCase())).size, 4);
+  // Distinct colors across all 5 groups
+  assert.equal(new Set(DISPLAY_GROUPS.map((g) => g.color.toLowerCase())).size, 5);
 
-  const classes = ['Other', 'Speech', 'Whispering', 'Gunshot, gunfire', 'Machine gun', 'Music', 'Run', 'Breaking'];
+  const classes = ['Other', 'Speech', 'Whispering', 'Gunshot, gunfire', 'Machine gun', 'Explosion', 'Boom', 'Music', 'Run', 'Breaking'];
   const group = createDisplayGrouping(classes);
-  const frame = new Float32Array([0.99, 0.15, 0.72, 0.4, 0.85, 0.3, 0.61, 0.25]);
+  const frame = new Float32Array([0.99, 0.15, 0.72, 0.4, 0.85, 0.64, 0.31, 0.3, 0.61, 0.25]);
   const out = group(frame);
   assert.ok(out instanceof Float32Array);
-  assert.equal(out.length, 4);
+  assert.equal(out.length, 5);
   assert.ok(Math.abs(out[0] - 0.85) < 1e-6);
-  assert.ok(Math.abs(out[1] - 0.72) < 1e-6);
-  assert.ok(Math.abs(out[2] - 0.30) < 1e-6);
-  assert.ok(Math.abs(out[3] - 0.25) < 1e-6);
+  assert.ok(Math.abs(out[1] - 0.64) < 1e-6);
+  assert.ok(Math.abs(out[2] - 0.72) < 1e-6);
+  assert.ok(Math.abs(out[3] - 0.30) < 1e-6);
+  assert.ok(Math.abs(out[4] - 0.25) < 1e-6);
 
   // Supports zero-allocation writing into a preallocated session buffer at frame offset.
-  const target = new Float32Array(8);
-  const returned = group(frame, target, 4);
+  const target = new Float32Array(10);
+  const returned = group(frame, target, 5);
   assert.equal(returned, target);
-  assert.deepEqual([...target.subarray(0, 4)], [0, 0, 0, 0]);
-  assert.deepEqual([...target.subarray(4, 8)], [...out]);
+  assert.deepEqual([...target.subarray(0, 5)], [0, 0, 0, 0, 0]);
+  assert.deepEqual([...target.subarray(5, 10)], [...out]);
 });
 
 test('groupScoreColumns aligns negative and positive audioOffset and preserves per-column peak scores', () => {
   const frameSeconds = 0.04;
   const frames = 250; // 10s audio
-  const scores = new Float32Array(frames * 4);
+  const G = DISPLAY_GROUPS.length;
+  const scores = new Float32Array(frames * G);
   // Frame 10 (audio [0.40, 0.44)): gunshot spike 0.92; Frame 11..49 remain 0 -> must not dilute or overwrite.
-  scores[10 * 4 + 0] = 0.92;
-  // Frame 60 (audio [2.40, 2.44)): speech 0.70
-  scores[60 * 4 + 1] = 0.70;
+  scores[10 * G + 0] = 0.92;
+  // Frame 60 (audio [2.40, 2.44)): speech 0.70 (index 2)
+  scores[60 * G + 2] = 0.70;
 
   // Negative audioOffset = -1.5s: audio [0..1.48) is before video t=0 and must clip; audio 2.40s -> video 0.90s.
   const negCols = groupScoreColumns({
@@ -85,7 +88,7 @@ test('groupScoreColumns aligns negative and positive audioOffset and preserves p
   }, 0, 2, 20); // 0.1s per column
   assert.equal(negCols.length, 20);
   assert.equal(negCols[0][0], 0); // frame 10 (video -1.10..-1.06s) clipped before t=0
-  assert.ok(Math.abs(negCols[9][1] - 0.70) < 1e-6); // video [0.90, 1.00) includes frame 60 (audio 2.40s)
+  assert.ok(Math.abs(negCols[9][2] - 0.70) < 1e-6); // video [0.90, 1.00) includes frame 60 (audio 2.40s)
 
   // Positive audioOffset = +2.0s: video [0, 2.0) has no audio; frame 10 (audio 0.40s) shifts to video 2.40s.
   const posCols = groupScoreColumns({
@@ -100,7 +103,7 @@ test('groupScoreColumns aligns negative and positive audioOffset and preserves p
   assert.ok(Math.abs(posCols[4][0] - 0.92) < 1e-6); // [2.0, 2.5) contains frame 10 at 2.40s despite 11 frames of 0 after it
 });
 
-test('layeredWaveColumns computes sqrt(peak) contour, 3 visual states, top-down gunshot foreground, and non-softmax independence', () => {
+test('layeredWaveColumns computes sqrt(peak) contour, 3 visual states, top-down combat foreground (gunshot & grenade), and non-softmax independence', () => {
   const wave = createAudioPeaks(10, 0);
   // Decode only [0, 5) seconds: col 0..4 analyzed, col 5..9 unanalyzed (null)
   appendAudioPeaks(wave, {
@@ -108,14 +111,16 @@ test('layeredWaveColumns computes sqrt(peak) contour, 3 visual states, top-down 
     buffer: { numberOfChannels: 1, sampleRate: 10, duration: 5, getChannelData: () => new Float32Array(50).fill(0.25) },
   }, 0, 10);
 
-  const scores = new Float32Array(125 * 4); // 5s analyzed frames
+  const G = DISPLAY_GROUPS.length;
+  const scores = new Float32Array(125 * G); // 5s analyzed frames
   // [0, 1) -> below threshold (neutral)
-  scores[0 * 4 + 0] = DEFAULT_DISPLAY_THRESHOLD - 0.05;
-  scores[0 * 4 + 1] = 0.08;
-  // [2, 3) (frames 50..74) -> gunshot 0.60 + speech 0.80 + impact 0.50
-  scores[55 * 4 + 0] = 0.60;
-  scores[55 * 4 + 1] = 0.80;
-  scores[55 * 4 + 3] = 0.50;
+  scores[0 * G + 0] = DEFAULT_DISPLAY_THRESHOLD - 0.05;
+  scores[0 * G + 2] = 0.08;
+  // [2, 3) (frames 50..74) -> gunshot 0.60 + grenade 0.40 + speech 0.80 + impact 0.50
+  scores[55 * G + 0] = 0.60;
+  scores[55 * G + 1] = 0.40;
+  scores[55 * G + 2] = 0.80;
+  scores[55 * G + 4] = 0.50;
 
   const base = { wave, start: 0, end: 10, width: 10, canvasHeight: 68, pad: 8, minBar: 1 };
   const cols = layeredWaveColumns({
@@ -134,37 +139,42 @@ test('layeredWaveColumns computes sqrt(peak) contour, 3 visual states, top-down 
   assert.equal(cols[0].waveTop, 38);
   assert.deepEqual(cols[0].layers, []);
 
-  // State 3: active overlays stay inside [waveTop, canvasHeight], gunshot is last & top-down, others bottom-up
+  // State 3: active overlays stay inside [waveTop, canvasHeight], combat (grenade, gunshot) top-down last, others bottom-up
   const active = cols[2];
   assert.equal(active.state, 'active');
   assert.equal(active.waveHeight, 30);
   assert.equal(active.waveTop, 38);
-  assert.deepEqual(active.layers.map((l) => l.id), ['speech', 'impact', 'gunshot']);
-  const [speech, impact, gunshot] = active.layers;
+  assert.deepEqual(active.layers.map((l) => l.id), ['speech', 'impact', 'grenade', 'gunshot']);
+  const [speech, impact, grenade, gunshot] = active.layers;
   assert.equal(speech.anchor, 'bottom');
   assert.equal(speech.height, 24); // round(0.80 * 30)
   assert.equal(speech.y, 68 - 24);
   assert.equal(impact.anchor, 'bottom');
   assert.equal(impact.height, 15); // round(0.50 * 30)
   assert.equal(impact.y, 68 - 15);
+  assert.equal(grenade.anchor, 'top');
+  assert.equal(grenade.height, 12); // round(0.40 * 30)
+  assert.equal(grenade.y, active.waveTop);
   assert.equal(gunshot.anchor, 'top');
   assert.equal(gunshot.height, 18); // round(0.60 * 30)
   assert.equal(gunshot.y, active.waveTop);
 
-  // Non-softmax independence: changing speech & music or disabling speech never alters gunshot or impact height
+  // Non-softmax independence: changing speech & music or disabling speech never alters gunshot, grenade, or impact height
   const mutedScores = scores.slice();
-  mutedScores[55 * 4 + 1] = 0; // drop speech to 0
-  mutedScores[55 * 4 + 2] = 0.95; // add loud music
+  mutedScores[55 * G + 2] = 0; // drop speech to 0
+  mutedScores[55 * G + 3] = 0.95; // add loud music
   const mutedCols = layeredWaveColumns({
     ...base,
     scoreTimeline: { groupScores: mutedScores, groupScoreFrames: 125, frameSeconds: 0.04, audioOffset: 0, audioDuration: 10 },
   });
   const gunshotAfter = mutedCols[2].layers.find((l) => l.id === 'gunshot');
+  const grenadeAfter = mutedCols[2].layers.find((l) => l.id === 'grenade');
   const impactAfter = mutedCols[2].layers.find((l) => l.id === 'impact');
   assert.equal(gunshotAfter.height, gunshot.height);
+  assert.equal(grenadeAfter.height, grenade.height);
   assert.equal(impactAfter.height, impact.height);
 
-  // Toggling speech off leaves gunshot and impact heights identical
+  // Toggling speech & grenade off leaves gunshot and impact heights identical
   const filteredCols = layeredWaveColumns({
     ...base,
     enabledGroups: new Set(['gunshot', 'impact']),
@@ -241,14 +251,15 @@ test('overviewDistributionColumns shares video-time coordinates, aligns positive
   const duration = 2700;
   const frameSeconds = 0.04;
   const totalFrames = 10000; // 400s analyzed audio
-  const scores = new Float32Array(totalFrames * 4);
+  const G = DISPLAY_GROUPS.length;
+  const scores = new Float32Array(totalFrames * G);
   // Gunshot at audio 100.00..100.16s
   const burst = 100 / frameSeconds;
-  for (let f = burst; f < burst + 4; f++) scores[f * 4 + 0] = 0.91;
+  for (let f = burst; f < burst + 4; f++) scores[f * G + 0] = 0.91;
   // Early gunshot at audio 2.00..2.16s (will be clipped when audioOffset = -5s)
-  for (let f = 50; f < 54; f++) scores[f * 4 + 0] = 0.95;
+  for (let f = 50; f < 54; f++) scores[f * G + 0] = 0.95;
 
-  const pyramid = createGroupScorePyramid(scores, totalFrames, 4, frameSeconds);
+  const pyramid = createGroupScorePyramid(scores, totalFrames, G, frameSeconds);
   updateGroupScorePyramid(pyramid, 0, totalFrames);
 
   // Positive offset +500s: [0, 500) unanalyzed/before audio, audio 100s -> video 600s, [900, 2700) unanalyzed tail
@@ -299,14 +310,16 @@ test('overviewDistributionColumns shares video-time coordinates, aligns positive
   assert.equal(negOverview[40].state, 'unanalyzed'); // [400, 410) past 395s video limit
 });
 
-test('overviewDistributionColumns respects enabledGroups when gunshot is toggled off without altering neutral contour or non-gunshot toggles', () => {
+test('overviewDistributionColumns respects enabledGroups when gunshot & grenade are toggled independently without altering neutral contour', () => {
   const duration = 20;
   const frameSeconds = 0.04;
   const totalFrames = 500;
-  const scores = new Float32Array(totalFrames * 4);
-  // Gunshot at 4.00..4.16s (col 2 in width 10 -> 2s/col), speech at 8.00s
-  for (let f = 100; f < 104; f++) scores[f * 4 + 0] = 0.85;
-  scores[200 * 4 + 1] = 0.75;
+  const G = DISPLAY_GROUPS.length;
+  const scores = new Float32Array(totalFrames * G);
+  // Gunshot at 4.00..4.16s (col 2 in width 10 -> 2s/col), grenade at 12.00..12.16s (col 6), speech at 8.00s
+  for (let f = 100; f < 104; f++) scores[f * G + 0] = 0.85;
+  for (let f = 300; f < 304; f++) scores[f * G + 1] = 0.80;
+  scores[200 * G + 2] = 0.75;
 
   const wave = createAudioPeaks(duration, 0);
   appendAudioPeaks(wave, {
@@ -314,17 +327,21 @@ test('overviewDistributionColumns respects enabledGroups when gunshot is toggled
     buffer: { numberOfChannels: 1, sampleRate: 10, duration, getChannelData: () => new Float32Array(200).fill(0.25) },
   }, 0, duration);
 
-  const scoreTimeline = { groupScores: scores, groupScoreFrames: totalFrames, frameSeconds, audioOffset: 0, audioDuration: duration };
+  const scoreTimeline = { groupScores: scores, groupScoreFrames: totalFrames, groupCount: G, frameSeconds, audioOffset: 0, audioDuration: duration };
   const speechDisabled = overviewDistributionColumns({
     wave,
     scoreTimeline,
     duration,
     width: 10,
     canvasHeight: 16,
-    enabledGroups: new Set(['gunshot', 'music', 'impact']),
+    enabledGroups: new Set(['gunshot', 'grenade', 'music', 'impact']),
   });
   assert.equal(speechDisabled[2].state, 'active');
+  assert.equal(speechDisabled[2].combatGroupId, 'gunshot');
   assert.ok(speechDisabled[2].gunshotHeight > 0);
+  assert.equal(speechDisabled[6].state, 'active');
+  assert.equal(speechDisabled[6].combatGroupId, 'grenade');
+  assert.equal(speechDisabled[6].combatColor, DISPLAY_GROUPS[1].color);
 
   const gunshotDisabled = overviewDistributionColumns({
     wave,
@@ -332,23 +349,38 @@ test('overviewDistributionColumns respects enabledGroups when gunshot is toggled
     duration,
     width: 10,
     canvasHeight: 16,
-    enabledGroups: new Set(['speech', 'music', 'impact']),
+    enabledGroups: new Set(['grenade', 'speech', 'music', 'impact']),
   });
   assert.equal(gunshotDisabled[2].state, 'neutral');
   assert.equal(gunshotDisabled[2].gunshotHeight, 0);
   assert.equal(gunshotDisabled[2].gunshotY, null);
   assert.equal(gunshotDisabled[2].waveHeight, speechDisabled[2].waveHeight);
+  assert.equal(gunshotDisabled[6].state, 'active');
+  assert.equal(gunshotDisabled[6].combatGroupId, 'grenade');
+
+  const bothCombatDisabled = overviewDistributionColumns({
+    wave,
+    scoreTimeline,
+    duration,
+    width: 10,
+    canvasHeight: 16,
+    enabledGroups: new Set(['speech', 'music', 'impact']),
+  });
+  assert.equal(bothCombatDisabled[2].state, 'neutral');
+  assert.equal(bothCombatDisabled[6].state, 'neutral');
 });
 
-test('groupScoresAtTime applies audioOffset, returns all 4 raw scores including sub-threshold values, and marks unanalyzed/out-of-range cleanly', () => {
+test('groupScoresAtTime applies audioOffset, returns all 5 raw scores including sub-threshold values, and marks unanalyzed/out-of-range cleanly', () => {
   const frameSeconds = 0.04;
   const analyzedFrames = 125; // [0, 5.0)s of a 10s audio track analyzed
-  const scores = new Float32Array(analyzedFrames * 4);
+  const G = DISPLAY_GROUPS.length;
+  const scores = new Float32Array(analyzedFrames * G);
   // Frame 50 -> audio [2.00, 2.04)s
-  scores[50 * 4 + 0] = 0.12; // below 0.2 display threshold
-  scores[50 * 4 + 1] = 0.74;
-  scores[50 * 4 + 2] = 0.03;
-  scores[50 * 4 + 3] = 0.19;
+  scores[50 * G + 0] = 0.12; // below 0.2 display threshold
+  scores[50 * G + 1] = 0.41; // grenade
+  scores[50 * G + 2] = 0.74; // speech
+  scores[50 * G + 3] = 0.03; // music
+  scores[50 * G + 4] = 0.19; // impact
 
   // Missing scoreTimeline -> unanalyzed
   const missing = groupScoresAtTime(null, 2.5);
@@ -359,6 +391,7 @@ test('groupScoresAtTime applies audioOffset, returns all 4 raw scores including 
   const posScoreData = {
     groupScores: scores,
     groupScoreFrames: analyzedFrames,
+    groupCount: G,
     frameSeconds,
     audioOffset: 2.0,
     audioDuration: 10,
@@ -371,11 +404,12 @@ test('groupScoresAtTime applies audioOffset, returns all 4 raw scores including 
   assert.equal(hit.status, 'ok');
   assert.equal(hit.frameIndex, 50);
   assert.ok(Math.abs(hit.audioTime - 2.01) < 1e-6);
-  assert.equal(hit.scores.length, 4);
+  assert.equal(hit.scores.length, 5);
   assert.ok(Math.abs(hit.scores[0] - 0.12) < 1e-6);
-  assert.ok(Math.abs(hit.scores[1] - 0.74) < 1e-6);
-  assert.ok(Math.abs(hit.scores[2] - 0.03) < 1e-6);
-  assert.ok(Math.abs(hit.scores[3] - 0.19) < 1e-6);
+  assert.ok(Math.abs(hit.scores[1] - 0.41) < 1e-6);
+  assert.ok(Math.abs(hit.scores[2] - 0.74) < 1e-6);
+  assert.ok(Math.abs(hit.scores[3] - 0.03) < 1e-6);
+  assert.ok(Math.abs(hit.scores[4] - 0.19) < 1e-6);
 
   const unanalyzedTail = groupScoresAtTime(posScoreData, 7.5);
   assert.equal(unanalyzedTail.status, 'unanalyzed');
@@ -389,13 +423,14 @@ test('groupScoresAtTime applies audioOffset, returns all 4 raw scores including 
   const negHit = groupScoresAtTime({
     groupScores: scores,
     groupScoreFrames: analyzedFrames,
+    groupCount: G,
     frameSeconds,
     audioOffset: -1.0,
     audioDuration: 10,
   }, 1.02);
   assert.equal(negHit.status, 'ok');
   assert.equal(negHit.frameIndex, 50);
-  assert.ok(Math.abs(negHit.scores[1] - 0.74) < 1e-6);
+  assert.ok(Math.abs(negHit.scores[2] - 0.74) < 1e-6);
 });
 
 test('layeredWaveColumns bridges <= 80ms interior dips per group without extending isolated events or mutating raw scores', () => {
@@ -403,41 +438,42 @@ test('layeredWaveColumns bridges <= 80ms interior dips per group without extendi
   const frameSeconds = 0.04;
   const duration = 2.0; // 50 frames
   const totalFrames = 50;
+  const G = DISPLAY_GROUPS.length;
   const wave = createAudioPeaks(2.2, 0);
   appendAudioPeaks(wave, {
     timestamp: 0,
     buffer: { numberOfChannels: 1, sampleRate: 100, duration: 2.2, getChannelData: () => new Float32Array(220).fill(0.25) },
   }, 0, 2.2);
 
-  const groupScores = new Float32Array(totalFrames * 4);
+  const groupScores = new Float32Array(totalFrames * G);
   // 1) Isolated 1-frame gunshot at frame 3 [0.12, 0.16): must NOT widen before frame 3 or after frame 3
-  groupScores[3 * 4 + 0] = 0.85;
+  groupScores[3 * G + 0] = 0.85;
   // 2) Gunshot with 2-frame (80ms) interior dip: frame 10 = 0.80, frames 11..12 = 0.05, frame 13 = 0.70 -> bridged
-  groupScores[10 * 4 + 0] = 0.80;
-  groupScores[11 * 4 + 0] = 0.05;
-  groupScores[12 * 4 + 0] = 0.05;
-  groupScores[13 * 4 + 0] = 0.70;
+  groupScores[10 * G + 0] = 0.80;
+  groupScores[11 * G + 0] = 0.05;
+  groupScores[12 * G + 0] = 0.05;
+  groupScores[13 * G + 0] = 0.70;
   // 3) Gunshot with 3-frame (120ms) interior gap: frame 20 = 0.80, frames 21..23 = 0.05, frame 24 = 0.80 -> NOT bridged
-  groupScores[20 * 4 + 0] = 0.80;
-  groupScores[21 * 4 + 0] = 0.05;
-  groupScores[22 * 4 + 0] = 0.05;
-  groupScores[23 * 4 + 0] = 0.05;
-  groupScores[24 * 4 + 0] = 0.80;
-  // 4) Independent per-group bridging: speech 1-frame dip at frame 31 between frame 30 (0.75) & 32 (0.65), while gunshot has frame 30=0.70 & frame 32=0 (no gunshot bridge)
-  groupScores[30 * 4 + 1] = 0.75;
-  groupScores[31 * 4 + 1] = 0.10;
-  groupScores[32 * 4 + 1] = 0.65;
-  groupScores[30 * 4 + 0] = 0.70;
+  groupScores[20 * G + 0] = 0.80;
+  groupScores[21 * G + 0] = 0.05;
+  groupScores[22 * G + 0] = 0.05;
+  groupScores[23 * G + 0] = 0.05;
+  groupScores[24 * G + 0] = 0.80;
+  // 4) Independent per-group bridging: speech (idx 2) 1-frame dip at frame 31 between frame 30 (0.75) & 32 (0.65), while gunshot has frame 30=0.70 & frame 32=0 (no gunshot bridge)
+  groupScores[30 * G + 2] = 0.75;
+  groupScores[31 * G + 2] = 0.10;
+  groupScores[32 * G + 2] = 0.65;
+  groupScores[30 * G + 0] = 0.70;
   // 5) Different groups across 1-frame gap must NOT bridge across groups: frame 40 gunshot, frame 41 zero, frame 42 speech
-  groupScores[40 * 4 + 0] = 0.80;
-  groupScores[42 * 4 + 1] = 0.80;
+  groupScores[40 * G + 0] = 0.80;
+  groupScores[42 * G + 2] = 0.80;
   // 6) Active at end boundary (frame 48=0.80, frame 49=0.0): must NOT extend at outer boundary
-  groupScores[48 * 4 + 0] = 0.80;
+  groupScores[48 * G + 0] = 0.80;
 
   const rawSnapshot = groupScores.slice();
-  const pyramid = createGroupScorePyramid(groupScores, totalFrames, 4, frameSeconds);
+  const pyramid = createGroupScorePyramid(groupScores, totalFrames, G, frameSeconds);
   updateGroupScorePyramid(pyramid, 0, totalFrames);
-  const scoreTimeline = { groupScores, groupScoreFrames: totalFrames, groupScorePyramid: pyramid, frameSeconds, audioOffset: 0, audioDuration: duration };
+  const scoreTimeline = { groupScores, groupScoreFrames: totalFrames, groupScorePyramid: pyramid, groupCount: G, frameSeconds, audioOffset: 0, audioDuration: duration };
 
   // 50 columns -> 1 frame (40ms) per column
   const cols = layeredWaveColumns({ wave, scoreTimeline, start: 0, end: duration, width: 50, canvasHeight: 68, pad: 8, minBar: 1 });
@@ -503,20 +539,21 @@ test('layeredWaveColumns guarantees minimum top-edge gunshot visibility in low-a
   appendAudioPeaks(wave, { timestamp: 0, buffer: { numberOfChannels: 1, sampleRate: 100, duration: 6, getChannelData: () => samples } }, 0, 6);
 
   const frames = 150;
-  const groupScores = new Float32Array(frames * 4);
-  // Ultra-low amplitude col 0 [0, 1): gunshot exactly at threshold (0.20) + speech 0.85
-  groupScores[5 * 4 + 0] = DEFAULT_DISPLAY_THRESHOLD;
-  groupScores[5 * 4 + 1] = 0.85;
+  const G = DISPLAY_GROUPS.length;
+  const groupScores = new Float32Array(frames * G);
+  // Ultra-low amplitude col 0 [0, 1): gunshot exactly at threshold (0.20) + speech (idx 2) 0.85
+  groupScores[5 * G + 0] = DEFAULT_DISPLAY_THRESHOLD;
+  groupScores[5 * G + 2] = 0.85;
   // Ultra-low amplitude col 1 [1, 2): gunshot just below threshold (0.199) -> must be omitted (neutral)
-  groupScores[30 * 4 + 0] = DEFAULT_DISPLAY_THRESHOLD - 0.001;
+  groupScores[30 * G + 0] = DEFAULT_DISPLAY_THRESHOLD - 0.001;
   // Low amplitude col 2 [2, 3): gunshot 0.70 on 2px wave
-  groupScores[55 * 4 + 0] = 0.70;
+  groupScores[55 * G + 0] = 0.70;
   // Mid amplitude col 4 [4, 5): gunshot 0.60 on 30px wave -> 18px > 4px, stays anchored at waveTop
-  groupScores[105 * 4 + 0] = 0.60;
+  groupScores[105 * G + 0] = 0.60;
 
   const cols = layeredWaveColumns({
     wave,
-    scoreTimeline: { groupScores, groupScoreFrames: frames, frameSeconds: 0.04, audioOffset: 0, audioDuration: 6 },
+    scoreTimeline: { groupScores, groupScoreFrames: frames, groupCount: G, frameSeconds: 0.04, audioOffset: 0, audioDuration: 6 },
     start: 0,
     end: 6,
     width: 6,
@@ -564,16 +601,17 @@ test('layeredWaveColumns guarantees minimum top-edge gunshot visibility in low-a
 
   // Bounded O(width) zoom/pan latency with Q7 gap bridging over 45-min audio
   const longFrames = Math.ceil(2700 / 0.04);
-  const longScores = new Float32Array(longFrames * 4);
+  const longScores = new Float32Array(longFrames * G);
   for (let f = 1000; f < longFrames - 10; f += 20) {
-    longScores[f * 4 + 0] = 0.75;
-    longScores[(f + 3) * 4 + 0] = 0.75;
+    longScores[f * G + 0] = 0.75;
+    longScores[(f + 3) * G + 0] = 0.75;
   }
   const longWave = createAudioPeaks(2700, 0);
   const longScoreTimeline = {
     groupScores: longScores,
     groupScoreFrames: longFrames,
-    groupScorePyramid: createGroupScorePyramid(longScores, longFrames, 4, 0.04),
+    groupScorePyramid: createGroupScorePyramid(longScores, longFrames, G, 0.04),
+    groupCount: G,
     frameSeconds: 0.04,
     audioOffset: 0,
     audioDuration: 2700,

@@ -233,11 +233,12 @@ test('#79: early live windows anchor frame timestamps from window end without +6
 
   // Find peak time in scoreTimeline (0.2s bins)
   const gs = mapped.scoreTimeline.groupScores;
+  const gStride = mapped.scoreTimeline.groupCount;
   let bestGroupBin = -1;
   let bestGroupVal = 0;
-  for (let b = 0; b < gs.length / 4; b++) {
-    if (gs[b * 4] > bestGroupVal) {
-      bestGroupVal = gs[b * 4];
+  for (let b = 0; b < gs.length / gStride; b++) {
+    if (gs[b * gStride] > bestGroupVal) {
+      bestGroupVal = gs[b * gStride];
       bestGroupBin = b;
     }
   }
@@ -314,15 +315,15 @@ test('#80: mid-recording live monitor start finds valid anchors and achieves exa
 });
 
 test('#81: frame-level live scores avoid 30s inflation and partial live coverage does not mark recording 100% complete', async () => {
-  // Part A: Single gunshot at t=20.0s (0.2s burst) should produce ~10s candidate [15s, 25s], NOT 30s [5s, 35s]
+  // Part A: Sustained combat burst at t=20.0s..20.6s (0.6s burst) should produce ~10.6s candidate [15s, 25.6s], NOT 30s [5s, 35s]
   const frames = 250;
   const scoreWindows = [];
   for (let wEnd = 20; wEnd <= 30; wEnd += 2) {
     const frameGunshotScores = new Float32Array(frames * 2);
-    // Mark frames around t=20.0s..20.2s
+    // Mark frames around t=20.0s..20.6s
     for (let f = 0; f < frames; f++) {
       const t = wEnd - (frames - f) * 0.04;
-      if (t >= 20.0 && t <= 20.2) {
+      if (t >= 20.0 && t <= 20.6) {
         frameGunshotScores[f * 2] = 0.9;
       }
     }

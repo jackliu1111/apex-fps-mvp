@@ -204,8 +204,8 @@ test('createBrowserAnalysis averages overlapping 40ms frames, clips last frame d
       } else {
         values[(130 - 125) * 4 + 1] = 0.1;
         values[(140 - 125) * 4 + 3] = 0.2;
-        // Frame 250 (tail, only 0.02s remaining audio) hits on window 1 offset 125
-        for (let f = 123; f <= 125; f++) values[f * 4 + 1] = 0.8;
+        // Sustained burst ending at frame 250 (tail, only 0.02s remaining audio) hits on window 1 offsets 110..125 (0.62s)
+        for (let f = 110; f <= 125; f++) values[f * 4 + 1] = 0.8;
       }
       windowIndex++;
       return { values, dims: [1, 250, 4], timings: { frontendMs: 1, inferenceMs: 2 } };
@@ -232,12 +232,12 @@ test('createBrowserAnalysis averages overlapping 40ms frames, clips last frame d
   assert.ok(Math.abs(record.scores[140 * 2 + 1] - 0.3) < 1e-6);
 
   // Tail event ending at frame 250 clips to actual audioDuration 10.02 (not 251*0.04 = 10.04).
-  // With threshold 0.35: frame 130 isolated (smoothed out by 3-frame median!), tail [9.92, 10.02] padded +-5s -> [4.92, 15.02].
+  // With threshold 0.35: frame 130 isolated (smoothed out by 3-frame median!), tail [9.40, 10.02] padded +-5s -> [4.40, 15.02].
   queue.recompute(record.id, 0.35);
-  assert.deepEqual(record.candidates.map(({ start, end }) => [+start.toFixed(4), +end.toFixed(4)]), [[4.92, 15.02]]);
+  assert.deepEqual(record.candidates.map(({ start, end }) => [+start.toFixed(4), +end.toFixed(4)]), [[4.4, 15.02]]);
 });
 
-test('createBrowserAnalysis rejects 0.28s exact multiple without spurious 8th frame and reports actionable 404 hint', async () => {
+test('createBrowserAnalysis rejects exact-multiple spurious extra frame, denoises 0.08s blip, and reports actionable 404 hint', async () => {
   const { MB, openAudioStream } = createFakeMediaBoundary({ duration: 0.28 });
   const queue = createBrowserAnalysis({
     MB,
@@ -251,16 +251,21 @@ test('createBrowserAnalysis rejects 0.28s exact multiple without spurious 8th fr
   assert.match(queue.records[0].error, /HTTP 404/);
   assert.match(queue.records[0].error, /--assets/);
 
-  // Exact 0.28s audioDuration should have 7 frames (not 8) when candidatesFromScores evaluates.
-  const exactScores = new Float32Array(7 * 2);
-  exactScores[6 * 2] = 0.9;
-  exactScores[5 * 2] = 0.9;
-  const exact = candidatesFromScores({ duration: 10, audioDuration: 0.28, audioOffset: 0, scores: exactScores }, 0.5, Infinity);
-  assert.deepEqual(exact.map(({ start, end }) => [+start.toFixed(4), +end.toFixed(4)]), [[0, 5.28]]);
+  // Isolated 0.08s (2-frame) blip is filtered out by Stage 1 edit denoising.
+  const blipScores = new Float32Array(7 * 2);
+  blipScores[6 * 2] = 0.9;
+  blipScores[5 * 2] = 0.9;
+  assert.deepEqual(candidatesFromScores({ duration: 10, audioDuration: 0.28, audioOffset: 0, scores: blipScores }, 0.5, Infinity), []);
+
+  // Exact 0.56s audioDuration (0.56 / 0.04 = 14.000000000000002 in IEEE-754) must keep 14 frames (not 15) and clip end to 5.56.
+  const exactScores = new Float32Array(14 * 2);
+  for (let f = 0; f < 14; f++) exactScores[f * 2] = 0.9;
+  const exact = candidatesFromScores({ duration: 10, audioDuration: 0.56, audioOffset: 0, scores: exactScores }, 0.5, Infinity);
+  assert.deepEqual(exact.map(({ start, end }) => [+start.toFixed(4), +end.toFixed(4)]), [[0, 5.56]]);
 });
 
-test('createBrowserAnalysis reduces overlap-averaged frames into 4 session group scores without O(N^2) churn and isolates recompute', async () => {
-  const classes = ['Speech', 'Whispering', 'Gunshot, gunfire', 'Machine gun', 'Music', 'Walk, footsteps', 'Breaking'];
+test('createBrowserAnalysis reduces overlap-averaged frames into 5 session group scores (including grenade) without O(N^2) churn and isolates recompute', async () => {
+  const classes = ['Speech', 'Whispering', 'Gunshot, gunfire', 'Machine gun', 'Explosion', 'Music', 'Walk, footsteps', 'Breaking'];
   const manifests = {
     '/assets/efficientsed/model.json': { model: 'EfficientSED', modelFile: 'fmn10-tf256.onnx', classes, sampleRate: 16000, scoreType: 'frame', frameSeconds: 0.04, output: [1, 250, classes.length] },
   };
@@ -279,15 +284,17 @@ test('createBrowserAnalysis reduces overlap-averaged frames into 4 session group
         // Overlap frame 130: Speech=0.8, Whispering=0.2 in window 0; window 1 swaps them -> avg per class is 0.5 each -> group max = 0.5 (not 0.8).
         values[130 * classes.length + 0] = 0.8;
         values[130 * classes.length + 1] = 0.2;
-        values[140 * classes.length + 4] = 0.75; // Music
-        values[140 * classes.length + 5] = 0.65; // Walk, footsteps (now background)
-        values[140 * classes.length + 6] = 0.55; // Breaking
+        values[135 * classes.length + 4] = 0.80; // Explosion -> grenade group
+        values[140 * classes.length + 5] = 0.75; // Music
+        values[140 * classes.length + 6] = 0.65; // Walk, footsteps (now background)
+        values[140 * classes.length + 7] = 0.55; // Breaking
       } else {
         values[(130 - 125) * classes.length + 0] = 0.2;
         values[(130 - 125) * classes.length + 1] = 0.8;
-        values[(140 - 125) * classes.length + 4] = 0.25; // avg 0.50
-        values[(140 - 125) * classes.length + 5] = 0.35; // avg 0.50
-        values[(140 - 125) * classes.length + 6] = 0.25; // avg 0.40
+        values[(135 - 125) * classes.length + 4] = 0.40; // avg 0.60
+        values[(140 - 125) * classes.length + 5] = 0.25; // avg 0.50
+        values[(140 - 125) * classes.length + 6] = 0.35; // avg 0.50
+        values[(140 - 125) * classes.length + 7] = 0.25; // avg 0.40
         for (let f = 5; f <= 8; f++) values[f * classes.length + 2] = 0.9; // Gunshot frames [130..133] in window 1 only
       }
       sedWindow++;
@@ -315,23 +322,26 @@ test('createBrowserAnalysis reduces overlap-averaged frames into 4 session group
   assert.equal('groupScorePyramid' in sedRecord, false);
   assert.equal('groupCount' in sedRecord, false);
   assert.ok(sedRecord.scoreTimeline);
-  assert.equal(sedRecord.scoreTimeline.groupCount, 4);
+  assert.equal(sedRecord.scoreTimeline.groupCount, 5);
   assert.equal(sedRecord.scoreTimeline.groupScoreFrames, 251);
   assert.equal(sedRecord.scoreTimeline.frameSeconds, 0.04);
   assert.equal(sedRecord.scoreTimeline.audioOffset, -1.5);
   assert.equal(sedRecord.scoreTimeline.audioDuration, 10.04);
   assert.ok(sedRecord.scoreTimeline.groupScores instanceof Float32Array);
-  assert.equal(sedRecord.scoreTimeline.groupScores.length, 251 * 4);
+  assert.equal(sedRecord.scoreTimeline.groupScores.length, 251 * 5);
   assert.ok(groupBuffers.length >= 2);
   assert.ok(groupBuffers.every((buf) => buf === groupBuffers[0]));
   assert.deepEqual(progressFrames.slice(0, 2), [125, 251]);
 
-  // Frame 130: Speech group max after overlap average is 0.5 (not avg(max)=0.8), Gunshot is 0.45.
-  assert.ok(Math.abs(sedRecord.scoreTimeline.groupScores[130 * 4 + 0] - 0.45) < 1e-6);
-  assert.ok(Math.abs(sedRecord.scoreTimeline.groupScores[130 * 4 + 1] - 0.50) < 1e-6);
+  // Frame 130: Gunshot=0.45, Speech group max after overlap average is 0.5 (not avg(max)=0.8).
+  assert.ok(Math.abs(sedRecord.scoreTimeline.groupScores[130 * 5 + 0] - 0.45) < 1e-6);
+  assert.ok(Math.abs(sedRecord.scoreTimeline.groupScores[130 * 5 + 2] - 0.50) < 1e-6);
+  // Frame 135: Grenade=0.60 (index 1) and record.grenadeScores preserves frame-level grenade score.
+  assert.ok(Math.abs(sedRecord.scoreTimeline.groupScores[135 * 5 + 1] - 0.60) < 1e-6);
+  assert.ok(Math.abs(sedRecord.grenadeScores[135] - 0.60) < 1e-6);
   // Frame 140: Music=0.50, Impact=0.40 (Footsteps excluded from display groups as background)
-  assert.ok(Math.abs(sedRecord.scoreTimeline.groupScores[140 * 4 + 2] - 0.50) < 1e-6);
-  assert.ok(Math.abs(sedRecord.scoreTimeline.groupScores[140 * 4 + 3] - 0.40) < 1e-6);
+  assert.ok(Math.abs(sedRecord.scoreTimeline.groupScores[140 * 5 + 3] - 0.50) < 1e-6);
+  assert.ok(Math.abs(sedRecord.scoreTimeline.groupScores[140 * 5 + 4] - 0.40) < 1e-6);
 
   // Recomputing gunshot candidates does not mutate scoreTimeline.groupScores and ignores non-gunshot groups.
   const groupSnapshot = sedRecord.scoreTimeline.groupScores.slice();
@@ -468,8 +478,7 @@ test('createBrowserAnalysis serializes custom registered model spec across Worke
       posted.push({ msg: cloned, transferCount: transfer?.length ?? 0 });
       queueMicrotask(() => {
         const values = new Float32Array(250 * classes.length);
-        values[20 * 3 + 1] = 0.85;
-        values[21 * 3 + 1] = 0.85;
+        for (let f = 20; f < 35; f++) values[f * 3 + 1] = 0.85;
         this.onmessage?.({
           data: { id: msg.id, type: 'result', values, dims: [1, 250, 3], timings: { frontendMs: 1, inferenceMs: 2 } },
         });
@@ -519,6 +528,7 @@ test('createBrowserAnalysis serializes custom registered model spec across Worke
     outputName: 'probabilities',
     outputShape: [1, 250, 3],
     gunshotClasses: ['Gunshot, gunfire', 'Machine gun'],
+    grenadeClasses: ['Explosion', 'Boom', 'Artillery fire'],
   });
   assert.equal(record.candidates.length, 1);
   assert.equal(terminated, 0);

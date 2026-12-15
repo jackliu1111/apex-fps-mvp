@@ -155,8 +155,14 @@ export function mountRoomUploadUI({
   }
 
   function syncModeFields() {
-    if (modeJoinRadio) modeJoinRadio.checked = dialogMode === 'join';
-    if (modeCreateRadio) modeCreateRadio.checked = dialogMode === 'create';
+    if (modeJoinRadio) {
+      modeJoinRadio.checked = dialogMode === 'join';
+      modeJoinRadio.closest?.('label')?.classList.toggle('is-active', dialogMode === 'join');
+    }
+    if (modeCreateRadio) {
+      modeCreateRadio.checked = dialogMode === 'create';
+      modeCreateRadio.closest?.('label')?.classList.toggle('is-active', dialogMode === 'create');
+    }
     if (joinFields) joinFields.hidden = dialogMode !== 'join';
     if (createFields) createFields.hidden = dialogMode !== 'create';
     if (inviteInput) inviteInput.required = dialogMode === 'join';
@@ -512,6 +518,7 @@ export function mountRoomUploadUI({
     }
   }
 
+  syncModeFields();
   renderTray(queue.snapshot());
   return {
     renderTray,

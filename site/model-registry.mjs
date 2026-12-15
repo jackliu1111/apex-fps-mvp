@@ -1,5 +1,6 @@
 export const DEFAULT_MODEL = 'efficientsed';
 export const GUNSHOT_CLASSES = Object.freeze(['Gunshot, gunfire', 'Machine gun']);
+export const GRENADE_CLASSES = Object.freeze(['Explosion', 'Boom', 'Artillery fire']);
 
 const BUILTIN_MODELS = Object.freeze({
   efficientsed: {
@@ -46,6 +47,7 @@ function normalizeModelSpec(id, raw) {
   const framesPerWindow = raw.framesPerWindow ?? 250;
   const hopFrames = raw.hopFrames ?? 125;
   const gunshotClasses = Object.freeze([...(raw.gunshotClasses || GUNSHOT_CLASSES)]);
+  const grenadeClasses = Object.freeze([...(raw.grenadeClasses || GRENADE_CLASSES)]);
   return Object.freeze({
     id,
     manifestUrl: raw.manifestUrl,
@@ -64,6 +66,7 @@ function normalizeModelSpec(id, raw) {
     ...(typeof raw.outputName === 'string' && raw.outputName ? { outputName: raw.outputName } : {}),
     ...(Array.isArray(raw.outputShape) && raw.outputShape.length ? { outputShape: Object.freeze([...raw.outputShape]) } : {}),
     gunshotClasses,
+    grenadeClasses,
   });
 }
 
@@ -114,6 +117,7 @@ export function serializeSpec(spec) {
     ...(spec.outputName ? { outputName: spec.outputName } : {}),
     ...(Array.isArray(spec.outputShape) ? { outputShape: [...spec.outputShape] } : {}),
     ...(Array.isArray(spec.gunshotClasses) ? { gunshotClasses: [...spec.gunshotClasses] } : {}),
+    ...(Array.isArray(spec.grenadeClasses) ? { grenadeClasses: [...spec.grenadeClasses] } : {}),
   };
 }
 
@@ -190,8 +194,12 @@ export function validateModelManifest(spec, manifest) {
   if (gunshotIndices.some((index) => index < 0)) {
     throw new Error('模型类别清单不匹配：缺少枪声类别');
   }
+  const grenadeIndices = (spec.grenadeClasses || GRENADE_CLASSES)
+    .map((name) => classes.indexOf(name))
+    .filter((index) => index >= 0);
   return {
     gunshotIndices,
+    grenadeIndices,
     scoreType: spec.scoreType,
     sampleRate: spec.sampleRate,
     frameSeconds: spec.frameSeconds,

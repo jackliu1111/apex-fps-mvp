@@ -2,7 +2,13 @@ import { createAudioPeaks, appendAudioPeaks } from './audio-peaks.mjs';
 import { createAnalysisQueue } from './analysis-queue.mjs';
 import { sequentialAudio } from './stream-audio.js';
 import { createMediaReadSource } from './media-read-source.mjs';
-import { CANDIDATE_PADDING_SECONDS, CANDIDATE_GAP_SECONDS, mergeCandidateRanges } from './candidate-ranges.mjs';
+import {
+  CANDIDATE_PADDING_SECONDS,
+  CANDIDATE_GAP_SECONDS,
+  COMBAT_SETTLE_HORIZON_SECONDS,
+  detectCombatRegions,
+  mergeCandidateRanges,
+} from './candidate-ranges.mjs';
 import { DEFAULT_MODEL, assetRecoveryHint, defaultModelRegistry, serializeSpec, validateModelManifest, validateInferenceOutput } from './model-registry.mjs';
 import { FrameOverlap } from './lab-scores.mjs';
 import { DISPLAY_GROUPS, createDisplayGrouping } from './lab-display-groups.mjs';
@@ -10,34 +16,40 @@ import { createGroupScorePyramid, updateGroupScorePyramid } from './waveform-lay
 
 export function candidatesFromScores(record, threshold = record.threshold, frontier = record.frontier) {
   if (!Number.isFinite(threshold) || threshold < 0 || threshold > 1) throw new Error('阈值须在 0 到 1 之间');
-  const events = [];
-  if (record.scores && (record.scoreFrames ?? (record.scores.length / 2)) > 0) {
-    const length = record.scoreFrames ?? (record.scores.length / 2);
-    const frameSeconds = record.frameSeconds || 0.04;
-    const audioOffset = record.audioOffset ?? 0;
-    const audioLimit = record.audioDuration ?? (record.duration - audioOffset);
-    const smooth = (index, category) => [record.scores[Math.max(0, index - 1) * 2 + category], record.scores[index * 2 + category], record.scores[Math.min(length - 1, index + 1) * 2 + category]].sort((a, b) => a - b)[1];
-    let start = null;
-    for (let index = 0; index <= length; index++) {
-      const hit = index < length && (smooth(index, 0) > threshold || smooth(index, 1) > threshold);
-      if (hit && start === null) start = index * frameSeconds;
-      if (!hit && start !== null) {
-        const end = Math.min(index * frameSeconds, audioLimit);
-        if (end > start) events.push({ start: start + audioOffset, end: end + audioOffset });
-        start = null;
-      }
-    }
+  const frameCount = record.scoreFrames
+    ?? (record.scores ? Math.floor(record.scores.length / 2) : (record.grenadeScores?.length || 0));
+  const hasFrameScores = frameCount > 0 && Boolean(record.scores || record.grenadeScores);
+  let regions = [];
+  let settleHorizon = CANDIDATE_PADDING_SECONDS * 2 + CANDIDATE_GAP_SECONDS;
+
+  if (hasFrameScores) {
+    regions = detectCombatRegions({
+      gunshotScores: record.scores || null,
+      grenadeScores: record.grenadeScores || null,
+      frameCount,
+      frameSeconds: record.frameSeconds || 0.04,
+      audioOffset: record.audioOffset ?? 0,
+      audioDuration: record.audioDuration,
+      duration: record.duration,
+      threshold,
+    });
+    settleHorizon = COMBAT_SETTLE_HORIZON_SECONDS;
   } else if (record.windowScores) {
-    for (const window of record.windowScores) if (Math.max(...window.scores) > threshold) events.push({ start: window.start, end: window.end });
+    for (const window of record.windowScores) {
+      let peak = Number.isFinite(window.grenadeScore) ? window.grenadeScore : 0;
+      for (const score of (window.scores || [])) {
+        if (Number.isFinite(score) && score > peak) peak = score;
+      }
+      if (peak > threshold) regions.push({ start: window.start, end: window.end });
+    }
   }
-  // Merge the ranges the user actually sees, including context padding. A future
-  // event may reach back by its own padding, so wait for that horizon to settle.
-  const mergeHorizon = CANDIDATE_PADDING_SECONDS * 2 + CANDIDATE_GAP_SECONDS;
-  return mergeCandidateRanges(events.map((event) => ({
-    key: `event-${event.start.toFixed(6)}`,
-    start: Math.max(0, event.start - CANDIDATE_PADDING_SECONDS),
-    end: Math.min(record.duration, event.end + CANDIDATE_PADDING_SECONDS),
-    provisional: frontier <= event.end + mergeHorizon,
+  // Merge the padded combat regions the user actually sees. A future combat region
+  // may bridge back into this region, so keep it provisional until its settle horizon passes.
+  return mergeCandidateRanges(regions.map((region) => ({
+    key: `event-${region.start.toFixed(6)}`,
+    start: Math.max(0, region.start - CANDIDATE_PADDING_SECONDS),
+    end: Math.min(record.duration, region.end + CANDIDATE_PADDING_SECONDS),
+    provisional: frontier <= (region.settleUntil ?? (region.end + settleHorizon)),
     selected: true, manual: false,
   })).filter((candidate) => candidate.end > candidate.start));
 }
@@ -184,7 +196,7 @@ export function createBrowserAnalysis({
       record.audioDuration = duration; record.audioOffset = audioOrigin - record.origin;
       const metrics = record.timings = { decodeMs: 0, readMs: 0, initializeMs: 0, frontendMs: 0, inferenceMs: 0, audioSetupMs: performance.now() - started, audioWaitMs: 0, inferenceRoundTripMs: 0, postprocessAndRenderMs: 0, timingVersion: 3 };
       record.analysisStarted = started; record.windows = 0; record.processedUntil = 0; record.frontier = -Infinity;
-      record.scores = null; record.scoreFrames = 0; record.frameSeconds = spec.frameSeconds || 0.04; record.windowScores = null;
+      record.scores = null; record.grenadeScores = null; record.scoreFrames = 0; record.frameSeconds = spec.frameSeconds || 0.04; record.windowScores = null;
       record.alignment = null;
       const groupCount = DISPLAY_GROUPS.length;
       record.scoreTimeline = null;
@@ -194,6 +206,7 @@ export function createBrowserAnalysis({
       const frameCount = Math.max(1, Math.ceil((duration - 1e-9) / frameSeconds));
       const windows = Math.ceil(Math.max(0, duration - spec.windowSeconds) / spec.strideSeconds) + 1;
       const preallocatedScores = new Float32Array(frameCount * 2);
+      const preallocatedGrenadeScores = new Float32Array(frameCount);
       const preallocatedGroupScores = new Float32Array(frameCount * groupCount);
       const preallocatedGroupPyramid = createGroupScorePyramid(preallocatedGroupScores, frameCount, groupCount, frameSeconds);
       const previousStable = record.candidates.filter((candidate) => !candidate.provisional);
@@ -220,6 +233,7 @@ export function createBrowserAnalysis({
         if (!metadata.has(record.model)) progress({ phase: 'model' });
         const { manifest, validated } = await modelMetadata(record.model, signal);
         const indices = validated.gunshotIndices;
+        const grenadeIndices = validated.grenadeIndices || [];
         const modelKey = workerModelKey(spec, manifest);
         record.modelInfo = {
           id: spec.id,
@@ -264,10 +278,17 @@ export function createBrowserAnalysis({
             const src = frame * classCount;
             preallocatedScores[dst] = block.values[src + indices[0]];
             preallocatedScores[dst + 1] = block.values[src + indices[1]];
+            let grenadeMax = 0;
+            for (let g = 0; g < grenadeIndices.length; g++) {
+              const v = block.values[src + grenadeIndices[g]];
+              if (v > grenadeMax) grenadeMax = v;
+            }
+            preallocatedGrenadeScores[block.startFrame + frame] = grenadeMax;
             groupFrame(block.values.subarray(src, src + classCount), preallocatedGroupScores, (block.startFrame + frame) * groupCount);
           }
           updateGroupScorePyramid(preallocatedGroupPyramid, block.startFrame, block.frameCount);
           if (!record.scores) record.scores = preallocatedScores;
+          if (!record.grenadeScores) record.grenadeScores = preallocatedGrenadeScores;
           record.scoreFrames = overlap.cursor;
           if (!record.scoreTimeline) {
             record.scoreTimeline = {
@@ -300,7 +321,7 @@ export function createBrowserAnalysis({
   });
   queue.recompute = (id, threshold) => {
     const record = queue.get(id);
-    const hasScores = (record?.scores && record.scoreFrames > 0) || record?.windowScores?.length;
+    const hasScores = ((record?.scores || record?.grenadeScores) && record.scoreFrames > 0) || record?.windowScores?.length;
     if (!hasScores) throw new Error('该录像尚无可重算的预测分数');
     const next = candidatesFromScores(record, threshold, record.frontier);
     record.threshold = threshold; record.candidates = next;
@@ -316,10 +337,21 @@ export function createBrowserAnalysis({
         record.scores = precomputed.scores instanceof Float32Array
           ? new Float32Array(precomputed.scores)
           : Float32Array.from(precomputed.scores);
-        record.scoreFrames = precomputed.scoreFrames ?? Math.floor(record.scores.length / 2);
-        record.frameSeconds = precomputed.frameSeconds || 0.04;
       } else {
         record.scores = null;
+      }
+      if (precomputed.grenadeScores && precomputed.grenadeScores.length >= 1) {
+        record.grenadeScores = precomputed.grenadeScores instanceof Float32Array
+          ? new Float32Array(precomputed.grenadeScores)
+          : Float32Array.from(precomputed.grenadeScores);
+      } else {
+        record.grenadeScores = null;
+      }
+      if (record.scores || record.grenadeScores) {
+        record.scoreFrames = precomputed.scoreFrames
+          ?? (record.scores ? Math.floor(record.scores.length / 2) : record.grenadeScores.length);
+        record.frameSeconds = precomputed.frameSeconds || 0.04;
+      } else {
         record.scoreFrames = 0;
       }
       record.audioDuration = precomputed.audioDuration ?? record.duration;

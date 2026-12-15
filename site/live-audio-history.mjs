@@ -1,4 +1,5 @@
 import { ENVELOPE_STEP_SECONDS } from './audio-aligner.mjs';
+import { DISPLAY_GROUPS } from './lab-display-groups.mjs';
 
 export const DEFAULT_MAX_HISTORY_SECONDS = 3600; // 60 minutes rolling lightweight history
 
@@ -171,23 +172,29 @@ export function createLiveAudioHistory({
       wallStartMs,
       wallEndMs,
       scores,
+      grenadeScore = 0,
       groupScores = null,
       frameGroupScores = null,
       frameGunshotScores = null,
+      frameGrenadeScores = null,
       frameSeconds = 0.04,
     }) {
       const scorePair = Array.from(scores || [0, 0], (v) => Number(v) || 0);
-      const maxScore = scorePair.length ? Math.max(...scorePair) : 0;
+      const maxGunshot = scorePair.length ? Math.max(...scorePair) : 0;
+      const safeGrenade = Number(grenadeScore) || 0;
+      const maxScore = Math.max(maxGunshot, safeGrenade);
       const resolvedGroups = groupScores
         ? Array.from(groupScores, (v) => Number(v) || 0)
-        : [maxScore, 0, 0, 0];
+        : Array.from({ length: DISPLAY_GROUPS.length }, (_, idx) => (idx === 0 ? maxGunshot : idx === 1 ? safeGrenade : 0));
       const entry = {
         wallStartMs,
         wallEndMs,
         scores: scorePair,
+        grenadeScore: safeGrenade,
         groupScores: resolvedGroups,
         frameGroupScores: frameGroupScores ? Float32Array.from(frameGroupScores) : null,
         frameGunshotScores: frameGunshotScores ? Float32Array.from(frameGunshotScores) : null,
+        frameGrenadeScores: frameGrenadeScores ? Float32Array.from(frameGrenadeScores) : null,
         frameSeconds: Number(frameSeconds) || 0.04,
         maxScore,
       };
@@ -219,9 +226,11 @@ export function createLiveAudioHistory({
           wallStartMs: w.wallStartMs,
           wallEndMs: w.wallEndMs,
           scores: [...w.scores],
+          grenadeScore: w.grenadeScore || 0,
           groupScores: [...w.groupScores],
           frameGroupScores: w.frameGroupScores ? Float32Array.from(w.frameGroupScores) : null,
           frameGunshotScores: w.frameGunshotScores ? Float32Array.from(w.frameGunshotScores) : null,
+          frameGrenadeScores: w.frameGrenadeScores ? Float32Array.from(w.frameGrenadeScores) : null,
           frameSeconds: w.frameSeconds,
           maxScore: w.maxScore,
         })),

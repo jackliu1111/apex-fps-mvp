@@ -633,7 +633,7 @@ test('worker inference computes gunshot and 4-group score windows, queues busy w
   assert.equal(engine.getState().inferenceCount, 1);
   assert.equal(engine.getState().lastInferenceMs, 48);
   assert.ok(Math.abs(engine.getState().latestScores.scores[0] - 0.82) < 1e-5);
-  assert.ok(Math.abs(engine.getState().latestScores.groupScores[1] - 0.61) < 1e-5);
+  assert.ok(Math.abs(engine.getState().latestScores.groupScores[2] - 0.61) < 1e-5);
 
   // The queue drains in capture order with only one worker request in flight.
   for (const n of [2, 3]) {

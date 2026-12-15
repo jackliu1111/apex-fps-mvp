@@ -132,6 +132,8 @@ export function createLiveMonitorEngine({
             scores: Object.freeze([...latestScores.scores]),
             groupScores: Object.freeze([...latestScores.groupScores]),
             maxGunshotScore: latestScores.maxGunshotScore,
+            maxGrenadeScore: latestScores.maxGrenadeScore ?? 0,
+            maxCombatScore: latestScores.maxCombatScore ?? latestScores.maxGunshotScore,
           })
         : null,
       droppedWindowCount,
@@ -188,7 +190,13 @@ export function createLiveMonitorEngine({
         const manifest = await res.json();
         const validated = validateModelManifest(spec, manifest);
         const groupProjector = createDisplayGrouping(manifest.classes);
-        const entry = { spec, manifest, gunshotIndices: validated.gunshotIndices, groupProjector };
+        const entry = {
+          spec,
+          manifest,
+          gunshotIndices: validated.gunshotIndices,
+          grenadeIndices: validated.grenadeIndices || [],
+          groupProjector,
+        };
         modelMeta = entry;
         return entry;
       })().catch((err) => {
@@ -234,7 +242,7 @@ export function createLiveMonitorEngine({
 
       if (data.type === 'result' && modelMeta) {
         try {
-          const { spec, manifest, gunshotIndices, groupProjector } = modelMeta;
+          const { spec, manifest, gunshotIndices, grenadeIndices = [], groupProjector } = modelMeta;
           validateInferenceOutput(spec, manifest, { values: data.values, dims: data.dims });
           const classCount = manifest.classes.length;
           const groupCount = DISPLAY_GROUPS.length;
@@ -242,6 +250,8 @@ export function createLiveMonitorEngine({
           const gunshotPair = new Array(gunshotIndices.length).fill(0);
           const gunshotStride = Math.max(2, gunshotIndices.length);
           const frameGunshotScores = new Float32Array(frames * gunshotStride);
+          const frameGrenadeScores = new Float32Array(frames);
+          let maxGrenadeScore = 0;
           const peakGroupScores = new Float32Array(groupCount);
           const frameGroupScores = new Float32Array(frames * groupCount);
 
@@ -257,6 +267,13 @@ export function createLiveMonitorEngine({
               frameGunshotScores[f * gunshotStride + c] = v;
               if (v > gunshotPair[c]) gunshotPair[c] = v;
             }
+            let gre = 0;
+            for (let g = 0; g < grenadeIndices.length; g++) {
+              const v = slice[grenadeIndices[g]] || 0;
+              if (v > gre) gre = v;
+            }
+            frameGrenadeScores[f] = gre;
+            if (gre > maxGrenadeScore) maxGrenadeScore = gre;
           }
 
           if (task.token === runToken && isActiveStatus(status) && !gateActive) {
@@ -264,19 +281,24 @@ export function createLiveMonitorEngine({
               wallStartMs: task.wallStartMs,
               wallEndMs: task.wallEndMs,
               scores: gunshotPair,
+              grenadeScore: maxGrenadeScore,
               groupScores: peakGroupScores,
               frameGroupScores,
               frameGunshotScores,
+              frameGrenadeScores,
               frameSeconds: spec.frameSeconds || 0.04,
             });
             inferenceCount++;
             lastInferenceMs = Number.isFinite(data.timings?.inferenceMs) ? data.timings.inferenceMs : null;
+            const maxGunshotScore = gunshotPair.length ? Math.max(...gunshotPair) : 0;
             latestScores = {
               wallStartMs: task.wallStartMs,
               wallEndMs: task.wallEndMs,
               scores: gunshotPair,
               groupScores: Array.from(peakGroupScores),
-              maxGunshotScore: gunshotPair.length ? Math.max(...gunshotPair) : 0,
+              maxGunshotScore,
+              maxGrenadeScore,
+              maxCombatScore: Math.max(maxGunshotScore, maxGrenadeScore),
             };
             error = null;
             emit();

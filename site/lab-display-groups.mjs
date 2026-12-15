@@ -1,9 +1,10 @@
-// Presentation only. Never overwrite the model's original class scores or influence candidate/manual decisions.
+// Presentation only. Never overwrite the model's original class scores or influence manual decisions.
 // Finalized palette separation on the light monochrome workbench (#f5f6f8 well, opaque neutral #7b8391 waveform):
 // - Selection overlay & trim handles reserve sky-blue (hue ~215deg: #60a5fa / #3b82f6 / rgba(59, 130, 246, 0.12)).
 // - `speech` uses sage-leaf green (#4e9c46, hue ~114deg, alpha 0.64), keeping > 100deg hue distance from selection UI while remaining clear on #7b8391.
 // - `gunshot` uses high-contrast vermilion-red (#dc3b26, hue ~7deg, alpha 0.96) drawn downward from the top outer waveform edge.
-// - Non-gunshot groups render bottom-up inside the waveform contour as translucent layers (0.58-0.64 alpha).
+// - `grenade` uses vivid tactical flame-orange (#f06515, hue ~22deg, alpha 0.94) drawn downward from the top edge alongside gunshot as combat foreground.
+// - Non-combat groups render bottom-up inside the waveform contour as translucent layers (0.58-0.64 alpha).
 export const DISPLAY_GROUPS = Object.freeze([
   Object.freeze({
     id: 'gunshot',
@@ -14,6 +15,16 @@ export const DISPLAY_GROUPS = Object.freeze([
     alpha: 0.96,
     anchor: 'top',
     labels: Object.freeze(['Gunshot, gunfire', 'Machine gun']),
+  }),
+  Object.freeze({
+    id: 'grenade',
+    name: '手雷／爆炸',
+    nameEn: 'Grenade / Blast',
+    i18nKey: 'group_grenade',
+    color: '#f06515',
+    alpha: 0.94,
+    anchor: 'top',
+    labels: Object.freeze(['Explosion', 'Boom', 'Artillery fire']),
   }),
   Object.freeze({
     id: 'speech',
