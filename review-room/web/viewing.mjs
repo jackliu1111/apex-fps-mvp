@@ -1,12 +1,76 @@
 import {icon} from "./icons.mjs";
+import {getDialogShortcuts, getHintShortcuts, resolveShortcut} from "./shortcuts.mjs";
 
 const byId = id => document.getElementById(id);
-export const shortcuts = [
-  ["播放 / 暂停", "空格"], ["暂停时逐帧", "← / →"], ["前后跳转 1 秒", "Shift + ← / →"],
-  ["前后跳转 5 秒", "J / L"], ["0.25× / 0.5× / 1× / 2×", "1 / 2 / 3 / 4"],
-  ["开关激光笔", "P"], ["暂停时开关画笔", "B"], ["撤销我的上一笔", "Ctrl / ⌘ + Z"],
-  ["清单内移动片段或分组", "Alt + ↑ / ↓"], ["本地静音", "M"], ["影院模式", "T"], ["全屏", "F"], ["快捷键", "?"],
-];
+export const shortcuts = getDialogShortcuts().map(item => [item.label, item.text]);
+
+function renderDialogShortcuts(container) {
+  if (!container) return;
+  const fragment = document.createDocumentFragment();
+  for (const item of getDialogShortcuts()) {
+    const dt = document.createElement("dt");
+    const dd = document.createElement("dd");
+    dt.textContent = item.label;
+    for (const token of item.tokens) {
+      if (token.kbd) {
+        const kbd = document.createElement("kbd");
+        kbd.textContent = token.kbd;
+        dd.append(kbd);
+      } else {
+        dd.append(document.createTextNode(token.sep));
+      }
+    }
+    fragment.append(dt, dd);
+  }
+  container.replaceChildren(fragment);
+}
+
+function appendKeycaps(parent, keycaps) {
+  for (const cap of keycaps) {
+    const kbd = document.createElement("kbd");
+    kbd.textContent = cap;
+    parent.append(kbd);
+  }
+}
+
+function renderShortcutHints(container, onOpenDialog) {
+  if (!container) return;
+  const fragment = document.createDocumentFragment();
+  for (const item of getHintShortcuts()) {
+    if (item.role === "dialog") {
+      const more = document.createElement("button");
+      more.type = "button";
+      more.id = "shortcutHintsMore";
+      more.className = "subtle shortcut-hints-more";
+      more.dataset.shortcutId = item.id;
+      more.setAttribute("aria-label", "查看全部快捷键");
+      more.setAttribute("aria-haspopup", "dialog");
+      more.title = `查看全部快捷键 (${item.keycaps.join(" / ")})`;
+      appendKeycaps(more, item.keycaps);
+      const label = document.createElement("span");
+      label.className = "shortcut-hint-more-label";
+      label.textContent = item.label;
+      more.append(label);
+      more.onclick = onOpenDialog;
+      fragment.append(more);
+      continue;
+    }
+
+    const chip = document.createElement("span");
+    chip.className = "shortcut-hint";
+    chip.dataset.shortcutId = item.id;
+    chip.dataset.tier = String(item.tier);
+    const keys = document.createElement("span");
+    keys.className = "shortcut-hint-keys";
+    appendKeycaps(keys, item.keycaps);
+    const label = document.createElement("span");
+    label.className = "shortcut-hint-label";
+    label.textContent = item.label;
+    chip.append(keys, label);
+    fragment.append(chip);
+  }
+  container.replaceChildren(fragment);
+}
 
 export function mountViewing({command, position, showNotice}) {
   const cinema = byId("cinema");
@@ -51,17 +115,14 @@ export function mountViewing({command, position, showNotice}) {
     wake();
   });
   for (const type of ["pointermove", "pointerdown", "focusin"]) cinema.addEventListener(type, wake);
-  for (const [label, key] of shortcuts) {
-    const dt = document.createElement("dt"), dd = document.createElement("dd");
-    dt.textContent = label;
-    dd.textContent = key;
-    byId("keys").append(dt, dd);
-  }
 
-  const buttons = {b: "brushToggle", p: "laserToggle", f: "fullscreen", t: "theater", m: "localMute", " ": "playToggle"};
+  renderDialogShortcuts(byId("keys"));
+  renderShortcutHints(byId("shortcutHints"), () => byId("shortcuts")?.click());
+
   document.addEventListener("keydown", event => {
-    if (event.defaultPrevented || event.isComposing || event.altKey || byId("room").hidden ||
-        document.querySelector("dialog[open], :popover-open")) return;
+    const roomHidden = byId("room").hidden;
+    const modalOpen = Boolean(document.querySelector("dialog[open], :popover-open"));
+    if (event.defaultPrevented || event.isComposing || event.altKey || roomHidden || modalOpen) return;
     const key = event.key.toLowerCase();
     if (key === "escape") {
       if (byId("laserToggle")?.getAttribute("aria-pressed") === "true") {
@@ -75,34 +136,21 @@ export function mountViewing({command, position, showNotice}) {
         return;
       }
     }
-    if (event.target.closest("input, select, textarea, [contenteditable=true]")) return;
-    if (key === "?" && !event.ctrlKey && !event.metaKey) {
-      event.preventDefault();
-      byId("shortcuts").click();
-      return;
-    }
-    if (byId("playbackControls").hidden) return;
-    if (event.ctrlKey || event.metaKey) {
-      if (key === "z" && !event.shiftKey) {
-        event.preventDefault();
-        byId("brushUndo").click();
-      }
-      return;
-    }
-    if (key === " " && event.target.closest("button,a,summary")?.matches(":focus-visible")) return;
-    const direction = ["arrowleft", "j"].includes(key) ? -1 : 1;
-    if (key === "arrowleft" || key === "arrowright") {
-      if (event.shiftKey) command("seek", {mediaTime: position() + direction});
-      else if (!playing) command("step", {direction});
-      else return;
-    } else if (event.shiftKey) return;
-    else if (key === "j" || key === "l") command("seek", {mediaTime: position() + direction * 5});
-    else if (/^[1-4]$/.test(key)) command("set_rate", {playbackRate: [0.25, 0.5, 1, 2][Number(key) - 1]});
-    else if (Object.hasOwn(buttons, key)) {
-      if (!event.repeat) byId(buttons[key]).click();
-    } else return;
-    event.preventDefault();
-    wake();
+    const target = event.target;
+    const resolved = resolveShortcut(event, {
+      roomHidden,
+      modalOpen,
+      editable: Boolean(target?.closest?.("input, select, textarea, [contenteditable=true]")),
+      controlsHidden: byId("playbackControls").hidden,
+      playing,
+      focusedInteractive: Boolean(target?.closest?.("button,a,summary")?.matches(":focus-visible")),
+    });
+    if (!resolved) return;
+    if (resolved.type === "click") byId(resolved.buttonId)?.click();
+    else if (resolved.type === "seek") command("seek", {mediaTime: position() + resolved.delta});
+    else if (resolved.type === "command") command(resolved.command, resolved.payload);
+    if (resolved.preventDefault) event.preventDefault();
+    if (resolved.wake) wake();
   });
 
   return function updateView(active, running) {
