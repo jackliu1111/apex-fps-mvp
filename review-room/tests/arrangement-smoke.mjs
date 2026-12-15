@@ -229,7 +229,8 @@ try {
     await synchronized("current ready and next upload has started", s => {
       const active = s.clips.find(c => c.id === s.activeClip);
       const background = s.clips.find(c => c.id === s.uploadFocus);
-      return background && active !== background && s.members.every(m => active.progress[m.id] === 1) &&
+      return background && active !== background && s.downloadFocus === background.id &&
+        s.members.every(m => active.progress[m.id] === 1) &&
         background.ready.every((_, i) => [...pendingChunks].some(path => path.endsWith("/" + background.id + "/chunks/" + i)));
     });
     const {activeClip, uploadFocus, downloadFocus, playback} = current();
