@@ -1,6 +1,7 @@
 // Reconstruct the wire state independently of the UI and OPFS for assertions.
 export function observeMedia(snapshot, frame) {
   if (frame.members) return frame;
+  if (!snapshot) return snapshot;
   if (frame.type === "media_progress") {
     for (const clip of snapshot.clips) {
       if (frame.progress[clip.id]) clip.progress = frame.progress[clip.id];

@@ -395,9 +395,16 @@ async function checkResume(host, guest, h, g) {
     await host.unroute("**/chunks/*");
     await until("host reconnects without File and the partial clip is interrupted", () =>
       h.state?.host === uploaderId && resumeClip(h)?.interrupted);
-    await until("former uploader reacquires its fully uploaded active clip", async () =>
-      h.gets.some(url => url.includes(`/clips/${completeId}/`)) &&
-      (await host.locator("#player").evaluate(video => video.videoWidth > 0 && video.readyState >= 2)));
+    let restored = false;
+    await until("former uploader reacquires its fully uploaded active clip", async () => {
+      if (!restored && h.state?.clips.find(c => c.id === completeId)?.cloudPurged) {
+        restored = true;
+        if (await guest.locator("#queue").isHidden()) await guest.locator("#queueToggle").click();
+        await guest.locator(`.clip-row[data-clip-id="${completeId}"] .clip-restore`).click();
+      }
+      return h.gets.some(url => url.includes(`/clips/${completeId}/`)) &&
+        (await host.locator("#player").evaluate(video => video.videoWidth > 0 && video.readyState >= 2));
+    });
     await host.locator("#queue").waitFor();
     const row = host.locator(`.clip-row[data-clip-id="${id}"]`);
     await row.getByRole("button", {name: "重选原文件"}).waitFor({state: "visible"});

@@ -117,7 +117,7 @@ class StaticHandler(SimpleHTTPRequestHandler):
         self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
         self.send_header('Cross-Origin-Embedder-Policy', 'require-corp')
         self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; media-src 'self' blob:; img-src 'self' blob: data:; style-src 'self'; connect-src 'self' https://review.fpslocalcut.top wss://review.fpslocalcut.top https://www.fpslocalcut.top:8443 wss://www.fpslocalcut.top:8443 http://[::1]:* ws://[::1]:* http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; object-src 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; media-src 'self' blob:; img-src 'self' blob: data:; style-src 'self'; connect-src 'self' https://review.fpslocalcut.top wss://review.fpslocalcut.top https://www.fpslocalcut.top:8443 wss://www.fpslocalcut.top:8443 http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; object-src 'none'")
         super().end_headers()
 
     def list_directory(self, path):
