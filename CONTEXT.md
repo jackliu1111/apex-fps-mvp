@@ -2,7 +2,7 @@
 
 从游戏录像中根据音频模型选取枪声候选片段，供用户检查并分别导出独立视频。旧版伤害识别与音频能量剪辑已封存到 version0，不属于当前产品范围。
 
-本文件是产品领域术语的唯一权威来源；导出保存与取消语义对应[ADR 0006](docs/adr/0006-directory-only-export.md)，该方案已接受并在本地实现；选片勾选与排除决定的解耦对应[ADR 0007](docs/adr/0007-decouple-clip-selection-from-exclusion.md)；录像库、自动接入与纯音频对局监听对应[ADR 0009](docs/adr/0009-recording-library-auto-intake.md)（已接受，待实现），它取代[ADR 0008](docs/adr/0008-live-proxy-and-directory-conform.md)中的独立实时伴随模式、实时伴随代理与实时预决策，保留录像监听目录、纯音频实时分析与原片升格；录像库与片段复核合并为左右分栏的本地选片工作区对应[ADR 0010](docs/adr/0010-split-library-review-workspace.md)（已接受，部分被 ADR 0011 取代）；常驻左右分栏（取消空态整页录像厅）并将接入控制迁入左侧录像库栏对应[ADR 0011](docs/adr/0011-always-split-sidebar-intake.md)（已接受，部分被 ADR 0012 取代）；将实时音频分析与自动离线分析收归录像监听目录统一设置、移除虚拟声卡输入并补齐停止监听对应[ADR 0012](docs/adr/0012-watch-folder-subordinate-analysis.md)（已接受）；独立单机 Go 联机复盘房、原画分片流水中转与全员平权复盘清单对应[ADR 0013](docs/adr/0013-online-review-room.md)（已在 [review-room/](review-room/README.md) 独立实现）；自动化、Chrome 文件系统回归及 macOS Chrome 原生目录选择、真实磁盘写入、取消与撤销授权后恢复已验证。Edge、外接卷拔插仍未验收，尚未部署。
+本文件是产品领域术语的唯一权威来源；导出保存与取消语义对应[ADR 0006](docs/adr/0006-directory-only-export.md)，该方案已接受并在本地实现；选片勾选与排除决定的解耦对应[ADR 0007](docs/adr/0007-decouple-clip-selection-from-exclusion.md)；录像库、自动接入与纯音频对局监听对应[ADR 0009](docs/adr/0009-recording-library-auto-intake.md)（已接受，待实现），它取代[ADR 0008](docs/adr/0008-live-proxy-and-directory-conform.md)中的独立实时伴随模式、实时伴随代理与实时预决策，保留录像监听目录、纯音频实时分析与原片升格；录像库与片段复核合并为左右分栏的本地选片工作区对应[ADR 0010](docs/adr/0010-split-library-review-workspace.md)（已接受，部分被 ADR 0011 取代）；常驻左右分栏（取消空态整页录像厅）并将接入控制迁入左侧录像库栏对应[ADR 0011](docs/adr/0011-always-split-sidebar-intake.md)（已接受，部分被 ADR 0012 取代）；将实时音频分析与自动离线分析收归录像监听目录统一设置、移除虚拟声卡输入并补齐停止监听对应[ADR 0012](docs/adr/0012-watch-folder-subordinate-analysis.md)（已接受）；独立单机 Go 联机复盘房、原画分片流水中转与全员平权复盘清单对应[ADR 0013](docs/adr/0013-online-review-room.md)（已在 [review-room/](review-room/README.md) 独立实现，其中配额淘汰与缓存常驻条款由 ADR 0015 修订）；本地选片工作区直传复盘房、双侧传输流控与 30 GB 统一中转缓存回收/一键补传对应[ADR 0015](docs/adr/0015-workspace-direct-upload-and-storage-lifecycle.md)（已接受）；自动化、Chrome 文件系统回归及 macOS Chrome 原生目录选择、真实磁盘写入、取消与撤销授权后恢复已验证。Edge、外接卷拔插仍未验收，尚未部署。
 
 ## Language
 
@@ -115,4 +115,19 @@ _Avoid_：选片、原录像
 
 **媒体就绪**：参与者端已完整持有指定复盘片段（本地原文件或已下载至本地缓存）并可零缓冲播放的状态。
 _Avoid_：已就绪、缓冲完毕
+
+**工作区直传**：在本地选片工作区选定片段后，无需先保存到本地输出目录，直接生成临时成片并上传至指定复盘房的投递方式。
+_Avoid_：自动导出、静默落盘
+
+**投递会话**：本地选片工作区向复盘房上传复盘片段时使用的独立上传连接，不占用复盘房的观看席位，也不在成员列表中重复显示。
+_Avoid_：观看席位、分身成员
+
+**中转缓存**：服务端为分发复盘片段而临时保存的文件副本；清理中转缓存不会移除复盘清单条目，也不影响已达到媒体就绪的成员继续本地播放。
+_Avoid_：永久存储、删除片段
+
+**一键补传**：当复盘片段的中转缓存已清理且仍有未就绪成员时，由持有完整文件的成员或工作区重新读取并上传以恢复服务端中转缓存的操作。
+_Avoid_：重新剪辑、新建片段
+
+**传输流控**：仅在本机生效的下载或上传速率上限与暂停后台自动传输设置，用于避免复盘传输抢占对局时的网络与设备资源。
+_Avoid_：全员限速、断开房间
 
