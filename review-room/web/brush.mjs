@@ -5,7 +5,7 @@ const POINT_BATCH = 32;
 const byId = id => document.getElementById(id);
 const sameStroke = (a, b) => a?.id === b?.id && a?.memberId === b?.memberId;
 
-export function mountBrush({player, localClip, memberId, send}) {
+export function mountBrush({player, localClip, memberId, send, onEnable}) {
   const canvas = byId("brushCanvas");
   const toggle = byId("brushToggle");
   const undo = byId("brushUndo");
@@ -196,7 +196,8 @@ export function mountBrush({player, localClip, memberId, send}) {
   toggle.onclick = () => {
     if (!ready()) return;
     enabled = !enabled;
-    if (!enabled) end(true);
+    if (enabled) onEnable?.();
+    else end(true);
     controls();
   };
   undo.onclick = () => {
@@ -244,6 +245,12 @@ export function mountBrush({player, localClip, memberId, send}) {
   }
 
   return {
+    disable() {
+      if (!enabled && !drawing) return;
+      enabled = false;
+      end(true);
+      controls();
+    },
     updateSnapshot(snapshot) {
       connected = true;
       members = snapshot.members;
