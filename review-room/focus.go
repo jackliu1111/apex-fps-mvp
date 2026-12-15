@@ -308,11 +308,11 @@ func (f *transferFocus) parallelIDs() []string {
 	return ids
 }
 
-func (f *transferFocus) revokeAll() {
+func (f *transferFocus) revokeAll(now time.Time) {
 	for _, lane := range f.extra {
-		lane.assign("", time.Time{})
+		lane.assign("", now)
 	}
-	f.assign("", time.Time{})
+	f.assign("", now)
 }
 
 func (f *transferFocus) grant(r *room, regular, protected focusTarget, now time.Time) bool {
@@ -324,7 +324,7 @@ func (f *transferFocus) grant(r *room, regular, protected focusTarget, now time.
 	}
 	changed := target.clip != f.id || target.drain != f.draining
 	if target.clip == "" {
-		f.revokeAll()
+		f.revokeAll(now)
 		return changed
 	}
 	if f.extra == nil {

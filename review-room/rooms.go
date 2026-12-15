@@ -285,8 +285,8 @@ func (r *room) broadcast(update any) {
 
 func (s *server) destroyLocked(r *room) {
 	delete(s.rooms, r.id)
-	r.uploadFocus.revokeAll()
-	r.downloadFocus.revokeAll()
+	r.uploadFocus.revokeAll(time.Time{})
+	r.downloadFocus.revokeAll(time.Time{})
 	s.publishLocked(nil, false)
 	retired := retiredStorage{dir: filepath.Join(s.root, r.id), clips: r.clips}
 	for _, m := range r.members {
