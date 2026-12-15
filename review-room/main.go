@@ -29,7 +29,15 @@ func run() error {
 		return err
 	}
 	defer closeSpool()
-	s := &server{stunURLs: stunURLs, rooms: map[string]*room{}, root: root, key: os.Getenv("REVIEW_ROOM_CREATE_KEY"), now: time.Now, limits: limits}
+	s := &server{
+		stunURLs:    stunURLs,
+		corsOrigins: parseCORSOrigins(os.Getenv("REVIEW_ROOM_CORS_ORIGINS")),
+		rooms:       map[string]*room{},
+		root:        root,
+		key:         os.Getenv("REVIEW_ROOM_CREATE_KEY"),
+		now:         time.Now,
+		limits:      limits,
+	}
 	addr := os.Getenv("REVIEW_ROOM_ADDR")
 	if addr == "" {
 		addr = "127.0.0.1:8080"

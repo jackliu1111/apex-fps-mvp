@@ -77,7 +77,10 @@ func TestDirectWaitsForDemandAndRelaysJustMissingChunks(t *testing.T) {
 	path := "/api/rooms/" + host.Room + "/clips/" + id + "/chunks/"
 	clipRequest(t, f, "PUT", path+"0", host.Token, make([]byte, chunkBytes), 409)
 	clipRequest(t, f, "PUT", path+"1", host.Token, []byte{7}, 204)
-	waitDirect(t, gws, func(s directState) bool { return s.DownloadFocus == id && s.Clips[0].Ready[1] })
+	allocated := waitDirect(t, gws, func(s directState) bool { return s.DownloadFocus == id && s.Clips[0].Ready[1] })
+	if active.Clips[0].CloudGen != allocated.Clips[0].CloudGen || allocated.Clips[0].CloudGen == 0 {
+		t.Fatalf("first relay allocation invalidated concurrent chunk keys: %d -> %d", active.Clips[0].CloudGen, allocated.Clips[0].CloudGen)
+	}
 	if got := clipRequest(t, f, "GET", path+"1", guest.Token, nil, 200); !slices.Equal(got, []byte{7}) {
 		t.Fatal("missing tail")
 	}

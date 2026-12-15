@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"net/http"
+	"slices"
 	"time"
 
 	"github.com/coder/websocket"
@@ -11,7 +12,12 @@ import (
 
 // Authenticate in the first frame so the bearer credential stays out of URLs.
 func (s *server) socket(w http.ResponseWriter, req *http.Request) {
-	conn, err := websocket.Accept(w, req, nil)
+	// withCORS checks the exact scheme, hostname and port before upgrade.
+	if !s.requestOriginAllowed(req) {
+		w.WriteHeader(http.StatusForbidden)
+		return
+	}
+	conn, err := websocket.Accept(w, req, &websocket.AcceptOptions{InsecureSkipVerify: true})
 	if err != nil {
 		return
 	}
@@ -45,14 +51,22 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		r.clearLaser(m.ID)
 		m.peer.end(socketReplaced)
 	}
-	p := &peer{mediaDeltas: auth.MediaDeltas, legacy: auth.P2P == nil, updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
+	p := &peer{mediaDeltas: auth.MediaDeltas, legacy: !m.ingest && auth.P2P == nil, updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
 	m.peer = p
-	m.RetryP2P = auth.RetryP2P
-	m.P2P = auth.P2P != nil && *auth.P2P
+	if !m.ingest {
+		m.RetryP2P = auth.RetryP2P
+		m.P2P = auth.P2P != nil && *auth.P2P
+	}
 	m.everConnected = true
+	m.claimCode, m.claimAttempt = "", ""
 	r.resetTransfers(m)
 	r.setUploadSources(m, auth.SourceClipIDs)
 	s.publishLocked(r, false)
+	for _, ing := range r.ingests {
+		if ing.peer != nil && ing.claimedBy != "" && (ing.claimedBy == m.ID || ing == m && slices.ContainsFunc(r.members, func(v *member) bool { return v.ID == ing.claimedBy && v.everConnected })) {
+			ing.peer.send(map[string]string{"type": "handoff_claimed"})
+		}
+	}
 	s.mu.Unlock()
 	defer func() {
 		s.mu.Lock()
@@ -104,7 +118,9 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 				return
 			}
 		case <-heartbeat.C:
-			s.sendPlaybackHeartbeat(r, m, p)
+			if !m.ingest {
+				s.sendPlaybackHeartbeat(r, m, p)
+			}
 		case <-ticker.C:
 			ctx, cancel := context.WithTimeout(readCtx, 5*time.Second)
 			err := conn.Ping(ctx)

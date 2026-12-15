@@ -30,10 +30,15 @@ var colors = []string{"#f47e65", "#6ec8dd", "#e8bd58", "#90cf81", "#b59bf2", "#f
 
 type member struct {
 	publicMember
-	token         string
-	everConnected bool      // False while an admitted seat has not opened its first socket.
-	graceUntil    time.Time // Admission or reconnect deadline while there is no socket.
-	peer          *peer
+	token                   string
+	everConnected           bool      // False while an admitted seat has not opened its first socket.
+	graceUntil              time.Time // Admission or reconnect deadline while there is no socket.
+	peer                    *peer
+	claimCode, claimAttempt string
+	claimUntil              time.Time
+	operations              map[string]string
+	ingest                  bool
+	claimedBy               string
 }
 
 type peer struct {
@@ -70,6 +75,11 @@ func (p *peer) send(update any) {
 // can apply transfer deltas. Rejoining always starts with a snapshot.
 func (r *room) supportsMediaDeltas() bool {
 	for _, m := range r.members {
+		if m.peer != nil && !m.peer.mediaDeltas {
+			return false
+		}
+	}
+	for _, m := range r.ingests {
 		if m.peer != nil && !m.peer.mediaDeltas {
 			return false
 		}
@@ -138,6 +148,8 @@ type room struct {
 	stunURLs                   []string
 	id, pass, host             string
 	members                    []*member // Admission order determines host succession.
+	ingests                    []*member // Workspace upload sessions; do not occupy viewing seats.
+	handoff                    *hostHandoff
 	active                     time.Time
 	clips                      []*clip
 	groups                     []clipGroup
@@ -156,6 +168,7 @@ type room struct {
 
 type server struct {
 	stunURLs                 []string
+	corsOrigins              []string
 	mu                       sync.Mutex // Serializes admission, presence changes and publication order.
 	admissionLimits          admissionLimits
 	rooms                    map[string]*room
@@ -165,6 +178,8 @@ type server struct {
 	limits                   storageLimits
 	storageBytes             int64
 	sourceBytes              map[netip.Addr]int64
+	fileSeq                  uint64
+	autoPurgeDelay           time.Duration
 	retiredStorage           []retiredStorage
 	cleanupMu                sync.Mutex
 	uploadRoom, downloadRoom *room
@@ -219,11 +234,19 @@ func (r *room) admit(name string, now time.Time) *member {
 	}
 	r.members = append(r.members, m)
 	r.active = now
+	for _, c := range r.clips {
+		c.purgeAt = time.Time{}
+	}
 	return m
 }
 
 func (r *room) session(token string) *member {
 	for _, m := range r.members {
+		if secretEqual(m.token, token) {
+			return m
+		}
+	}
+	for _, m := range r.ingests {
 		if secretEqual(m.token, token) {
 			return m
 		}
@@ -236,6 +259,12 @@ func (r *room) remove(m *member) {
 	r.resetTransfers(m)
 	if m.peer != nil {
 		m.peer.end(sessionEnded)
+	}
+	if m.ingest {
+		if index := slices.Index(r.ingests, m); index >= 0 {
+			r.ingests = slices.Delete(r.ingests, index, index+1)
+		}
+		return
 	}
 	if index := slices.Index(r.members, m); index >= 0 {
 		r.members = slices.Delete(r.members, index, index+1)
@@ -284,6 +313,11 @@ func (r *room) broadcast(update any) {
 			m.peer.send(update)
 		}
 	}
+	for _, m := range r.ingests {
+		if m.peer != nil {
+			m.peer.send(update)
+		}
+	}
 }
 
 func (s *server) destroyLocked(r *room) {
@@ -291,8 +325,18 @@ func (s *server) destroyLocked(r *room) {
 	r.uploadFocus.revokeAll(time.Time{})
 	r.downloadFocus.revokeAll(time.Time{})
 	s.publishLocked(nil, false)
-	retired := retiredStorage{dir: filepath.Join(s.root, r.id), clips: r.clips}
+	retired := retiredStorage{dir: filepath.Join(s.root, r.id)}
+	for _, c := range r.clips {
+		if c.file != nil {
+			retired.files = append(retired.files, c.file)
+		}
+	}
 	for _, m := range r.members {
+		if m.peer != nil {
+			retired.peers = append(retired.peers, m.peer)
+		}
+	}
+	for _, m := range r.ingests {
 		if m.peer != nil {
 			retired.peers = append(retired.peers, m.peer)
 		}
@@ -320,7 +364,22 @@ func (s *server) expireLocked(r *room, now time.Time) bool {
 			changed = true
 		}
 	}
-	if len(r.members) == 0 {
+	if changed {
+		for _, c := range r.clips {
+			s.refreshAutoPurgeLocked(r, c, now)
+		}
+	}
+	for i := len(r.ingests) - 1; i >= 0; i-- {
+		m := r.ingests[i]
+		if m.peer == nil && !now.Before(m.graceUntil) {
+			r.remove(m)
+			changed = true
+		}
+	}
+	if r.handoff != nil && !now.Before(r.handoff.expiresAt) {
+		r.handoff = nil
+	}
+	if r.shouldDestroy(now) {
 		s.destroyLocked(r)
 		return true
 	}
@@ -375,6 +434,7 @@ func (s *server) sweep() {
 	s.sweepLocked()
 	s.mu.Unlock()
 	s.cleanupStorage()
+	s.runDueAutoPurges()
 }
 
 func (s *server) reap(ctx context.Context) {
