@@ -21,14 +21,24 @@ type playbackState struct {
 	ActorID      string  `json:"actorId,omitempty"`
 }
 
-func (r *room) resetPlaybackForSelection(now time.Time) {
+func (r *room) syncPlaybackForSelection(now time.Time) {
 	if r.playback.ClipID == r.activeClip {
 		return
+	}
+	// Freeze only the outgoing clip's position and rate. Versions and
+	// annotations belong to the room's current frame, never to a bookmark.
+	if previous := r.clip(r.playback.ClipID); previous != nil {
+		previous.resumeTime = r.playback.mediaPosition(now, previous.Duration)
+		previous.resumeRate = r.playback.PlaybackRate
 	}
 	r.playback = playbackState{
 		ClipID: r.activeClip, State: playbackPaused, PlaybackRate: 1,
 		ServerTime: now.UnixMilli(), Version: r.playback.Version,
 		FrameVersion: r.playback.FrameVersion + 1,
+	}
+	if next := r.clip(r.activeClip); next != nil && next.resumeRate > 0 {
+		r.playback.MediaTime = next.resumeTime
+		r.playback.PlaybackRate = next.resumeRate
 	}
 }
 

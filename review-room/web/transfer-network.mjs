@@ -1,7 +1,7 @@
 import {formatBytes} from "./clip-status.mjs";
 
 const byId = id => document.getElementById(id);
-const labels = {direct: "P2P 直连", relay: "腾讯云中转", connecting: "正在连接"};
+const labels = {direct: "P2P 直连", relay: "服务器中转", connecting: "正在连接"};
 const windowMs = 3000;
 
 // Count application payload only. A single HTTP upload may feed several
@@ -101,6 +101,7 @@ export function diagnosis(stats, now = Date.now()) {
 export function mountNetwork({memberId, memberRows, status, setMode, details, retry, sample, localTiming}) {
   const button = byId("network"), dialog = byId("networkDialog");
   const checkbox = byId("useDirect");
+  setText(byId("relayHost"), "中转地址 · " + location.host);
   const alert = byId("routeAlert");
   let traffic = createTrafficMeter(), peers = [], timer;
   button.onclick = () => { dialog.showModal(); render(); };

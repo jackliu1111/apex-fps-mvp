@@ -466,6 +466,22 @@ try {
   console.log("PASS drag, keyboard reorder, bulk move, merge and dissolve preserved annotated frame, zero new chunk requests");
   await host.click("#nextClip");
   await synchronized("consume next",s=>s.activeClip===pinned && !s.nextClip);
+  await host.selectOption("#playbackRate", "0.5");
+  await host.locator("#playbackSeek").click();
+  await synchronized("second timeline", s => s.playback.playbackRate === 0.5 && s.playback.mediaTime > 0);
+  const secondTime = current().playback.mediaTime;
+  assert.notEqual(secondTime, paused.mediaTime);
+  for (const [id, time, rate] of [[active, paused.mediaTime, paused.playbackRate], [pinned, secondTime, 0.5]]) {
+    await row(guest, id).locator(".clip-select").click();
+    await synchronized("restore clip position", s => s.activeClip === id && s.playback.mediaTime === time &&
+      s.playback.playbackRate === rate && s.playback.state === "paused");
+    await Promise.all(clients.map(({page}) => page.waitForFunction(({time, rate}) => {
+      const video = document.querySelector("#player");
+      return video.readyState >= 2 && video.paused && !video.seeking && video.playbackRate === rate &&
+        Math.abs(video.currentTime - time) < 0.001 && Math.abs(document.querySelector("#playbackSeek").valueAsNumber - time) < 0.001;
+    }, {time, rate})));
+  }
+  console.log("PASS all three players and timelines restored each clip's own frame and rate");
   await third.click("#arrangeStart");
   await synchronized("play from first",s=>s.activeClip===s.clips[0].id && s.playback.state==="playing");
   await until("actual playback", async ()=>(await Promise.all(clients.map(c=>playing(c.page)))).every(Boolean));

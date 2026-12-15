@@ -1,7 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
 import {createTrafficMeter, downloadRoute, downloadFocus} from "../web/transfer-network.mjs";
-import {memberTransfer, recipientProgress} from "../web/clip-status.mjs";
+import {formatBytes, memberTransfer, recipientProgress} from "../web/clip-status.mjs";
 import {createDownloadPipeline} from "../web/transfer.mjs";
 
 test("actual payload rates count each relay upload once and expire on idle", () => {
@@ -17,6 +17,18 @@ test("actual payload rates count each relay upload once and expire on idle", () 
   assert.deepEqual(meter.read(""), {upload: 700, download: 0});
   now = 5000;
   assert.deepEqual(meter.read(), {upload: 0, download: 0});
+});
+
+test("two 4 MiB relay chunks in a three-second window display 2.8 MB/s even for a short burst", () => {
+  let now = 0;
+  const meter = createTrafficMeter(() => now);
+  now = 4000;
+  meter.record({direction: "download", bytes: 4 * 1024 * 1024});
+  now += 200;
+  meter.record({direction: "download", bytes: 4 * 1024 * 1024});
+  assert.equal(formatBytes(meter.read("").download), "2.8 MB");
+  now += 3000;
+  assert.equal(meter.read("").download, 0);
 });
 
 test("registration waits for a source, legacy clips stay on the relay and direct transfers work without a cloud lease", () => {
@@ -45,7 +57,7 @@ test("readiness uses recipient progress even if no bytes have been uploaded to t
   const options = {available: 0, connected: true, route: "direct"};
   assert.deepEqual(memberTransfer(clip, peers[1], options), {status: "P2P 直连", bytes: 40, measuring: true});
   assert.equal(memberTransfer(clip, peers[2], options).ready, true);
-  assert.equal(memberTransfer(clip, peers[1], {...options, route: "relay"}).status, "腾讯云中转");
+  assert.equal(memberTransfer(clip, peers[1], {...options, route: "relay"}).status, "服务器中转");
 });
 
 test("a route change cancels unfinished reads and only asks for holes after opening the durable bitmap", {timeout: 3000}, async t => {

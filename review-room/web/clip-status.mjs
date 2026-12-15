@@ -95,7 +95,7 @@ export function memberTransfer(clip, member, {available, downloading, connected,
   if (clip.preferDirect) {
     if (!route || route === "connecting") return {status: "正在连接", bytes};
     if (route === "direct") return {status: "P2P 直连", bytes, measuring: true};
-    return {status: "腾讯云中转", bytes, measuring: downloading};
+    return {status: "服务器中转", bytes, measuring: downloading};
   }
   if (bytes >= available) return {status: "等待上传", bytes};
   return {status: downloading ? "下载" : "等待下载", bytes, measuring: downloading};

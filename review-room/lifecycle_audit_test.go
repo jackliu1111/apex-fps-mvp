@@ -284,6 +284,41 @@ func TestIngestExpiryWithViewerAndUnclaimedRoom(t *testing.T) {
 	s.cleanupStorage()
 }
 
+func TestBackgroundUploadKeepsUnclaimedRoomAlive(t *testing.T) {
+	f := setup(t, "")
+	ingest := f.post(t, "/api/rooms/workspace", "", map[string]string{"name": "Sender"}, 201)
+	ws := f.connect(t, ingest)
+	readState(t, ws, "", 0, 0)
+	c := addClip(t, f, ingest, 1, "background.mp4")
+	f.clock.Add(int64(4 * time.Hour))
+	path := "/api/rooms/" + ingest.Room + "/clips/" + c.ID + "/chunks/0"
+	clipRequest(t, f, "PUT", path, ingest.Token, []byte{1}, 204)
+	// Eight hours since creation, but only four since the upload completed.
+	f.clock.Add(int64(4 * time.Hour))
+	f.join(t, ingest, "Viewer")
+}
+
+func TestDirectTransferExtendsIdleDeadlineOnlyOnProgress(t *testing.T) {
+	s, r, _, receiver, c := lifecycleRoom(t)
+	c.PreferDirect = true
+	c.Progress[receiver.ID] = 0
+	start := s.now()
+	now := start.Add(idleTimeout - time.Minute)
+	s.now = func() time.Time { return now }
+	cmd := roomCommand{Type: "media_progress", ClipID: c.ID, Route: "direct", Progress: 0.5}
+	s.command(r, receiver, receiver.peer, cmd)
+	lastProgress := now
+	now = start.Add(idleTimeout)
+	if s.expireLocked(r, now) {
+		t.Fatal("direct transfer did not keep the room alive")
+	}
+	cmd.AutoPaused = true
+	s.command(r, receiver, receiver.peer, cmd)
+	if !r.active.Equal(lastProgress) {
+		t.Fatal("a status change without new bytes extended the idle deadline")
+	}
+}
+
 func TestIngestReconnectAndExplicitReauthentication(t *testing.T) {
 	f := setup(t, "")
 	host := f.create(t, "")
@@ -321,7 +356,7 @@ func TestIngestReconnectAndExplicitReauthentication(t *testing.T) {
 	fresh := f.connect(t, b)
 	readState(t, fresh, host.Member, 1, 1)
 	clipRequest(t, f, "PUT", last, b.Token, []byte{1}, 403)
-	f.clock.Add(int64(61 * time.Minute))
+	f.clock.Add(int64(idleTimeout))
 	closed(t, fresh, roomExpired)
 	closed(t, f.connect(t, b), roomExpired)
 }

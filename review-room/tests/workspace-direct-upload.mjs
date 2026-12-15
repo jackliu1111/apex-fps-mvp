@@ -1,3 +1,4 @@
+import {exerciseLocalCopy} from "./workspace-local-copy.mjs";
 import {loopbackPort} from "./loopback-port.mjs";
 import {exerciseReuse} from "./workspace-reuse.mjs";
 import {exerciseTransfers,exerciseFaults} from "./workspace-faults.mjs";
@@ -114,6 +115,25 @@ async function main() {
       return items.length >= 1;
     }, { timeout: 45000 });
 
+    const tray = sitePage.locator('#room-upload-tray');
+    const toggle = sitePage.locator('#room-upload-tray-toggle');
+    async function checkWorkspaceUnobstructed() {
+      for (const id of ['export', 'export-format', 'upload-to-room-btn']) {
+        assert.ok(await sitePage.locator('#' + id).evaluate(el => {
+          const r = el.getBoundingClientRect();
+          return el.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+        }), id + ' should be reachable while uploads run in the background');
+      }
+      assert.ok(await toggle.isVisible());
+      assert.ok(await tray.isHidden());
+    }
+    await checkWorkspaceUnobstructed();
+    await toggle.click();
+    await sitePage.locator('#room-upload-open-room').waitFor();
+    await sitePage.keyboard.press('Escape');
+    await checkWorkspaceUnobstructed();
+    await toggle.click();
+
     // Consume the handoff but lose the HTTP response. The same attempt must
     // rejoin the pending seat and must not allocate a second viewer.
     const consumed=Promise.withResolvers();
@@ -149,9 +169,14 @@ async function main() {
     const info = await videoInfo.jsonValue();
     assert.ok(info.width > 0 && info.height > 0 && info.duration > 0, `unexpected video info: ${JSON.stringify(info)}`);
     assert.equal(info.clipCount, '1');
+    assert.equal(await roomPage.locator('#networkMode').textContent(), '服务器中转');
+    await roomPage.click('#network');
+    assert.equal(await roomPage.locator('#relayHost').innerText(), '中转地址 · ' + new URL(ROOM_URL).host);
+    await roomPage.click('#networkDialog [data-close]');
 
     // Verify silent one-click 2nd clip upload from site/ (NO modal!) arrives in the already-open room without disconnecting host!
     await sitePage.click('#upload-to-room-btn');
+    await checkWorkspaceUnobstructed();
     const dialogStillClosed = await sitePage.evaluate(() => !document.getElementById('room-upload-dialog').open);
     assert.equal(dialogStillClosed, true, '2nd upload to bound room must not open modal dialog');
 
@@ -203,12 +228,15 @@ async function main() {
     });
     await sitePage.click('#upload-to-room-btn');
     await roomPage.waitForFunction(()=>document.querySelector('#clipCount').textContent==='5');
+    await checkWorkspaceUnobstructed();
+    await toggle.click();
     await sitePage.locator('.room-upload-task.is-uploading button').click();
     await sitePage.waitForSelector('.room-upload-task.is-cancelled');
     await roomPage.waitForFunction(()=>document.querySelector('#clipCount').textContent==='4');
     releaseResponse.resolve();
     await sitePage.unrouteAll({behavior:'wait'});
     console.log('PASS cancel while registration response pending');
+    await exerciseLocalCopy(browser, ROOM_URL);
     await exerciseReuse(sitePage,tmpDir);
     await exerciseTransfers(sitePage,browser,ROOM_URL,demoFile);
     await exerciseFaults(sitePage,ROOM_URL);

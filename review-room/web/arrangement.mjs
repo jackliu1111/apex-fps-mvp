@@ -444,7 +444,7 @@ export function mountArrangement({send, rows, showNotice}) {
       description.append(node("strong", "", name), node("span", "", reason));
       for (const id of clipIds) {
         const clip = clips.get(id);
-        const label = (team.get(clip.uploader) || "已离房") + " · " + labelOf(clip);
+        const label = (team.get(clip.uploader) || clip.uploaderName || "未知上传者") + " · " + labelOf(clip);
         const detail = node("span", "", label);
         detail.title = label + " " + formatClipTime(clip);
         description.append(detail);

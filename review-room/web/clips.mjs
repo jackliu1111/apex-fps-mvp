@@ -252,7 +252,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       clip.interrupted && !recent ? "上传中断，等待分享者重选原文件" :
       route === "connecting" ? "正在尝试 P2P 直连" :
       route === "direct" ? "正在通过 P2P 直连接收" :
-      (id === state.downloadFocus || state.parallelDownloads?.includes(id)) ? "正在通过腾讯云中转接收" : "等待传输";
+      (id === state.downloadFocus || state.parallelDownloads?.includes(id)) ? "正在通过服务器中转接收" : "等待传输";
     status.dataset.received = received;
     if (byId("receiveStage").textContent !== stage) byId("receiveStage").textContent = stage;
     byId("receiveSource").textContent = (peer?.name || clip.uploaderName || "已离房") + " · " + (clip.displayName || clip.name);

@@ -141,6 +141,22 @@ export function createRoomUploadQueue({
     // Eagerly open ingest socket so newly created rooms stay alive and ready.
     const session = target;
     sessions.add(session);
+    // A viewing seat is independent of this ingest. Only offer the exact
+    // registered Blob to another tab on the same origin and in this room.
+    if (origin === globalThis.location?.origin && globalThis.BroadcastChannel) {
+      try {
+        const channel = session.localCopies = new BroadcastChannel('apex-upload/' + session.room);
+        channel.onmessage = ({data}) => {
+          if (data?.type !== 'lookup' || !data.id || disposed) return;
+          const task = tasks.find(t => t.session === session && t.remoteClipId === data.id &&
+            (t.status === 'uploading' || t.status === 'completed'));
+          const file = task?.staged?.file;
+          if (file && file.size === data.size) {
+            channel.postMessage({type: 'copy', id: data.id, blob: file.slice()});
+          }
+        };
+      } catch { /* Sharing is optional. The room can still use the relay. */ }
+    }
     session.connection = connectIngest({
       origin, room: session.room, token: session.token,
       onFatal: emit,
@@ -412,6 +428,7 @@ export function createRoomUploadQueue({
 
   async function dispose() {
     disposed = true;
+    for (const session of sessions) session.localCopies?.close();
     for (const task of tasks) {
       if (['queued', 'encoding', 'uploading'].includes(task.status)) {
         task.controller?.abort(new DOMException('页面关闭', 'AbortError'));

@@ -16,7 +16,7 @@ const supportsDirect = typeof RTCPeerConnection === "function";
 const directChoice = byId("directEnabled");
 directChoice.disabled = byId("useDirect").disabled = !supportsDirect;
 directChoice.checked = supportsDirect;
-if (!supportsDirect) document.querySelector(".direct-info").textContent = "浏览器不支持直连，将使用腾讯云中转。";
+if (!supportsDirect) document.querySelector(".direct-info").textContent = "浏览器不支持直连，将使用服务器中转。";
 const storageKey = () => "review-room.session." + roomId;
 const keyName = "review-room.create-key";
 const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_EXPIRED = 4004;

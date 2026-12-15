@@ -60,6 +60,8 @@ type publicClip struct {
 
 type clip struct {
 	publicClip
+	resumeTime     float64
+	resumeRate     float64
 	room           *room
 	source         netip.Addr
 	fingerprint    string
@@ -260,7 +262,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	}
 	if r.activeClip == "" {
 		r.activeClip = id
-		r.resetPlaybackForSelection(r.active)
+		r.syncPlaybackForSelection(r.active)
 		r.noteAction(m, "register_clip")
 	}
 	s.publishLocked(r, false)
@@ -639,7 +641,7 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 	}
 	if cmd.Type != "media_progress" {
 		r.active = now
-		r.resetPlaybackForSelection(now)
+		r.syncPlaybackForSelection(now)
 		r.noteAction(m, cmd.Type)
 		s.publishLocked(r, cmd.Type == "select_clip")
 	}
@@ -682,6 +684,11 @@ func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 		if f := r.downloadFocus.lane(c.ID); f != nil && (f.inFlight > 0 || f.awaitingCommit) &&
 			(!c.isSourceOwner(m) || !c.HasSource) && cmd.Route != "direct" && cmd.Progress > c.Progress[m.ID] {
 			f.served, f.awaitingCommit = true, false
+		}
+		// Direct transfers bypass the chunk upload handler. Only advancing
+		// progress from a receiver counts, not a route change or a heartbeat.
+		if c.PreferDirect && cmd.Route == "direct" && !c.isSourceOwner(m) && cmd.Progress > c.Progress[m.ID] {
+			r.active = s.now()
 		}
 		c.Progress[m.ID] = cmd.Progress
 		if cmd.Route == "" {

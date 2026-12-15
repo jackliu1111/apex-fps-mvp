@@ -1333,54 +1333,76 @@ canvas { display: block; width: 100%; aspect-ratio: 16 / 9; }
   border-top: 1px solid var(--border);
 }
 
-.room-upload-tray {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 950;
-  width: min(380px, calc(100vw - 32px));
-  max-height: calc(100dvh - 32px);
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.97);
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
-  color: var(--text);
-  box-shadow: 0 12px 32px rgba(24, 24, 27, 0.14), 0 2px 8px rgba(24, 24, 27, 0.06);
-  overflow: hidden;
-}
-
 .room-upload-tray-toggle {
-  width: 100%;
-  min-height: 40px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 9px 14px;
-  border: 0;
-  border-radius: 0;
-  background: transparent;
-  color: var(--text);
-  cursor: pointer;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.room-upload-tray-toggle:hover:not(:disabled) {
-  background: var(--ground);
-  color: var(--text);
+  flex: none;
+  padding: 4px 9px;
+  border-radius: var(--radius-pill);
+  border-color: var(--border);
+  font-size: 12px;
+  white-space: nowrap;
 }
 
 .room-upload-tray-badge {
   font-size: 11px;
   font-weight: 600;
-  padding: 2px 8px;
+  padding: 2px 7px;
   border-radius: var(--radius-pill);
+  background: var(--surface-low);
+  color: var(--muted);
+}
+
+.room-upload-tray-badge[data-state="active"] {
   background: var(--selection-tint);
   color: var(--selection-ink);
-  border: 1px solid rgba(59, 130, 246, 0.24);
+}
+
+.room-upload-tray-badge[data-state="failed"] {
+  background: #fef2f2;
+  color: var(--negative);
+}
+
+.room-upload-tray {
+  position: fixed;
+  inset: 60px 16px auto auto;
+  margin: 0;
+  padding: 0;
+  width: min(380px, calc(100vw - 32px));
+  max-height: calc(100dvh - 76px);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: 0 12px 32px rgba(24, 24, 27, 0.14), 0 2px 8px rgba(24, 24, 27, 0.06);
+  overflow: hidden;
+}
+
+.room-upload-tray:popover-open {
+  display: flex;
+  flex-direction: column;
+}
+
+.room-upload-tray-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px 6px 14px;
+  font-size: 13px;
+}
+
+.room-upload-tray-head .icon-button {
+  width: 26px;
+  min-height: 26px;
+  font-size: 17px;
+  border-color: transparent;
+}
+
+@media (max-width: 1040px) {
+  .room-upload-tray-label { display: none; }
+}
+
+@media (max-width: 540px) {
+  .room-upload-tray-toggle { padding-inline: 5px; gap: 3px; }
+  .room-upload-tray-badge { padding-inline: 4px; }
 }
 
 .room-upload-tray-body {

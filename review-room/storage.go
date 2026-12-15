@@ -476,7 +476,7 @@ func (s *server) deleteClip(r *room, m *member, p *peer, id string) {
 		if r.activeClip == "" && len(r.clips) > 0 {
 			r.activeClip = r.clips[min(index, len(r.clips)-1)].ID
 		}
-		r.resetPlaybackForSelection(r.active)
+		r.syncPlaybackForSelection(r.active)
 		r.noteAction(m, "delete_clip")
 	}
 	s.publishLocked(r, false)
