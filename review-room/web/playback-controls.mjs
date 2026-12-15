@@ -159,7 +159,9 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   byId("stepBack").onclick = () => command("step", {direction: -1});
   byId("stepForward").onclick = () => command("step", {direction: 1});
   player.onclick = () => {
-    if (byId("brushCanvas").dataset.active !== "true") playToggle.click();
+    if (byId("brushCanvas").dataset.active !== "true" && byId("laserCanvas")?.dataset.active !== "true") {
+      playToggle.click();
+    }
   };
   playToggle.onclick = () => {
     if (!connected || !clip || !sync.state) return;

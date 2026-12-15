@@ -1,10 +1,10 @@
 import {icon} from "./icons.mjs";
 
 const byId = id => document.getElementById(id);
-const shortcuts = [
+export const shortcuts = [
   ["播放 / 暂停", "空格"], ["暂停时逐帧", "← / →"], ["前后跳转 1 秒", "Shift + ← / →"],
   ["前后跳转 5 秒", "J / L"], ["0.25× / 0.5× / 1× / 2×", "1 / 2 / 3 / 4"],
-  ["暂停时开关画笔", "B"], ["撤销我的上一笔", "Ctrl / ⌘ + Z"],
+  ["开关激光笔", "P"], ["暂停时开关画笔", "B"], ["撤销我的上一笔", "Ctrl / ⌘ + Z"],
   ["清单内移动片段或分组", "Alt + ↑ / ↓"], ["本地静音", "M"], ["影院模式", "T"], ["全屏", "F"], ["快捷键", "?"],
 ];
 
@@ -58,14 +58,22 @@ export function mountViewing({command, position, showNotice}) {
     byId("keys").append(dt, dd);
   }
 
-  const buttons = {b: "brushToggle", f: "fullscreen", t: "theater", m: "localMute", " ": "playToggle"};
+  const buttons = {b: "brushToggle", p: "laserToggle", f: "fullscreen", t: "theater", m: "localMute", " ": "playToggle"};
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing || event.altKey || byId("room").hidden ||
         document.querySelector("dialog[open], :popover-open")) return;
     const key = event.key.toLowerCase();
-    if (key === "escape" && wide() && !expanded()) {
-      setTheater(false);
-      return;
+    if (key === "escape") {
+      if (byId("laserToggle")?.getAttribute("aria-pressed") === "true") {
+        event.preventDefault();
+        byId("laserToggle").click();
+        wake();
+        return;
+      }
+      if (wide() && !expanded()) {
+        setTheater(false);
+        return;
+      }
     }
     if (event.target.closest("input, select, textarea, [contenteditable=true]")) return;
     if (key === "?" && !event.ctrlKey && !event.metaKey) {
