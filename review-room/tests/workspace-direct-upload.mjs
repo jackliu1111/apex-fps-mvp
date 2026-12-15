@@ -1,3 +1,4 @@
+import {exerciseLocalCopy} from "./workspace-local-copy.mjs";
 import {loopbackPort} from "./loopback-port.mjs";
 import {exerciseReuse} from "./workspace-reuse.mjs";
 import {exerciseTransfers,exerciseFaults} from "./workspace-faults.mjs";
@@ -209,6 +210,7 @@ async function main() {
     releaseResponse.resolve();
     await sitePage.unrouteAll({behavior:'wait'});
     console.log('PASS cancel while registration response pending');
+    await exerciseLocalCopy(browser, ROOM_URL);
     await exerciseReuse(sitePage,tmpDir);
     await exerciseTransfers(sitePage,browser,ROOM_URL,demoFile);
     await exerciseFaults(sitePage,ROOM_URL);

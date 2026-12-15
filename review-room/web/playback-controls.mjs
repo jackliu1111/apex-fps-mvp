@@ -248,8 +248,8 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       const groupLabel = byId("activeGroup"), ownerLabel = byId("activeOwner");
       groupLabel.textContent = groupLabel.title = group?.name || "";
       groupLabel.hidden = !group;
-      ownerLabel.textContent = ownerLabel.title = owner?.name || "已离房";
-      ownerLabel.hidden = !selection;
+      ownerLabel.textContent = ownerLabel.title = owner?.name || selection?.uploaderName || "";
+      ownerLabel.hidden = !ownerLabel.textContent;
       if (owner) ownerLabel.style.setProperty("--member-color", owner.color);
       else ownerLabel.style.removeProperty("--member-color");
       byId("previousClip").title = previousClip ?

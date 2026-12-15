@@ -174,6 +174,31 @@ function measureDownload(stream, receive) {
   }));
 }
 
+// Reuse the workspace's immutable Blob only for committed relay chunks.
+// Still write through the normal OPFS bitmap so a reload or closing the
+// workspace never loses an already cached chunk. One lookup per clip.
+const workspaceCopies = new Map();
+function lookupCopy(room, clip) {
+  if (!workspaceCopies.has(clip.id)) {
+    const lookup = new Promise(resolve => {
+      const channel = new BroadcastChannel("apex-upload/" + room);
+      function finish(blob) {
+        clearTimeout(timeout);
+        channel.close();
+        resolve(blob);
+      }
+      const timeout = setTimeout(() => finish(null), 150);
+      channel.onmessage = ({data}) => {
+        if (data?.type === "copy" && data.id === clip.id &&
+            data.blob instanceof Blob && data.blob.size === clip.size) finish(data.blob);
+      };
+      channel.postMessage({type: "lookup", id: clip.id, size: clip.size});
+    }).catch(() => null);
+    workspaceCopies.set(clip.id, lookup);
+  }
+  return workspaceCopies.get(clip.id);
+}
+
 let initialized, store;
 let downloadRateBytesPerSec = 0;
 self.onmessage = async ({data}) => {
@@ -198,6 +223,20 @@ self.onmessage = async ({data}) => {
           onReceive: (id, sample, timing) => self.postMessage({type: "received", id, ...sample, timing}),
           async fetchChunk(clip, index, signal, receive) {
             if (clip.route === "direct") return readDirect(clip, index, signal, receive);
+            if (!clip.preferDirect) {
+              const blob = await lookupCopy(session.room, clip);
+              signal.throwIfAborted();
+              if (blob) {
+                const [start, end] = chunkRange(clip, index);
+                try {
+                  // Resolve a bounded slice before committing. Staging can be
+                  // evicted while this tab is open, so fall back on read error.
+                  const bytes = await blob.slice(start, end).arrayBuffer();
+                  if (bytes.byteLength === end - start) return new Response(bytes).body;
+                } catch { /* The workspace file is no longer available. */ }
+                workspaceCopies.set(clip.id, null);
+              }
+            }
             const rateQuery = downloadRateBytesPerSec > 0 ? `?rate=${Math.round(downloadRateBytesPerSec)}` : "";
             const response = await fetch(`/api/rooms/${session.room}/clips/${clip.id}/chunks/${index}${rateQuery}`, {
               signal, headers: {Authorization: "Bearer " + session.token},
@@ -207,7 +246,10 @@ self.onmessage = async ({data}) => {
           },
           onProgress: (id, progress, deferred = false) => self.postMessage({type: "progress", id, progress, deferred}),
           onEvict: id => self.postMessage({type: "evicted", id}),
-          onFile: (id, file) => self.postMessage({type: "file", id, file}),
+          onFile: (id, file) => {
+            workspaceCopies.delete(id);
+            self.postMessage({type: "file", id, file});
+          },
           onError: (id, error) => self.postMessage({type: "error", id, error: error.message}),
         });
       })();
@@ -218,6 +260,9 @@ self.onmessage = async ({data}) => {
     const pipeline = await initialized;
     switch (data.type) {
       case "state":
+        for (const id of workspaceCopies.keys()) {
+          if (!data.clips.some(clip => clip.id === id)) workspaceCopies.delete(id);
+        }
         if (Number.isInteger(data.limit)) pipeline.setConcurrency(data.limit);
         pipeline.update(data.clips, new Set(data.localIds), data);
         break;
