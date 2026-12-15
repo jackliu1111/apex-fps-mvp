@@ -165,6 +165,48 @@ func TestRoomOrdersPlaybackCommandsAndRejectsStaleClip(t *testing.T) {
 	}
 }
 
+func TestClipSwitchRestoresSharedPositionAndRate(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	ws := f.connect(t, host)
+	readState(t, ws, host.Member, 1, 1)
+	a := addClip(t, f, host, 4, "match.mp4")
+	b := addClip(t, f, host, 4, "match.mp4")
+	guest := f.join(t, host, "Guest")
+	other := f.connect(t, guest)
+	readState(t, other, host.Member, 2, 2)
+
+	act := func(sender *websocket.Conn, cmd map[string]any) receivedPlayback {
+		t.Helper()
+		sendClipCommand(t, sender, cmd)
+		action := cmd["type"].(string)
+		first := playbackAction(t, ws, action)
+		if second := playbackAction(t, other, action); first != second {
+			t.Fatalf("members disagree: %+v / %+v", first, second)
+		}
+		return first
+	}
+	act(ws, map[string]any{"type": "set_rate", "clipId": a.ID, "playbackRate": 0.5})
+	act(ws, map[string]any{"type": "force_play", "clipId": a.ID})
+	f.clock.Add(int64(1500 * time.Millisecond))
+	fresh := act(other, map[string]any{"type": "select_clip", "clipId": b.ID})
+	if fresh.MediaTime != 0 || fresh.PlaybackRate != 1 || fresh.State != playbackPaused {
+		t.Fatalf("new clip inherited playback: %+v", fresh)
+	}
+	position := 1.25
+	seek := act(other, map[string]any{"type": "seek", "clipId": b.ID, "mediaTime": position})
+	f.clock.Add(int64(time.Minute))
+	back := act(ws, map[string]any{"type": "select_clip", "clipId": a.ID})
+	if back.ClipID != a.ID || back.MediaTime != 0.75 || back.PlaybackRate != 0.5 ||
+		back.State != playbackPaused || back.FrameVersion <= seek.FrameVersion || back.Version <= seek.Version {
+		t.Fatalf("playing clip did not freeze at switch time: %+v", back)
+	}
+	fallback := act(ws, map[string]any{"type": "delete_clip", "clipId": a.ID})
+	if fallback.ClipID != b.ID || fallback.MediaTime != position || fallback.PlaybackRate != 1 || fallback.State != playbackPaused {
+		t.Fatalf("deleting current clip lost the next clip's position: %+v", fallback)
+	}
+}
+
 func TestClockPingAndPlaybackHeartbeat(t *testing.T) {
 	f := setup(t, "")
 	host := f.create(t, "")

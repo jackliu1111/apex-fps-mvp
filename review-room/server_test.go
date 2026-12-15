@@ -251,11 +251,11 @@ func TestIdleExpiryWithoutTraffic(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "clip.part"), []byte("data"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	f.clock.Add(int64(59 * time.Minute))
+	f.clock.Add(int64(2 * time.Hour))
 	guest := f.join(t, host, "Guest")
 	gws := f.connect(t, guest)
 	readState(t, gws, host.Member, 2, 2)
-	f.clock.Add(int64(time.Hour - time.Nanosecond))
+	f.clock.Add(int64(6*time.Hour - time.Nanosecond))
 	// A reconnect is transport maintenance and should not reset the idle clock.
 	replacement := f.connect(t, guest)
 	readState(t, replacement, host.Member, 2, 2)

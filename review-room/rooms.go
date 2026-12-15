@@ -17,7 +17,7 @@ import (
 const (
 	maxMembers     = 6
 	reconnectGrace = 30 * time.Second
-	idleTimeout    = time.Hour
+	idleTimeout    = 6 * time.Hour
 
 	socketReplaced websocket.StatusCode = 4000
 	sessionEnded   websocket.StatusCode = 4001
