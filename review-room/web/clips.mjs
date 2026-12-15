@@ -1,12 +1,12 @@
 import {arrival, formatBytes, percent, rateLabel} from "./clip-status.mjs";
 import {createPeerTransport} from "./peer-transport.mjs";
 import {downloadFocus, downloadRoute, mountNetwork} from "./transfer-network.mjs";
-import {uploadChunk} from "./relay-upload.mjs";
+import {createUploadClient} from "./upload-client.mjs";
 import {createClipLibrary} from "./clip-library.mjs";
 import {fingerprintVideo} from "./file-fingerprint.mjs";
 import {inspectVideo, mediaType} from "./media-preflight.mjs";
 import {updateFlow} from "./flow.js";
-import {chunkRange, createChunkQueue} from "./transfer.mjs";
+import {chunkRange} from "./transfer.mjs";
 
 const byId = id => document.getElementById(id);
 
@@ -15,7 +15,6 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   const headers = {Authorization: "Bearer " + session.token};
   const localFiles = new Map();
   const cachedFiles = new Map();
-  const uploaded = new Map();
   const arrivals = new Map();
   const validating = new Map();
   const mediaProgress = new Map();
@@ -132,34 +131,18 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       validating.delete(id);
       mediaProgress.delete(id);
       reportedProgress.delete(id);
-      uploaded.delete(id);
+      upload.removeSource(id);
     },
   });
 
-  const uploadQueue = createChunkQueue(3, async ({clip, index, file}, signal) => {
-    const [start, end] = chunkRange(clip, index);
-    await uploadChunk(`${base}/${clip.id}/chunks/${index}`, {
-      headers, signal, body: file.slice(start, end),
-      onBytes: bytes => network.record({bytes, direction: "upload"}),
-    });
-    uploaded.get(clip.id)?.add(index);
-  }, (_job, error) => showNotice(error.message));
+  const upload = createUploadClient({
+    session,
+    onBytes: bytes => network.record({bytes, direction: "upload"}),
+    onError: message => showNotice(message),
+  });
 
   function planUploads() {
-    const jobs = [];
-    if (connected) for (const clip of state?.clips ?? []) {
-      const file = localFiles.get(clip.id);
-      if (!file || (clip.id !== state.uploadFocus && !state.parallelUploads?.includes(clip.id))) continue;
-      clip.ready.forEach((ready, index) => {
-        if (clip.preferDirect && !clip.relayNeeded?.[index]) return;
-        if (!ready && !uploaded.get(clip.id)?.has(index)) {
-          jobs.push([clip.id + ":" + index, {clip, index, file}]);
-        }
-      });
-    }
-    // Finish requests the server has already granted, without refilling
-    // the previous window after another clip has been prioritized.
-    uploadQueue.update(state?.drainUpload ? jobs.filter(([key, job]) => job.clip.id !== state.uploadFocus || uploadQueue.hasRunning(key)) : jobs);
+    upload.sync(state, connected);
   }
 
   function postProgress(id, progress, deferred = false) {
@@ -356,7 +339,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   function attachSource(id, file) {
     localFiles.set(id, file);
-    uploaded.set(id, new Set());
+    upload.attachSource(id, file);
     if (connected) send({type: "upload_sources", clipIds: [...localFiles.keys()]});
     postProgress(id, 1);
     if (state.clips.some(clip => clip.id === id)) library.render(state, connected);
@@ -537,8 +520,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         const clip = state.clips.find(c => c.id === message.clipId);
         if (clip?.ready[message.index] !== false) return;
         clip.ready[message.index] = true;
-        planUploads();
-        planDownloads();
+        if (localFiles.has(clip.id)) planUploads();
+        else planDownloads();
       } else return;
       library.render(state, connected);
     },
@@ -562,7 +545,10 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       example.disabled = loadingExample || !!checking;
       updatePeers();
       refreshRoutes();
-      if (restart) worker?.postMessage({type: "resume"});
+      if (restart) {
+        upload.resume();
+        worker?.postMessage({type: "resume"});
+      }
     },
     stop() {
       connected = false;
@@ -572,6 +558,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       network.stop();
       choose.disabled = add.disabled = example.disabled = true;
       if (state) library.render(state, connected);
+      upload.pause();
       planUploads();
       worker?.postMessage({type: "pause"});
     },
@@ -596,15 +583,14 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       byId("clipMessages").textContent = "";
       byId("clipMessages").hidden = true;
       if (worker) worker.onerror = null;
-      await uploadQueue.close();
-      if (worker) {
-        await new Promise(resolve => {
+      await Promise.all([
+        upload.close(),
+        worker ? new Promise(resolve => {
           const timer = setTimeout(resolve, 1500);
           resolveClose = () => { clearTimeout(timer); resolve(); };
           worker.postMessage({type: "close", remove});
-        });
-        worker.terminate();
-      }
+        }).then(() => worker.terminate()) : Promise.resolve(),
+      ]);
     },
   };
 }

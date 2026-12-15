@@ -2,11 +2,15 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
+	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -56,6 +60,99 @@ func TestConcurrentUploadersRelayBeforeFirstClipFinishes(t *testing.T) {
 	sendClipCommand(t, guestSocket, map[string]any{"type": "media_progress", "clipId": first.ID, "progress": 1})
 	expectClipFocus(t, hostSocket, first.ID, "", next.ID)
 	clipRequest(t, f, "GET", base+next.ID+"/chunks/0", host.Token, nil, 200)
+}
+
+func TestFourMembersUploadAndCrossDownloadConcurrently(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	members := []admission{host}
+	sockets := []*websocket.Conn{f.connect(t, host)}
+	for i := 1; i < 4; i++ {
+		guest := f.join(t, host, fmt.Sprintf("Member-%d", i))
+		members = append(members, guest)
+		sockets = append(sockets, f.connect(t, guest))
+	}
+	for _, ws := range sockets {
+		readState(t, ws, host.Member, 4, 4)
+	}
+
+	clips := make([]receivedClip, 4)
+	for i, m := range members {
+		clips[i] = addClip(t, f, m, chunkBytes+1, fmt.Sprintf("clip-%d.mp4", i))
+	}
+	wantParallel := []string{clips[1].ID, clips[2].ID, clips[3].ID}
+	slices.Sort(wantParallel)
+
+	ctx, cancel := context.WithTimeout(t.Context(), clipTestTimeout)
+	defer cancel()
+	for {
+		var state snapshot
+		if err := wsjson.Read(ctx, sockets[0], &state); err != nil {
+			t.Fatalf("waiting for 4 parallel upload/download lanes: %v", err)
+		}
+		if state.UploadFocus == clips[0].ID &&
+			slices.Equal(state.ParallelUploads, wantParallel) &&
+			state.DownloadFocus == clips[0].ID &&
+			slices.Equal(state.ParallelDownloads, wantParallel) {
+			break
+		}
+	}
+
+	base := "/api/rooms/" + host.Room + "/clips/"
+	// While member 0 has uploaded nothing yet, members 1..3 upload tail chunks concurrently
+	// and member 0 cross-downloads their committed chunks in parallel.
+	doChunk := func(method, path, token string, body []byte, want int) ([]byte, error) {
+		req, err := http.NewRequestWithContext(t.Context(), method, f.url+path, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("Authorization", "Bearer "+token)
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close()
+		data, err := io.ReadAll(resp.Body)
+		if err != nil {
+			return nil, err
+		}
+		if resp.StatusCode != want {
+			return nil, fmt.Errorf("%s %s: got %d (%s), want %d", method, path, resp.StatusCode, data, want)
+		}
+		return data, nil
+	}
+	errs := make(chan error, 3)
+	var wg sync.WaitGroup
+	for i := 1; i < 4; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			payload := []byte{byte(10 + i)}
+			if _, err := doChunk("PUT", base+clips[i].ID+"/chunks/1", members[i].Token, payload, 204); err != nil {
+				errs <- err
+				return
+			}
+			got, err := doChunk("GET", base+clips[i].ID+"/chunks/1", members[0].Token, nil, 200)
+			if err != nil {
+				errs <- err
+				return
+			}
+			if !bytes.Equal(got, payload) {
+				errs <- fmt.Errorf("clip %d chunk 1: got %v, want %v", i, got, payload)
+			}
+		}(i)
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		t.Fatal(err)
+	}
+
+	// Member 0 can upload concurrently alongside members 1..3 without losing focus.
+	clipRequest(t, f, "PUT", base+clips[0].ID+"/chunks/1", members[0].Token, []byte{99}, 204)
+	for i := 1; i < 4; i++ {
+		clipRequest(t, f, "GET", base+clips[0].ID+"/chunks/1", members[i].Token, nil, 200)
+	}
 }
 
 func TestExplicitSelectionPreemptsBothDirectionsButReorderDoesNot(t *testing.T) {
