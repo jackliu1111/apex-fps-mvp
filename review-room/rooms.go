@@ -41,6 +41,7 @@ type peer struct {
 	pendingProgress *progressUpdate
 	legacy          bool // Did not declare support for relay_need in the authentication frame.
 	signals         signalLimit
+	lasers          laserLimit
 	updates         chan any
 	ended           chan websocket.StatusCode
 }
@@ -150,6 +151,7 @@ type room struct {
 	playback                   playbackState
 	brushFrame                 uint64
 	strokes                    []brushStroke
+	lasers                     map[string]string
 }
 
 type server struct {
@@ -230,6 +232,7 @@ func (r *room) session(token string) *member {
 }
 
 func (r *room) remove(m *member) {
+	r.clearLaser(m.ID)
 	r.resetTransfers(m)
 	if m.peer != nil {
 		m.peer.end(sessionEnded)

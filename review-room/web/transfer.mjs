@@ -6,13 +6,14 @@ export function chunkRange(clip, index) {
 // Queue ownership stays with one tab/worker. Each plan replaces the previous
 // plan so deletions and reconnects can cancel obsolete fetches immediately.
 export function createChunkQueue(limit, run, onError) {
+  let max = Math.max(1, limit);
   let desired = new Map();
   const running = new Map();
   const retries = new Map();
 
   function pump() {
     for (const [key, job] of desired) {
-      if (running.size >= limit) return;
+      if (running.size >= max) return;
       if (running.has(key) || retries.has(key)) continue;
       const controller = new AbortController();
       const done = Promise.resolve().then(async () => {
@@ -52,6 +53,12 @@ export function createChunkQueue(limit, run, onError) {
 
   return {
     update,
+    setLimit(nextLimit) {
+      const clamped = Math.max(1, Math.floor(nextLimit) || 1);
+      if (clamped === max) return;
+      max = clamped;
+      pump();
+    },
     hasRunning(key) {
       return running.has(key);
     },
@@ -413,6 +420,7 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
 
   return {
     update,
+    setConcurrency(limit) { if (!closed) queue.setLimit(limit); },
     retry(id) { unblock(id); plan(); },
     pause() { paused = true; plan(); },
     resume() { if (!closed) { paused = false; plan(); } },

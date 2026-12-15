@@ -42,6 +42,7 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if m.peer != nil {
+		r.clearLaser(m.ID)
 		m.peer.end(socketReplaced)
 	}
 	p := &peer{mediaDeltas: auth.MediaDeltas, legacy: auth.P2P == nil, updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
@@ -59,6 +60,7 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		if s.rooms[r.id] == r && r.session(auth.Token) == m && m.peer == p {
 			m.peer = nil
 			m.P2P = false
+			r.clearLaser(m.ID)
 			r.resetTransfers(m)
 			m.graceUntil = s.now().Add(reconnectGrace)
 			s.publishLocked(r, false)

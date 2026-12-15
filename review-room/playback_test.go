@@ -27,6 +27,7 @@ type playbackMessage struct {
 	Type       string           `json:"type"`
 	Error      string           `json:"error"`
 	Playback   receivedPlayback `json:"playback"`
+	Strokes    []receivedStroke `json:"strokes"`
 	ClientTime float64          `json:"clientTime"`
 	ServerTime int64            `json:"serverTime"`
 }
@@ -263,6 +264,106 @@ func TestClampedStepPreservesPausedAnnotations(t *testing.T) {
 		frame := readBrush(t, ws, func(b receivedBrushFrame) bool { return b.Playback.ClipID == clip.ID })
 		if frame.Playback.FrameVersion != paused.FrameVersion || len(frame.Strokes) != 1 || frame.Strokes[0].ID != "edge" {
 			t.Errorf("step past %g s lost the annotated frame: %+v", edge, frame)
+		}
+	}
+}
+
+func TestPauseUsesInitiatorMediaTimeWhenFreshAndBounded(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	hws := f.connect(t, host)
+	guest := f.join(t, host, "Guest")
+	gws := f.connect(t, guest)
+	readState(t, hws, host.Member, 2, 2)
+	readState(t, gws, host.Member, 2, 2)
+
+	clip := addClip(t, f, host, 4, "match.mp4")
+	for _, ws := range []*websocket.Conn{hws, gws} {
+		sendClipCommand(t, ws, map[string]any{"type": "media_progress", "clipId": clip.ID, "progress": 1})
+	}
+	readClips(t, hws, func(s receivedClips) bool {
+		return len(s.Clips) == 1 && s.Clips[0].Progress[host.Member] == 1 && s.Clips[0].Progress[guest.Member] == 1
+	})
+
+	// Start playing at t=0; server clock advances to 1.0s when host's pause arrives,
+	// carrying the host's exact locally-paused time 0.92s (80ms earlier).
+	sendClipCommand(t, hws, map[string]any{"type": "play", "clipId": clip.ID})
+	play := playbackAction(t, hws, "play")
+	playbackAction(t, gws, "play")
+
+	f.clock.Store(int64(time.Second))
+	sendClipCommand(t, hws, map[string]any{
+		"type": "pause", "clipId": clip.ID, "mediaTime": 0.92, "frameVersion": play.FrameVersion,
+	})
+	hostPause := playbackAction(t, hws, "pause")
+	guestPause := playbackAction(t, gws, "pause")
+	if hostPause != guestPause || hostPause.State != "paused" || hostPause.MediaTime != 0.92 {
+		t.Fatalf("both peers should converge to initiator mediaTime 0.92: host=%+v guest=%+v", hostPause, guestPause)
+	}
+
+	// A concurrent second pause arriving after the room is already paused must not
+	// overwrite the settled paused frame or disturb its brush annotations.
+	sendClipCommand(t, hws, map[string]any{
+		"type": "stroke_start", "clipId": clip.ID, "frameVersion": hostPause.FrameVersion,
+		"strokeId": "s1", "points": []map[string]float64{{"x": 0.5, "y": 0.5}},
+	})
+	readBrush(t, hws, func(b receivedBrushFrame) bool { return b.Type == "stroke_start" })
+	sendClipCommand(t, gws, map[string]any{
+		"type": "pause", "clipId": clip.ID, "mediaTime": 0.98, "frameVersion": play.FrameVersion,
+	})
+	dup := readPlayback(t, hws, func(msg playbackMessage) bool { return msg.Type == "" && msg.Playback.Version == hostPause.Version+1 })
+	if dup.Playback.MediaTime != 0.92 || dup.Playback.FrameVersion != hostPause.FrameVersion || len(dup.Strokes) != 1 {
+		t.Fatalf("duplicate pause while paused should preserve settled frame and strokes: %+v", dup)
+	}
+	readPlayback(t, gws, func(msg playbackMessage) bool { return msg.Type == "" && msg.Playback.Version == hostPause.Version+1 })
+
+	// Resume playing, then guest seeks while playing (incrementing frameVersion);
+	// a stale pause carrying the pre-seek frameVersion must not pull playback back.
+	sendClipCommand(t, hws, map[string]any{"type": "play", "clipId": clip.ID})
+	resumed := playbackAction(t, hws, "play")
+	playbackAction(t, gws, "play")
+
+	f.clock.Store(int64(1500 * time.Millisecond))
+	sendClipCommand(t, gws, map[string]any{"type": "seek", "clipId": clip.ID, "mediaTime": 2.0})
+	playbackAction(t, hws, "seek")
+	playbackAction(t, gws, "seek")
+
+	f.clock.Store(int64(1600 * time.Millisecond))
+	sendClipCommand(t, hws, map[string]any{
+		"type": "pause", "clipId": clip.ID, "mediaTime": 1.4, "frameVersion": resumed.FrameVersion,
+	})
+	stalePause := playbackAction(t, hws, "pause")
+	playbackAction(t, gws, "pause")
+	if math.Abs(stalePause.MediaTime-2.1) > 1e-9 {
+		t.Fatalf("stale frameVersion pause should use server position 2.1, got %+v", stalePause)
+	}
+
+	// An excessively skewed reported pause time (beyond maxSkew) falls back to server time.
+	sendClipCommand(t, hws, map[string]any{"type": "play", "clipId": clip.ID})
+	play3 := playbackAction(t, hws, "play")
+	playbackAction(t, gws, "play")
+
+	f.clock.Store(int64(1800 * time.Millisecond))
+	sendClipCommand(t, hws, map[string]any{
+		"type": "pause", "clipId": clip.ID, "mediaTime": 0.0, "frameVersion": play3.FrameVersion,
+	})
+	skewPause := playbackAction(t, hws, "pause")
+	playbackAction(t, gws, "pause")
+	if math.Abs(skewPause.MediaTime-2.3) > 1e-9 {
+		t.Fatalf("excessive skew pause should fall back to server position 2.3, got %+v", skewPause)
+	}
+}
+
+func TestPauseRejectsNonFiniteMediaTime(t *testing.T) {
+	r := &room{
+		activeClip: "c1",
+		clips:      []*clip{{publicClip: publicClip{ID: "c1", clipMetadata: clipMetadata{Duration: 2.5}}}},
+		playback:   playbackState{ClipID: "c1", State: playbackPlaying, PlaybackRate: 1},
+	}
+	for _, bad := range []float64{math.NaN(), math.Inf(1), math.Inf(-1)} {
+		v := bad
+		if msg := r.applyPlaybackCommand(roomCommand{Type: "pause", ClipID: "c1", MediaTime: &v}, time.Unix(1, 0)); msg != "播放时间无效" {
+			t.Fatalf("non-finite pause mediaTime %v returned %q", bad, msg)
 		}
 	}
 }

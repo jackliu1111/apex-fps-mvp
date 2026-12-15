@@ -59,7 +59,11 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   });
 
   function command(type, fields) {
-    if (connected && clip) send({type, clipId: clip.id, ...fields});
+    if (!connected || !clip) return;
+    if (type === "play" || type === "force_play" || type === "seek" || type === "select_clip") {
+      sync.cancelPendingPause();
+    }
+    send({type, clipId: clip.id, ...fields});
   }
 
   const updateView = mountViewing({command, showNotice, position: () => sync.targetTime(clip.duration)});
@@ -155,9 +159,24 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   byId("stepBack").onclick = () => command("step", {direction: -1});
   byId("stepForward").onclick = () => command("step", {direction: 1});
   player.onclick = () => {
-    if (byId("brushCanvas").dataset.active !== "true") playToggle.click();
+    if (byId("brushCanvas").dataset.active !== "true" && byId("laserCanvas")?.dataset.active !== "true") {
+      playToggle.click();
+    }
   };
-  playToggle.onclick = () => command(sync.state.state === "playing" ? "pause" : "play");
+  playToggle.onclick = () => {
+    if (!connected || !clip || !sync.state) return;
+    if (sync.state.state === "playing") {
+      if (sync.pausePending) {
+        if (onlineMembers.every(member => clip.progress?.[member.id] === 1)) command("play");
+        return;
+      }
+      command("pause", sync.pauseLocally() || undefined);
+      player.dispatchEvent(new Event("pausepending"));
+      updateTime();
+      return;
+    }
+    command("play");
+  };
   forcePlay.onclick = () => command("force_play");
   rate.onchange = () => command("set_rate", {playbackRate: Number(rate.value)});
   // A hover is private. Only change commits a seek to the shared clock.
@@ -198,6 +217,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   player.addEventListener("timeupdate", updateTime);
 
   return {
+    get pausePending() { return sync.pausePending; },
     startClock() {
       sync.resetClockSamples();
       clearInterval(pingTimer);
@@ -254,6 +274,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       connected = false;
       hint.hidden = true;
       scrubbing = false;
+      sync.cancelPendingPause();
       render();
     },
     clearRoom() {

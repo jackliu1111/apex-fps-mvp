@@ -411,6 +411,8 @@ type roomCommand struct {
 	FrameVersion uint64
 	StrokeID     string
 	Points       []brushPoint
+	X            *float64
+	Y            *float64
 	Deferred     bool
 }
 
@@ -461,6 +463,9 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 		return
 	case "rtc_signal":
 		r.signal(m, cmd, now)
+		return
+	case "laser_move", "laser_end":
+		r.applyLaserCommand(m, cmd, now)
 		return
 	case "p2p_mode":
 		if cmd.P2P != nil && (p.legacy || m.P2P != *cmd.P2P) {
@@ -519,6 +524,9 @@ func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 		if r.nextClip != "" && cmd.ClipID != r.activeClip {
 			r.nextClip = ""
 			r.arrangementVersion++
+		}
+		if cmd.ClipID != r.activeClip {
+			r.clearAllLasers()
 		}
 		r.activeClip = cmd.ClipID
 	case "media_progress":

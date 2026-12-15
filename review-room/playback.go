@@ -73,6 +73,18 @@ func (r *room) applyPlaybackCommand(cmd roomCommand, now time.Time) string {
 		}
 		p.State = playbackPlaying
 	case "pause":
+		if cmd.MediaTime != nil {
+			if math.IsNaN(*cmd.MediaTime) || math.IsInf(*cmd.MediaTime, 0) {
+				return "播放时间无效"
+			}
+			if p.State == playbackPlaying && (cmd.FrameVersion == 0 || cmd.FrameVersion == p.FrameVersion) {
+				reported := max(0, min(*cmd.MediaTime, c.Duration))
+				maxSkew := max(1.0, p.PlaybackRate)
+				if math.Abs(reported-position) <= maxSkew {
+					position = reported
+				}
+			}
+		}
 		p.State = playbackPaused
 	case "step":
 		if p.State != playbackPaused {

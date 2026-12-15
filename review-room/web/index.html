@@ -98,7 +98,8 @@
       </div>
       <div class="video-stage" id="videoStage">
         <video hidden playsinline preload="auto" id="player" src="/silence.wav"></video>
-        <canvas id="brushCanvas" aria-hidden="true"></canvas>
+        <canvas id="brushCanvas" aria-hidden="true" hidden></canvas>
+        <canvas id="laserCanvas" aria-hidden="true" hidden></canvas>
         <div id="emptyStage">
           <div id="team" role="group" aria-label="房间成员">
             <button id="inviteSeat" aria-label="邀请新成员" aria-haspopup="dialog">
@@ -156,8 +157,9 @@
             <button id="stepForward" aria-label="下一帧" title="下一帧 (→)"><i data-icon="stepNext"></i></button>
             <button id="nextClip" aria-label="下一段" title="全员切到下一段"><i data-icon="next"></i></button>
           </div>
-          <div class="controls brush-toolbar" role="group" aria-label="精细复盘与暂停帧画笔">
+          <div class="controls brush-toolbar" role="group" aria-label="精细复盘、激光笔与暂停帧画笔">
             <button id="analysisToggle" aria-label="精细复盘" aria-expanded="false" aria-controls="analysisTools filmstrip" title="展开帧号、缩略图和倍速工具"><i data-icon="strip"></i><span>精细复盘</span></button>
+            <button id="laserToggle" aria-label="激光笔" title="开关激光笔 (P)" aria-pressed="false" disabled><i data-icon="laser"></i><span>激光笔</span></button>
             <button id="brushToggle" aria-label="画笔" title="暂停时开启画笔 (B)" aria-pressed="false" disabled><i data-icon="brush"></i><span>画笔</span></button>
             <button id="brushUndo" aria-label="撤销我的上一笔" title="撤销我的上一笔 (Ctrl / ⌘ + Z)" disabled><i data-icon="undo"></i></button>
             <button id="brushClear" aria-label="清空所有人的画笔" title="清空所有人的画笔" disabled><i data-icon="eraser"></i></button>
@@ -181,6 +183,7 @@
             </div>
           </div>
         </div>
+        <div id="shortcutHints" class="shortcut-hints" aria-label="常用快捷键"></div>
       </div>
     </section>
     <aside class="review-sidebar" id="queue" aria-labelledby="queueTitle" hidden>

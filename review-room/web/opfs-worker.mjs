@@ -216,6 +216,7 @@ self.onmessage = async ({data}) => {
     const pipeline = await initialized;
     switch (data.type) {
       case "state":
+        if (Number.isInteger(data.limit)) pipeline.setConcurrency(data.limit);
         pipeline.update(data.clips, new Set(data.localIds), data);
         break;
       case "retry":

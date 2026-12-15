@@ -3,6 +3,7 @@ import {test} from "node:test";
 import {openAsBlob} from "node:fs";
 import {frameRateFromSampleTimes, videoTrackInfo} from "../web/media-preflight.mjs";
 import {createPlaybackSync, formatTime} from "../web/playback.mjs";
+import {mountFilmstrip} from "../web/filmstrip.mjs";
 
 function fixture() {
   let now = 1100;
@@ -154,4 +155,329 @@ test("precision tools distinguish consecutive 144 fps frames and carry rounded m
   assert.equal(formatTime(2 / 144, true), "0:00.014");
   assert.equal(formatTime(59.9999, true), "1:00.000");
   assert.equal(formatTime(1 / 144), "0:00.00");
+});
+
+function trackedFixture({quantize = v => v, onPlayError = assert.fail} = {}) {
+  let now = 1100;
+  let currentTime = 0;
+  const seeks = [];
+  let playCalls = 0;
+  const player = {
+    paused: true,
+    seeking: false,
+    duration: 10,
+    playbackRate: 1,
+    get currentTime() { return currentTime; },
+    set currentTime(value) {
+      seeks.push(value);
+      currentTime = quantize(value);
+    },
+    play() {
+      playCalls++;
+      this.paused = false;
+      return Promise.resolve();
+    },
+    pause() { this.paused = true; },
+  };
+  const sync = createPlaybackSync({player, now: () => now, onPlayError});
+  const playing = {
+    clipId: "a", state: "playing", mediaTime: 2, playbackRate: 1,
+    serverTime: 5050, version: 1, frameVersion: 1, action: "force_play",
+  };
+  return {
+    player, sync, playing, seeks,
+    setCurrentTimeRaw(v) { currentTime = v; },
+    get playCalls() { return playCalls; },
+    fastForward: ms => { now += ms; },
+  };
+}
+
+test("initiator local pause freezes immediately, ignores in-flight heartbeats, and skips seek on matching echo", () => {
+  const f = trackedFixture();
+  f.sync.update(f.playing);
+  f.sync.calibrate({clientTime: 1000, serverTime: 5050});
+  f.sync.sourceReady("a");
+  assert.equal(f.player.paused, false);
+
+  f.setCurrentTimeRaw(2.134567);
+  f.seeks.length = 0;
+  const playsBefore = f.playCalls;
+
+  const payload = f.sync.pauseLocally();
+  assert.equal(f.player.paused, true);
+  assert.equal(f.sync.pausePending, true);
+  assert.deepEqual(payload, {mediaTime: 2.134567, frameVersion: 1});
+  assert.equal(f.sync.targetTime(f.player.duration), 2.134567);
+  assert.equal(f.seeks.length, 0);
+
+  // In-flight playing heartbeat and improved clock sample during RTT must not unpause or seek.
+  f.fastForward(60);
+  f.sync.update(f.playing, {heartbeat: true});
+  f.sync.calibrate({clientTime: 1140, serverTime: 5150});
+  assert.equal(f.player.paused, true);
+  assert.equal(f.playCalls, playsBefore);
+  assert.equal(f.seeks.length, 0);
+
+  // Matching pause echo from server resolves pending pause with zero seeks.
+  const echoed = {...f.playing, version: 2, state: "paused", mediaTime: 2.134567, action: "pause"};
+  f.sync.update(echoed);
+  assert.equal(f.sync.pausePending, false);
+  assert.equal(f.player.paused, true);
+  assert.equal(f.player.currentTime, 2.134567);
+  assert.equal(f.seeks.length, 0);
+
+  // Frame stepping after local pause still seeks cleanly by one frame.
+  const stepped = 2.134567 + 1 / 30;
+  f.sync.update({...echoed, version: 3, frameVersion: 2, action: "step", mediaTime: stepped});
+  assert.equal(f.seeks.length, 1);
+  assert(Math.abs(f.player.currentTime - stepped) < 3e-6);
+});
+
+test("initiator local pause converges via seek if server settles on a different frame, and peers converge on pause", () => {
+  const initiator = trackedFixture();
+  initiator.sync.update(initiator.playing);
+  initiator.sync.calibrate({clientTime: 1000, serverTime: 5050});
+  initiator.sync.sourceReady("a");
+  initiator.setCurrentTimeRaw(2.134567);
+  initiator.seeks.length = 0;
+
+  initiator.sync.pauseLocally();
+  const winner = {...initiator.playing, version: 2, state: "paused", mediaTime: 2.08, action: "pause"};
+  initiator.sync.update(winner);
+  assert.equal(initiator.sync.pausePending, false);
+  assert.equal(initiator.seeks.length, 1);
+  assert(Math.abs(initiator.player.currentTime - 2.08) < 3e-6);
+
+  // A subsequent redundant pause snapshot at the same settled frame does not seek again.
+  initiator.sync.update({...winner, version: 3, action: "pause"});
+  assert.equal(initiator.seeks.length, 1);
+
+  // A peer playing slightly ahead converges directly to the authoritative paused frame.
+  const peer = trackedFixture();
+  peer.sync.update(peer.playing);
+  peer.sync.calibrate({clientTime: 1000, serverTime: 5050});
+  peer.sync.sourceReady("a");
+  peer.setCurrentTimeRaw(2.22);
+  peer.seeks.length = 0;
+  peer.sync.update(winner);
+  assert.equal(peer.player.paused, true);
+  assert.equal(peer.seeks.length, 1);
+  assert(Math.abs(peer.player.currentTime - 2.08) < 3e-6);
+});
+
+test("local pause omits mediaTime when media is unready, seeking, or autoplay-blocked", async () => {
+  // Unready player (before sourceReady)
+  const unready = trackedFixture();
+  unready.sync.update(unready.playing);
+  assert.deepEqual(unready.sync.pauseLocally(), {});
+
+  // Actively seeking player
+  const seeking = trackedFixture();
+  seeking.sync.update(seeking.playing);
+  seeking.sync.calibrate({clientTime: 1000, serverTime: 5050});
+  seeking.sync.sourceReady("a");
+  seeking.player.seeking = true;
+  assert.deepEqual(seeking.sync.pauseLocally(), {});
+  assert.equal(seeking.player.paused, true);
+
+  // Autoplay-blocked player (play rejected)
+  let blockedErrors = 0;
+  const blocked = trackedFixture({onPlayError: () => { blockedErrors++; }});
+  blocked.player.play = () => Promise.reject(Object.assign(new Error("blocked"), {name: "NotAllowedError"}));
+  blocked.sync.update(blocked.playing);
+  blocked.sync.calibrate({clientTime: 1000, serverTime: 5050});
+  blocked.sync.sourceReady("a");
+  await Promise.resolve();
+  assert.equal(blockedErrors, 1);
+  assert.deepEqual(blocked.sync.pauseLocally(), {});
+});
+
+test("paused heartbeats, clock calibrations, and rate changes do not re-seek even when decoder quantizes currentTime", () => {
+  // Simulate a decoder that quantizes currentTime to 10us boundaries (> MICROSECOND).
+  const f = trackedFixture({quantize: v => Math.floor(v * 1e5) / 1e5});
+  f.sync.calibrate({clientTime: 1000, serverTime: 5050});
+  f.sync.sourceReady("a");
+
+  const paused = {...f.playing, version: 2, state: "paused", mediaTime: 2 / 30, action: "pause"};
+  f.sync.update(paused);
+  assert.equal(f.seeks.length, 1);
+  const settledTime = f.player.currentTime;
+
+  // Periodic heartbeats, lower-RTT clock calibrations, and rate changes must be strict seek no-ops.
+  f.fastForward(3000);
+  f.sync.update(paused, {heartbeat: true});
+  f.fastForward(3000);
+  f.sync.update(paused, {heartbeat: true});
+  f.sync.calibrate({clientTime: 7090, serverTime: 11095});
+  f.sync.update({...paused, version: 3, action: "set_rate", playbackRate: 0.5});
+  assert.equal(f.seeks.length, 1);
+  assert.equal(f.player.currentTime, settledTime);
+  assert.equal(f.player.playbackRate, 0.5);
+
+  // Also verify no re-seek on heartbeats right after an initiator local pause (no +2us offset).
+  f.sync.update({...paused, version: 4, state: "playing", mediaTime: 1, action: "play"});
+  f.setCurrentTimeRaw(1.5);
+  f.seeks.length = 0;
+  f.sync.pauseLocally();
+  const echoed = {...paused, version: 5, state: "paused", mediaTime: 1.5, action: "pause"};
+  f.sync.update(echoed);
+  f.sync.update(echoed, {heartbeat: true});
+  f.sync.update({...echoed, version: 6, action: "set_rate", playbackRate: 1});
+  assert.equal(f.seeks.length, 0);
+  assert.equal(f.player.currentTime, 1.5);
+
+  // Explicit step and seek still take effect.
+  f.sync.update({...echoed, version: 7, frameVersion: 3, action: "step", mediaTime: 1.5 + 1 / 30});
+  assert.equal(f.seeks.length, 1);
+  f.sync.update({...echoed, version: 8, frameVersion: 4, action: "seek", mediaTime: 3.0});
+  assert.equal(f.seeks.length, 2);
+});
+
+function filmstripFixture() {
+  const player = new EventTarget();
+  player.src = "blob:https://example.test/clip-1";
+  player.hidden = false;
+  player.seeking = false;
+
+  const children = [];
+  const strip = {
+    hidden: true,
+    get childElementCount() { return children.length; },
+    append(node) { children.push(node); },
+    replaceChildren() { children.length = 0; },
+  };
+  const status = {textContent: ""};
+
+  let nextTimerId = 1;
+  const timers = new Map();
+  const yields = [];
+  const videos = [];
+
+  const frames = mountFilmstrip(player, {
+    strip,
+    status,
+    settleDelayMs: 180,
+    setTimeout(fn, ms) {
+      const id = nextTimerId++;
+      timers.set(id, {fn, ms});
+      return id;
+    },
+    clearTimeout(id) { timers.delete(id); },
+    yieldFrame(fn) {
+      const entry = {fn, cancelled: false};
+      yields.push(entry);
+      return () => { entry.cancelled = true; };
+    },
+    createElement(tag) {
+      if (tag === "video") {
+        const seeks = [];
+        const video = {
+          muted: false,
+          preload: "",
+          duration: 14,
+          videoWidth: 1920,
+          videoHeight: 1080,
+          _src: "",
+          loaded: false,
+          seeks,
+          get src() { return this._src; },
+          set src(value) { this._src = value; },
+          get currentTime() { return seeks.at(-1) ?? 0; },
+          set currentTime(value) { seeks.push(value); },
+          removeAttribute(attr) { if (attr === "src") this._src = ""; },
+          load() { this.loaded = true; },
+        };
+        videos.push(video);
+        return video;
+      }
+      if (tag === "canvas") {
+        return {
+          width: 0,
+          height: 0,
+          getContext() { return {drawImage() {}}; },
+        };
+      }
+      throw new Error("unexpected tag " + tag);
+    },
+  });
+
+  function flushTimers(msFilter) {
+    for (const [id, entry] of [...timers]) {
+      if (msFilter === undefined || entry.ms === msFilter) {
+        timers.delete(id);
+        entry.fn();
+      }
+    }
+  }
+  function flushYields() {
+    while (yields.length) {
+      const entry = yields.shift();
+      if (!entry.cancelled) entry.fn();
+    }
+  }
+  return {player, strip, children, status, frames, videos, timers, yields, flushTimers, flushYields};
+}
+
+test("filmstrip defers hidden decoder past pause settle and cancels cleanly if playback resumes", () => {
+  const f = filmstripFixture();
+  f.frames.update(true, false);
+  assert.equal(f.videos.length, 0, "must not spawn hidden decoder synchronously on pause");
+
+  // Repeated paused updates (e.g. heartbeats) must not reset or duplicate the pending start.
+  const timerCount = f.timers.size;
+  f.frames.update(true, false);
+  assert.equal(f.timers.size, timerCount);
+  assert.equal(f.videos.length, 0);
+
+  // Resuming playback before the settle window cancels extraction with zero decoder allocations.
+  f.frames.update(true, true);
+  f.flushTimers();
+  assert.equal(f.videos.length, 0);
+  assert.equal(f.status.textContent, "暂停后加载缩略图");
+});
+
+test("filmstrip waits for main player seeked, uses metadata preload, yields between frames, and defers during steps", () => {
+  const f = filmstripFixture();
+  f.player.seeking = true;
+  f.frames.update(true, false);
+  f.flushTimers();
+  assert.equal(f.videos.length, 0, "must wait while main player is still seeking on pause");
+
+  // Main player finishes its pause seek; after settle delay, hidden decoder starts with metadata preload.
+  f.player.seeking = false;
+  f.player.dispatchEvent(new Event("seeked"));
+  assert.equal(f.videos.length, 0, "must still wait settle delay after main seeked");
+  f.flushTimers(180);
+  assert.equal(f.videos.length, 1);
+  const hv = f.videos[0];
+  assert.equal(hv.preload, "metadata");
+  assert.equal(hv.src, f.player.src);
+
+  // Metadata loads -> first frame seek starts; onseeked yields before requesting frame 2.
+  hv.onloadedmetadata();
+  assert.equal(hv.seeks.length, 1);
+  hv.onseeked();
+  assert.equal(f.children.length, 1);
+  assert.equal(hv.seeks.length, 1, "must yield before starting the next hidden seek");
+
+  // Main player starts a frame step while hidden video is yielding -> hidden seek must wait until seeked.
+  f.player.seeking = true;
+  f.player.dispatchEvent(new Event("seeking"));
+  f.flushYields();
+  assert.equal(hv.seeks.length, 1, "must defer hidden seek while main player is stepping");
+
+  f.player.seeking = false;
+  f.player.dispatchEvent(new Event("seeked"));
+  f.flushYields();
+  assert.equal(hv.seeks.length, 2);
+
+  // Finish remaining frames cleanly and verify decoder cleanup.
+  while (f.children.length < 14) {
+    hv.onseeked();
+    f.flushYields();
+  }
+  assert.equal(f.children.length, 14);
+  assert.equal(f.status.textContent, "");
+  assert.equal(hv.src, "");
+  assert.equal(hv.loaded, true);
 });

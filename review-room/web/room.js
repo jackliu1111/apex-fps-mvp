@@ -2,6 +2,7 @@ import {parseInvitation} from "./invitation.mjs";
 import {mountClips} from "./clips.mjs";
 import {mountPlayback} from "./playback-controls.mjs";
 import {mountBrush} from "./brush.mjs";
+import {mountLaser} from "./laser.mjs";
 import {mountPreview} from "./preview.mjs";
 import {motionEnabled} from "./flow.js";
 
@@ -292,6 +293,12 @@ const playback = mountPlayback({
 });
 const brush = mountBrush({
   player: byId("player"), send, localClip: () => clips?.readyClip, memberId: () => session?.member,
+  onEnable: () => laser.disable(),
+  pausePending: () => playback.pausePending,
+});
+const laser = mountLaser({
+  player: byId("player"), send, localClip: () => clips?.readyClip, memberId: () => session?.member,
+  onEnable: () => brush.disable(),
 });
 
 function connect() {
@@ -317,6 +324,7 @@ function connect() {
       clips?.onMessage(state);
       playback.onMessage(state);
       brush.onMessage(state);
+      laser.onMessage(state);
       return;
     }
     retryDelay = 400;
@@ -330,6 +338,7 @@ function connect() {
     playback.updateSnapshot(state);
     clips.update(state);
     brush.updateSnapshot(state);
+    laser.updateSnapshot(state);
   };
   ws.onclose = ({code}) => {
     // While leaving, the server ends this socket with 4001; don't flash the re-entry form.
@@ -337,6 +346,7 @@ function connect() {
     clips?.stop();
     playback.disconnect();
     brush.disconnect();
+    laser.disconnect();
     if ([CLOSE_REPLACED, CLOSE_ENDED, CLOSE_EXPIRED].includes(code)) {
       removeStorage(sessionStorage, storageKey());
       clips?.dispose(code !== CLOSE_REPLACED);
@@ -499,6 +509,7 @@ byId("leave").onclick = async () => {
     await Promise.race([Promise.allSettled(transitions), new Promise(resolve => setTimeout(resolve, 320))]);
   }
   brush.disconnect();
+  laser.disconnect();
   playback.clearRoom();
   status.textContent = "正在清理本地缓存…";
   await clips?.dispose();
