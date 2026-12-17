@@ -23,10 +23,12 @@ async function observe() {
     let id;
     function sample() {
       const entry = document.querySelector("#entry");
+      const wipe = document.querySelector("#wipe-canvas");
       const seats = document.querySelectorAll("#team>div");
       frames.push({
         stable: !first || (seats[0] === first && avatar === document.querySelector("#avatars>span")),
         entry: entry.hidden ? 0 : Number(getComputedStyle(entry).opacity),
+        wipeActive: Boolean(wipe && wipe.classList.contains("is-active")),
         x: seats[0]?.getBoundingClientRect().left,
         alpha: seats[1] ? Number(getComputedStyle(seats[1]).opacity) : 0,
       });
@@ -80,10 +82,21 @@ try {
   await host.waitForSelector("#team>div");
   await host.waitForSelector("#entry", {state:"hidden"});
   const frames = await host.evaluate(() => window.stopObserving());
-  assert(frames.some(f => f.entry > .05 && f.entry < .95), "entry fades into the room");
+  const uiMode = await host.evaluate(() => document.documentElement.dataset.ui);
+  if (uiMode === "raster") {
+    assert(frames.some(f => f.wipeActive), "raster entry transitions via pixel wipe");
+  } else {
+    assert(frames.some(f => f.entry > .05 && f.entry < .95), "entry fades into the room");
+  }
   assert(await host.locator("#preview").evaluate(v => v.paused));
   assert.equal(await host.textContent("#queueCount"), "0");
-  assert.equal(await host.locator("#room").evaluate(el => getComputedStyle(el).backgroundColor), paper);
+  const roomBg = await host.locator("#room").evaluate(el => getComputedStyle(el).backgroundColor);
+  if (uiMode === "raster") {
+    assert.equal(paper, "rgb(243, 172, 240)", "raster lobby uses sodium surface");
+    assert.equal(roomBg, "rgb(10, 10, 10)", "raster room uses ink dark surface");
+  } else {
+    assert.equal(roomBg, paper);
+  }
   assert(await host.isHidden("#flow"));
   assert(await host.isHidden("#motion"));
   await host.click("#inviteSeat");

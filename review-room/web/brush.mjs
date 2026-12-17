@@ -5,7 +5,7 @@ const POINT_BATCH = 32;
 const byId = id => document.getElementById(id);
 const sameStroke = (a, b) => a?.id === b?.id && a?.memberId === b?.memberId;
 
-export function mountBrush({player, localClip, memberId, send, onEnable, pausePending}) {
+export function mountBrush({player, localClip, memberId, send, onEnable, onActiveChange, pausePending}) {
   const canvas = byId("brushCanvas");
   const toggle = byId("brushToggle");
   const undo = byId("brushUndo");
@@ -78,20 +78,33 @@ export function mountBrush({player, localClip, memberId, send, onEnable, pausePe
     if (!rect) return;
     rect.left -= box.left;
     rect.top -= box.top;
+    const raster = document.documentElement.dataset.ui === "raster";
     context.save();
     context.beginPath();
     context.rect(rect.left, rect.top, rect.width, rect.height);
     context.clip();
-    context.lineWidth = 3;
-    context.lineCap = context.lineJoin = "round";
-    for (const {color, points} of visible) {
+    context.lineWidth = raster ? Math.max(3, rect.width * 0.004) : 3;
+    context.lineCap = raster ? "square" : "round";
+    context.lineJoin = raster ? "miter" : "round";
+    for (const stroke of visible) {
+      const {color, points} = stroke;
       if (!points?.length) continue;
       const first = projectPoint(rect, points[0]);
+      context.save();
+      if (raster) {
+        context.shadowColor = "rgba(10, 10, 10, 0.85)";
+        context.shadowBlur = 4;
+      }
       context.beginPath();
       if (points.length === 1) {
         context.fillStyle = color;
-        context.arc(first.x, first.y, 1.5, 0, Math.PI * 2);
-        context.fill();
+        if (raster) {
+          context.fillRect(first.x - 2, first.y - 2, 4, 4);
+        } else {
+          context.arc(first.x, first.y, 1.5, 0, Math.PI * 2);
+          context.fill();
+        }
+        context.restore();
         continue;
       }
       context.strokeStyle = color;
@@ -101,6 +114,24 @@ export function mountBrush({player, localClip, memberId, send, onEnable, pausePe
         context.lineTo(point.x, point.y);
       }
       context.stroke();
+      if (raster && points.length >= 2) {
+        const author = members.find(m => m.id === stroke.memberId)?.name;
+        if (author) {
+          const chars = Array.from(author);
+          const label = chars.length > 10 ? chars.slice(0, 10).join("") + "…" : author;
+          context.shadowBlur = 0;
+          context.font = '700 11px "Inter Tight", system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif';
+          const tw = Math.ceil(context.measureText(label).width) + 10;
+          const bx = Math.max(rect.left + 4, Math.min(rect.left + rect.width - tw - 4, first.x));
+          const by = Math.max(rect.top + 4, first.y - 20);
+          context.fillStyle = color;
+          context.fillRect(bx, by, tw, 17);
+          context.fillStyle = "#0A0A0A";
+          context.textBaseline = "middle";
+          context.fillText(label, bx + 5, by + 9);
+        }
+      }
+      context.restore();
     }
     context.restore();
   }
@@ -118,6 +149,7 @@ export function mountBrush({player, localClip, memberId, send, onEnable, pausePe
     clear.disabled = !available || strokes.length === 0;
     toggle.setAttribute("aria-pressed", String(enabled && canToggle));
     canvas.dataset.active = String(enabled && available);
+    onActiveChange?.(enabled && available);
     if (needsCanvas()) {
       canvas.hidden = false;
       redraw();
@@ -235,6 +267,7 @@ export function mountBrush({player, localClip, memberId, send, onEnable, pausePe
   observer.observe(player);
   if (canvas.parentElement) observer.observe(canvas.parentElement);
   window.addEventListener("resize", controls);
+  window.addEventListener("review-ui-change", controls);
   document.addEventListener("fullscreenchange", controls);
   function watchDpr() {
     window.matchMedia?.(`(resolution: ${window.devicePixelRatio || 1}dppx)`)

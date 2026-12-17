@@ -1,0 +1,1751 @@
+/* ==========================================================================
+   RASTER/27 Swiss Grid × Pixel Brutalism Theme for Apex Local Cut review-room
+   All theme overrides are scoped under html[data-ui="raster"] so Classic mode
+   (html[data-ui="classic"]) remains completely untouched for gray-release A/B.
+   ========================================================================== */
+
+/* ---- Shared Classic + Raster Mode Toggle Controls ---- */
+.ui-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+#uiModeToggle,
+#rasterMotionToggle {
+  min-height: 30px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+html:not([data-ui="raster"]) .raster-only {
+  display: none !important;
+}
+
+html[data-ui="classic"] #uiModeToggle {
+  border: 1px solid var(--line);
+  background: var(--control);
+  color: var(--text);
+}
+
+html[data-ui="classic"] #uiModeToggle:hover {
+  background: var(--hover);
+}
+
+@media (max-width: 960px) {
+  .topbar:has(#crew:not([hidden])) #rasterMotionToggle {
+    display: none !important;
+  }
+}
+
+@media (max-width: 720px) {
+  #rasterMotionToggle {
+    display: none !important;
+  }
+}
+
+@media (max-width: 540px) {
+  #uiModeToggle {
+    padding: 4px 7px;
+    font-size: 11px;
+  }
+}
+
+@media (max-width: 460px) {
+  .topbar:has(#crew:not([hidden])) .ui-controls {
+    display: none !important;
+  }
+}
+
+/* ==========================================================================
+   RASTER/27 DESIGN TOKENS & GLOBAL DISCIPLINE
+   ========================================================================== */
+html[data-ui="raster"] {
+  --r-sodium: #F3ACF0;
+  --r-ink: #0A0A0A;
+  --r-ink-elev: #141417;
+  --r-ink-panel: #1A1A1F;
+  --r-paper: #FFFFFF;
+  --r-paper-muted: #F4F4F6;
+
+  --r-blue: #2370E8;
+  --r-pink: #D873B3;
+  --r-green: #2BA676;
+  --r-lavender: #A98BF7;
+  --r-coral: #FF5A5A;
+  --r-mint: #22C98A;
+
+  --r-font-sans: "Inter Tight", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --r-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --header: 58px;
+  --gutter: clamp(16px, 2.2vw, 28px);
+
+  /* Default surface = sodium (Lobby / Entry) */
+  color-scheme: light;
+  --bg: var(--r-sodium);
+  --panel: var(--r-paper);
+  --line: var(--r-ink);
+  --rule-subtle: rgba(10, 10, 10, 0.24);
+  --control: rgba(10, 10, 10, 0.06);
+  --hover: rgba(10, 10, 10, 0.12);
+  --border: var(--r-ink);
+  --text: var(--r-ink);
+  --muted: rgba(10, 10, 10, 0.72);
+  --ink: var(--r-ink);
+  --on-ink: var(--r-sodium);
+  --accent: var(--r-blue);
+  --wash: rgba(35, 112, 232, 0.14);
+  --focus: var(--r-ink);
+  --drop-bg: rgba(35, 112, 232, 0.88);
+  --green: var(--r-green);
+  --warning: #b45309;
+  --error: #b91c1c;
+  --cursor: var(--r-sodium);
+
+  font-family: var(--r-font-sans);
+  background: var(--bg);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+html[data-ui="raster"] body[data-surface="ink"] {
+  color-scheme: dark;
+  --bg: var(--r-ink);
+  --panel: var(--r-ink-elev);
+  --line: rgba(243, 172, 240, 0.34);
+  --rule-subtle: rgba(255, 255, 255, 0.14);
+  --control: var(--r-ink);
+  --hover: rgba(243, 172, 240, 0.12);
+  --border: rgba(255, 255, 255, 0.24);
+  --text: var(--r-paper);
+  --muted: rgba(255, 255, 255, 0.68);
+  --ink: var(--r-sodium);
+  --on-ink: var(--r-ink);
+  --accent: var(--r-sodium);
+  --wash: rgba(243, 172, 240, 0.16);
+  --focus: var(--r-sodium);
+  --drop-bg: rgba(35, 112, 232, 0.88);
+  --green: var(--r-mint);
+  --warning: #f59e0b;
+  --error: var(--r-coral);
+  --cursor: var(--r-sodium);
+  background: var(--r-ink);
+  color: var(--r-paper);
+}
+
+/* Strict 0px brutalist geometry */
+html[data-ui="raster"] *,
+html[data-ui="raster"] *::before,
+html[data-ui="raster"] *::after {
+  border-radius: 0 !important;
+}
+
+html[data-ui="raster"] body {
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--r-font-sans);
+  overflow-x: hidden;
+}
+
+html[data-ui="raster"] .mono,
+html[data-ui="raster"] #playbackTime,
+html[data-ui="raster"] #frameNumber,
+html[data-ui="raster"] #frameStepHint,
+html[data-ui="raster"] #previewClock,
+html[data-ui="raster"] #count,
+html[data-ui="raster"] #queueCount,
+html[data-ui="raster"] #clipCount,
+html[data-ui="raster"] #transferSpeed,
+html[data-ui="raster"] #latency,
+html[data-ui="raster"] #playbackRate,
+html[data-ui="raster"] #receivePercent,
+html[data-ui="raster"] #receiveBytes,
+html[data-ui="raster"] #receiveETA,
+html[data-ui="raster"] #sharePass {
+  font-family: var(--r-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "zero" 1;
+}
+
+html[data-ui="raster"] :focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+
+/* Global kinetic canvases */
+#trail-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 35;
+}
+
+#wipe-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 200;
+  display: none;
+}
+
+#wipe-canvas.is-active {
+  display: block;
+}
+
+/* Stepped reveals & reduced motion */
+@keyframes rasterRevealTextClip {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
+html[data-ui="raster"].motion-on .reveal-text.is-pending {
+  opacity: 0;
+}
+
+html[data-ui="raster"].motion-on .reveal-text.is-shown {
+  opacity: 1;
+  animation: rasterRevealTextClip 320ms steps(8) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="raster"] * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ==========================================================================
+   BUTTONS & ELECTRIC-BLUE STEPPED WIPE
+   ========================================================================== */
+html[data-ui="raster"] button,
+html[data-ui="raster"] select {
+  box-shadow: none;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--text);
+  font-weight: 600;
+}
+
+html[data-ui="raster"] button:hover:not(:disabled),
+html[data-ui="raster"] select:hover:not(:disabled) {
+  background: var(--hover);
+}
+
+html[data-ui="raster"] button.subtle,
+html[data-ui="raster"] .controls button:not(.primary) {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+html[data-ui="raster"] button.subtle:hover:not(:disabled),
+html[data-ui="raster"] .controls button:not(.primary):hover:not(:disabled) {
+  border-color: var(--line);
+  background: var(--hover);
+  color: var(--text);
+}
+
+/* Primary Electric-Blue Stepped Wipe Buttons (works on bare text nodes & children) */
+html[data-ui="raster"] :is(button.primary, #inviteButton, #submit, #arrangeMove) {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  z-index: 0;
+  background: var(--ink);
+  color: var(--on-ink);
+  border: 1px solid var(--ink);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] :is(button.primary, #inviteButton, #submit, #arrangeMove)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background-color: var(--r-blue);
+  transform: scaleX(0);
+  transform-origin: left center;
+  z-index: -1;
+}
+
+html[data-ui="raster"].motion-on :is(button.primary, #inviteButton, #submit, #arrangeMove):not(:disabled):hover::before {
+  transform: scaleX(1);
+  transition: transform 220ms steps(6);
+}
+
+html[data-ui="raster"]:not(.motion-on) :is(button.primary, #inviteButton, #submit, #arrangeMove):not(:disabled):hover::before {
+  transform: scaleX(1);
+}
+
+html[data-ui="raster"] :is(button.primary, #inviteButton, #submit, #arrangeMove):not(:disabled):hover {
+  background: var(--ink);
+  color: var(--r-paper);
+  border-color: var(--r-blue);
+}
+
+/* ==========================================================================
+   TOPBAR
+   ========================================================================== */
+html[data-ui="raster"] .topbar {
+  height: var(--header);
+  padding: 0 var(--gutter);
+  gap: 14px;
+  background: var(--bg);
+  border-bottom: 1px solid var(--line);
+}
+
+@media (max-width: 900px) {
+  html[data-ui="raster"] .topbar {
+    padding: 0 12px;
+    gap: 8px;
+  }
+}
+
+@media (max-width: 540px) {
+  html[data-ui="raster"] .topbar {
+    padding: 0 8px;
+    gap: 4px;
+  }
+  html[data-ui="raster"] #roster,
+  html[data-ui="raster"] #inviteButton,
+  html[data-ui="raster"] #leave,
+  html[data-ui="raster"] body[data-surface="ink"] .room-actions button {
+    padding: 4px 6px;
+  }
+}
+
+@media (max-width: 360px) {
+  html[data-ui="raster"] #roster,
+  html[data-ui="raster"] #leave {
+    padding: 4px;
+  }
+}
+
+html[data-ui="raster"] .brand img,
+html[data-ui="raster"] .brand .brand-text {
+  display: none;
+}
+
+html[data-ui="raster"] .brand {
+  min-height: 36px;
+}
+
+html[data-ui="raster"] .brand-pixel-logo {
+  display: block;
+  height: 17px;
+  width: auto;
+  color: var(--text);
+}
+
+html[data-ui="raster"] body[data-surface="ink"] .brand-pixel-logo {
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .section-name {
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .back {
+  position: relative;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  padding: 4px 2px;
+}
+
+html[data-ui="raster"] .back::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: currentColor;
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+html[data-ui="raster"].motion-on .back:hover::after {
+  transform: scaleX(1);
+  transition: transform 180ms steps(6);
+}
+
+html[data-ui="raster"]:not(.motion-on) .back:hover::after {
+  transform: scaleX(1);
+}
+
+html[data-ui="raster"] #uiModeToggle,
+html[data-ui="raster"] #rasterMotionToggle {
+  border: 1px solid var(--line);
+  color: var(--text);
+  background: transparent;
+  font-family: var(--r-font-mono);
+}
+
+html[data-ui="raster"] #uiModeToggle:hover,
+html[data-ui="raster"] #rasterMotionToggle:hover {
+  background: var(--ink);
+  color: var(--on-ink);
+  border-color: var(--ink);
+}
+
+html[data-ui="raster"] #rasterMotionToggle[aria-pressed="false"] {
+  opacity: 0.65;
+}
+
+/* Room Topbar Actions */
+html[data-ui="raster"] body[data-surface="ink"] .room-actions {
+  padding: 0;
+  gap: 6px;
+  background: transparent;
+}
+
+html[data-ui="raster"] body[data-surface="ink"] .room-actions button {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--r-paper);
+  min-height: 32px;
+  padding: 4px 10px;
+}
+
+html[data-ui="raster"] body[data-surface="ink"] .room-actions #queueToggle[aria-expanded="true"] {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-color: var(--r-sodium);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] body[data-surface="ink"] .room-actions #queueToggle[aria-expanded="true"] #queueCount {
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] body[data-surface="ink"] .room-actions #addClips:hover:not(:disabled) {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] #roster {
+  border: 1px solid var(--line);
+  padding: 2px 10px 2px 6px;
+  min-height: 32px;
+  color: var(--text);
+}
+
+html[data-ui="raster"] #roster:hover {
+  border-color: var(--r-sodium);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .avatar {
+  border: 1px solid var(--r-ink);
+  color: var(--r-ink);
+  font-size: 12px;
+  width: 24px;
+  height: 24px;
+}
+
+html[data-ui="raster"] #inviteButton {
+  min-height: 32px;
+  padding: 4px 12px;
+}
+
+html[data-ui="raster"] #leave {
+  min-height: 32px;
+  padding: 4px 8px;
+}
+
+html[data-ui="raster"] #routeAlert {
+  color: var(--r-coral);
+  font-family: var(--r-font-mono);
+}
+
+/* ==========================================================================
+   ENTRY / LOBBY (Sodium + Paper Editorial Grid)
+   ========================================================================== */
+html[data-ui="raster"] #entry {
+  width: min(94vw, 1420px);
+  margin: 0 auto;
+  padding: 20px 0 64px;
+  min-height: calc(100svh - var(--header));
+  display: grid;
+  grid-template-columns: minmax(0, 7fr) minmax(360px, 5fr);
+  gap: 28px 32px;
+  align-items: start;
+}
+
+html[data-ui="raster"] .raster-entry-header {
+  grid-column: 1 / -1;
+}
+
+html[data-ui="raster"] .entry-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--r-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+html[data-ui="raster"] .entry-hero-block {
+  padding: 20px 0 18px;
+  border-bottom: 2px solid var(--r-ink);
+}
+
+html[data-ui="raster"] #hero-canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 31 / 12;
+  cursor: pointer;
+}
+
+@media (min-width: 768px) {
+  html[data-ui="raster"] #hero-canvas {
+    aspect-ratio: 44 / 8;
+  }
+}
+
+html[data-ui="raster"] .hero-sub-bar {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+}
+
+html[data-ui="raster"] .hero-cycle-note {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+html[data-ui="raster"] .t-micro {
+  font-size: 12px;
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .t-small {
+  font-size: 13px;
+  font-weight: 500;
+}
+
+html[data-ui="raster"] .t-h2 {
+  font-size: clamp(1.3rem, 1.05rem + 1vw, 1.85rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.025em;
+}
+
+html[data-ui="raster"] .entry-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: 1px solid var(--r-ink);
+}
+
+@media (min-width: 768px) {
+  html[data-ui="raster"] .entry-kpi-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+html[data-ui="raster"] .entry-kpi-cell {
+  padding: 14px 14px 14px 0;
+  border-right: 1px solid var(--r-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+html[data-ui="raster"] .entry-kpi-cell:nth-child(even) {
+  padding-left: 14px;
+}
+
+@media (max-width: 767px) {
+  html[data-ui="raster"] .entry-kpi-cell:nth-child(even) {
+    border-right: 0;
+  }
+  html[data-ui="raster"] .entry-kpi-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--r-ink);
+  }
+}
+
+@media (min-width: 768px) {
+  html[data-ui="raster"] .entry-kpi-cell {
+    padding: 14px;
+  }
+  html[data-ui="raster"] .entry-kpi-cell:first-child {
+    padding-left: 0;
+  }
+  html[data-ui="raster"] .entry-kpi-cell:last-child {
+    border-right: 0;
+    padding-right: 0;
+  }
+}
+
+html[data-ui="raster"] .kpi-pixel-svg {
+  display: block;
+  height: 20px;
+  width: auto;
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .kpi-label {
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+/* Entry Left: Real Interactive Tour */
+html[data-ui="raster"] .cover {
+  width: 100%;
+  justify-self: stretch;
+}
+
+html[data-ui="raster"] .cover-copy h1 {
+  font-size: clamp(26px, 2.3vw, 38px);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+}
+
+html[data-ui="raster"] .cover-copy p {
+  font-size: 15px;
+  color: var(--muted);
+  margin: 10px 0 18px;
+}
+
+html[data-ui="raster"] .tour {
+  border: 2px solid var(--r-ink);
+  background: var(--r-ink);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] #demoInk {
+  stroke-linecap: square;
+  stroke-linejoin: miter;
+  filter: drop-shadow(0 1px 3px rgba(10, 10, 10, 0.85));
+}
+
+html[data-ui="raster"] #demoInk path {
+  stroke: var(--r-pink);
+}
+
+html[data-ui="raster"] #demoInk path + path {
+  stroke: var(--r-lavender);
+}
+
+html[data-ui="raster"] .ink-label {
+  color: var(--r-ink);
+  box-shadow: none;
+  padding: 2px 8px;
+  font-weight: 700;
+}
+
+html[data-ui="raster"] .ink-label.first {
+  background: var(--r-pink);
+}
+
+html[data-ui="raster"] .ink-label.second {
+  background: var(--r-lavender);
+}
+
+html[data-ui="raster"] .example-label {
+  background: rgba(10, 10, 10, 0.88);
+  backdrop-filter: none;
+  border: 1px solid rgba(243, 172, 240, 0.55);
+  color: var(--r-sodium);
+  font-family: var(--r-font-mono);
+  font-size: 11.5px;
+  padding: 3px 8px;
+}
+
+html[data-ui="raster"] .tour-transport {
+  padding: 10px 14px;
+  border-top: 1px solid rgba(243, 172, 240, 0.3);
+  background: var(--r-ink-elev);
+}
+
+html[data-ui="raster"] #previewToggle {
+  width: 34px;
+  height: 34px;
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border: 0;
+}
+
+html[data-ui="raster"] #previewToggle:hover {
+  background: var(--r-blue);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] #previewSeek::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, rgba(243, 172, 240, 0.25) var(--position), rgba(10, 10, 10, 0.45) var(--position));
+}
+
+html[data-ui="raster"] #previewSeek::-webkit-slider-thumb {
+  width: 6px;
+  background: var(--r-sodium);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] #previewClock {
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .chapters {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0;
+  margin-top: 14px;
+  border: 1px solid var(--r-ink);
+}
+
+html[data-ui="raster"] .chapters button {
+  height: 42px;
+  border: 0;
+  border-right: 1px solid var(--r-ink);
+  color: var(--r-ink);
+  background: transparent;
+  font-weight: 600;
+}
+
+html[data-ui="raster"] .chapters button:last-child {
+  border-right: 0;
+}
+
+html[data-ui="raster"] .chapters button[aria-pressed="true"] {
+  background: var(--r-ink);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .chapters button:not([aria-pressed="true"]):hover {
+  background: rgba(10, 10, 10, 0.08);
+  color: var(--r-ink);
+}
+
+/* Entry Right: Pure White Paper Admission Card */
+html[data-ui="raster"] .admission {
+  background: var(--r-paper);
+  color: var(--r-ink);
+  border: 2px solid var(--r-ink);
+  padding: 22px;
+}
+
+html[data-ui="raster"] .tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0;
+  border: 1px solid var(--r-ink);
+  font-size: 14px;
+  letter-spacing: 0;
+}
+
+html[data-ui="raster"] .tabs a {
+  height: 40px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-right: 1px solid var(--r-ink);
+  color: var(--r-ink);
+  font-weight: 600;
+}
+
+html[data-ui="raster"] .tabs a:last-child {
+  border-right: 0;
+}
+
+html[data-ui="raster"] .tabs a[aria-current="page"] {
+  background: var(--r-ink);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .tabs a[aria-current]::after {
+  display: none;
+}
+
+html[data-ui="raster"] .entry-hint {
+  margin: 14px 0 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+html[data-ui="raster"] #entryForm label {
+  margin: 14px 0;
+  font-size: 13px;
+  font-weight: 600;
+  gap: 6px;
+}
+
+html[data-ui="raster"] #entryForm input:not([type="checkbox"]) {
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--r-ink);
+  background: var(--r-paper);
+  color: var(--r-ink);
+  font-size: 14px;
+}
+
+html[data-ui="raster"] #entryForm input:not([type="checkbox"]):focus {
+  border-color: var(--r-blue);
+  box-shadow: inset 0 0 0 1px var(--r-blue);
+}
+
+html[data-ui="raster"] #entryForm .direct-choice {
+  margin: 14px 0 4px;
+  font-size: 13px;
+}
+
+html[data-ui="raster"] #entryError:not(:empty) {
+  padding: 8px 10px;
+  background: var(--r-coral);
+  color: var(--r-ink);
+  font-weight: 600;
+  font-size: 13px;
+}
+
+html[data-ui="raster"] #submit {
+  margin-top: 16px;
+  height: 46px;
+  font-size: 15px;
+}
+
+html[data-ui="raster"] .privacy {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(10, 10, 10, 0.16);
+  font-size: 12px;
+}
+
+/* Entry Bottom: 4-Color Module Showcase */
+html[data-ui="raster"] .entry-tracks-section {
+  grid-column: 1 / -1;
+  margin-top: 20px;
+  padding-top: 28px;
+  border-top: 2px solid var(--r-ink);
+}
+
+html[data-ui="raster"] .entry-tracks-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 18px;
+}
+
+html[data-ui="raster"] .entry-tracks-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 14px;
+}
+
+@media (min-width: 768px) {
+  html[data-ui="raster"] .entry-tracks-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (min-width: 1024px) {
+  html[data-ui="raster"] .entry-tracks-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+html[data-ui="raster"] .raster-module-card {
+  border: 2px solid var(--r-ink);
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 14px;
+  color: var(--r-ink);
+  min-height: 150px;
+}
+
+html[data-ui="raster"] .raster-module-card[data-accent="pink"] { background: var(--r-pink); }
+html[data-ui="raster"] .raster-module-card[data-accent="green"] { background: var(--r-green); }
+html[data-ui="raster"] .raster-module-card[data-accent="lavender"] { background: var(--r-lavender); }
+html[data-ui="raster"] .raster-module-card[data-accent="blue"] { background: var(--r-blue); color: var(--r-paper); }
+
+html[data-ui="raster"] .raster-module-card h3 {
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.2;
+  margin: 0 0 8px;
+}
+
+html[data-ui="raster"] .raster-module-card p {
+  font-size: 13px;
+  line-height: 1.5;
+  opacity: 0.92;
+}
+
+html[data-ui="raster"] .raster-module-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+  padding-top: 8px;
+  border-top: 1px solid currentColor;
+}
+
+@media (max-width: 1023px) {
+  html[data-ui="raster"] #entry {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    width: min(92vw, 720px);
+  }
+}
+
+@media (max-width: 850px) {
+  html[data-ui="raster"] #entry:has(#joinTab[aria-current]) .raster-entry-header,
+  html[data-ui="raster"] #entry:has(#joinTab[aria-current]) .entry-tracks-section {
+    display: none;
+  }
+}
+
+/* ==========================================================================
+   ACTIVE REVIEW ROOM WORKSPACE (Ink Surface #0A0A0A)
+   ========================================================================== */
+html[data-ui="raster"] #room {
+  background: var(--r-ink);
+  height: calc(100dvh - var(--header));
+}
+
+html[data-ui="raster"] #room .review-layout {
+  padding: 0;
+  gap: 0;
+}
+
+html[data-ui="raster"] .review-main,
+html[data-ui="raster"] .review-sidebar {
+  border: 0;
+  box-shadow: none;
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] .review-sidebar {
+  border-left: 1px solid var(--line);
+  background: var(--r-ink-elev);
+}
+
+/* Player Head */
+html[data-ui="raster"] .player-head {
+  padding: 6px var(--gutter);
+  min-height: 44px;
+  background: var(--r-ink-elev);
+  border-bottom: 1px solid var(--rule-subtle);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] #activeGroup {
+  background: var(--r-lavender);
+  color: var(--r-ink);
+  padding: 2px 7px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+html[data-ui="raster"] #activeGroup::after {
+  content: none;
+}
+
+html[data-ui="raster"] #activeTitle {
+  color: var(--r-paper);
+  font-weight: 600;
+}
+
+html[data-ui="raster"] #activeOwner {
+  color: var(--muted);
+}
+
+html[data-ui="raster"] #frameStepHint:not(:empty) {
+  border: 1px solid var(--line);
+  background: var(--r-ink);
+  color: var(--r-sodium);
+  padding: 2px 8px;
+}
+
+/* Video Stage */
+html[data-ui="raster"] .video-stage {
+  background: #050507;
+}
+
+html[data-ui="raster"] #videoStage:has(#emptyStage:not([hidden]), #mediaStatus:not([hidden])) {
+  background: #08080A;
+}
+
+html[data-ui="raster"] #room.file-drop #videoStage::after {
+  border: 2px solid var(--r-sodium);
+  background: rgba(35, 112, 232, 0.88);
+  color: var(--r-paper);
+}
+
+/* Non-obstructive Stage Tool Banner */
+html[data-ui="raster"] .stage-tool-banner {
+  position: absolute;
+  top: 12px;
+  left: 14px;
+  z-index: 4;
+  pointer-events: none;
+}
+
+html[data-ui="raster"] .stage-mode-flag {
+  display: inline-block;
+  padding: 3px 8px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--r-ink);
+  background: var(--r-sodium);
+}
+
+html[data-ui="raster"] .stage-mode-flag.is-laser {
+  background: var(--r-coral);
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .stage-mode-flag.is-brush {
+  background: var(--r-pink);
+  color: var(--r-ink);
+}
+
+/* Empty Stage & Team Seats */
+html[data-ui="raster"] #emptyStage {
+  background: #08080A;
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] #emptyStage h2 {
+  color: var(--r-paper);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] #team .avatar {
+  background: var(--member-color);
+  color: var(--r-ink);
+  border: 2px solid var(--r-ink);
+}
+
+html[data-ui="raster"] #team > div:not(.offline) .avatar::after {
+  background: var(--r-mint);
+  border-color: var(--r-ink);
+}
+
+html[data-ui="raster"] #inviteSeat {
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] #inviteSeat .avatar {
+  background: var(--r-ink-elev);
+  color: var(--r-sodium);
+  border: 1px dashed var(--r-sodium);
+}
+
+html[data-ui="raster"] #inviteSeat:hover .avatar {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-style: solid;
+}
+
+html[data-ui="raster"] .stage-actions button {
+  min-height: 44px;
+  padding: 10px 20px;
+}
+
+html[data-ui="raster"] #addExample {
+  background: transparent;
+  color: var(--r-paper);
+  border: 1px solid var(--line);
+}
+
+html[data-ui="raster"] #addExample:hover:not(:disabled) {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-color: var(--r-sodium);
+}
+
+/* Media Receive Overlay */
+html[data-ui="raster"] #mediaStatus {
+  background: var(--r-ink-elev);
+  border: 2px solid var(--r-sodium);
+  padding: 20px 22px;
+  width: min(480px, 90%);
+}
+
+html[data-ui="raster"] #receiveStage {
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] #receivePercent {
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .receive-track {
+  height: 24px;
+  border: 1px solid var(--r-sodium);
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] #receiveMeter {
+  height: 100%;
+}
+
+html[data-ui="raster"] #receiveMeter::-webkit-progress-bar {
+  background: transparent;
+}
+
+html[data-ui="raster"] #receiveMeter::-webkit-progress-value {
+  background: var(--r-blue);
+}
+
+html[data-ui="raster"] #audioWarning button {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border: 1px solid var(--r-sodium);
+  font-weight: 700;
+}
+
+/* Playback Controls */
+html[data-ui="raster"] .playback-controls {
+  padding: 10px var(--gutter) 10px;
+  background: var(--r-ink-elev);
+  border-top: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] #playbackWait {
+  padding: 7px 12px;
+  margin-bottom: 8px;
+  border: 1px solid var(--r-coral);
+  background: rgba(255, 90, 90, 0.14);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] #forcePlay {
+  border: 1px solid var(--r-coral);
+  background: var(--r-coral);
+  color: var(--r-ink);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] #playbackTime {
+  color: var(--r-paper);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+html[data-ui="raster"] #frameNumber:not(:empty) {
+  padding: 2px 7px;
+  border: 1px solid var(--line);
+  color: var(--r-sodium);
+  font-weight: 600;
+}
+
+html[data-ui="raster"] #quickRates {
+  padding: 0;
+  gap: 0;
+  background: var(--r-ink);
+  border: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] #quickRates button {
+  border: 0;
+  border-right: 1px solid var(--rule-subtle);
+  color: var(--muted);
+  font-family: var(--r-font-mono);
+}
+
+html[data-ui="raster"] #quickRates button:last-child {
+  border-right: 0;
+}
+
+html[data-ui="raster"] #quickRates [aria-pressed="true"] {
+  background: var(--r-blue);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] #playbackAction {
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] #readyButton {
+  border: 1px solid var(--rule-subtle);
+  padding: 3px 8px;
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] #readyButton.pending {
+  color: var(--r-coral);
+  border-color: rgba(255, 90, 90, 0.45);
+}
+
+html[data-ui="raster"] #readyButton:hover {
+  border-color: var(--r-sodium);
+  color: var(--r-sodium);
+}
+
+/* Timeline & Filmstrip */
+html[data-ui="raster"] #filmstrip {
+  border: 1px solid var(--rule-subtle);
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] input[type="range"]::-webkit-slider-runnable-track {
+  background: linear-gradient(to right, var(--r-blue) var(--position, 0%), rgba(255, 255, 255, 0.18) var(--position, 0%));
+  height: 6px;
+}
+
+html[data-ui="raster"] input[type="range"]::-webkit-slider-thumb {
+  width: 10px;
+  height: 18px;
+  margin-top: -6px;
+  background: var(--r-sodium);
+  border: 1px solid var(--r-ink);
+  border-radius: 0;
+  box-shadow: none;
+}
+
+html[data-ui="raster"] #localVolume::-webkit-slider-thumb {
+  width: 10px;
+  height: 14px;
+  margin-top: -4px;
+  border-radius: 0;
+}
+
+html[data-ui="raster"] #filmstrip:not([hidden]) + #playbackSeek::-webkit-slider-runnable-track {
+  background: linear-gradient(90deg, rgba(243, 172, 240, 0.22) var(--position), rgba(0, 0, 0, 0.15) var(--position));
+  height: 100%;
+}
+
+html[data-ui="raster"] #filmstrip:not([hidden]) + #playbackSeek::-webkit-slider-thumb {
+  height: 100%;
+  width: 4px;
+  margin-top: 0;
+  background: var(--r-sodium);
+  border: 0;
+  box-shadow: none;
+}
+
+html[data-ui="raster"] #seekHint {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border: 1px solid var(--r-ink);
+  box-shadow: none;
+  font-weight: 700;
+}
+
+html[data-ui="raster"] #stripStatus:not(:empty) {
+  background: var(--r-ink);
+  color: var(--r-sodium);
+  border: 1px solid var(--line);
+}
+
+/* Toolbar Controls */
+html[data-ui="raster"] .controls button:not(.primary) {
+  border: 1px solid var(--rule-subtle);
+  background: var(--r-ink);
+  color: var(--r-paper);
+  min-height: 34px;
+}
+
+html[data-ui="raster"] .controls button:not(.primary):hover:not(:disabled) {
+  border-color: var(--r-sodium);
+  color: var(--r-sodium);
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] #playToggle {
+  width: 46px;
+  height: 36px;
+  box-shadow: none;
+}
+
+html[data-ui="raster"] #analysisToggle[aria-expanded="true"],
+html[data-ui="raster"] .controls button[aria-pressed="true"]:not(#localMute) {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] #laserToggle[aria-pressed="true"] {
+  background: var(--r-coral);
+  color: var(--r-ink);
+  border-color: var(--r-coral);
+}
+
+html[data-ui="raster"] #brushToggle[aria-pressed="true"] {
+  background: var(--r-pink);
+  color: var(--r-ink);
+  border-color: var(--r-pink);
+}
+
+html[data-ui="raster"] #playbackRate {
+  background: var(--r-ink);
+  color: var(--r-paper);
+  border: 1px solid var(--rule-subtle);
+  min-height: 34px;
+}
+
+html[data-ui="raster"] #playbackRate option {
+  background: var(--r-ink-elev);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .viewing {
+  border-left: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] .shortcut-hints {
+  border-top-color: var(--rule-subtle);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .shortcut-hints kbd,
+html[data-ui="raster"] #keys kbd {
+  border: 1px solid var(--line);
+  background: var(--r-ink);
+  color: var(--r-sodium);
+  box-shadow: none;
+  font-family: var(--r-font-mono);
+}
+
+html[data-ui="raster"] .shortcut-hints-more {
+  border: 0 !important;
+  background: transparent !important;
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .shortcut-hints-more:hover:not(:disabled) {
+  color: var(--r-sodium);
+}
+
+/* ==========================================================================
+   SIDEBAR QUEUE & ARRANGEMENT (#queue / #clipPanel)
+   ========================================================================== */
+html[data-ui="raster"] #clipPanel .panel-head {
+  border-bottom: 1px solid var(--rule-subtle);
+  background: var(--r-ink-elev);
+}
+
+html[data-ui="raster"] .panel-head h2 {
+  color: var(--r-sodium);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] #clipCount {
+  color: var(--muted);
+}
+
+html[data-ui="raster"] #arrangeCreate {
+  background: transparent;
+  color: var(--r-paper);
+  border: 1px solid var(--line);
+}
+
+html[data-ui="raster"] #arrangeCreate:hover:not(:disabled) {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] #arrangeCompact[aria-pressed="true"] {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] #clipFilters {
+  margin: 0;
+  gap: 0;
+  border-bottom: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] #clipFilters button {
+  height: 36px;
+  padding: 0 6px;
+  border-right: 1px solid var(--rule-subtle);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+html[data-ui="raster"] #clipFilters button:last-child {
+  border-right: 0;
+}
+
+html[data-ui="raster"] #clipFilters button[aria-pressed="true"] {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] #queueBody {
+  scrollbar-color: rgba(243, 172, 240, 0.35) transparent;
+}
+
+html[data-ui="raster"] #arrangeSuggestions {
+  background: var(--r-ink-panel);
+  border: 1px solid var(--r-lavender);
+  margin: 6px 0 10px;
+}
+
+html[data-ui="raster"] #arrangeSuggestions summary {
+  color: var(--r-lavender);
+}
+
+html[data-ui="raster"] .arr-candidate button[data-action="accept"] {
+  background: var(--r-lavender);
+  color: var(--r-ink);
+  border-color: var(--r-lavender);
+}
+
+html[data-ui="raster"] .arr-group {
+  border: 1px solid var(--rule-subtle);
+  background: var(--r-ink);
+  margin-bottom: 8px;
+}
+
+html[data-ui="raster"] .arr-group + .arr-group {
+  border-top: 1px solid var(--rule-subtle);
+  margin-top: 8px;
+}
+
+html[data-ui="raster"] .arr-group-head {
+  background: var(--r-ink-panel);
+  border-bottom: 1px solid var(--rule-subtle);
+  padding: 4px 6px;
+}
+
+html[data-ui="raster"] .arr-group-head [data-action="collapse"] {
+  color: var(--r-lavender);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] .arr-count {
+  background: var(--r-ink);
+  border: 1px solid var(--rule-subtle);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .clip-row {
+  border: 0;
+  border-bottom: 1px solid var(--rule-subtle);
+  padding: 8px 6px 8px 8px;
+}
+
+html[data-ui="raster"] .clip-row:last-child {
+  border-bottom: 0;
+}
+
+html[data-ui="raster"] .clip-row:hover {
+  background: rgba(243, 172, 240, 0.08);
+}
+
+html[data-ui="raster"] .clip-row.is-active {
+  background: rgba(35, 112, 232, 0.26);
+  outline: 1px solid var(--r-blue);
+  outline-offset: -1px;
+}
+
+html[data-ui="raster"] .clip-row.is-selected {
+  background: rgba(243, 172, 240, 0.16);
+  outline: 1px solid var(--r-sodium);
+  outline-offset: -1px;
+}
+
+html[data-ui="raster"] .clip-row.is-active .clip-name {
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .clip-thumb {
+  border: 1px solid var(--rule-subtle);
+  background: #050507;
+}
+
+html[data-ui="raster"] .is-active .clip-badge {
+  background: var(--r-blue);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .arr-check {
+  border-color: var(--line);
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] .arr-check:checked {
+  background: var(--r-sodium);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .arr-check:checked::before {
+  border-color: var(--r-ink);
+}
+
+html[data-ui="raster"] .clip-row .clip-resume,
+html[data-ui="raster"] .clip-row .clip-restore {
+  border: 1px solid var(--r-sodium);
+  color: var(--r-sodium);
+  background: transparent;
+}
+
+html[data-ui="raster"] .clip-row .clip-resume:hover,
+html[data-ui="raster"] .clip-row .clip-restore:hover {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .queue-menu {
+  background: var(--r-ink-panel);
+  border: 1px solid var(--r-sodium);
+  box-shadow: none;
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .queue-menu button.subtle {
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .queue-menu button:is([data-action="dissolve"], [data-action="delete"]) {
+  color: var(--r-coral);
+  border-top-color: var(--rule-subtle);
+}
+
+html[data-ui="raster"] #arrangeEdit,
+html[data-ui="raster"] #arrangeBatch {
+  background: var(--r-ink-panel);
+  border-block: 1px solid var(--r-sodium);
+}
+
+html[data-ui="raster"] #arrangeEdit h3 {
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] #arrangeEdit :is(input, select),
+html[data-ui="raster"] #arrangeBatch select {
+  background: var(--r-ink);
+  border: 1px solid var(--line);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .queue-foot {
+  background: var(--r-ink);
+  border-top: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] #clipReadiness[open] .readiness-heading {
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] .transfer-bar {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+html[data-ui="raster"] .transfer-bar::before {
+  background: var(--r-blue);
+}
+
+/* ==========================================================================
+   FEEDBACK, FOOTER & FLOATING STATUS
+   ========================================================================== */
+html[data-ui="raster"] .clip-feedback {
+  margin: 0;
+  padding: 6px var(--gutter);
+  background: var(--r-coral);
+  color: var(--r-ink);
+  border-top: 1px solid var(--r-ink);
+}
+
+html[data-ui="raster"] #clipMessages {
+  color: var(--r-ink);
+  font-weight: 600;
+}
+
+html[data-ui="raster"] #dismissMessage {
+  color: var(--r-ink);
+  border-color: var(--r-ink);
+}
+
+html[data-ui="raster"] footer {
+  min-height: 38px;
+  padding: 5px var(--gutter);
+  background: var(--r-ink);
+  border-top: 1px solid var(--line);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .connection {
+  color: var(--r-mint);
+  font-weight: 600;
+}
+
+html[data-ui="raster"] .connection b {
+  width: 8px;
+  height: 8px;
+  background: var(--r-mint);
+}
+
+html[data-ui="raster"] .disconnected .connection,
+html[data-ui="raster"] .disconnected .connection b {
+  color: var(--r-coral);
+}
+
+html[data-ui="raster"] .disconnected .connection b {
+  background: var(--r-coral);
+}
+
+html[data-ui="raster"] #network {
+  border: 1px solid var(--rule-subtle);
+  padding: 3px 9px;
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] #network:hover {
+  border-color: var(--r-sodium);
+  color: var(--r-sodium);
+  background: transparent;
+}
+
+html[data-ui="raster"] .rate-badge {
+  background: var(--r-coral);
+  color: var(--r-ink);
+  font-weight: 700;
+  font-family: var(--r-font-mono);
+}
+
+html[data-ui="raster"] #status,
+html[data-ui="raster"] #notice,
+html[data-ui="raster"] #home {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border: 2px solid var(--r-ink);
+  box-shadow: none;
+  font-weight: 600;
+}
+
+/* ==========================================================================
+   NATIVE DIALOGS (Brutalist Modals)
+   ========================================================================== */
+html[data-ui="raster"] dialog {
+  border: 2px solid var(--r-sodium);
+  background: var(--r-ink-elev);
+  color: var(--r-paper);
+  box-shadow: none;
+  padding: 20px 22px;
+}
+
+html[data-ui="raster"] body[data-surface="sodium"] dialog {
+  border-color: var(--r-ink);
+  background: var(--r-paper);
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] dialog::backdrop {
+  background: rgba(10, 10, 10, 0.78);
+  backdrop-filter: none;
+}
+
+html[data-ui="raster"] .dialog-head {
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-ui="raster"] .dialog-head h2,
+html[data-ui="raster"] #networkDialog h3 {
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] body[data-surface="sodium"] .dialog-head h2 {
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] dialog input:not([type="checkbox"]),
+html[data-ui="raster"] dialog select {
+  background: var(--r-ink);
+  color: var(--r-paper);
+  border: 1px solid var(--line);
+}
+
+html[data-ui="raster"] body[data-surface="sodium"] dialog input:not([type="checkbox"]),
+html[data-ui="raster"] body[data-surface="sodium"] dialog select {
+  background: var(--r-paper);
+  color: var(--r-ink);
+  border: 1px solid var(--r-ink);
+}
+
+html[data-ui="raster"] .rate-control-grid {
+  padding: 12px;
+  border: 1px solid var(--rule-subtle);
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] .rate-control-grid .direct-choice {
+  margin: 4px 0;
+}
+
+html[data-ui="raster"] #diagnosticText {
+  padding: 10px;
+  border: 1px solid var(--rule-subtle);
+  background: var(--r-ink);
+  font-family: var(--r-font-mono);
+  font-size: 12px;
+}
+
+/* ==========================================================================
+   THEATER & FULLSCREEN (1:1 Pixel-Exact Sharpness Discipline)
+   ========================================================================== */
+html[data-ui="raster"] body.theater #room {
+  height: 100dvh;
+  min-height: 0;
+}
+
+html[data-ui="raster"] body.theater .review-main,
+html[data-ui="raster"] .review-main:fullscreen {
+  border: 0;
+  box-shadow: none;
+  background: #090a0e;
+}
+
+html[data-ui="raster"] body.theater .video-stage,
+html[data-ui="raster"] .review-main:fullscreen .video-stage {
+  background: #090a0e;
+}
+
+html[data-ui="raster"] body.theater .playback-controls,
+html[data-ui="raster"] .review-main:fullscreen .playback-controls {
+  border-top: 0;
+  background: linear-gradient(transparent, rgba(10, 10, 10, 0.88) 25%, rgba(10, 10, 10, 0.98));
+}
+
+html[data-ui="raster"] body.theater .review-main.idle .playback-controls,
+html[data-ui="raster"] .review-main:fullscreen.idle .playback-controls {
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+@media (max-width: 800px) {
+  html[data-ui="raster"] .review-sidebar {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}

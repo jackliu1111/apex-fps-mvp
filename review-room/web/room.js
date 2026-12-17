@@ -5,11 +5,23 @@ import {mountBrush} from "./brush.mjs";
 import {mountLaser} from "./laser.mjs";
 import {mountPreview} from "./preview.mjs";
 import {motionEnabled} from "./flow.js";
+import {mountRasterTheme} from "./raster-theme.mjs";
 
 const byId = id => document.getElementById(id);
 const entry = byId("entry"), room = byId("room"), status = byId("status"), notice = byId("notice");
 const inviteSeat = byId("inviteSeat");
 const preview = mountPreview();
+const rasterTheme = mountRasterTheme({
+  isInRoom: () => !room.hidden,
+  isPlaying: () => !byId("player").paused,
+  isOverlayActive: () => byId("brushCanvas").dataset.active === "true" || byId("laserCanvas").dataset.active === "true",
+});
+let brushActive = false, laserActive = false;
+function syncStageBanner() {
+  rasterTheme.updateStageBanner({laserActive, brushActive});
+  if (laserActive || brushActive) rasterTheme.clearTrail();
+}
+byId("player").addEventListener("play", () => rasterTheme.clearTrail());
 let roomId = new URLSearchParams(location.search).get("room");
 const joining = () => !!roomId || new URLSearchParams(location.search).get("join") === "1";
 const supportsDirect = typeof RTCPeerConnection === "function";
@@ -95,6 +107,9 @@ function resetRoomUI() {
   lastRoster = "";
   memberRows.clear();
   setQueue(false);
+  brushActive = laserActive = false;
+  syncStageBanner();
+  rasterTheme.syncSurface(false);
 }
 
 function showEntry(message = "") {
@@ -117,6 +132,7 @@ function showEntry(message = "") {
   status.textContent = "";
   entryError(message);
   preview.show();
+  rasterTheme.syncSurface(false);
 }
 
 function showExpired(message) {
@@ -130,6 +146,18 @@ function showExpired(message) {
 function enterRoom() {
   const animate = !entry.hidden && motionEnabled();
   preview.hide();
+  if (animate && rasterTheme.isRaster()) {
+    rasterTheme.wipe(() => {
+      entry.hidden = true;
+      entry.classList.remove("outgoing");
+      document.body.classList.remove("lobby");
+      byId("home").hidden = byId("back").hidden = true;
+      byId("crew").hidden = room.hidden = false;
+      rasterTheme.syncSurface(true);
+      window.scrollTo(0, 0);
+    });
+    return;
+  }
   if (animate) {
     entry.style.setProperty("--start-top", entry.getBoundingClientRect().top + "px");
     entry.classList.add("outgoing");
@@ -144,6 +172,7 @@ function enterRoom() {
   document.body.classList.remove("lobby");
   byId("home").hidden = byId("back").hidden = true;
   byId("crew").hidden = room.hidden = false;
+  rasterTheme.syncSurface(true);
   window.scrollTo(0, 0);
   if (animate) {
     room.animate([{opacity:0}, {opacity:1}],
@@ -294,11 +323,13 @@ const playback = mountPlayback({
 const brush = mountBrush({
   player: byId("player"), send, localClip: () => clips?.readyClip, memberId: () => session?.member,
   onEnable: () => laser.disable(),
+  onActiveChange: active => { brushActive = active; syncStageBanner(); },
   pausePending: () => playback.pausePending,
 });
 const laser = mountLaser({
   player: byId("player"), send, localClip: () => clips?.readyClip, memberId: () => session?.member,
   onEnable: () => brush.disable(),
+  onActiveChange: active => { laserActive = active; syncStageBanner(); },
 });
 
 function connect() {

@@ -14,7 +14,7 @@ const dots = Array.from({length: 46}, (_, i) => ({
 }));
 
 export function motionEnabled() {
-  return !document.hidden && !reduced.matches;
+  return !document.hidden && !reduced.matches && document.documentElement.dataset.motion !== "off";
 }
 
 function stop(hideButton = true) {
