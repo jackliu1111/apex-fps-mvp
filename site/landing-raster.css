@@ -129,6 +129,23 @@ html[data-ui="raster"] .site-header.is-scrolled {
 
 html[data-ui="raster"] .header-inner {
   height: 60px;
+  gap: 14px;
+}
+
+html[data-ui="raster"] .nav-links {
+  gap: 16px;
+}
+
+html[data-ui="raster"] .header-actions {
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+html[data-ui="raster"] .nav-cta {
+  padding: 0 12px;
+  height: 34px;
+  font-size: 12.5px;
+  white-space: nowrap;
 }
 
 html[data-ui="raster"] .brand .brand-mark,

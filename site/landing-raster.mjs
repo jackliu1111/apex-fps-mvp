@@ -139,16 +139,16 @@ export function svgBitmapText(text, opts = {}) {
 
 const HERO_CYCLES = [
   {
-    desktop: "LOCAL/CUT",
-    mobile: ["LOCAL/", "CUT"],
-    captionZh: "01 / LOCAL/CUT — 浏览器本地枪声选片与快剪工作区",
-    captionEn: "01 / LOCAL/CUT — Local Browser Gunfire Clipping Workspace",
+    desktop: "APEX",
+    mobile: ["APEX"],
+    captionZh: "01 / APEX — 浏览器本地枪声选片与快剪工作区",
+    captionEn: "01 / APEX — Local Browser Gunfire Clipping Workspace",
   },
   {
-    desktop: "ZERO/UPLOAD",
-    mobile: ["ZERO/", "UPLOAD"],
-    captionZh: "02 / ZERO/UPLOAD — 几十 GB 游戏原盘 0 字节上传直读",
-    captionEn: "02 / ZERO/UPLOAD — Stream Multi-GB Raw Captures with Zero Upload",
+    desktop: "LOCAL/CUT",
+    mobile: ["LOCAL/", "CUT"],
+    captionZh: "02 / LOCAL/CUT — 几十 GB 游戏原盘 0 字节上传直读",
+    captionEn: "02 / LOCAL/CUT — Stream Multi-GB Raw Captures with Zero Upload",
   },
   {
     desktop: "AUTO/FIRE",

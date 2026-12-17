@@ -123,9 +123,9 @@ export function svgBitmapText(text, opts = {}) {
 
 const HERO_CYCLES = [
   {
-    desktop: "REVIEW/ROOM",
-    mobile: ["REVIEW/", "ROOM"],
-    caption: "01 / REVIEW/ROOM — 多人帧级同步复盘工作台",
+    desktop: "APEX/ROOM",
+    mobile: ["APEX/", "ROOM"],
+    caption: "01 / APEX/ROOM — 多人帧级同步复盘工作台",
   },
   {
     desktop: "SYNC/PLAY",
