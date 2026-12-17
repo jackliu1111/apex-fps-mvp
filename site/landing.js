@@ -130,7 +130,13 @@
       cta_button: '进入本地选片工作区',
       footer_disclaimer: '基于游戏音频自动识别交火候选，导出前请预览确认。',
       footer_workspace: '本地选片工作区',
-      footer_lab: '模型实验室'
+      footer_lab: '模型实验室',
+      raster_meta_tagline: '本地识别枪声 · 微调切点 · 批量直写硬盘 · 联机同步复盘',
+      raster_hero_hint: '悬停像素微散 · 点击切换词组',
+      kpi_upload: '原片全程留在本机 · 0 字节自动上传',
+      kpi_codec: '流式分块解码 · 几十 GB 原盘秒开',
+      kpi_layers: '枪声 / 语音 / 音乐 / 冲击四层可视',
+      kpi_disk: '一次授权目录 · 批量原画成片直写'
     },
     en: {
       page_title: 'Apex Local Cut · Local Browser Gameplay Clipping Workspace',
@@ -203,7 +209,13 @@
       cta_button: 'Open local workspace',
       footer_disclaimer: 'Combat candidates are detected from game audio. Preview before exporting.',
       footer_workspace: 'Clipping Workspace',
-      footer_lab: 'Model Lab'
+      footer_lab: 'Model Lab',
+      raster_meta_tagline: 'Detect gunfire locally · Precision trim · Direct disk export · Synced team review',
+      raster_hero_hint: 'Hover to scatter pixels · Click to cycle',
+      kpi_upload: 'Files stay on your machine · 0 bytes uploaded',
+      kpi_codec: 'Chunked WebCodecs decode · Instant open',
+      kpi_layers: 'Gunshot, speech, music & impact layers',
+      kpi_disk: 'Grant folder once · Batch write straight to disk'
     }
   };
 
@@ -644,6 +656,7 @@
     }
     syncModeUI();
     renderClipsList();
+    window.dispatchEvent(new CustomEvent('landing-lang-change', { detail: { lang } }));
   }
 
   syncMuteIcon();

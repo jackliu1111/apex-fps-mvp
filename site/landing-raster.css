@@ -1,0 +1,1010 @@
+/* ==========================================================================
+   RASTER/27 Swiss Grid × Pixel Brutalism Theme for site/landing.html
+   Strictly scoped under html[data-ui="raster"] so Classic Pixel-Anime mode
+   (html[data-ui="classic"]) stays completely untouched for gray-release A/B.
+   ========================================================================== */
+
+html:not([data-ui="raster"]) .raster-only {
+  display: none !important;
+}
+
+.ui-mode-btn {
+  white-space: nowrap;
+}
+
+@media (max-width: 960px) {
+  #raster-motion-toggle {
+    display: none !important;
+  }
+}
+
+/* Global smart cursor trail */
+#trail-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 60;
+}
+
+/* ==========================================================================
+   RASTER/27 DESIGN TOKENS & GLOBAL DISCIPLINE
+   ========================================================================== */
+html[data-ui="raster"] {
+  --r-sodium: #F3ACF0;
+  --r-ink: #0A0A0A;
+  --r-ink-elev: #141417;
+  --r-ink-panel: #1A1A1F;
+  --r-paper: #FFFFFF;
+  --r-blue: #2370E8;
+  --r-pink: #D873B3;
+  --r-green: #2BA676;
+  --r-lavender: #A98BF7;
+  --r-coral: #FF5A5A;
+  --r-mint: #22C98A;
+
+  --r-font-sans: "Inter Tight", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --r-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+html[data-ui="raster"] *,
+html[data-ui="raster"] *::before,
+html[data-ui="raster"] *::after {
+  border-radius: 0 !important;
+}
+
+html[data-ui="raster"] body {
+  background-color: var(--r-sodium);
+  background-image: none;
+  color: var(--r-ink);
+  font-family: var(--r-font-sans);
+}
+
+html[data-ui="raster"] .mono,
+html[data-ui="raster"] .dock-timecode,
+html[data-ui="raster"] .dock-filename,
+html[data-ui="raster"] .inspector-count,
+html[data-ui="raster"] .hud-clip-title,
+html[data-ui="raster"] .walk-step-index,
+html[data-ui="raster"] .walk-step-time,
+html[data-ui="raster"] .reel-tick,
+html[data-ui="raster"] .px-window-label,
+html[data-ui="raster"] #ui-mode-toggle,
+html[data-ui="raster"] #raster-motion-toggle,
+html[data-ui="raster"] #lang-toggle {
+  font-family: var(--r-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "zero" 1;
+}
+
+html[data-ui="raster"] .container {
+  max-width: 1360px;
+  padding-inline: clamp(16px, 2.4vw, 32px);
+}
+
+html[data-ui="raster"] .px-sparkle,
+html[data-ui="raster"] .cta-sparkle {
+  display: none !important;
+}
+
+/* Stepped Text Reveal & Reduced Motion */
+@keyframes landingRevealClip {
+  from { clip-path: inset(0 100% 0 0); }
+  to { clip-path: inset(0 0 0 0); }
+}
+
+html[data-ui="raster"].motion-on .reveal-text.is-pending {
+  opacity: 0;
+}
+
+html[data-ui="raster"].motion-on .reveal-text.is-shown {
+  opacity: 1;
+  animation: landingRevealClip 320ms steps(8) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="raster"] * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ==========================================================================
+   HEADER (Sharp Sodium Bar)
+   ========================================================================== */
+html[data-ui="raster"] .site-header {
+  background: var(--r-sodium);
+  backdrop-filter: none;
+  border-bottom: 1px solid var(--r-ink);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .site-header.is-scrolled {
+  background: var(--r-sodium);
+  border-bottom: 2px solid var(--r-ink);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .header-inner {
+  height: 60px;
+}
+
+html[data-ui="raster"] .brand .brand-mark,
+html[data-ui="raster"] .brand .brand-text {
+  display: none;
+}
+
+html[data-ui="raster"] .brand-pixel-logo {
+  display: block;
+  height: 17px;
+  width: auto;
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .nav-links a {
+  position: relative;
+  color: var(--r-ink);
+  font-weight: 600;
+  font-size: 13.5px;
+  padding: 6px 2px;
+}
+
+html[data-ui="raster"] .nav-links a::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--r-ink);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+html[data-ui="raster"].motion-on .nav-links a:hover::after {
+  transform: scaleX(1);
+  transition: transform 180ms steps(6);
+}
+
+html[data-ui="raster"]:not(.motion-on) .nav-links a:hover::after {
+  transform: scaleX(1);
+}
+
+html[data-ui="raster"] .nav-links a:hover {
+  color: var(--r-ink);
+  background: transparent;
+}
+
+html[data-ui="raster"] .icon-btn,
+html[data-ui="raster"] .quiet-btn {
+  border: 1px solid var(--r-ink);
+  background: transparent;
+  color: var(--r-ink);
+  box-shadow: none;
+  height: 34px;
+  padding: 0 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+html[data-ui="raster"] .icon-btn {
+  width: 34px;
+  padding: 0;
+}
+
+html[data-ui="raster"] .icon-btn:hover,
+html[data-ui="raster"] .quiet-btn:hover {
+  background: var(--r-ink);
+  color: var(--r-sodium);
+  transform: none;
+  box-shadow: none;
+}
+
+html[data-ui="raster"] #raster-motion-toggle[aria-pressed="false"] {
+  opacity: 0.65;
+}
+
+/* Primary Electric-Blue Stepped Wipe CTA */
+html[data-ui="raster"] .primary-btn {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  z-index: 0;
+  background: var(--r-ink);
+  color: var(--r-sodium);
+  border: 1px solid var(--r-ink);
+  box-shadow: none;
+  font-weight: 700;
+  transform: none;
+}
+
+html[data-ui="raster"] .primary-btn--lg::before {
+  display: block;
+}
+
+html[data-ui="raster"] .primary-btn::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--r-blue);
+  transform: scaleX(0);
+  transform-origin: left center;
+  z-index: -1;
+}
+
+html[data-ui="raster"].motion-on .primary-btn:hover::before {
+  transform: scaleX(1);
+  transition: transform 220ms steps(6);
+}
+
+html[data-ui="raster"]:not(.motion-on) .primary-btn:hover::before {
+  transform: scaleX(1);
+}
+
+html[data-ui="raster"] .primary-btn:hover {
+  background: var(--r-ink);
+  color: var(--r-paper);
+  border-color: var(--r-blue);
+  transform: none;
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .primary-btn:active {
+  transform: translateY(1px);
+  box-shadow: none;
+}
+
+/* ==========================================================================
+   HERO BAND (Sodium Editorial Grid + Particle Canvas + KPI Strip)
+   ========================================================================== */
+html[data-ui="raster"] .hero {
+  padding: 84px 0 64px;
+  background: var(--r-sodium);
+}
+
+html[data-ui="raster"] .raster-meta-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px 20px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--r-ink);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+html[data-ui="raster"] .raster-hero-canvas-block {
+  padding: 20px 0 18px;
+  border-bottom: 2px solid var(--r-ink);
+}
+
+html[data-ui="raster"] #landing-hero-canvas {
+  display: block;
+  width: 100%;
+  aspect-ratio: 31 / 12;
+  cursor: pointer;
+}
+
+@media (min-width: 768px) {
+  html[data-ui="raster"] #landing-hero-canvas {
+    aspect-ratio: 44 / 8;
+  }
+}
+
+html[data-ui="raster"] .raster-hero-sub {
+  margin-top: 12px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 18px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+html[data-ui="raster"] .raster-hero-hint {
+  font-size: 12px;
+  color: rgba(10, 10, 10, 0.72);
+}
+
+html[data-ui="raster"] .raster-kpi-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  border-bottom: 1px solid var(--r-ink);
+}
+
+@media (min-width: 768px) {
+  html[data-ui="raster"] .raster-kpi-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+html[data-ui="raster"] .raster-kpi-cell {
+  padding: 14px 14px 14px 0;
+  border-right: 1px solid var(--r-ink);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+html[data-ui="raster"] .raster-kpi-cell:nth-child(even) {
+  padding-left: 14px;
+}
+
+@media (max-width: 767px) {
+  html[data-ui="raster"] .raster-kpi-cell:nth-child(even) {
+    border-right: 0;
+  }
+  html[data-ui="raster"] .raster-kpi-cell:nth-child(n + 3) {
+    border-top: 1px solid var(--r-ink);
+  }
+}
+
+@media (min-width: 768px) {
+  html[data-ui="raster"] .raster-kpi-cell {
+    padding: 14px;
+  }
+  html[data-ui="raster"] .raster-kpi-cell:first-child {
+    padding-left: 0;
+  }
+  html[data-ui="raster"] .raster-kpi-cell:last-child {
+    border-right: 0;
+    padding-right: 0;
+  }
+}
+
+html[data-ui="raster"] .kpi-pixel-svg {
+  display: block;
+  height: 20px;
+  width: auto;
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .raster-kpi-label {
+  font-size: 12.5px;
+  color: rgba(10, 10, 10, 0.76);
+}
+
+/* Hero Copy & CTA Row */
+html[data-ui="raster"] .hero-center {
+  text-align: left;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 14px 32px;
+  align-items: end;
+  padding-top: 28px;
+  padding-bottom: 24px;
+}
+
+html[data-ui="raster"] .hero-title {
+  grid-column: 1;
+  margin: 0;
+  font-size: clamp(28px, 2.8vw, 44px);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .title-accent {
+  color: var(--r-paper);
+  background: var(--r-ink);
+  padding: 0 8px 2px;
+  box-shadow: none;
+  border: 0;
+}
+
+html[data-ui="raster"] .hero-desc {
+  grid-column: 1;
+  margin: 0;
+  max-width: 60ch;
+  font-size: 15.5px;
+  color: rgba(10, 10, 10, 0.78);
+}
+
+html[data-ui="raster"] .hero-cta {
+  grid-column: 2;
+  grid-row: 1 / span 2;
+  margin: 0;
+  justify-content: flex-end;
+  gap: 10px;
+}
+
+html[data-ui="raster"] .room-actions {
+  border: 2px solid var(--r-ink);
+  background: var(--r-paper);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .room-actions a {
+  height: 44px;
+  color: var(--r-ink);
+  background: var(--r-paper);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] .room-actions a:first-child {
+  background: var(--r-paper);
+  border-right: 1px solid var(--r-ink);
+}
+
+html[data-ui="raster"] .room-actions a:hover {
+  background: var(--r-ink);
+  color: var(--r-sodium);
+}
+
+@media (max-width: 1024px) {
+  html[data-ui="raster"] .hero-center {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+  html[data-ui="raster"] .hero-cta {
+    grid-column: 1;
+    grid-row: auto;
+    justify-content: flex-start;
+  }
+}
+
+/* ==========================================================================
+   INTERACTIVE NLE WORKBENCH SHOWCASE (Ink Cinema Frame #0A0A0A)
+   ========================================================================== */
+html[data-ui="raster"] .workbench-shell {
+  background: var(--r-ink);
+  border: 2px solid var(--r-ink);
+  box-shadow: none;
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .px-window-bar {
+  background: var(--r-ink-elev);
+  border-bottom: 1px solid rgba(243, 172, 240, 0.34);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .px-window-bar::after {
+  display: none;
+}
+
+html[data-ui="raster"] .px-gem {
+  border: 0;
+  width: 10px;
+  height: 10px;
+}
+
+html[data-ui="raster"] .px-gem--pink { background: var(--r-pink); }
+html[data-ui="raster"] .px-gem--gold { background: var(--r-lavender); }
+html[data-ui="raster"] .px-gem--mint { background: var(--r-mint); }
+
+html[data-ui="raster"] .px-window-label {
+  color: var(--r-sodium);
+  letter-spacing: 0.06em;
+}
+
+html[data-ui="raster"] .px-window-bars span:nth-child(1) { background: var(--r-pink); }
+html[data-ui="raster"] .px-window-bars span:nth-child(2) { background: var(--r-green); }
+html[data-ui="raster"] .px-window-bars span:nth-child(3) { background: var(--r-lavender); }
+html[data-ui="raster"] .px-window-bars span:nth-child(4) { background: var(--r-blue); }
+
+html[data-ui="raster"] .workbench-stage {
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] .player-column {
+  border-right: 1px solid rgba(243, 172, 240, 0.34);
+}
+
+html[data-ui="raster"] .player-stage {
+  background: #050507;
+}
+
+html[data-ui="raster"] .drop-veil {
+  background: rgba(35, 112, 232, 0.9);
+  border: 2px solid var(--r-sodium);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .player-dock {
+  background: var(--r-ink-elev);
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+html[data-ui="raster"] .dock-btn {
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: var(--r-ink);
+  color: var(--r-paper);
+  box-shadow: none;
+  font-weight: 600;
+}
+
+html[data-ui="raster"] .dock-btn:hover {
+  border-color: var(--r-sodium);
+  color: var(--r-sodium);
+  background: var(--r-ink);
+  transform: none;
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .dock-btn--ink {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .dock-btn--ink:hover {
+  background: var(--r-blue);
+  color: var(--r-paper);
+  border-color: var(--r-blue);
+}
+
+html[data-ui="raster"] .dock-btn--sky {
+  background: transparent;
+  color: var(--r-sodium);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .dock-btn--sky:hover {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .dock-timecode {
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .dock-filename {
+  color: rgba(255, 255, 255, 0.68);
+}
+
+/* Inspector Sidebar inside Showcase */
+html[data-ui="raster"] .inspector-column {
+  background: var(--r-ink-elev);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .inspector-title {
+  color: var(--r-sodium);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] .inspector-count {
+  background: var(--r-ink);
+  border: 1px solid rgba(243, 172, 240, 0.45);
+  color: var(--r-sodium);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .inspector-note,
+html[data-ui="raster"] .inspector-hint {
+  color: rgba(255, 255, 255, 0.68);
+}
+
+html[data-ui="raster"] .hud-clip-item {
+  background: var(--r-ink);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .hud-clip-item:hover {
+  border-color: var(--r-sodium);
+  background: rgba(243, 172, 240, 0.08);
+  transform: none;
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .hud-clip-item.is-playing {
+  background: rgba(35, 112, 232, 0.25);
+  border-color: var(--r-blue);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .hud-clip-title {
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .hud-clip-item.is-playing .hud-clip-title::before {
+  background: var(--r-sodium);
+}
+
+html[data-ui="raster"] .hud-clip-sub {
+  color: rgba(255, 255, 255, 0.68);
+}
+
+html[data-ui="raster"] .hud-clip-tag {
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .hud-clip-tag--keep {
+  background: var(--r-mint);
+  border-color: var(--r-mint);
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .inspector-column .primary-btn {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .inspector-column .primary-btn:hover {
+  color: var(--r-paper);
+  border-color: var(--r-blue);
+}
+
+html[data-ui="raster"] .media-facts {
+  background: var(--r-ink);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+html[data-ui="raster"] .media-facts > div {
+  border-bottom-color: rgba(255, 255, 255, 0.12);
+}
+
+html[data-ui="raster"] .media-facts dt {
+  color: rgba(255, 255, 255, 0.62);
+}
+
+html[data-ui="raster"] .media-facts dd {
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .text-link {
+  color: var(--r-sodium);
+}
+
+/* Timeline Bar inside Showcase */
+html[data-ui="raster"] .timeline-panel {
+  background: var(--r-ink);
+  border-top: 1px solid rgba(243, 172, 240, 0.34);
+}
+
+html[data-ui="raster"] .timeline-label {
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .legend-item,
+html[data-ui="raster"] .timeline-hint {
+  color: rgba(255, 255, 255, 0.68);
+}
+
+html[data-ui="raster"] .swatch--gunshot { background: var(--r-coral); }
+html[data-ui="raster"] .swatch--select { background: var(--r-blue); }
+html[data-ui="raster"] .swatch--wave { background: rgba(255, 255, 255, 0.45); }
+
+html[data-ui="raster"] .game-reel-viewport {
+  background: #050507;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .game-reel-playhead {
+  background: var(--r-sodium);
+}
+
+html[data-ui="raster"] .game-reel-playhead::before {
+  background: var(--r-sodium);
+  border-color: var(--r-ink);
+}
+
+html[data-ui="raster"] .reel-ruler {
+  background: var(--r-ink-elev);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+html[data-ui="raster"] .reel-tick {
+  color: rgba(255, 255, 255, 0.68);
+  border-left-color: rgba(255, 255, 255, 0.22);
+}
+
+html[data-ui="raster"] .reel-candidate-block {
+  background: rgba(35, 112, 232, 0.26);
+  border: 1px solid var(--r-blue);
+}
+
+html[data-ui="raster"] .reel-candidate-block.is-active {
+  background: rgba(243, 172, 240, 0.24);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .reel-candidate-block.is-excluded {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.35);
+}
+
+html[data-ui="raster"] .reel-bar {
+  background: rgba(255, 255, 255, 0.36);
+}
+
+html[data-ui="raster"] .reel-bar.is-mid {
+  background: var(--r-lavender);
+}
+
+html[data-ui="raster"] .reel-bar.is-hot {
+  background: var(--r-coral);
+}
+
+/* ==========================================================================
+   WALKTHROUGH SECTION (Paper Surface #FFFFFF)
+   ========================================================================== */
+html[data-ui="raster"] #walkthrough {
+  background: var(--r-paper);
+  color: var(--r-ink);
+  border-top: 2px solid var(--r-ink);
+  padding: 64px 0;
+}
+
+html[data-ui="raster"] .section-title {
+  font-size: clamp(24px, 2.2vw, 34px);
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+html[data-ui="raster"] .section-sub {
+  color: rgba(10, 10, 10, 0.72);
+}
+
+html[data-ui="raster"] .walkthrough-media {
+  border: 2px solid var(--r-ink);
+  box-shadow: none;
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] .walkthrough-steps {
+  border: 2px solid var(--r-ink);
+  background: var(--r-paper);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .walk-step {
+  border-bottom: 1px solid var(--r-ink);
+  background: var(--r-paper);
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .walk-step:hover {
+  background: rgba(10, 10, 10, 0.05);
+}
+
+html[data-ui="raster"] .walk-step.is-active {
+  background: var(--r-ink);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .walk-step.is-active .walk-step-index {
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .walk-step.is-active .walk-step-index::before {
+  background: var(--r-sodium);
+}
+
+html[data-ui="raster"] .walk-step.is-active .walk-step-time {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .walk-step.is-active h3 {
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .walk-step.is-active p {
+  color: rgba(255, 255, 255, 0.76);
+}
+
+/* ==========================================================================
+   LOCAL VS CLOUD COMPARISON (Ink Dark Section #0A0A0A)
+   ========================================================================== */
+html[data-ui="raster"] #compare {
+  background: var(--r-ink);
+  color: var(--r-paper);
+  border-top: 2px solid var(--r-ink);
+  padding: 64px 0;
+}
+
+html[data-ui="raster"] #compare::before {
+  display: none;
+}
+
+html[data-ui="raster"] #compare .section-title {
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] #compare .section-sub {
+  color: rgba(255, 255, 255, 0.72);
+}
+
+html[data-ui="raster"] .compare-col {
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .compare-col--cloud {
+  background: var(--r-ink-elev);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: rgba(255, 255, 255, 0.78);
+}
+
+html[data-ui="raster"] .compare-col--cloud h3 {
+  color: rgba(255, 255, 255, 0.72);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  padding-bottom: 12px;
+}
+
+html[data-ui="raster"] .compare-col--cloud .compare-list {
+  color: rgba(255, 255, 255, 0.68);
+}
+
+html[data-ui="raster"] .compare-col--local {
+  background: var(--r-ink-panel);
+  border: 2px solid var(--r-sodium);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .compare-col--local h3 {
+  color: var(--r-sodium);
+  border-bottom: 1px solid rgba(243, 172, 240, 0.34);
+  padding-bottom: 12px;
+}
+
+html[data-ui="raster"] .compare-col--local .compare-list {
+  color: rgba(255, 255, 255, 0.86);
+}
+
+html[data-ui="raster"] .compare-col--local .compare-list strong {
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .cmp-icon--accent {
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] .cmp-icon--muted {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+/* ==========================================================================
+   CORE CAPABILITIES (Sodium Ground + 4-Color Solid Brutalist Cards)
+   ========================================================================== */
+html[data-ui="raster"] #features {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-top: 2px solid var(--r-ink);
+  padding: 64px 0;
+}
+
+html[data-ui="raster"] .features-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+
+@media (max-width: 1100px) {
+  html[data-ui="raster"] .features-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 640px) {
+  html[data-ui="raster"] .features-grid {
+    grid-template-columns: 1fr;
+  }
+}
+
+html[data-ui="raster"] .feature-item {
+  border: 2px solid var(--r-ink) !important;
+  padding: 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  color: var(--r-ink);
+  min-height: 230px;
+}
+
+html[data-ui="raster"] .feature-item:nth-child(1) { background: var(--r-pink); }
+html[data-ui="raster"] .feature-item:nth-child(2) { background: var(--r-green); }
+html[data-ui="raster"] .feature-item:nth-child(3) { background: var(--r-lavender); }
+html[data-ui="raster"] .feature-item:nth-child(4) { background: var(--r-blue); color: var(--r-paper); }
+
+html[data-ui="raster"] .feature-icon {
+  background: var(--r-ink) !important;
+  color: var(--r-sodium) !important;
+  border: 0;
+  box-shadow: none;
+  width: 36px;
+  height: 36px;
+}
+
+html[data-ui="raster"] .feature-item:nth-child(4) .feature-icon {
+  background: var(--r-paper) !important;
+  color: var(--r-ink) !important;
+}
+
+html[data-ui="raster"] .feature-item h3 {
+  font-size: 17px;
+  font-weight: 700;
+  color: inherit;
+  margin: 0;
+}
+
+html[data-ui="raster"] .feature-item p {
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: inherit;
+  opacity: 0.92;
+  margin: 0;
+}
+
+html[data-ui="raster"] .raster-feature-foot {
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid currentColor;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11.5px;
+  font-weight: 700;
+}
+
+/* ==========================================================================
+   CLOSING CTA & FOOTER (Ink #0A0A0A)
+   ========================================================================== */
+html[data-ui="raster"] .cta-section {
+  background: var(--r-sodium);
+  padding: 0 0 64px;
+}
+
+html[data-ui="raster"] .cta-box {
+  background: var(--r-ink);
+  color: var(--r-paper);
+  border: 2px solid var(--r-ink);
+  box-shadow: none;
+  padding: 44px 32px;
+}
+
+html[data-ui="raster"] .cta-box h2 {
+  color: var(--r-sodium);
+  font-size: clamp(24px, 2.4vw, 34px);
+}
+
+html[data-ui="raster"] .cta-box p {
+  color: rgba(255, 255, 255, 0.78);
+}
+
+html[data-ui="raster"] .cta-box .primary-btn {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .cta-box .primary-btn:hover {
+  color: var(--r-paper);
+  border-color: var(--r-blue);
+}
+
+html[data-ui="raster"] .site-footer {
+  background: var(--r-ink);
+  color: rgba(255, 255, 255, 0.72);
+  border-top: 1px solid rgba(243, 172, 240, 0.34);
+}
+
+html[data-ui="raster"] .footer-brand strong {
+  color: var(--r-sodium);
+  font-family: var(--r-font-mono);
+}
+
+html[data-ui="raster"] .footer-links a {
+  color: var(--r-paper);
+  font-weight: 600;
+}
+
+html[data-ui="raster"] .footer-links a:hover {
+  color: var(--r-sodium);
+}

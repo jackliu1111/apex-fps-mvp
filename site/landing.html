@@ -1,20 +1,23 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-ui="raster">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <meta name="theme-color" content="#f6f8ff">
+  <meta name="theme-color" content="#F3ACF0">
   <title data-i18n="page_title">Apex Local Cut · 浏览器本地游戏录像选片与快剪</title>
   <link id="landing-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%2318181b%22%2F%3E%3Csvg%20x%3D%223.5%22%20y%3D%223.5%22%20width%3D%2225%22%20height%3D%2225%22%20viewBox%3D%2260%200%201080%201080%22%3E%3Cpath%20fill%3D%22%23ffffff%22%20fill-rule%3D%22evenodd%22%20d%3D%22M400%20320H580V220H620V320H800A200%20200%200%200%201%201000%20520V540H1060A30%2030%200%200%201%201090%20570V690A30%2030%200%200%201%201060%20720H1000V780A200%20200%200%200%201%20800%20980H400A200%20200%200%200%201%20200%20780V720H140A30%2030%200%200%201%20110%20690V570A30%2030%200%200%201%20140%20540H200V520A200%20200%200%200%201%20400%20320ZM550%20150A50%2050%200%201%200%20650%20150A50%2050%200%201%200%20550%20150ZM360%20450H840A90%2090%200%200%201%20930%20540V710A90%2090%200%200%201%20840%20800H360A90%2090%200%200%201%20270%20710V540A90%2090%200%200%201%20360%20450ZM395%20565A55%2055%200%201%200%20505%20565A55%2055%200%201%200%20395%20565ZM695%20565A55%2055%200%201%200%20805%20565A55%2055%200%201%200%20695%20565ZM480%20675H480A18%2018%200%200%201%20498%20693V707A18%2018%200%200%201%20480%20725H480A18%2018%200%200%201%20462%20707V693A18%2018%200%200%201%20480%20675ZM540%20650H540A18%2018%200%200%201%20558%20668V732A18%2018%200%200%201%20540%20750H540A18%2018%200%200%201%20522%20732V668A18%2018%200%200%201%20540%20650ZM600%20630H600A18%2018%200%200%201%20618%20648V752A18%2018%200%200%201%20600%20770H600A18%2018%200%200%201%20582%20752V648A18%2018%200%200%201%20600%20630ZM660%20650H660A18%2018%200%200%201%20678%20668V732A18%2018%200%200%201%20660%20750H660A18%2018%200%200%201%20642%20732V668A18%2018%200%200%201%20660%20650ZM720%20675H720A18%2018%200%200%201%20738%20693V707A18%2018%200%200%201%20720%20725H720A18%2018%200%200%201%20702%20707V693A18%2018%200%200%201%20720%20675Z%22%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E">
   <link rel="stylesheet" href="landing.css">
+  <link rel="stylesheet" href="landing-raster.css">
   <script type="module" src="review-room-links.mjs"></script>
 </head>
 <body>
+  <canvas id="trail-canvas" aria-hidden="true" hidden></canvas>
   <header id="site-header" class="site-header">
     <div class="container header-inner">
       <a class="brand" href="landing.html" aria-label="Apex Local Cut">
         <span class="brand-mark" aria-hidden="true"><svg viewBox="60 0 1080 1080" aria-hidden="true"><path fill="currentColor" fill-rule="evenodd" d="M400 320H580V220H620V320H800A200 200 0 0 1 1000 520V540H1060A30 30 0 0 1 1090 570V690A30 30 0 0 1 1060 720H1000V780A200 200 0 0 1 800 980H400A200 200 0 0 1 200 780V720H140A30 30 0 0 1 110 690V570A30 30 0 0 1 140 540H200V520A200 200 0 0 1 400 320ZM550 150A50 50 0 1 0 650 150A50 50 0 1 0 550 150ZM360 450H840A90 90 0 0 1 930 540V710A90 90 0 0 1 840 800H360A90 90 0 0 1 270 710V540A90 90 0 0 1 360 450ZM395 565A55 55 0 1 0 505 565A55 55 0 1 0 395 565ZM695 565A55 55 0 1 0 805 565A55 55 0 1 0 695 565ZM480 675H480A18 18 0 0 1 498 693V707A18 18 0 0 1 480 725H480A18 18 0 0 1 462 707V693A18 18 0 0 1 480 675ZM540 650H540A18 18 0 0 1 558 668V732A18 18 0 0 1 540 750H540A18 18 0 0 1 522 732V668A18 18 0 0 1 540 650ZM600 630H600A18 18 0 0 1 618 648V752A18 18 0 0 1 600 770H600A18 18 0 0 1 582 752V648A18 18 0 0 1 600 630ZM660 650H660A18 18 0 0 1 678 668V732A18 18 0 0 1 660 750H660A18 18 0 0 1 642 732V668A18 18 0 0 1 660 650ZM720 675H720A18 18 0 0 1 738 693V707A18 18 0 0 1 720 725H720A18 18 0 0 1 702 707V693A18 18 0 0 1 720 675Z"/></svg></span>
         <span class="brand-text">Apex Local Cut</span>
+        <span id="landing-raster-logo" class="raster-only" aria-hidden="true"></span>
       </a>
 
       <nav class="nav-links" aria-label="页面导航">
@@ -40,6 +43,8 @@
           </svg>
         </a>
         <button id="lang-toggle" class="quiet-btn lang-btn" type="button">EN</button>
+        <button id="raster-motion-toggle" class="quiet-btn raster-only" type="button" aria-pressed="true" hidden>动效: 开</button>
+        <button id="ui-mode-toggle" class="quiet-btn ui-mode-btn" type="button" aria-pressed="true" title="切换到经典像素动漫界面">经典版</button>
         <a class="primary-btn nav-cta" href="index.html" data-i18n="nav_cta">打开工作区</a>
       </div>
     </div>
@@ -47,6 +52,38 @@
 
   <main>
     <section class="hero">
+      <div class="container raster-hero-band raster-only">
+        <div class="raster-meta-strip">
+          <span class="mono">APEX LOCAL CUT · LOCAL GAMEPLAY WORKSPACE</span>
+          <span data-i18n="raster_meta_tagline">本地识别枪声 · 微调切点 · 批量直写硬盘 · 联机同步复盘</span>
+        </div>
+        <div class="raster-hero-canvas-block">
+          <canvas id="landing-hero-canvas" role="img" aria-label="LOCAL/CUT 点阵像素主视觉，点击切换词组"></canvas>
+          <div class="raster-hero-sub">
+            <span class="mono" id="landing-hero-caption">01 / LOCAL/CUT — 浏览器本地枪声选片与快剪工作区</span>
+            <span class="raster-hero-hint" data-i18n="raster_hero_hint">悬停像素微散 · 点击切换词组</span>
+          </div>
+        </div>
+        <div class="raster-kpi-row" aria-label="核心规格">
+          <div class="raster-kpi-cell">
+            <div id="landing-kpi-upload"></div>
+            <span class="raster-kpi-label" data-i18n="kpi_upload">原片全程留在本机 · 0 字节自动上传</span>
+          </div>
+          <div class="raster-kpi-cell">
+            <div id="landing-kpi-codec"></div>
+            <span class="raster-kpi-label" data-i18n="kpi_codec">流式分块解码 · 几十 GB 原盘秒开</span>
+          </div>
+          <div class="raster-kpi-cell">
+            <div id="landing-kpi-layers"></div>
+            <span class="raster-kpi-label" data-i18n="kpi_layers">枪声 / 语音 / 音乐 / 冲击四层可视</span>
+          </div>
+          <div class="raster-kpi-cell">
+            <div id="landing-kpi-disk"></div>
+            <span class="raster-kpi-label" data-i18n="kpi_disk">一次授权目录 · 批量原画成片直写</span>
+          </div>
+        </div>
+      </div>
+
       <div class="container hero-center">
         <!-- Crisp 8-bit Pixel-Anime Sparkles in Open Margin Space -->
         <svg class="px-sparkle px-sparkle--left" viewBox="0 0 24 24" shape-rendering="crispEdges" aria-hidden="true">
@@ -70,7 +107,7 @@
           <rect x="1" y="18" width="6" height="2" fill="#34d399"/>
         </svg>
 
-        <h1 class="hero-title" data-i18n-html="hero_title">
+        <h1 class="hero-title reveal-text" data-i18n-html="hero_title">
           从 Apex 录像中<span class="title-action">自动标出<span class="title-accent">交火片段</span></span>
         </h1>
         <p class="hero-desc" data-i18n="hero_desc">
@@ -378,6 +415,7 @@
             </span>
             <h3 data-i18n="feat1_title">大体积原盘秒开，录像全程留在本机</h3>
             <p data-i18n="feat1_desc">按需分块解复用并结合 WebCodecs 解码，无需将几十 GB 视频整体读入内存，低配电脑也能稳定处理长对局。</p>
+            <div class="raster-feature-foot raster-only mono"><span>01 / LOCAL IO</span><span>WEBCODECS</span></div>
           </article>
 
           <article class="feature-item">
@@ -393,6 +431,7 @@
             </span>
             <h3 data-i18n="feat2_title">自动标出交火起止，减少手动拉条时间</h3>
             <p data-i18n="feat2_desc">基于本地声音模型逐帧识别枪声并连锁合并相邻交火，前后自动留出缓冲，同时在单行时间轴展示 4 组声音预测。</p>
+            <div class="raster-feature-foot raster-only mono"><span>02 / AUDIO SED</span><span>4 LAYERS</span></div>
           </article>
 
           <article class="feature-item">
@@ -407,6 +446,7 @@
             </span>
             <h3 data-i18n="feat3_title">勾选与排除独立记录，调整参数不丢进度</h3>
             <p data-i18n="feat3_desc">手动裁边、保留勾选与显式排除互不干扰，支持 100 步撤销重做；重新调整检测阈值后人工决定依然完整保留。</p>
+            <div class="raster-feature-foot raster-only mono"><span>03 / PRECISION</span><span>100 UNDO</span></div>
           </article>
 
           <article class="feature-item">
@@ -424,6 +464,7 @@
             </span>
             <h3 data-i18n="feat4_title">沿用原画规格导出，中途取消不丢已存成片</h3>
             <p data-i18n="feat4_desc">默认按原片分辨率与帧率导出 MP4 或 WebM；批量导出期间可继续复核，中途取消时已写入硬盘的片段完好保留。</p>
+            <div class="raster-feature-foot raster-only mono"><span>04 / EXPORT</span><span>MP4 / WEBM</span></div>
           </article>
         </div>
       </div>
@@ -463,5 +504,6 @@
   </footer>
 
   <script src="landing.js"></script>
+  <script type="module" src="landing-raster.mjs"></script>
 </body>
 </html>

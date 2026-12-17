@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-ui="raster">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#fcfcfd">
+<meta name="theme-color" content="#F3ACF0">
 <title>联机复盘房 · Apex Local Cut</title>
 <link rel="icon" href="/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/room.css">
@@ -12,12 +12,15 @@
 <link rel="stylesheet" href="/playlist.css">
 <link rel="stylesheet" href="/arena.css">
 <link rel="stylesheet" href="/arrangement.css">
+<link rel="stylesheet" href="/raster.css">
 <script type="module" src="/room.js"></script>
 </head>
 <body class="lobby">
+<canvas id="trail-canvas" aria-hidden="true" hidden></canvas>
+<canvas id="wipe-canvas" aria-hidden="true" hidden></canvas>
 <header class="topbar">
   <a class="brand" id="portal" href="https://www.fpslocalcut.top/landing.html" target="_blank" rel="noopener noreferrer">
-    <img src="/mark.svg" width="31" height="31" alt=""><span>Apex Local Cut</span>
+    <img src="/mark.svg" width="31" height="31" alt=""><span class="brand-text">Apex Local Cut</span><span id="rasterBrandLogo" class="raster-only" aria-hidden="true"></span>
   </a>
   <span class="section-name">联机复盘</span>
   <a class="back" id="back" href="https://www.fpslocalcut.top/" target="_blank" rel="noopener noreferrer">本地选片 <i data-icon="external"></i></a>
@@ -32,11 +35,49 @@
     <button id="inviteButton" aria-label="邀请队友" class="invite" aria-haspopup="dialog"><i data-icon="invite"></i><span>邀请队友</span></button>
     <button id="leave" class="subtle" aria-label="离开房间" title="离开房间"><i data-icon="leave"></i><span>离开</span></button>
   </div>
+  <div class="ui-controls" role="group" aria-label="界面与动效设置">
+    <button type="button" id="rasterMotionToggle" class="subtle raster-only" aria-pressed="true" hidden>动效: 开</button>
+    <button type="button" id="uiModeToggle" class="subtle" aria-pressed="true" title="切换到经典清爽界面"><span>经典版</span></button>
+  </div>
 </header>
 <main>
 <section id="entry" hidden>
+  <div class="raster-entry-header raster-only">
+    <div class="entry-meta-strip">
+      <span class="mono">APEX LOCAL CUT · ONLINE REVIEW ROOM</span>
+      <span>同步播放 · 逐帧步进 · 暂停标注 · 最多 6 人在线复盘</span>
+    </div>
+    <div class="entry-hero-block">
+      <canvas id="hero-canvas" role="img" aria-label="REVIEW/ROOM 点阵像素主视觉，点击切换词组"></canvas>
+      <div class="hero-sub-bar">
+        <div class="hero-cycle-note">
+          <span class="mono" id="heroCycleCaption">01 / REVIEW/ROOM — 多人帧级同步复盘工作台</span>
+          <span aria-hidden="true">·</span>
+          <span class="t-micro">悬停像素微散 · 点击切换词组</span>
+        </div>
+      </div>
+    </div>
+    <div class="entry-kpi-row" aria-label="核心规格">
+      <div class="entry-kpi-cell">
+        <div id="kpiFps"></div>
+        <span class="kpi-label">帧级精度步进 · 空格播放与左右逐帧</span>
+      </div>
+      <div class="entry-kpi-cell">
+        <div id="kpiRates"></div>
+        <span class="kpi-label">全员同步变速 · 0.25× 慢放到 2× 快进</span>
+      </div>
+      <div class="entry-kpi-cell">
+        <div id="kpiP2p"></div>
+        <span class="kpi-label">P2P 优先直连 · 支持本机上传下载限速</span>
+      </div>
+      <div class="entry-kpi-cell">
+        <div id="kpiZero"></div>
+        <span class="kpi-label">仅分享主动添加片段 · 离房自动清理</span>
+      </div>
+    </div>
+  </div>
   <div class="cover">
-    <div class="cover-copy">
+    <div class="cover-copy reveal-text">
       <h1>和队友一起回看关键帧</h1>
       <p>同步播放录像，慢放或逐帧查看，暂停时一起圈出细节。</p>
     </div>
@@ -84,6 +125,54 @@
       <p class="privacy"><i data-icon="shield"></i><span>仅分享你主动添加的录像。全员离开且后台投递已结束，或连续空闲 6 小时后，服务器自动清理房间文件。</span></p>
     </form>
   </div>
+  <div class="entry-tracks-section raster-only" aria-label="四大核心复盘能力">
+    <div class="entry-tracks-head">
+      <h2 class="t-h2">四大核心复盘能力</h2>
+      <span class="t-small mono">01 — 04 / REVIEW ROOM CAPABILITIES</span>
+    </div>
+    <div class="entry-tracks-grid">
+      <article class="raster-module-card" data-accent="pink">
+        <div>
+          <h3>帧级同步与抽帧胶片</h3>
+          <p>展开精细复盘即可看到缩略图时间轴与实时帧号读数，支持 ← / → 逐帧前后微调与 0.25× 慢放。</p>
+        </div>
+        <div class="raster-module-foot mono">
+          <span>01 / FILMSTRIP</span>
+          <span>← → / 1–4</span>
+        </div>
+      </article>
+      <article class="raster-module-card" data-accent="green">
+        <div>
+          <h3>激光笔与暂停帧画笔</h3>
+          <p>按 P 开启带余晖衰减的多人实时激光笔；按 B 暂停并在当前帧自由圈画路线，支持撤销与全员清空。</p>
+        </div>
+        <div class="raster-module-foot mono">
+          <span>02 / OVERLAY</span>
+          <span>P / B / CTRL+Z</span>
+        </div>
+      </article>
+      <article class="raster-module-card" data-accent="lavender">
+        <div>
+          <h3>复盘清单与分组编排</h3>
+          <p>按对局或录制时间自动建议分组、自由合并重命名、勾选多段批量移动、筛选我分享的或待就绪片段。</p>
+        </div>
+        <div class="raster-module-foot mono">
+          <span>03 / QUEUE</span>
+          <span>ALT + ↑ ↓</span>
+        </div>
+      </article>
+      <article class="raster-module-card" data-accent="blue">
+        <div>
+          <h3>P2P 流控与免打扰限速</h3>
+          <p>独立配置本机下载/上传限速与暂停后台拉取，游戏中挂在后台也能防止抢占带宽并查看脱敏诊断。</p>
+        </div>
+        <div class="raster-module-foot mono">
+          <span>04 / NETWORK</span>
+          <span>P2P + RELAY</span>
+        </div>
+      </article>
+    </div>
+  </div>
 </section>
 <section id="room" aria-label="复盘房" hidden>
   <div class="review-layout">
@@ -100,6 +189,9 @@
         <video hidden playsinline preload="auto" id="player" src="/silence.wav"></video>
         <canvas id="brushCanvas" aria-hidden="true" hidden></canvas>
         <canvas id="laserCanvas" aria-hidden="true" hidden></canvas>
+        <div class="stage-tool-banner raster-only" id="stageToolBanner" hidden>
+          <span class="stage-mode-flag mono" id="stageModeFlag"></span>
+        </div>
         <div id="emptyStage">
           <div id="team" role="group" aria-label="房间成员">
             <button id="inviteSeat" aria-label="邀请新成员" aria-haspopup="dialog">

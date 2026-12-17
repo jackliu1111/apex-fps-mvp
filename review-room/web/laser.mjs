@@ -257,6 +257,18 @@ function drawMemberBadge(context, rect, pos, name, color, alpha) {
   x = Math.max(rect.left + 6, Math.min(rect.left + rect.width - pillW - 6, x));
   y = Math.max(rect.top + 6, Math.min(rect.top + rect.height - pillH - 6, y));
 
+  const raster = typeof document !== "undefined" && document.documentElement?.dataset?.ui === "raster";
+  if (raster) {
+    context.globalAlpha = 0.94 * alpha;
+    context.fillStyle = color;
+    context.fillRect(x, y, pillW - 6, pillH);
+    context.fillStyle = "#0A0A0A";
+    context.textBaseline = "middle";
+    context.fillText(label, x + padX, y + pillH / 2 + 0.5);
+    context.restore();
+    return;
+  }
+
   context.globalAlpha = 0.84 * alpha;
   context.fillStyle = "#0e111a";
   drawRoundedRect(context, x, y, pillW, pillH, 10);
@@ -369,7 +381,7 @@ function drawTrail(context, rect, trail) {
   }
 }
 
-export function mountLaser({player, localClip, memberId, send, onEnable}) {
+export function mountLaser({player, localClip, memberId, send, onEnable, onActiveChange}) {
   const canvas = byId("laserCanvas");
   const toggle = byId("laserToggle");
   const context = canvas.getContext("2d");
@@ -489,6 +501,7 @@ export function mountLaser({player, localClip, memberId, send, onEnable}) {
     toggle.disabled = !available;
     toggle.setAttribute("aria-pressed", String(enabled && available));
     canvas.dataset.active = String(enabled && available);
+    onActiveChange?.(enabled && available);
     if (needsCanvas()) {
       canvas.hidden = false;
       redraw();
