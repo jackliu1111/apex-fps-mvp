@@ -917,5 +917,12 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
   syncGroupToggles();
   window.addEventListener('keydown', keydown);
   window.addEventListener('resize', () => { cachedWaveColor = null; const current = getSource(); if (current) render(current); });
+  window.addEventListener('workspace-ui-change', () => {
+    cachedWaveColor = null;
+    waveKey = null;
+    overviewWaveKey = null;
+    const current = getSource();
+    if (current) render(current);
+  });
   return { render, suspend() { stopTransition(true); finish(true); overviewDrag = null; overviewTarget = null; overviewMarkerKey = null; markerRenderKey = null; evidence.cancel(); evidenceKey = null; waveKey = null; overviewWaveKey = null; cachedWaveColor = null; $('source-hover').hidden = true; } };
 }

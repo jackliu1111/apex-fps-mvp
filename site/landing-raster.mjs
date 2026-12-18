@@ -1,143 +1,35 @@
 // RASTER/27 Kinetic Engine + Theme Toggle for site/landing.html
 // Self-contained zero-dependency native ESM for Cloudflare Pages static hosting.
 
-export const LANDING_UI_KEY = "apex-landing.ui";
-export const LANDING_MOTION_KEY = "apex-landing.motion";
+import {
+  MOTION_PREF_KEY,
+  UI_MODE_KEY,
+  layoutGlyphLines,
+  normalizeUiMode,
+  readThemeStorage,
+  resolveInitialMotion,
+  resolveInitialUiMode,
+  svgBitmapText,
+  writeThemeStorage,
+} from "./raster-shared.mjs";
+
+export {
+  UI_MODE_KEY as LANDING_UI_KEY,
+  MOTION_PREF_KEY as LANDING_MOTION_KEY,
+  layoutGlyphLines,
+  normalizeUiMode,
+  resolveInitialMotion,
+  resolveInitialUiMode,
+  svgBitmapText,
+};
+
+const LANDING_UI_KEY = UI_MODE_KEY;
+const LANDING_MOTION_KEY = MOTION_PREF_KEY;
+const readStorage = readThemeStorage;
+const writeStorage = writeThemeStorage;
 
 export const TRACK_COLORS = ["#D873B3", "#2BA676", "#A98BF7", "#2370E8"];
 export const TRAIL_COLORS = ["#2370E8", "#D873B3", "#2BA676", "#A98BF7", "#FF5A5A"];
-
-const GLYPHS = {
-  "0": [".#####.", "#.....#", "#....##", "#...#.#", "#..#..#", "#.#...#", "##....#", "#.....#", ".#####."],
-  "1": ["...#...", "..##...", ".#.#...", "...#...", "...#...", "...#...", "...#...", "...#...", ".#####."],
-  "2": [".#####.", "#.....#", "......#", ".....#.", "...##..", "..#....", ".#.....", "#......", "#######"],
-  "3": [".#####.", "#.....#", "......#", "......#", "..####.", "......#", "......#", "#.....#", ".#####."],
-  "4": ["....##.", "...#.#.", "..#..#.", ".#...#.", "#....#.", "#######", ".....#.", ".....#.", ".....#."],
-  "5": ["#######", "#......", "#......", "######.", "......#", "......#", "......#", "#.....#", ".#####."],
-  "6": ["..####.", ".#.....", "#......", "#......", "######.", "#.....#", "#.....#", "#.....#", ".#####."],
-  "7": ["#######", "......#", ".....#.", "....#..", "...#...", "...#...", "..#....", "..#....", "..#...."],
-  "8": [".#####.", "#.....#", "#.....#", "#.....#", ".#####.", "#.....#", "#.....#", "#.....#", ".#####."],
-  "9": [".#####.", "#.....#", "#.....#", "#.....#", ".######", "......#", "......#", ".....#.", ".####.."],
-  "/": ["....##", "....#.", "....#.", "...#..", "...#..", "..#...", "..#...", ".#....", "##...."],
-  "-": [".....", ".....", ".....", ".....", "#####", ".....", ".....", ".....", "....."],
-  ".": [".", ".", ".", ".", ".", ".", ".", ".", "#"],
-  " ": ["...", "...", "...", "...", "...", "...", "...", "...", "..."],
-  "A": ["..###..", ".#...#.", "#.....#", "#.....#", "#.....#", "#######", "#.....#", "#.....#", "#.....#"],
-  "B": ["######.", "#.....#", "#.....#", "#.....#", "######.", "#.....#", "#.....#", "#.....#", "######."],
-  "C": [".#####.", "#.....#", "#......", "#......", "#......", "#......", "#......", "#.....#", ".#####."],
-  "D": ["#####..", "#....#.", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#....#.", "#####.."],
-  "E": ["#######", "#......", "#......", "#......", "######.", "#......", "#......", "#......", "#######"],
-  "F": ["#######", "#......", "#......", "#......", "######.", "#......", "#......", "#......", "#......"],
-  "G": [".#####.", "#.....#", "#......", "#......", "#..####", "#.....#", "#.....#", "#.....#", ".#####."],
-  "H": ["#.....#", "#.....#", "#.....#", "#.....#", "#######", "#.....#", "#.....#", "#.....#", "#.....#"],
-  "I": [".#####.", "...#...", "...#...", "...#...", "...#...", "...#...", "...#...", "...#...", ".#####."],
-  "J": ["..#####", ".....#.", ".....#.", ".....#.", ".....#.", ".....#.", "#....#.", "#....#.", ".####.."],
-  "K": ["#.....#", "#....#.", "#...#..", "#..#...", "###....", "#..#...", "#...#..", "#....#.", "#.....#"],
-  "L": ["#......", "#......", "#......", "#......", "#......", "#......", "#......", "#......", "#######"],
-  "M": ["#.....#", "##...##", "#.#.#.#", "#..#..#", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#"],
-  "N": ["#.....#", "##....#", "#.#...#", "#..#..#", "#...#.#", "#....##", "#.....#", "#.....#", "#.....#"],
-  "O": [".#####.", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", ".#####."],
-  "P": ["######.", "#.....#", "#.....#", "#.....#", "######.", "#......", "#......", "#......", "#......"],
-  "Q": [".#####.", "#.....#", "#.....#", "#.....#", "#.....#", "#..#..#", "#...#.#", "#....#.", ".####.#"],
-  "R": ["######.", "#.....#", "#.....#", "#.....#", "######.", "#...#..", "#....#.", "#.....#", "#.....#"],
-  "S": [".#####.", "#.....#", "#......", "#......", ".#####.", "......#", "......#", "#.....#", ".#####."],
-  "T": ["#######", "...#...", "...#...", "...#...", "...#...", "...#...", "...#...", "...#...", "...#..."],
-  "U": ["#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", ".#####."],
-  "V": ["#.....#", "#.....#", "#.....#", "#.....#", "#.....#", ".#...#.", ".#...#.", "..#.#..", "...#..."],
-  "W": ["#.....#", "#.....#", "#.....#", "#.....#", "#..#..#", "#..#..#", "#.#.#.#", "##...##", "#.....#"],
-  "X": ["#.....#", ".#...#.", "..#.#..", "...#...", "...#...", "...#...", "..#.#..", ".#...#.", "#.....#"],
-  "Y": ["#.....#", "#.....#", ".#...#.", "..#.#..", "...#...", "...#...", "...#...", "...#...", "...#..."],
-  "Z": ["#######", "......#", ".....#.", "....#..", "...#...", "..#....", ".#.....", "#......", "#######"],
-};
-
-export function normalizeUiMode(value) {
-  return value === "classic" || value === "raster" ? value : null;
-}
-
-export function resolveInitialUiMode(search = "", stored = null) {
-  const params = new URLSearchParams(search);
-  const fromUrl = normalizeUiMode(params.get("ui"));
-  if (fromUrl) return fromUrl;
-  const fromStorage = normalizeUiMode(stored);
-  if (fromStorage) return fromStorage;
-  return "raster";
-}
-
-export function resolveInitialMotion(stored = null, prefersReduced = false) {
-  if (stored === "on") return true;
-  if (stored === "off") return false;
-  return !prefersReduced;
-}
-
-export function layoutGlyphLines(lines, gap = 1) {
-  const cells = [];
-  let maxCols = 0;
-  let rowOffset = 0;
-
-  for (let l = 0; l < lines.length; l++) {
-    const str = String(lines[l]).toUpperCase();
-    let colOffset = 0;
-    for (let i = 0; i < str.length; i++) {
-      const glyph = GLYPHS[str[i]] || GLYPHS[" "];
-      const w = glyph[0].length;
-      for (let r = 0; r < glyph.length; r++) {
-        const line = glyph[r];
-        for (let c = 0; c < w; c++) {
-          if (line[c] === "#") cells.push({c: colOffset + c, r: rowOffset + r});
-        }
-      }
-      colOffset += w + gap;
-    }
-    const lineWidth = Math.max(0, colOffset - gap);
-    if (lineWidth > maxCols) maxCols = lineWidth;
-    rowOffset += 11;
-  }
-
-  return {
-    cols: Math.max(1, maxCols),
-    rows: Math.max(9, lines.length * 9 + Math.max(0, lines.length - 1) * 2),
-    cells,
-  };
-}
-
-export function svgBitmapText(text, opts = {}) {
-  const cell = opts.cell ?? 3;
-  const gap = opts.gap ?? 1;
-  const color = opts.color ?? "currentColor";
-  const layout = layoutGlyphLines([text], gap);
-  const vbW = layout.cols * cell;
-  const vbH = layout.rows * cell;
-
-  const byRow = new Map();
-  for (const pt of layout.cells) {
-    let arr = byRow.get(pt.r);
-    if (!arr) {
-      arr = [];
-      byRow.set(pt.r, arr);
-    }
-    arr.push(pt.c);
-  }
-
-  const rects = [];
-  for (const [r, cols] of byRow.entries()) {
-    cols.sort((a, b) => a - b);
-    let i = 0;
-    while (i < cols.length) {
-      const start = cols[i];
-      let span = 1;
-      while (i + span < cols.length && cols[i + span] === start + span) span++;
-      rects.push(`<rect x="${start * cell}" y="${r * cell}" width="${span * cell}" height="${cell}"/>`);
-      i += span;
-    }
-  }
-
-  const clsAttr = opts.className ? ` class="${opts.className}"` : "";
-  const ariaAttr = opts.ariaLabel
-    ? ` role="img" aria-label="${opts.ariaLabel}"`
-    : ` aria-hidden="true"`;
-
-  return `<svg${clsAttr} viewBox="0 0 ${vbW} ${vbH}" fill="${color}" shape-rendering="crispEdges"${ariaAttr}>${rects.join("")}</svg>`;
-}
 
 const HERO_CYCLES = [
   {
@@ -159,20 +51,6 @@ const HERO_CYCLES = [
     captionEn: "6-player slow-mo & pause brush",
   },
 ];
-
-function readStorage(key) {
-  try {
-    return localStorage.getItem(key);
-  } catch {
-    return null;
-  }
-}
-
-function writeStorage(key, value) {
-  try {
-    localStorage.setItem(key, value);
-  } catch {}
-}
 
 function initHeroCanvas(canvas, captionEl, initialMotion, getLang) {
   if (!canvas) {
@@ -613,6 +491,15 @@ export function mountLandingRaster() {
     });
   }
   window.addEventListener("landing-lang-change", syncLabels);
+  window.addEventListener("storage", event => {
+    if (event.key === LANDING_UI_KEY) {
+      const next = normalizeUiMode(event.newValue);
+      if (next && next !== uiMode) applyMode(next, {persist: false});
+    } else if (event.key === LANDING_MOTION_KEY) {
+      const next = resolveInitialMotion(event.newValue, Boolean(reduced?.matches));
+      if (next !== motionOn) applyMotion(next, {persist: false});
+    }
+  });
   reduced?.addEventListener?.("change", () => {
     if (!readStorage(LANDING_MOTION_KEY)) applyMotion(!reduced.matches, {persist: false});
   });

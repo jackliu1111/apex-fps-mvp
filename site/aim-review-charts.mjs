@@ -54,6 +54,10 @@ export function computeErrorCurveScale(vals) {
   return { maxV, clipped: rawMax > maxV };
 }
 
+function isDarkChartTheme() {
+  return typeof document !== 'undefined' && document.documentElement?.dataset?.ui === 'raster';
+}
+
 function getRadarCoords(sample, radarMode) {
   if (radarMode === 'aligned2d') return sample.errAligned2D;
   if (radarMode === 'alignedH') return sample.errAlignedH;
@@ -83,11 +87,19 @@ export function renderAimRadar({
   const toX = (u) => cx + Math.max(-maxUnits, Math.min(maxUnits, u)) * unitPx;
   const toY = (v) => cy - Math.max(-maxUnits, Math.min(maxUnits, v)) * unitPx;
 
-  // Subtle directional quadrant washes on light #f8f9fb well
+  const dark = isDarkChartTheme();
+  const ringStroke = dark ? 'rgba(255, 255, 255, 0.24)' : 'rgba(82, 82, 91, 0.34)';
+  const ringLabel = dark ? '#9ca3af' : '#52525b';
+  const axisStroke = dark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(82, 82, 91, 0.32)';
+  const mutedLabel = dark ? '#9ca3af' : '#71717a';
+  const rawLabel = dark ? '#d4d4d8' : '#52525b';
+  const motionColor = dark ? '#60a5fa' : '#0284c7';
+
+  // Subtle directional quadrant washes
   if (radarMode !== 'raw') {
-    ctx.fillStyle = 'rgba(220, 38, 38, 0.045)';
+    ctx.fillStyle = dark ? 'rgba(255, 90, 90, 0.08)' : 'rgba(220, 38, 38, 0.045)';
     ctx.fillRect(0, 0, cx, h);
-    ctx.fillStyle = 'rgba(234, 88, 12, 0.04)';
+    ctx.fillStyle = dark ? 'rgba(249, 115, 22, 0.07)' : 'rgba(234, 88, 12, 0.04)';
     ctx.fillRect(cx, 0, w - cx, h);
   }
 
@@ -95,18 +107,18 @@ export function renderAimRadar({
   [1, 2, 3].forEach((r) => {
     ctx.beginPath();
     ctx.arc(cx, cy, r * unitPx, 0, Math.PI * 2);
-    ctx.strokeStyle = 'rgba(82, 82, 91, 0.34)';
+    ctx.strokeStyle = ringStroke;
     ctx.lineWidth = 1;
     ctx.setLineDash([4, 4]);
     ctx.stroke();
     ctx.setLineDash([]);
-    ctx.fillStyle = '#52525b';
+    ctx.fillStyle = ringLabel;
     ctx.font = '500 11px "Inter", -apple-system, sans-serif';
     ctx.fillText(`${r}×`, cx + r * unitPx + 3, cy - 3);
   });
 
   // Crosshair axes
-  ctx.strokeStyle = 'rgba(82, 82, 91, 0.32)';
+  ctx.strokeStyle = axisStroke;
   ctx.lineWidth = 1;
   ctx.beginPath();
   ctx.moveTo(10, cy); ctx.lineTo(w - 10, cy);
@@ -115,8 +127,8 @@ export function renderAimRadar({
 
   // Stylized target silhouette
   ctx.save();
-  ctx.fillStyle = 'rgba(22, 163, 74, 0.16)';
-  ctx.strokeStyle = 'rgba(22, 163, 74, 0.55)';
+  ctx.fillStyle = dark ? 'rgba(34, 201, 138, 0.20)' : 'rgba(22, 163, 74, 0.16)';
+  ctx.strokeStyle = dark ? 'rgba(34, 201, 138, 0.65)' : 'rgba(22, 163, 74, 0.55)';
   ctx.lineWidth = 1.2;
   ctx.beginPath();
   ctx.arc(cx, cy - unitPx * 0.58, unitPx * 0.24, 0, Math.PI * 2);
@@ -133,8 +145,8 @@ export function renderAimRadar({
   ctx.restore();
 
   if (radarMode !== 'raw') {
-    drawArrow(ctx, cx + 10, h - 18, cx + 60, h - 18, '#0284c7', 1.9);
-    ctx.fillStyle = '#0284c7';
+    drawArrow(ctx, cx + 10, h - 18, cx + 60, h - 18, motionColor, 1.9);
+    ctx.fillStyle = motionColor;
     ctx.font = '600 10.5px "Inter", -apple-system, sans-serif';
     ctx.textAlign = 'right';
     ctx.fillText(t('aim_radar_motion_dir'), cx + 4, h - 14);
@@ -143,30 +155,30 @@ export function renderAimRadar({
 
   ctx.font = '600 10.5px "Inter", -apple-system, sans-serif';
   if (radarMode === 'aligned2d') {
-    ctx.fillStyle = '#dc2626';
+    ctx.fillStyle = dark ? '#ff6b6b' : '#dc2626';
     ctx.fillText(t('aim_radar_2d_left'), 10, 18);
-    ctx.fillStyle = '#ea580c';
+    ctx.fillStyle = dark ? '#fb923c' : '#ea580c';
     ctx.textAlign = 'right';
     ctx.fillText(t('aim_radar_2d_right'), w - 10, 18);
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#71717a';
+    ctx.fillStyle = mutedLabel;
     ctx.fillText(t('aim_radar_2d_top'), cx, 33);
     ctx.fillText(t('aim_radar_2d_bot'), cx, h - 32);
     ctx.textAlign = 'left';
   } else if (radarMode === 'alignedH') {
-    ctx.fillStyle = '#dc2626';
+    ctx.fillStyle = dark ? '#ff6b6b' : '#dc2626';
     ctx.fillText(t('aim_radar_h_left'), 10, 18);
-    ctx.fillStyle = '#ea580c';
+    ctx.fillStyle = dark ? '#fb923c' : '#ea580c';
     ctx.textAlign = 'right';
     ctx.fillText(t('aim_radar_h_right'), w - 10, 18);
     ctx.textAlign = 'center';
-    ctx.fillStyle = '#9333ea';
+    ctx.fillStyle = dark ? '#c084fc' : '#9333ea';
     ctx.fillText(t('aim_radar_h_top'), cx, 33);
-    ctx.fillStyle = '#0284c7';
+    ctx.fillStyle = motionColor;
     ctx.fillText(t('aim_radar_h_bot'), cx, h - 32);
     ctx.textAlign = 'left';
   } else {
-    ctx.fillStyle = '#52525b';
+    ctx.fillStyle = rawLabel;
     ctx.fillText(t('aim_radar_raw_left'), 10, 18);
     ctx.textAlign = 'right';
     ctx.fillText(t('aim_radar_raw_right'), w - 10, 18);
@@ -264,6 +276,15 @@ export function renderAimTimeline({
   const N = DATA.frames.length;
   if (!N) return;
 
+  const dark = isDarkChartTheme();
+  const gridStroke = dark ? 'rgba(255, 255, 255, 0.12)' : 'rgba(113, 113, 122, 0.16)';
+  const tickStroke = dark ? 'rgba(255, 255, 255, 0.22)' : 'rgba(113, 113, 122, 0.24)';
+  const axisLabel = dark ? '#9ca3af' : '#71717a';
+  const targetColor = dark ? '#38bdf8' : '#0284c7';
+  const aimColor = dark ? '#fb923c' : '#ea580c';
+  const aimMutedColor = dark ? 'rgba(251, 146, 60, 0.34)' : 'rgba(234, 88, 12, 0.28)';
+  const playheadColor = dark ? '#F3ACF0' : '#18181b';
+
   const padL = 42;
   const padR = 14;
   const padT = 10;
@@ -320,13 +341,13 @@ export function renderAimTimeline({
     [0.25, 0.5, 0.75, 1].forEach((fraction) => {
       const gv = maxV * fraction;
       const y = yOf(gv);
-      ctx.strokeStyle = 'rgba(113, 113, 122, 0.16)';
+      ctx.strokeStyle = gridStroke;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
       ctx.stroke();
       ctx.setLineDash([]);
-      ctx.fillStyle = '#71717a';
+      ctx.fillStyle = axisLabel;
       ctx.font = '10px "Inter", -apple-system, sans-serif';
       const suffix = clipped && fraction === 1 ? '×+' : '×';
       ctx.fillText(`${gv.toFixed(1)}${suffix}`, 4, y + 3);
@@ -368,12 +389,12 @@ export function renderAimTimeline({
     for (let g = 0; g <= 3; g++) {
       const v = minV + (g / 3) * (maxV - minV);
       const y = yOf(v);
-      ctx.strokeStyle = 'rgba(113, 113, 122, 0.14)';
+      ctx.strokeStyle = gridStroke;
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padL, y); ctx.lineTo(w - padR, y);
       ctx.stroke();
-      ctx.fillStyle = '#71717a';
+      ctx.fillStyle = axisLabel;
       ctx.font = '10px "Inter", -apple-system, sans-serif';
       ctx.fillText(`${Math.round(v)}`, 6, y + 3);
     }
@@ -401,7 +422,7 @@ export function renderAimTimeline({
     }
 
     // Target curve (ocean cyan-blue)
-    ctx.strokeStyle = '#0284c7';
+    ctx.strokeStyle = targetColor;
     ctx.lineWidth = 2.1;
     ctx.beginPath();
     let started = false;
@@ -420,7 +441,7 @@ export function renderAimTimeline({
     // Aim trajectory curve (orange; subtle outside active firing spans so active spans stand out)
     for (let i = 0; i < N - 1; i++) {
       const active = !DATA.meta.firingOnly || DATA.meta.firingMode === 'none' || DATA.frames[i].firing || DATA.frames[i + 1].firing;
-      ctx.strokeStyle = active ? '#ea580c' : 'rgba(234, 88, 12, 0.28)';
+      ctx.strokeStyle = active ? aimColor : aimMutedColor;
       ctx.lineWidth = active ? 2.1 : 1.25;
       ctx.beginPath();
       ctx.moveTo(xOf(i), yOf(DATA.frames[i].unwrapped[keyA]));
@@ -430,13 +451,13 @@ export function renderAimTimeline({
   }
 
   // Time ticks
-  ctx.fillStyle = '#71717a';
+  ctx.fillStyle = axisLabel;
   ctx.font = '10px "Menlo", "Monaco", "Consolas", monospace';
   const dur = duration;
   const step = dur <= 3 ? 0.25 : dur <= 6 ? 0.5 : 1.0;
   for (let sec = 0; sec <= dur + 0.001; sec += step) {
     const x = xAtTime(sec);
-    ctx.strokeStyle = 'rgba(113, 113, 122, 0.24)';
+    ctx.strokeStyle = tickStroke;
     ctx.lineWidth = 1;
     ctx.beginPath();
     ctx.moveTo(x, padT + plotH); ctx.lineTo(x, padT + plotH + 4);
@@ -444,14 +465,14 @@ export function renderAimTimeline({
     ctx.fillText(`${(DATA.meta.clipStart + sec).toFixed(2)}s`, Math.max(padL - 8, x - 16), h - 5);
   }
 
-  // Playhead needle (#18181b ink charcoal matching main #source-head)
+  // Playhead needle
   const px = xOf(idx);
-  ctx.strokeStyle = '#18181b';
+  ctx.strokeStyle = playheadColor;
   ctx.lineWidth = 1.8;
   ctx.beginPath();
   ctx.moveTo(px, 3); ctx.lineTo(px, padT + plotH);
   ctx.stroke();
-  ctx.fillStyle = '#18181b';
+  ctx.fillStyle = playheadColor;
   ctx.beginPath();
   ctx.moveTo(px, 9.5); ctx.lineTo(px - 4.5, 3); ctx.lineTo(px + 4.5, 3);
   ctx.closePath();

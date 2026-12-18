@@ -1045,6 +1045,10 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     if (session) renderFrame(curFrame);
   });
 
+  window.addEventListener('workspace-ui-change', () => {
+    if (openState && session) renderFrame(curFrame);
+  });
+
   window.addEventListener('keydown', (e) => {
     if (!openState) return;
     if (e.key === 'Escape') {

@@ -1,0 +1,2001 @@
+/* ==========================================================================
+   RASTER/27 Ink Workbench Theme for Apex Local Cut Local Clipping Workspace
+   All theme overrides are strictly scoped under html[data-ui="raster"] so
+   Classic mode (html[data-ui="classic"]) stays completely untouched.
+   Matches review-room Ink workspace (#0A0A0A / #141417 + #F3ACF0 sodium
+   accent + #2370E8 electric-blue stepped-wipe primary actions + 0px rules).
+   ========================================================================== */
+
+/* ---- Shared Classic + Raster Mode Controls ---- */
+html:not([data-ui="raster"]) .raster-only {
+  display: none !important;
+}
+
+#ui-mode-toggle,
+#raster-motion-toggle {
+  min-height: 30px;
+  padding: 3px 10px;
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  flex: none;
+}
+
+html[data-ui="classic"] #ui-mode-toggle {
+  border-radius: var(--radius-pill);
+  border-color: var(--border);
+  background: var(--surface);
+  color: var(--muted);
+}
+
+html[data-ui="classic"] #ui-mode-toggle:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--control);
+  background: var(--surface-low);
+}
+
+@media (max-width: 1080px) {
+  #raster-motion-toggle {
+    display: none !important;
+  }
+}
+
+@media (max-width: 540px) {
+  #ui-mode-toggle {
+    padding: 3px 8px;
+    font-size: 11.5px;
+    min-height: 32px;
+  }
+}
+
+/* ==========================================================================
+   1. RASTER/27 INK DESIGN TOKENS & GLOBAL GEOMETRY
+   ========================================================================== */
+html[data-ui="raster"] {
+  --r-sodium: #F3ACF0;
+  --r-ink: #0A0A0A;
+  --r-ink-elev: #141417;
+  --r-ink-panel: #1B1B20;
+  --r-ink-hover: #222229;
+  --r-paper: #FFFFFF;
+  --r-blue: #2370E8;
+  --r-blue-soft: rgba(35, 112, 232, 0.22);
+  --r-blue-bright: #60A5FA;
+  --r-pink: #D873B3;
+  --r-green: #2BA676;
+  --r-mint: #22C98A;
+  --r-lavender: #A98BF7;
+  --r-coral: #FF5A5A;
+  --r-amber: #F59E0B;
+
+  --r-font-sans: "Inter Tight", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+  --r-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --line: rgba(243, 172, 240, 0.32);
+  --rule-subtle: rgba(255, 255, 255, 0.12);
+  --rule-strong: rgba(255, 255, 255, 0.24);
+
+  /* Remap core semantic CSS variables to Ink surface */
+  color-scheme: dark;
+  --ground: var(--r-ink);
+  --surface: var(--r-ink-elev);
+  --surface-low: var(--r-ink-panel);
+  --surface-high: #23232A;
+  --raised: #2B2B33;
+  --active: rgba(35, 112, 232, 0.22);
+  --border: rgba(255, 255, 255, 0.15);
+  --control: rgba(255, 255, 255, 0.24);
+  --text: #F5F5F7;
+  --muted: rgba(255, 255, 255, 0.68);
+  --faint: rgba(255, 255, 255, 0.48);
+  --accent: var(--r-sodium);
+  --accent-hover: var(--r-blue);
+  --accent-strong: var(--r-sodium);
+  --accent-soft: rgba(243, 172, 240, 0.14);
+  --accent-border: var(--line);
+  --selection-tint: rgba(35, 112, 232, 0.22);
+  --selection-border: rgba(96, 165, 250, 0.62);
+  --selection-handle: #3B82F6;
+  --selection-handle-hover: #60A5FA;
+  --selection-ink: #93C5FD;
+  --telemetry: #60A5FA;
+  --signal-lime: var(--r-mint);
+  --negative: var(--r-coral);
+  --warning: var(--r-amber);
+  --wave-bar: #7D8596;
+  --radius-card: 0px;
+  --radius-control: 0px;
+  --radius-pill: 0px;
+
+  font-family: var(--r-font-sans);
+  background: var(--r-ink);
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Strict 0px brutalist Swiss geometry */
+html[data-ui="raster"] *,
+html[data-ui="raster"] *::before,
+html[data-ui="raster"] *::after {
+  border-radius: 0 !important;
+}
+
+html[data-ui="raster"] body,
+html[data-ui="raster"] body:has(#review-page:not([hidden])),
+html[data-ui="raster"] body:has(#review-page[hidden]) {
+  background: var(--r-ink);
+  color: var(--text);
+  font-family: var(--r-font-sans);
+}
+
+html[data-ui="raster"] :is(#analysis-page, #exports-section) {
+  --task-well: var(--r-ink);
+  --task-highlight: rgba(243, 172, 240, 0.08);
+}
+
+html[data-ui="raster"] :focus-visible {
+  outline: 2px solid var(--r-sodium);
+  outline-offset: 2px;
+}
+
+html[data-ui="raster"] .skip-link {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  font-weight: 700;
+}
+
+/* Tabular mono telemetry typography */
+html[data-ui="raster"] :is(
+  .playback-time,
+  .axis-ticks,
+  .scope-pill,
+  #selection-readout,
+  #queue-count,
+  #export-count,
+  .library-rail-time,
+  .library-hover-meta,
+  .hover-score-value,
+  .room-upload-tray-badge,
+  #ui-mode-toggle,
+  #raster-motion-toggle,
+  #lang-toggle
+) {
+  font-family: var(--r-font-mono);
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1, "zero" 1;
+}
+
+/* ==========================================================================
+   2. GLOBAL CONTROLS & ELECTRIC-BLUE STEPPED WIPE PRIMARY BUTTONS
+   ========================================================================== */
+html[data-ui="raster"] button,
+html[data-ui="raster"] select,
+html[data-ui="raster"] input[type="number"],
+html[data-ui="raster"] input[type="text"],
+html[data-ui="raster"] input[type="password"] {
+  box-shadow: none;
+  border: 1px solid var(--control);
+  background: var(--r-ink);
+  color: var(--text);
+}
+
+html[data-ui="raster"] button:hover:not(:disabled),
+html[data-ui="raster"] select:hover:not(:disabled) {
+  background: var(--r-ink-hover);
+  border-color: var(--r-sodium);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] button:active:not(:disabled) {
+  transform: translateY(1px);
+  background: var(--r-ink-panel);
+}
+
+html[data-ui="raster"] button:disabled,
+html[data-ui="raster"] select:disabled,
+html[data-ui="raster"] input:disabled {
+  color: rgba(255, 255, 255, 0.30);
+  border-color: rgba(255, 255, 255, 0.09);
+  background: rgba(255, 255, 255, 0.03);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] button.quiet {
+  border-color: var(--border);
+  background: transparent;
+  color: var(--muted);
+}
+
+html[data-ui="raster"] button.quiet:hover:not(:disabled) {
+  color: var(--r-paper);
+  border-color: var(--r-sodium);
+  background: rgba(243, 172, 240, 0.12);
+}
+
+html[data-ui="raster"] button.destructive {
+  color: var(--r-coral);
+  border-color: rgba(255, 90, 90, 0.45);
+  background: transparent;
+}
+
+html[data-ui="raster"] button.destructive:hover:not(:disabled) {
+  background: rgba(255, 90, 90, 0.16);
+  border-color: var(--r-coral);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] input[type="checkbox"],
+html[data-ui="raster"] input[type="radio"],
+html[data-ui="raster"] input[type="range"] {
+  accent-color: var(--r-sodium);
+}
+
+/* Signature RASTER/27 Primary Button: Sodium fill + Ink text -> Electric-Blue stepped wipe */
+html[data-ui="raster"] :is(
+  button.primary,
+  #review-page #play-pause,
+  #review-page #export,
+  .clipping-workspace[data-layout="split"] > #analysis-page #import-files,
+  #analysis-page #import-files,
+  #exports-section #choose-directory,
+  #review-saved-link,
+  .welcome-method-cta-primary,
+  .aim-float-shell button.aim-btn-primary
+) {
+  position: relative;
+  isolation: isolate;
+  overflow: hidden;
+  z-index: 0;
+  background: var(--r-sodium);
+  border: 1px solid var(--r-sodium);
+  color: var(--r-ink);
+  font-weight: 700;
+  box-shadow: none;
+}
+
+html[data-ui="raster"] :is(
+  button.primary,
+  #review-page #play-pause,
+  #review-page #export,
+  .clipping-workspace[data-layout="split"] > #analysis-page #import-files,
+  #analysis-page #import-files,
+  #exports-section #choose-directory,
+  #review-saved-link,
+  .welcome-method-cta-primary,
+  .aim-float-shell button.aim-btn-primary
+)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--r-blue);
+  transform: scaleX(0);
+  transform-origin: left center;
+  z-index: -1;
+}
+
+html[data-ui="raster"].motion-on :is(
+  button.primary,
+  #review-page #play-pause,
+  #review-page #export,
+  .clipping-workspace[data-layout="split"] > #analysis-page #import-files,
+  #analysis-page #import-files,
+  #exports-section #choose-directory,
+  #review-saved-link,
+  .welcome-method-cta-primary,
+  .aim-float-shell button.aim-btn-primary
+):not(:disabled):hover::before {
+  transform: scaleX(1);
+  transition: transform 220ms steps(6);
+}
+
+html[data-ui="raster"]:not(.motion-on) :is(
+  button.primary,
+  #review-page #play-pause,
+  #review-page #export,
+  .clipping-workspace[data-layout="split"] > #analysis-page #import-files,
+  #analysis-page #import-files,
+  #exports-section #choose-directory,
+  #review-saved-link,
+  .welcome-method-cta-primary,
+  .aim-float-shell button.aim-btn-primary
+):not(:disabled):hover::before {
+  transform: scaleX(1);
+}
+
+html[data-ui="raster"] :is(
+  button.primary,
+  #review-page #play-pause,
+  #review-page #export,
+  .clipping-workspace[data-layout="split"] > #analysis-page #import-files,
+  #analysis-page #import-files,
+  #exports-section #choose-directory,
+  #review-saved-link,
+  .welcome-method-cta-primary,
+  .aim-float-shell button.aim-btn-primary
+):not(:disabled):hover {
+  background: var(--r-sodium);
+  border-color: var(--r-blue);
+  color: var(--r-paper);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] :is(
+  button.primary,
+  #review-page #play-pause,
+  #review-page #export,
+  .clipping-workspace[data-layout="split"] > #analysis-page #import-files,
+  #analysis-page #import-files
+):disabled {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: rgba(255, 255, 255, 0.30);
+}
+
+html[data-ui="raster"] :is(
+  button.primary,
+  #review-page #play-pause,
+  #review-page #export,
+  .clipping-workspace[data-layout="split"] > #analysis-page #import-files,
+  #analysis-page #import-files
+):disabled::before {
+  display: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html[data-ui="raster"] * {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ==========================================================================
+   3. UNIFIED RASTER/27 INK TOPBAR (56px, Sodium Pixel Logo, Swiss Underlines)
+   ========================================================================== */
+html[data-ui="raster"] .app-header,
+html[data-ui="raster"] body:has(#review-page[hidden]) .app-header {
+  background: var(--r-ink);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  border-bottom: 1px solid var(--line);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .header-inner {
+  min-height: 56px;
+  padding: 0 clamp(14px, 1.8vw, 24px);
+  gap: 14px;
+}
+
+html[data-ui="raster"] .brand-badge,
+html[data-ui="raster"] .brand-text {
+  display: none !important;
+}
+
+html[data-ui="raster"] .brand {
+  min-height: 36px;
+  gap: 0;
+}
+
+html[data-ui="raster"] .brand-pixel-logo {
+  display: block;
+  height: 16px;
+  width: auto;
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .navigation {
+  gap: clamp(10px, 1.4vw, 22px);
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+}
+
+html[data-ui="raster"] .navigation a,
+html[data-ui="raster"] .navigation button,
+html[data-ui="raster"] body:has(#review-page[hidden]) .navigation button {
+  position: relative;
+  min-height: 34px;
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13.5px;
+  font-weight: 600;
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .navigation a::after,
+html[data-ui="raster"] .navigation button::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 1px;
+  background: var(--r-sodium);
+  transform: scaleX(0);
+  transform-origin: left center;
+}
+
+html[data-ui="raster"].motion-on .navigation a:hover::after,
+html[data-ui="raster"].motion-on .navigation button:hover:not(:disabled)::after {
+  transform: scaleX(1);
+  transition: transform 180ms steps(6);
+}
+
+html[data-ui="raster"]:not(.motion-on) .navigation a:hover::after,
+html[data-ui="raster"]:not(.motion-on) .navigation button:hover:not(:disabled)::after {
+  transform: scaleX(1);
+}
+
+html[data-ui="raster"] .navigation a:hover,
+html[data-ui="raster"] .navigation button:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .navigation [aria-current="page"],
+html[data-ui="raster"] body:has(#review-page[hidden]) .navigation [aria-current="page"] {
+  color: var(--r-paper);
+  font-weight: 700;
+  background: transparent;
+  border-color: transparent;
+}
+
+html[data-ui="raster"] .navigation [aria-current="page"]::after {
+  height: 2px;
+  background: var(--r-sodium);
+  transform: scaleX(1);
+}
+
+html[data-ui="raster"] .navigation .nav-portal-icon {
+  opacity: 0.8;
+}
+
+html[data-ui="raster"] .session-notice {
+  background: var(--r-ink-elev);
+  border: 1px solid var(--rule-subtle);
+  color: var(--muted);
+  font-size: 11.5px;
+  padding: 4px 10px;
+}
+
+html[data-ui="raster"] :is(.diag-toggle, .lang-toggle, #ui-mode-toggle, #raster-motion-toggle, .room-upload-tray-toggle) {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--r-paper);
+  min-height: 30px;
+}
+
+html[data-ui="raster"] :is(.diag-toggle, .lang-toggle, #ui-mode-toggle, #raster-motion-toggle, .room-upload-tray-toggle):hover:not(:disabled) {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] #raster-motion-toggle[aria-pressed="false"] {
+  opacity: 0.62;
+}
+
+html[data-ui="raster"] .diag-toggle[data-copied="true"] {
+  color: var(--r-mint);
+  border-color: var(--r-mint);
+  background: rgba(34, 201, 138, 0.14);
+}
+
+html[data-ui="raster"] .room-upload-tray-badge {
+  background: var(--r-ink-panel);
+  color: var(--r-paper);
+  border: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] .room-upload-tray-toggle:hover .room-upload-tray-badge {
+  background: var(--r-ink);
+  color: var(--r-sodium);
+  border-color: var(--r-ink);
+}
+
+html[data-ui="raster"] .room-upload-tray-badge[data-state="active"] {
+  background: var(--r-blue);
+  color: var(--r-paper);
+  border-color: var(--r-blue);
+}
+
+html[data-ui="raster"] .room-upload-tray-badge[data-state="failed"] {
+  background: var(--r-coral);
+  color: var(--r-ink);
+  border-color: var(--r-coral);
+}
+
+/* ==========================================================================
+   4. LEFT RECORDING LIBRARY SIDEBAR (Ink Elevated #141417 + Sodium Hairline)
+   ========================================================================== */
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .queue-panel {
+  background: var(--r-ink-elev);
+  border-right: 1px solid var(--line);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .sidebar-intake-zone {
+  border-bottom: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .sidebar-collapse-toggle,
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-drawer-close {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .sidebar-collapse-toggle:hover:not(:disabled),
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-drawer-close:hover:not(:disabled) {
+  background: var(--r-ink-panel);
+  border-color: var(--line);
+  color: var(--r-sodium);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page #import-files .import-files-mode-tag {
+  background: rgba(10, 10, 10, 0.16);
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page #import-files:hover:not(:disabled) .import-files-mode-tag {
+  background: rgba(255, 255, 255, 0.18);
+  color: var(--r-paper);
+}
+
+/* Watch-active demoted manual import button */
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-topbar[data-watch-status="watching"] #import-files {
+  background: transparent;
+  border: 1px dashed rgba(255, 255, 255, 0.24);
+  color: var(--muted);
+  font-weight: 600;
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-topbar[data-watch-status="watching"] #import-files::before {
+  display: none;
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-topbar[data-watch-status="watching"] #import-files:hover:not(:disabled) {
+  background: var(--r-ink-panel);
+  border-style: solid;
+  border-color: var(--r-sodium);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-topbar[data-watch-status="watching"] #import-files .import-files-mode-tag {
+  background: var(--r-ink-panel);
+  color: var(--muted);
+}
+
+/* Needs-permission neutral manual import button */
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-topbar[data-watch-status="needs-permission"] #import-files {
+  background: var(--r-ink);
+  border: 1px solid var(--rule-strong);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-topbar[data-watch-status="needs-permission"] #import-files::before {
+  display: none;
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-topbar[data-watch-status="needs-permission"] #import-files:hover:not(:disabled) {
+  background: var(--r-ink-panel);
+  border-color: var(--r-sodium);
+  color: var(--r-paper);
+}
+
+/* Sidebar Watch Folder & Auto-Intake Control */
+html[data-ui="raster"] .intake-control {
+  border: 1px solid var(--rule-subtle);
+  background: var(--r-ink);
+  color: var(--text);
+}
+
+html[data-ui="raster"] .intake-control:hover {
+  border-color: var(--line);
+  background: var(--r-ink-panel);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .intake-control-main,
+html[data-ui="raster"] .intake-caret {
+  border: 0;
+  background: transparent;
+}
+
+html[data-ui="raster"] .intake-control-main:hover:not(:disabled) {
+  background: transparent;
+  border-color: transparent;
+}
+
+html[data-ui="raster"] .intake-caret:hover:not(:disabled) {
+  background: rgba(243, 172, 240, 0.14);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .intake-dot {
+  box-shadow: 0 0 0 1.5px var(--r-ink);
+}
+
+html[data-ui="raster"] .intake-control:hover .intake-dot {
+  box-shadow: 0 0 0 1.5px var(--r-ink-panel);
+}
+
+html[data-ui="raster"] .intake-watch-control[data-watch-status="watching"] {
+  background: rgba(34, 201, 138, 0.08);
+  border-color: rgba(34, 201, 138, 0.55);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .intake-watch-control[data-watch-status="watching"]:hover {
+  background: rgba(34, 201, 138, 0.13);
+  border-color: var(--r-mint);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .intake-watch-control[data-watch-status="watching"] .intake-folder-badge {
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] .intake-auto-pill {
+  background: rgba(34, 201, 138, 0.16);
+  border: 1px solid rgba(34, 201, 138, 0.48);
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] .intake-live-pill {
+  background: var(--r-ink-panel);
+  border: 1px solid var(--rule-subtle);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .intake-live-pill[data-live-status="listening"] {
+  background: rgba(34, 201, 138, 0.16);
+  border-color: var(--r-mint);
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] .intake-live-pill[data-live-status="starting"] {
+  background: rgba(35, 112, 232, 0.2);
+  border-color: var(--r-blue-bright);
+  color: var(--r-blue-bright);
+}
+
+html[data-ui="raster"] .intake-live-pill[data-live-status="paused-loopback"] {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: var(--r-amber);
+  color: var(--r-amber);
+}
+
+html[data-ui="raster"] .intake-live-pill[data-live-status="disconnected"],
+html[data-ui="raster"] .intake-live-pill[data-live-status="error"] {
+  background: rgba(255, 90, 90, 0.18);
+  border-color: var(--r-coral);
+  color: var(--r-coral);
+}
+
+html[data-ui="raster"] .intake-watch-control[data-watch-status="needs-permission"],
+html[data-ui="raster"] .intake-watch-control[data-live-status="paused-loopback"] {
+  background: rgba(245, 158, 11, 0.12);
+  border-color: rgba(245, 158, 11, 0.55);
+}
+
+html[data-ui="raster"] .intake-watch-control[data-watch-status="needs-permission"] .intake-value {
+  color: #FCD34D;
+}
+
+html[data-ui="raster"] .intake-restore-cta {
+  background: var(--r-amber);
+  color: var(--r-ink);
+  border: 1px solid var(--r-amber);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] .intake-restore-cta:hover:not(:disabled) {
+  background: #FBBF24;
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .intake-watch-control[data-watch-status="error"],
+html[data-ui="raster"] .intake-watch-control[data-live-status="disconnected"],
+html[data-ui="raster"] .intake-watch-control[data-live-status="error"] {
+  background: rgba(255, 90, 90, 0.12);
+  border-color: rgba(255, 90, 90, 0.55);
+}
+
+html[data-ui="raster"] .intake-watch-control[data-watch-status="error"] .intake-value {
+  color: var(--r-coral);
+}
+
+html[data-ui="raster"] .intake-alert {
+  background: rgba(245, 158, 11, 0.2);
+  color: #FCD34D;
+  border-color: var(--r-amber);
+}
+
+html[data-ui="raster"] .intake-watch-control[data-live-status="disconnected"] .intake-alert,
+html[data-ui="raster"] .intake-watch-control[data-live-status="error"] .intake-alert {
+  background: rgba(255, 90, 90, 0.22);
+  border-color: var(--r-coral);
+  color: var(--r-coral);
+}
+
+/* Intake Settings Popover */
+html[data-ui="raster"] .intake-popover {
+  border: 1px solid var(--r-sodium);
+  background: var(--r-ink-elev);
+  color: var(--text);
+  box-shadow: 0 0 0 1px var(--r-ink);
+}
+
+html[data-ui="raster"] .intake-divider-section {
+  border-top: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] .intake-popover-status {
+  background: var(--r-ink);
+  border: 1px solid var(--rule-subtle);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .intake-popover-status[data-live-status="listening"],
+html[data-ui="raster"] .intake-popover-status[data-watch-status="watching"] {
+  background: rgba(34, 201, 138, 0.16);
+  border-color: var(--r-mint);
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] .intake-popover-status[data-live-status="paused-loopback"],
+html[data-ui="raster"] .intake-popover-status[data-watch-status="needs-permission"] {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: var(--r-amber);
+  color: #FCD34D;
+}
+
+html[data-ui="raster"] .intake-popover-status[data-live-status="disconnected"],
+html[data-ui="raster"] .intake-popover-status[data-live-status="error"],
+html[data-ui="raster"] .intake-popover-status[data-watch-status="error"] {
+  background: rgba(255, 90, 90, 0.16);
+  border-color: var(--r-coral);
+  color: var(--r-coral);
+}
+
+html[data-ui="raster"] .intake-popover-notice {
+  background: rgba(245, 158, 11, 0.14);
+  border: 1px solid rgba(245, 158, 11, 0.45);
+  color: #FCD34D;
+}
+
+html[data-ui="raster"] .intake-popover-notice[data-tone="error"] {
+  background: rgba(255, 90, 90, 0.16);
+  border-color: var(--r-coral);
+  color: #FCA5A5;
+}
+
+html[data-ui="raster"] .intake-stop-btn {
+  color: var(--r-coral);
+  border-color: rgba(255, 90, 90, 0.4);
+}
+
+/* Sidebar Recording Queue List */
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page #drop-zone {
+  scrollbar-color: rgba(243, 172, 240, 0.28) transparent;
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page #drop-zone:has(.empty):hover {
+  background: rgba(243, 172, 240, 0.06);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .empty[data-watch-status="watching"] strong {
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .file.library-row {
+  border: 1px solid transparent;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+  background: transparent;
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .file.library-row:hover {
+  background: var(--r-ink-panel);
+  border-color: var(--rule-subtle);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .file.library-row[data-status="analyzing"] {
+  background: rgba(35, 112, 232, 0.08);
+  border-left: 2px solid var(--r-blue-bright);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .file.library-row[data-status="analyzing"]:hover {
+  background: rgba(35, 112, 232, 0.14);
+  border-color: rgba(96, 165, 250, 0.45);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .file.library-row.is-selected,
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .file.library-row[data-selected="true"] {
+  background: var(--r-ink-panel);
+  border-color: var(--line);
+  border-left: 2px solid var(--r-sodium);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-filename {
+  color: rgba(255, 255, 255, 0.84);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .file.library-row.is-selected .library-filename,
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .file.library-row[data-selected="true"] .library-filename {
+  color: var(--r-paper);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] #analysis-page .library-new-badge {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border: 1px solid var(--r-sodium);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-status-badge[data-status="analyzing"] {
+  color: var(--r-blue-bright);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-status-badge[data-status="ready"] {
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-status-badge[data-status="conformed-coarse"] {
+  color: var(--r-amber);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .library-status-badge[data-status="failed"] {
+  color: var(--r-coral);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #analysis-page .queue-footer {
+  border-top: 1px solid var(--rule-subtle);
+  background: var(--r-ink);
+}
+
+/* Collapsed Sidebar Rail */
+html[data-ui="raster"] .clipping-workspace[data-layout="split"][data-sidebar-collapsed="true"] > #analysis-page .library-rail-new-dot {
+  background: var(--r-sodium);
+  box-shadow: 0 0 0 1.5px var(--r-ink-elev);
+}
+
+/* Narrow Drawer Toggle & Backdrop */
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] #library-drawer-toggle {
+  background: var(--r-ink);
+  border: 1px solid var(--line);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] .drawer-toggle-count {
+  background: var(--r-ink-panel);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] .drawer-toggle-new-dot {
+  background: var(--r-sodium);
+}
+
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #library-drawer-backdrop {
+  background: rgba(0, 0, 0, 0.72);
+  backdrop-filter: none;
+}
+
+/* Floating Sidebar Row Hover Card */
+html[data-ui="raster"] .library-row-hover-card {
+  border: 1px solid var(--r-sodium);
+  background: var(--r-ink-elev);
+  color: var(--text);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .library-hover-status[data-status="ready"] { color: var(--r-mint); }
+html[data-ui="raster"] .library-hover-status[data-status="analyzing"] { color: var(--r-blue-bright); }
+html[data-ui="raster"] .library-hover-status[data-status="conformed-coarse"] { color: var(--r-amber); }
+
+html[data-ui="raster"] .library-hover-source {
+  background: var(--r-ink);
+  border-color: var(--rule-subtle);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .library-hover-source[data-intake-source="auto"] {
+  background: rgba(34, 201, 138, 0.14);
+  border-color: rgba(34, 201, 138, 0.45);
+  color: var(--r-mint);
+}
+
+/* Whole-Workspace Drag & Drop Overlay (matches review-room file-drop) */
+html[data-ui="raster"] .clipping-workspace[data-drag-over="true"] > .workspace-drop-overlay {
+  background: rgba(35, 112, 232, 0.32);
+  backdrop-filter: none;
+  border: 2px solid var(--r-sodium);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .workspace-drop-pill {
+  background: var(--r-ink);
+  border: 2px solid var(--r-sodium);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .workspace-drop-icon {
+  background: var(--r-sodium);
+  border: 1px solid var(--r-sodium);
+  color: var(--r-ink);
+}
+
+/* ==========================================================================
+   5. RIGHT CLIP REVIEW WORKBENCH & WELCOME STAGE (Ink #0A0A0A)
+   ========================================================================== */
+html[data-ui="raster"] .clipping-workspace[data-layout="split"] > #review-page {
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] #review-page[data-empty="true"] > .workspace {
+  border-top: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] .review-welcome {
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] .welcome-emblem {
+  --sonar-rgb: 243, 172, 240;
+  --lens-color: #F3ACF0;
+  --lens-glow: rgba(243, 172, 240, 0.55);
+  --lens-rest: 0.32;
+  --lens-peak: 0.96;
+}
+
+html[data-ui="raster"] .welcome-mark {
+  color: var(--r-paper);
+  filter: none;
+}
+
+html[data-ui="raster"] .welcome-greeting {
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .welcome-subtitle {
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .welcome-method-card {
+  border: 1px solid var(--rule-strong);
+  background: var(--r-ink-elev);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .welcome-method-card:hover {
+  background: var(--r-ink-panel);
+  border-color: var(--r-sodium);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .welcome-method-icon {
+  background: var(--r-ink);
+  border: 1px solid var(--rule-strong);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .welcome-method-auto .welcome-method-icon {
+  color: var(--r-mint);
+  background: rgba(34, 201, 138, 0.12);
+  border-color: rgba(34, 201, 138, 0.45);
+}
+
+html[data-ui="raster"] .welcome-method-auto[data-needs-restore="true"] {
+  background: rgba(245, 158, 11, 0.08);
+  border-color: var(--r-amber);
+}
+
+html[data-ui="raster"] .welcome-method-auto[data-needs-restore="true"] .welcome-method-icon {
+  color: var(--r-amber);
+  background: rgba(245, 158, 11, 0.16);
+  border-color: var(--r-amber);
+}
+
+html[data-ui="raster"] .welcome-method-badge-auto {
+  background: rgba(34, 201, 138, 0.14);
+  border-color: rgba(34, 201, 138, 0.48);
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] .welcome-method-badge-manual {
+  background: var(--r-ink);
+  border-color: var(--rule-subtle);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .welcome-method-cta {
+  border: 1px solid var(--rule-strong);
+  background: var(--r-ink);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .welcome-method-cta:hover:not(:disabled) {
+  background: var(--r-sodium);
+  border-color: var(--r-sodium);
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .welcome-method-auto[data-needs-restore="true"] .welcome-method-cta {
+  background: var(--r-amber);
+  border-color: var(--r-amber);
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .welcome-standby-card {
+  border: 1px solid var(--r-mint);
+  background: var(--r-ink-elev);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .welcome-standby-status {
+  background: rgba(34, 201, 138, 0.14);
+  border-color: rgba(34, 201, 138, 0.5);
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] .welcome-standby-secondary {
+  border-color: transparent;
+  background: transparent;
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .welcome-standby-secondary:hover:not(:disabled) {
+  background: var(--r-ink-panel);
+  border-color: var(--rule-subtle);
+  color: var(--r-paper);
+}
+
+/* Review Heading (Matches review-room .player-head) */
+html[data-ui="raster"] #review-page .review-heading {
+  background: var(--r-ink-elev);
+  border-bottom: 1px solid var(--rule-subtle);
+  min-height: 44px;
+}
+
+html[data-ui="raster"] #review-page h1,
+html[data-ui="raster"] #review-page #review-source-title {
+  color: var(--r-paper);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] #review-page #new-candidates.badge {
+  background: var(--r-lavender);
+  color: var(--r-ink);
+  border: 1px solid var(--r-lavender);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] #review-page .review-primary-action-warning {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: var(--r-amber);
+  color: #FCD34D;
+}
+
+html[data-ui="raster"] #review-page .review-primary-action-warning:hover:not(:disabled) {
+  background: var(--r-amber);
+  border-color: var(--r-amber);
+  color: var(--r-ink);
+}
+
+/* Player Panel & Video Stage (Pure Black Well #050507) */
+html[data-ui="raster"] #review-page .player-panel.review-workbench {
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] #review-page .player-frame {
+  margin: 8px 14px 0;
+}
+
+html[data-ui="raster"] #review-page .player-stage {
+  background: #050507;
+  border: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] #review-page #player-status {
+  background: rgba(10, 10, 10, 0.90);
+  backdrop-filter: none;
+  border: 1px solid var(--r-sodium);
+  color: var(--r-paper);
+  font-family: var(--r-font-mono);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] #review-page #player-status::before {
+  background: var(--r-sodium);
+}
+
+/* Player Dock, Overview Bar & Transport Controls */
+html[data-ui="raster"] #review-page .player-dock {
+  background: var(--r-ink);
+  padding-top: 8px;
+}
+
+html[data-ui="raster"] #review-page .player-overview-bar {
+  background: #111116;
+  border: 1px solid var(--rule-strong);
+}
+
+html[data-ui="raster"] #review-page .player-overview-bar::before {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+html[data-ui="raster"] #review-page .player-overview-progress {
+  background: rgba(243, 172, 240, 0.42);
+}
+
+html[data-ui="raster"] #review-page .player-overview-window {
+  background: rgba(255, 255, 255, 0.08);
+  border-inline-color: rgba(255, 255, 255, 0.72);
+  border-top-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] #review-page .player-overview-markers > span {
+  background: rgba(148, 163, 184, 0.24);
+  border-color: rgba(148, 163, 184, 0.45);
+}
+
+html[data-ui="raster"] #review-page .player-overview-markers > span[data-active="true"] {
+  background: rgba(35, 112, 232, 0.42);
+  border-color: var(--r-blue-bright);
+}
+
+html[data-ui="raster"] #review-page .player-overview-playhead {
+  background: var(--r-sodium);
+  box-shadow: 0 0 0 1px var(--r-ink);
+}
+
+html[data-ui="raster"] #review-page .player-overview-playhead::after {
+  background: var(--r-sodium);
+  border-color: var(--r-ink);
+}
+
+html[data-ui="raster"] #review-page #play-selection {
+  background: var(--r-ink-elev);
+  border: 1px solid var(--rule-strong);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] #review-page #play-selection:hover:not(:disabled) {
+  background: var(--r-ink-hover);
+  border-color: var(--r-sodium);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] #review-page #play-selection:disabled {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.28);
+}
+
+html[data-ui="raster"] #review-page #play-selection[data-playing="true"] {
+  border-color: var(--r-blue-bright);
+  background: rgba(35, 112, 232, 0.24);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] #review-page .playback-time {
+  background: var(--r-ink-elev);
+  border: 1px solid var(--rule-subtle);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] #review-page .candidate-nav {
+  background: var(--r-ink-elev);
+  border: 1px solid var(--rule-subtle);
+  padding: 0;
+  gap: 0;
+}
+
+html[data-ui="raster"] #review-page :is(#prev-candidate, #next-candidate) {
+  color: var(--muted);
+  border: 0;
+  min-height: 26px;
+}
+
+html[data-ui="raster"] #review-page :is(#prev-candidate, #next-candidate):disabled {
+  color: rgba(255, 255, 255, 0.24);
+  background: transparent;
+}
+
+html[data-ui="raster"] #review-page #next-candidate {
+  border-left: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] #review-page :is(#prev-candidate, #next-candidate):hover:not(:disabled) {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] #review-page :is(#player-mute, #player-fullscreen) {
+  color: var(--muted);
+  border: 1px solid transparent;
+}
+
+html[data-ui="raster"] #review-page :is(#player-mute, #player-fullscreen):hover:not(:disabled) {
+  background: var(--r-ink-panel);
+  border-color: var(--line);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] #review-page :is(#player-mute, #player-fullscreen):disabled {
+  color: rgba(255, 255, 255, 0.22);
+}
+
+/* ==========================================================================
+   6. MAIN AUDIO WAVEFORM & SELECTION TIMELINE (Ink #08080B Well)
+   ========================================================================== */
+html[data-ui="raster"] #selection-player-axis {
+  border-top: 1px solid var(--rule-subtle);
+  background: var(--r-ink-elev);
+}
+
+html[data-ui="raster"] .timeline-toolbar button,
+html[data-ui="raster"] .timeline-popover-trigger {
+  border: 1px solid var(--rule-strong);
+  background: var(--r-ink);
+  color: rgba(255, 255, 255, 0.84);
+}
+
+html[data-ui="raster"] .timeline-toolbar button:hover:not(:disabled),
+html[data-ui="raster"] .timeline-popover-trigger:hover,
+html[data-ui="raster"] .timeline-popover[open] > .timeline-popover-trigger {
+  background: var(--r-ink-hover);
+  border-color: var(--r-sodium);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .timeline-toolbar button:disabled,
+html[data-ui="raster"] .timeline-popover[data-disabled="true"] > .timeline-popover-trigger {
+  color: rgba(255, 255, 255, 0.28);
+  border-color: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.02);
+  opacity: 1;
+}
+
+html[data-ui="raster"] .timeline-icon-group,
+html[data-ui="raster"] .room-upload-split-btn {
+  border: 1px solid var(--rule-strong);
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] .timeline-icon-group > button,
+html[data-ui="raster"] .room-upload-split-btn > button {
+  border: 0;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.84);
+}
+
+html[data-ui="raster"] .timeline-icon-group > button + button,
+html[data-ui="raster"] .room-upload-split-btn > button + button {
+  border-left: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] .timeline-icon-group > button:hover:not(:disabled),
+html[data-ui="raster"] .room-upload-split-btn > button:hover:not(:disabled) {
+  background: rgba(243, 172, 240, 0.16);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .timeline-popover-panel {
+  border: 1px solid var(--r-sodium);
+  background: var(--r-ink-elev);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .timeline-popover-panel > button {
+  border-color: transparent;
+  background: transparent;
+}
+
+html[data-ui="raster"] .timeline-popover-panel > button:hover:not(:disabled) {
+  background: rgba(243, 172, 240, 0.14);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] #selection-readout[data-active="true"] {
+  color: var(--r-sodium);
+  background: rgba(243, 172, 240, 0.12);
+  border: 1px solid var(--line);
+}
+
+html[data-ui="raster"] #toggle-current-clip[aria-pressed="true"]:not(:disabled) {
+  background: rgba(34, 201, 138, 0.16);
+  border-color: var(--r-mint);
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] #toggle-current-clip[aria-pressed="true"]:hover:not(:disabled) {
+  background: var(--r-mint);
+  border-color: var(--r-mint);
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] #toggle-current-clip[aria-pressed="false"]:not(:disabled) {
+  background: var(--r-ink);
+  border-color: var(--rule-strong);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] #aim-review-btn[aria-expanded="true"] {
+  background: rgba(243, 172, 240, 0.16);
+  border-color: var(--r-sodium);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] #exclude-selection:hover:not(:disabled) {
+  background: rgba(255, 90, 90, 0.18);
+  border-color: var(--r-coral);
+  color: var(--r-coral);
+}
+
+html[data-ui="raster"] .scope-pill {
+  border: 1px solid var(--rule-subtle);
+  background: var(--r-ink);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] #selection-player-axis[data-zoomed="true"] .scope-pill {
+  border-color: var(--line);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .group-toggle {
+  border: 1px solid var(--rule-strong);
+  background: var(--r-ink);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .group-toggle:hover:not(:disabled) {
+  background: var(--r-ink-panel);
+  border-color: var(--r-sodium);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .group-toggle[aria-pressed="false"] {
+  background: transparent;
+  border-color: var(--rule-subtle);
+  color: var(--faint);
+}
+
+/* Main Waveform Track */
+html[data-ui="raster"] .source-axis {
+  background: #08080B;
+  border: 1px solid var(--rule-strong);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .source-axis::before {
+  background: rgba(255, 255, 255, 0.10);
+}
+
+html[data-ui="raster"] .source-axis #prediction-wave {
+  --wave-bar: #7D8596;
+}
+
+html[data-ui="raster"] .source-axis .prediction-axis button {
+  border: 1px solid rgba(96, 165, 250, 0.42);
+  border-top: 2px solid var(--r-blue-bright);
+  border-left: 2px solid var(--r-blue);
+  background: rgba(35, 112, 232, 0.22);
+  color: #DBEAFE;
+}
+
+html[data-ui="raster"] .source-axis .prediction-axis button[data-compact="true"] {
+  border-color: rgba(96, 165, 250, 0.62);
+  border-top-color: var(--r-blue-bright);
+  border-left-color: var(--r-blue-bright);
+  background: rgba(35, 112, 232, 0.34);
+}
+
+html[data-ui="raster"] .source-axis .prediction-axis button[data-compact="true"] .marker-label,
+html[data-ui="raster"] .source-axis .prediction-axis button[data-merged="true"] .marker-label,
+html[data-ui="raster"] .source-axis .prediction-axis button:hover:not(:disabled) .marker-label,
+html[data-ui="raster"] .source-axis .prediction-axis button:focus-visible .marker-label,
+html[data-ui="raster"] .source-axis .prediction-axis button[aria-pressed="true"] .marker-label {
+  background: rgba(10, 10, 10, 0.92);
+  color: var(--r-paper);
+  box-shadow: 0 0 0 1px var(--r-blue-bright);
+}
+
+html[data-ui="raster"] .source-axis .prediction-axis button:hover:not(:disabled) {
+  background: rgba(35, 112, 232, 0.36);
+  border-color: var(--r-blue-bright);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .source-axis .prediction-axis button[aria-pressed="true"] {
+  background: rgba(35, 112, 232, 0.34);
+  border-color: var(--r-sodium);
+  border-top-color: var(--r-sodium);
+  border-left-color: var(--r-sodium);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .source-axis .prediction-axis button.excluded {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px dashed rgba(255, 90, 90, 0.55);
+  color: var(--r-coral);
+}
+
+html[data-ui="raster"] #selection-overlay {
+  border-top: 2px solid var(--r-blue-bright);
+  border-bottom: 1px solid rgba(96, 165, 250, 0.65);
+  background: rgba(35, 112, 232, 0.20);
+  box-shadow: 0 0 0 1px rgba(96, 165, 250, 0.35);
+}
+
+html[data-ui="raster"] .selection-handle::before {
+  background: var(--r-blue-bright);
+  box-shadow: 0 0 0 1px var(--r-ink);
+}
+
+html[data-ui="raster"] .selection-handle::after {
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] .selection-handle:hover:not(:disabled)::before,
+html[data-ui="raster"] .selection-handle:focus-visible::before {
+  background: var(--r-sodium);
+}
+
+/* Playhead Needle: Sodium Pink (#F3ACF0) for high contrast on dark waveform */
+html[data-ui="raster"] #source-head {
+  background: var(--r-sodium);
+  box-shadow: 0 0 0 1px var(--r-ink);
+}
+
+html[data-ui="raster"] #source-head::before {
+  background: var(--r-sodium);
+  border: 1.5px solid var(--r-ink);
+  box-shadow: none;
+}
+
+/* Hover Preview Card */
+html[data-ui="raster"] #source-hover {
+  background: var(--r-ink-elev);
+  border: 1px solid var(--r-sodium);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .hover-scores {
+  border-top: 1px solid var(--rule-subtle);
+}
+
+/* Bottom Action & Export Strip */
+html[data-ui="raster"] #review-page .selection-actions {
+  border-top: 1px solid var(--rule-subtle);
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] #review-page #selection-summary::before {
+  background: var(--r-sodium);
+}
+
+html[data-ui="raster"] #review-page #export-format {
+  background: var(--r-ink-elev);
+  border-color: var(--rule-strong);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] #review-page #export-format:disabled {
+  background: rgba(255, 255, 255, 0.03);
+  border-color: rgba(255, 255, 255, 0.09);
+  color: rgba(255, 255, 255, 0.30);
+}
+
+/* Preview Harness Banner (?workspacePreview=...) */
+html[data-ui="raster"] body:has(#review-page:not([hidden])) .review-preview-banner,
+html[data-ui="raster"] .review-preview-banner {
+  background: var(--r-ink-elev);
+  border-bottom: 1px solid var(--line);
+  color: var(--text);
+}
+
+/* ==========================================================================
+   7. EXPORTS PAGE, STANDALONE LIBRARY VIEW & FOOTER
+   ========================================================================== */
+html[data-ui="raster"] #exports-section > .panel-heading,
+html[data-ui="raster"] #analysis-page .page-heading {
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-ui="raster"] #exports-section .export-batch,
+html[data-ui="raster"] #analysis-page .panel {
+  border: 1px solid var(--rule-subtle);
+  background: var(--r-ink-elev);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] #exports-section .export-batch {
+  border-left: 3px solid var(--rule-strong);
+}
+
+html[data-ui="raster"] #exports-section [data-status="completed"] {
+  border-left-color: var(--r-mint);
+}
+
+html[data-ui="raster"] #exports-section [data-status="completed"] .batch-state {
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] #exports-section [data-status="running"] {
+  border-left-color: var(--r-blue-bright);
+}
+
+html[data-ui="raster"] #exports-section [data-status="failed"] {
+  border-left-color: var(--r-coral);
+}
+
+html[data-ui="raster"] #exports-section .batch-files,
+html[data-ui="raster"] #exports-section .batch-details,
+html[data-ui="raster"] #exports-section .output-item {
+  border-color: var(--rule-subtle);
+}
+
+html[data-ui="raster"] #exports-section .empty-batches {
+  border: 1px dashed var(--rule-strong);
+  background: var(--r-ink-elev);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] #review-saved {
+  border: 1px solid var(--line);
+  background: rgba(243, 172, 240, 0.08);
+}
+
+html[data-ui="raster"] .count {
+  background: var(--r-ink-panel);
+  border: 1px solid var(--rule-subtle);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .local-note {
+  background: var(--r-ink-elev);
+  border: 1px solid var(--rule-subtle);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .workspace-footer {
+  border-top: 1px solid var(--rule-subtle);
+  color: var(--faint);
+}
+
+/* ==========================================================================
+   8. NOTIFICATIONS, STATUS TOASTS, DIRECT ROOM UPLOAD DIALOG & TRAY
+   ========================================================================== */
+html[data-ui="raster"] body:has(#review-page:not([hidden])) .workspace-status,
+html[data-ui="raster"] body:has(#review-page[hidden]) .workspace-status {
+  background: var(--r-ink-elev);
+  backdrop-filter: none;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--r-sodium);
+  color: var(--r-paper);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] body:has(#review-page:not([hidden])) .workspace-status[data-tone="error"],
+html[data-ui="raster"] body:has(#review-page[hidden]) .workspace-status[data-tone="error"] {
+  background: rgba(255, 90, 90, 0.14);
+  border-color: var(--r-coral);
+  border-left-color: var(--r-coral);
+  color: #FECACA;
+}
+
+html[data-ui="raster"] .ready-toast {
+  background: var(--r-ink-elev);
+  backdrop-filter: none;
+  border: 1px solid var(--r-mint);
+  color: var(--r-paper);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .ready-toast-dot {
+  background: rgba(34, 201, 138, 0.18);
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] .ready-toast[data-coarse="true"] {
+  border-color: var(--r-amber);
+  background: var(--r-ink-elev);
+}
+
+html[data-ui="raster"] .ready-toast[data-coarse="true"] .ready-toast-dot {
+  background: rgba(245, 158, 11, 0.18);
+  color: var(--r-amber);
+}
+
+/* Direct Room Upload Dialog */
+html[data-ui="raster"] .room-upload-dialog {
+  border: 1px solid var(--r-sodium);
+  background: var(--r-ink-elev);
+  color: var(--r-paper);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .room-upload-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.76);
+  backdrop-filter: none;
+}
+
+html[data-ui="raster"] .room-upload-dialog-head,
+html[data-ui="raster"] .room-upload-dialog-actions {
+  border-color: var(--rule-subtle);
+}
+
+html[data-ui="raster"] .room-upload-clip-list {
+  border-color: var(--rule-subtle);
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] .room-upload-clip-item:hover {
+  background: var(--r-ink-panel);
+}
+
+html[data-ui="raster"] .room-upload-kept-tag {
+  background: rgba(34, 201, 138, 0.16);
+  color: var(--r-mint);
+  border-color: rgba(34, 201, 138, 0.5);
+}
+
+html[data-ui="raster"] .room-upload-mode-row label {
+  border-color: var(--rule-subtle);
+  background: var(--r-ink);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .room-upload-mode-row label.is-active {
+  background: var(--r-ink-panel);
+  border-color: var(--r-sodium);
+  color: var(--r-paper);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .room-upload-field input {
+  border-color: var(--rule-strong);
+  background: var(--r-ink);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .room-upload-field input:focus {
+  border-color: var(--r-sodium);
+  box-shadow: inset 0 0 0 1px var(--r-sodium);
+}
+
+html[data-ui="raster"] .room-upload-error {
+  border-color: var(--r-coral);
+  background: rgba(255, 90, 90, 0.16);
+  color: #FECACA;
+}
+
+/* Direct Room Upload Tray */
+html[data-ui="raster"] .room-upload-tray {
+  border: 1px solid var(--r-sodium);
+  background: var(--r-ink-elev);
+  color: var(--r-paper);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .room-upload-tray-body {
+  border-top: 1px solid var(--rule-subtle);
+  background: var(--r-ink-elev);
+}
+
+html[data-ui="raster"] .room-upload-tray-rate select,
+html[data-ui="raster"] .room-upload-tray-rate input {
+  border-color: var(--rule-strong);
+  background: var(--r-ink);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .room-upload-task {
+  border-color: var(--rule-subtle);
+  background: var(--r-ink);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .room-upload-task.is-completed .room-upload-task-status {
+  color: var(--r-mint);
+}
+
+html[data-ui="raster"] .room-upload-progress {
+  background: rgba(255, 255, 255, 0.10);
+}
+
+html[data-ui="raster"] .room-upload-progress-fill {
+  background: var(--r-blue);
+}
+
+/* ==========================================================================
+   9. AIM REVIEW FLOATING WINDOW & 3D TRAJECTORY SVG (Ink Surface)
+   ========================================================================== */
+html[data-ui="raster"] .aim-float-shell {
+  background: var(--r-ink-elev);
+  backdrop-filter: none;
+  color: var(--r-paper);
+  border: 1px solid var(--r-sodium);
+  box-shadow: none;
+  font-family: var(--r-font-sans);
+}
+
+html[data-ui="raster"] .aim-float-window.is-dragging .aim-float-shell {
+  border-color: var(--r-blue-bright);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .aim-float-header {
+  background: var(--r-ink);
+  border-bottom: 1px solid var(--line);
+}
+
+html[data-ui="raster"] .aim-title-icon {
+  background: var(--r-ink-panel);
+  border-color: var(--line);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .aim-firing-toggle {
+  border-color: var(--rule-strong);
+  background: var(--r-ink);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .aim-firing-toggle:has(input:checked) {
+  border-color: var(--r-sodium);
+  background: rgba(243, 172, 240, 0.12);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .aim-switch-track {
+  background: rgba(255, 255, 255, 0.22);
+}
+
+html[data-ui="raster"] .aim-firing-toggle input:checked + .aim-switch-track {
+  background: var(--r-sodium);
+}
+
+html[data-ui="raster"] .aim-switch-track::after {
+  background: var(--r-ink);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .aim-float-shell button.aim-icon-btn {
+  border-color: var(--rule-strong);
+  background: var(--r-ink);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .aim-float-shell button.aim-icon-btn:hover {
+  background: var(--r-sodium);
+  border-color: var(--r-sodium);
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .aim-state-view {
+  background: var(--r-ink-elev);
+}
+
+html[data-ui="raster"] .aim-progress-track {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+html[data-ui="raster"] .aim-progress-fill {
+  background: var(--r-sodium);
+}
+
+html[data-ui="raster"] .aim-workspace-body {
+  background: var(--r-ink);
+}
+
+html[data-ui="raster"] .aim-card,
+html[data-ui="raster"] .aim-diagnosis {
+  background: var(--r-ink-elev);
+  border: 1px solid var(--rule-subtle);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .aim-card-head {
+  background: var(--r-ink);
+  border-bottom: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] .aim-video-stage {
+  background: #050507;
+}
+
+html[data-ui="raster"] .aim-controls {
+  background: var(--r-ink);
+  border-top: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] .aim-float-shell button.aim-btn {
+  border-color: var(--rule-strong);
+  background: var(--r-ink-elev);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .aim-float-shell button.aim-btn:hover {
+  background: var(--r-ink-hover);
+  border-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .aim-float-shell button.aim-btn.active {
+  background: rgba(35, 112, 232, 0.24);
+  border-color: var(--r-blue-bright);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .aim-segmented {
+  background: var(--r-ink);
+  border: 1px solid var(--rule-subtle);
+  padding: 0;
+  gap: 0;
+}
+
+html[data-ui="raster"] .aim-float-shell button.aim-seg-btn {
+  color: var(--muted);
+  border: 0;
+}
+
+html[data-ui="raster"] .aim-float-shell button.aim-seg-btn.active {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  font-weight: 700;
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .aim-radar-wrap,
+html[data-ui="raster"] .aim-timeline-body {
+  background: var(--r-ink-elev);
+}
+
+html[data-ui="raster"] .aim-radar-box,
+html[data-ui="raster"] .aim-timeline-box {
+  background: #08080B;
+  border: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] .aim-radar-desc {
+  background: var(--r-ink);
+  border: 1px solid var(--rule-subtle);
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .aim-state-pill {
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .aim-kpi {
+  background: var(--r-ink);
+  border-color: var(--rule-subtle);
+}
+
+html[data-ui="raster"] .aim-kpi-v[data-tone="good"] { color: var(--r-mint); }
+html[data-ui="raster"] .aim-kpi-v[data-tone="warn"] { color: var(--r-amber); }
+html[data-ui="raster"] .aim-kpi-v[data-tone="danger"] { color: var(--r-coral); }
+html[data-ui="raster"] .aim-kpi-v[data-tone="info"] { color: var(--r-blue-bright); }
+
+html[data-ui="raster"] .aim-float-shell button.aim-miss-chip {
+  background: var(--r-ink);
+  border-color: var(--rule-strong);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .aim-float-shell button.aim-miss-chip.current {
+  border-color: var(--r-sodium);
+  background: rgba(243, 172, 240, 0.14);
+  color: var(--r-sodium);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .aim-float-shell [data-aim-pick][aria-pressed="true"] {
+  background: rgba(243, 172, 240, 0.16);
+  border-color: var(--r-sodium);
+  color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .aim-scrub {
+  accent-color: var(--r-sodium);
+}
+
+html[data-ui="raster"] .aim-toggles input[type="checkbox"] {
+  accent-color: var(--r-sodium);
+}
+
+/* 3D Relative Aim Trajectory SVG */
+html[data-ui="raster"] [data-aim-trajectory] {
+  color: var(--muted);
+}
+
+html[data-ui="raster"] [data-aim-trajectory] svg {
+  background: #08080B;
+  border: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] [data-aim-trajectory] svg text {
+  fill: #9CA3AF;
+}
+
+html[data-ui="raster"] .aim-trajectory-grid {
+  stroke: rgba(255, 255, 255, 0.10);
+}
+
+html[data-ui="raster"] .aim-trajectory-axis,
+html[data-ui="raster"] .aim-trajectory-center {
+  stroke: rgba(255, 255, 255, 0.28);
+}
+
+html[data-ui="raster"] .aim-trajectory-slice {
+  fill: rgba(35, 112, 232, 0.10);
+  stroke: rgba(96, 165, 250, 0.45);
+}
+
+html[data-ui="raster"] .aim-trajectory-measure-line,
+html[data-ui="raster"] .aim-trajectory-points {
+  stroke: var(--r-mint);
+}
+
+html[data-ui="raster"] .aim-trajectory-key span::before {
+  border-top-color: var(--r-mint);
+}
+
+html[data-ui="raster"] .aim-trajectory-estimate-line {
+  stroke: var(--r-amber);
+}
+
+html[data-ui="raster"] .aim-trajectory-key .aim-trajectory-estimated::before {
+  border-top-color: var(--r-amber);
+}
+
+html[data-ui="raster"] .aim-trajectory-marker {
+  stroke: var(--r-sodium);
+  fill: var(--r-ink);
+}
+
+html[data-ui="raster"] .aim-trajectory-caption {
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .aim-trajectory-empty {
+  background: #08080B;
+  border: 1px solid var(--rule-subtle);
+}
+
+html[data-ui="raster"] .aim-trajectory-empty p {
+  color: var(--muted);
+}
+
+/* ==========================================================================
+   10. RESPONSIVE HEADER POLISH
+   ========================================================================== */
+@media (max-width: 850px) {
+  html[data-ui="raster"] .navigation {
+    border-left: 0;
+    padding-left: 0;
+    border-top: 1px solid var(--rule-subtle);
+    padding-top: 6px;
+  }
+}
+
+@media (max-width: 540px) {
+  html[data-ui="raster"] .brand-pixel-logo {
+    height: 13px;
+  }
+}
