@@ -1,4 +1,4 @@
-// RASTER/27 Kinetic Engine + Gray-Release Theme Toggle for site/landing.html
+// RASTER/27 Kinetic Engine + Theme Toggle for site/landing.html
 // Self-contained zero-dependency native ESM for Cloudflare Pages static hosting.
 
 export const LANDING_UI_KEY = "apex-landing.ui";
@@ -31,12 +31,14 @@ const GLYPHS = {
   "G": [".#####.", "#.....#", "#......", "#......", "#..####", "#.....#", "#.....#", "#.....#", ".#####."],
   "H": ["#.....#", "#.....#", "#.....#", "#.....#", "#######", "#.....#", "#.....#", "#.....#", "#.....#"],
   "I": [".#####.", "...#...", "...#...", "...#...", "...#...", "...#...", "...#...", "...#...", ".#####."],
+  "J": ["..#####", ".....#.", ".....#.", ".....#.", ".....#.", ".....#.", "#....#.", "#....#.", ".####.."],
   "K": ["#.....#", "#....#.", "#...#..", "#..#...", "###....", "#..#...", "#...#..", "#....#.", "#.....#"],
   "L": ["#......", "#......", "#......", "#......", "#......", "#......", "#......", "#......", "#######"],
   "M": ["#.....#", "##...##", "#.#.#.#", "#..#..#", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#"],
   "N": ["#.....#", "##....#", "#.#...#", "#..#..#", "#...#.#", "#....##", "#.....#", "#.....#", "#.....#"],
   "O": [".#####.", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", "#.....#", ".#####."],
   "P": ["######.", "#.....#", "#.....#", "#.....#", "######.", "#......", "#......", "#......", "#......"],
+  "Q": [".#####.", "#.....#", "#.....#", "#.....#", "#.....#", "#..#..#", "#...#.#", "#....#.", ".####.#"],
   "R": ["######.", "#.....#", "#.....#", "#.....#", "######.", "#...#..", "#....#.", "#.....#", "#.....#"],
   "S": [".#####.", "#.....#", "#......", "#......", ".#####.", "......#", "......#", "#.....#", ".#####."],
   "T": ["#######", "...#...", "...#...", "...#...", "...#...", "...#...", "...#...", "...#...", "...#..."],
@@ -141,26 +143,20 @@ const HERO_CYCLES = [
   {
     desktop: "APEX",
     mobile: ["APEX"],
-    captionZh: "01 / APEX — 浏览器本地枪声选片与快剪工作区",
-    captionEn: "01 / APEX — Local Browser Gunfire Clipping Workspace",
+    captionZh: "本地枪声选片 · 多人同步复盘",
+    captionEn: "Local gunshot clipping · Synced team review",
   },
   {
     desktop: "LOCAL/CUT",
     mobile: ["LOCAL/", "CUT"],
-    captionZh: "02 / LOCAL/CUT — 几十 GB 游戏原盘 0 字节上传直读",
-    captionEn: "02 / LOCAL/CUT — Stream Multi-GB Raw Captures with Zero Upload",
-  },
-  {
-    desktop: "AUTO/FIRE",
-    mobile: ["AUTO/", "FIRE"],
-    captionZh: "03 / AUTO/FIRE — 4 组声音图层可视化 · 0.1 秒级微调切点",
-    captionEn: "03 / AUTO/FIRE — 4 Audio Prediction Layers · 0.1s Precision Trim",
+    captionZh: "几十 GB 原盘本机直读",
+    captionEn: "Stream multi-GB captures locally",
   },
   {
     desktop: "TEAM/SYNC",
     mobile: ["TEAM/", "SYNC"],
-    captionZh: "04 / TEAM/SYNC — 联机复盘房同步慢放、激光笔与暂停标注",
-    captionEn: "04 / TEAM/SYNC — Online Synced Review Room, Laser & Pause Brush",
+    captionZh: "最多 6 人同帧慢放与画笔",
+    captionEn: "6-player slow-mo & pause brush",
   },
 ];
 
@@ -197,7 +193,7 @@ function initHeroCanvas(canvas, captionEl, initialMotion, getLang) {
   let rafId = 0;
   let autoTimer = 0;
 
-  const isMobile = () => window.innerWidth < 768;
+  const isMobile = () => window.innerWidth < 720;
 
   function syncCaption() {
     if (!captionEl) return;
@@ -507,6 +503,17 @@ function initSmartTrail(canvas, shouldSuppress, initialMotion) {
   };
 }
 
+function hydrateBitmapSlots() {
+  for (const slot of document.querySelectorAll("[data-px-text]")) {
+    const text = slot.dataset.pxText || "";
+    const className = slot.dataset.pxClass || "spec-px-svg";
+    const cell = slot.dataset.pxCell ? Number(slot.dataset.pxCell) : 3;
+    const gap = slot.dataset.pxGap ? Number(slot.dataset.pxGap) : 1;
+    const ariaLabel = slot.dataset.pxLabel || "";
+    slot.innerHTML = svgBitmapText(text, {className, cell, gap, ariaLabel});
+  }
+}
+
 export function mountLandingRaster() {
   if (typeof document === "undefined") return;
   const root = document.documentElement;
@@ -521,8 +528,6 @@ export function mountLandingRaster() {
   const heroCanvas = document.getElementById("landing-hero-canvas");
   const heroCaption = document.getElementById("landing-hero-caption");
   const trailCanvas = document.getElementById("trail-canvas");
-  const showcaseShell = document.querySelector(".workbench-shell");
-  const walkMedia = document.querySelector(".walkthrough-media");
 
   const getLang = () => (root.lang === "en" ? "en" : "zh");
 
@@ -536,24 +541,17 @@ export function mountLandingRaster() {
       ariaLabel: "LOCAL/CUT",
     });
   }
-  const kpiSpecs = [
-    ["landing-kpi-upload", "0 BYTE"],
-    ["landing-kpi-codec", "WEBCODECS"],
-    ["landing-kpi-layers", "4 LAYERS"],
-    ["landing-kpi-disk", "LOCAL FS"],
-  ];
-  for (const [id, text] of kpiSpecs) {
-    const el = document.getElementById(id);
-    if (el) el.innerHTML = svgBitmapText(text, {className: "kpi-pixel-svg", cell: 3});
-  }
+  hydrateBitmapSlots();
 
   const heroCtrl = initHeroCanvas(heroCanvas, heroCaption, motionOn, getLang);
   const trailCtrl = initSmartTrail(
     trailCanvas,
     target => {
       if (uiMode !== "raster") return true;
-      if (target instanceof Node) {
-        if (showcaseShell?.contains(target) || walkMedia?.contains(target)) return true;
+      if (target instanceof Element) {
+        if (target.closest("[data-suppress-trail], .workbench-shell, .walkthrough-media, video")) {
+          return true;
+        }
       }
       return false;
     },
@@ -565,10 +563,10 @@ export function mountLandingRaster() {
     const raster = uiMode === "raster";
     if (modeBtn) {
       modeBtn.setAttribute("aria-pressed", String(raster));
-      modeBtn.textContent = raster ? (en ? "Classic" : "经典版") : (en ? "RASTER" : "新版界面");
+      modeBtn.textContent = raster ? (en ? "Classic" : "经典版") : (en ? "New UI" : "新版界面");
       modeBtn.title = raster
         ? (en ? "Switch to classic pixel-anime theme" : "切换到经典像素动漫界面")
-        : (en ? "Switch to new RASTER theme" : "切换到新版 RASTER 界面");
+        : (en ? "Switch to new Swiss poster UI" : "切换到新版界面");
     }
     if (motionBtn) {
       motionBtn.hidden = !raster;
@@ -591,7 +589,6 @@ export function mountLandingRaster() {
     heroCtrl.setActive(uiMode === "raster");
     trailCtrl.setEnabled(uiMode === "raster");
     syncLabels();
-    // Rebuild timeline widths cleanly after surface switch
     window.dispatchEvent(new Event("resize"));
   }
 

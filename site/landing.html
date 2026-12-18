@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta name="theme-color" content="#F3ACF0">
-  <title data-i18n="page_title">Apex Local Cut · 浏览器本地游戏录像选片与快剪</title>
+  <title data-i18n="page_title">Apex Local Cut · 本地枪声选片与联机复盘</title>
   <link id="landing-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%2318181b%22%2F%3E%3Csvg%20x%3D%223.5%22%20y%3D%223.5%22%20width%3D%2225%22%20height%3D%2225%22%20viewBox%3D%2260%200%201080%201080%22%3E%3Cpath%20fill%3D%22%23ffffff%22%20fill-rule%3D%22evenodd%22%20d%3D%22M400%20320H580V220H620V320H800A200%20200%200%200%201%201000%20520V540H1060A30%2030%200%200%201%201090%20570V690A30%2030%200%200%201%201060%20720H1000V780A200%20200%200%200%201%20800%20980H400A200%20200%200%200%201%20200%20780V720H140A30%2030%200%200%201%20110%20690V570A30%2030%200%200%201%20140%20540H200V520A200%20200%200%200%201%20400%20320ZM550%20150A50%2050%200%201%200%20650%20150A50%2050%200%201%200%20550%20150ZM360%20450H840A90%2090%200%200%201%20930%20540V710A90%2090%200%200%201%20840%20800H360A90%2090%200%200%201%20270%20710V540A90%2090%200%200%201%20360%20450ZM395%20565A55%2055%200%201%200%20505%20565A55%2055%200%201%200%20395%20565ZM695%20565A55%2055%200%201%200%20805%20565A55%2055%200%201%200%20695%20565ZM480%20675H480A18%2018%200%200%201%20498%20693V707A18%2018%200%200%201%20480%20725H480A18%2018%200%200%201%20462%20707V693A18%2018%200%200%201%20480%20675ZM540%20650H540A18%2018%200%200%201%20558%20668V732A18%2018%200%200%201%20540%20750H540A18%2018%200%200%201%20522%20732V668A18%2018%200%200%201%20540%20650ZM600%20630H600A18%2018%200%200%201%20618%20648V752A18%2018%200%200%201%20600%20770H600A18%2018%200%200%201%20582%20752V648A18%2018%200%200%201%20600%20630ZM660%20650H660A18%2018%200%200%201%20678%20668V732A18%2018%200%200%201%20660%20750H660A18%2018%200%200%201%20642%20732V668A18%2018%200%200%201%20660%20650ZM720%20675H720A18%2018%200%200%201%20738%20693V707A18%2018%200%200%201%20720%20725H720A18%2018%200%200%201%20702%20707V693A18%2018%200%200%201%20720%20675Z%22%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E">
   <link rel="stylesheet" href="landing.css">
   <link rel="stylesheet" href="landing-raster.css">
@@ -12,6 +12,7 @@
 </head>
 <body>
   <canvas id="trail-canvas" aria-hidden="true" hidden></canvas>
+
   <header id="site-header" class="site-header">
     <div class="container header-inner">
       <a class="brand" href="landing.html" aria-label="Apex Local Cut">
@@ -20,11 +21,9 @@
         <span id="landing-raster-logo" class="raster-only" aria-hidden="true"></span>
       </a>
 
-      <nav class="nav-links" aria-label="页面导航">
-        <a href="#preview" data-i18n="nav_preview">实机预览</a>
-        <a href="#walkthrough" data-i18n="nav_walkthrough">操作流程</a>
-        <a href="#compare" data-i18n="nav_compare">本地 vs 云端</a>
-        <a href="#features" data-i18n="nav_features">核心能力</a>
+      <nav class="nav-links" aria-label="主导航">
+        <a href="landing.html" aria-current="page" data-i18n="nav_home">主页</a>
+        <a href="index.html" data-i18n="nav_clip">本地选片</a>
         <a data-room-link="create" target="_blank" rel="noopener noreferrer" data-i18n="nav_room">联机复盘</a>
         <a href="model-lab.html" data-i18n="nav_lab">模型实验室</a>
       </nav>
@@ -51,244 +50,456 @@
   </header>
 
   <main>
-    <section class="hero">
-      <div class="container raster-hero-band raster-only">
-        <div class="raster-meta-strip">
-          <span class="mono">APEX LOCAL CUT · LOCAL GAMEPLAY WORKSPACE</span>
-          <span data-i18n="raster_meta_tagline">本地识别枪声 · 微调切点 · 批量直写硬盘 · 联机同步复盘</span>
+    <!-- BAND 1: SWISS POSTER MONOLITH -->
+    <section class="hero-poster" aria-label="Apex Local Cut 首页主视觉">
+      <div class="container poster-inner">
+        <div class="poster-meta-bar mono">
+          <span>APEX LOCAL CUT</span>
+          <span class="poster-meta-right" data-i18n="hero_meta_right">本地选片 · 联机复盘</span>
         </div>
-        <div class="raster-hero-canvas-block">
-          <canvas id="landing-hero-canvas" role="img" aria-label="APEX 点阵像素主视觉，点击切换词组"></canvas>
-          <div class="raster-hero-sub">
-            <span class="mono" id="landing-hero-caption">01 / APEX — 浏览器本地枪声选片与快剪工作区</span>
-            <span class="raster-hero-hint" data-i18n="raster_hero_hint">悬停像素微散 · 点击切换词组</span>
-          </div>
-        </div>
-        <div class="raster-kpi-row" aria-label="核心规格">
-          <div class="raster-kpi-cell">
-            <div id="landing-kpi-upload"></div>
-            <span class="raster-kpi-label" data-i18n="kpi_upload">原片全程留在本机 · 0 字节自动上传</span>
-          </div>
-          <div class="raster-kpi-cell">
-            <div id="landing-kpi-codec"></div>
-            <span class="raster-kpi-label" data-i18n="kpi_codec">流式分块解码 · 几十 GB 原盘秒开</span>
-          </div>
-          <div class="raster-kpi-cell">
-            <div id="landing-kpi-layers"></div>
-            <span class="raster-kpi-label" data-i18n="kpi_layers">枪声 / 语音 / 音乐 / 冲击四层可视</span>
-          </div>
-          <div class="raster-kpi-cell">
-            <div id="landing-kpi-disk"></div>
-            <span class="raster-kpi-label" data-i18n="kpi_disk">一次授权目录 · 批量原画成片直写</span>
-          </div>
-        </div>
-      </div>
 
-      <div class="container hero-center">
-        <!-- Crisp 8-bit Pixel-Anime Sparkles in Open Margin Space -->
-        <svg class="px-sparkle px-sparkle--left" viewBox="0 0 24 24" shape-rendering="crispEdges" aria-hidden="true">
-          <rect x="7" y="1" width="2" height="14" fill="#1a1b33"/>
-          <rect x="1" y="7" width="14" height="2" fill="#1a1b33"/>
-          <rect x="5" y="5" width="6" height="6" fill="#1a1b33"/>
-          <rect x="7" y="3" width="2" height="10" fill="#fbbf24"/>
-          <rect x="3" y="7" width="10" height="2" fill="#fbbf24"/>
-          <rect x="6" y="6" width="4" height="4" fill="#fef08a"/>
-          <rect x="18" y="15" width="2" height="6" fill="#38bdf8"/>
-          <rect x="16" y="17" width="6" height="2" fill="#38bdf8"/>
-        </svg>
-        <svg class="px-sparkle px-sparkle--right" viewBox="0 0 24 24" shape-rendering="crispEdges" aria-hidden="true">
-          <rect x="13" y="2" width="2" height="14" fill="#1a1b33"/>
-          <rect x="7" y="8" width="14" height="2" fill="#1a1b33"/>
-          <rect x="11" y="6" width="6" height="6" fill="#1a1b33"/>
-          <rect x="13" y="4" width="2" height="10" fill="#ff2e63"/>
-          <rect x="9" y="8" width="10" height="2" fill="#ff2e63"/>
-          <rect x="12" y="7" width="4" height="4" fill="#ffd1df"/>
-          <rect x="3" y="16" width="2" height="6" fill="#34d399"/>
-          <rect x="1" y="18" width="6" height="2" fill="#34d399"/>
-        </svg>
-
-        <h1 class="hero-title reveal-text" data-i18n-html="hero_title">
-          从 Apex 录像中<span class="title-action">自动标出<span class="title-accent">交火片段</span></span>
-        </h1>
-        <p class="hero-desc" data-i18n="hero_desc">
-          浏览器本地识别枪声，微调切点后即可保存成片。联机复盘只分享手动选择的片段，不会自动上传。
-        </p>
-        <div class="hero-cta">
-          <a class="primary-btn primary-btn--lg" href="index.html" data-i18n="hero_primary_cta">进入本地选片工作区</a>
-          <div class="room-actions">
-            <a id="create-room" data-room-link="create" target="_blank" rel="noopener noreferrer">
-              <svg viewBox="0 0 20 16" aria-hidden="true" fill="currentColor" shape-rendering="crispEdges">
-                <path d="M3 0h6v6H3zM2 8h8v2h2v5H0v-5h2zM12 2h5v5h-5zM13 9h5v2h2v4h-6v-5h-1z"/>
-              </svg>
-              <span data-i18n="create_room">创建复盘房</span>
-            </a>
-            <a id="join-room" data-room-link="join" target="_blank" rel="noopener noreferrer" data-i18n="join_room">加入复盘房</a>
+        <div class="poster-stage raster-only">
+          <canvas
+            id="landing-hero-canvas"
+            class="poster-dot-canvas"
+            role="img"
+            aria-label="APEX 点阵像素主视觉"
+          ></canvas>
+          <div class="poster-caption-row">
+            <span id="landing-hero-caption" class="poster-dot-caption">本地枪声选片 · 多人同步复盘</span>
           </div>
         </div>
-      </div>
 
-      <!-- Wide Interactive Pixel-Anime NLE Window (Visible Above the Fold on Desktop) -->
-      <div id="preview" class="container showcase-wrap">
-        <div class="workbench-shell" aria-label="真实游戏录像与时间轴预览">
-          <div class="px-window-bar" aria-hidden="true">
-            <div class="px-window-gems">
-              <span class="px-gem px-gem--pink"></span>
-              <span class="px-gem px-gem--gold"></span>
-              <span class="px-gem px-gem--mint"></span>
+        <div class="poster-foot">
+          <div class="hero-copy">
+            <h1 class="hero-title reveal-text" data-i18n-html="hero_title">本地识别枪声秒剪，<br>与队友同帧画笔复盘。</h1>
+            <p class="hero-desc" data-i18n="hero_desc">整局原盘留在本机，精选片段按需发给队友。</p>
+          </div>
+
+          <div class="hero-actions">
+            <div class="hero-cta-row">
+              <a class="primary-btn primary-btn--lg" href="index.html" data-i18n="hero_primary_cta">进入本地选片工作区 →</a>
+              <a
+                id="create-room"
+                class="ghost-btn ghost-btn--lg"
+                data-room-link="create"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-i18n="create_room"
+              >创建复盘房</a>
             </div>
-            <span class="px-window-label">APEX LOCAL CUT // REAL GAMEPLAY STAGE</span>
-            <div class="px-window-bars">
-              <span></span><span></span><span></span><span></span>
-            </div>
-          </div>
-
-          <div class="workbench-body">
-            <div class="workbench-stage">
-              <!-- Left: Unobstructed 16:9 Gameplay Stage + Pixel Transport Dock Below -->
-              <div class="player-column">
-                <div class="player-stage" id="hud-viewport">
-                  <video
-                    id="hud-video"
-                    class="hud-video is-active"
-                    src="demo-apex-clip.mp4"
-                    muted
-                    loop
-                    autoplay
-                    playsinline
-                    preload="auto"
-                  ></video>
-                  <div class="drop-veil" aria-hidden="true" data-i18n="drop_veil">松开以预览你的本地录像</div>
-                </div>
-
-                <div class="player-dock">
-                  <div class="dock-left">
-                    <button id="hud-play-btn" class="dock-btn dock-btn--ink" type="button" aria-label="播放或暂停">❚❚</button>
-                    <button id="hud-mute-btn" class="dock-btn" type="button" aria-label="静音或取消静音">
-                      <svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
-                        <rect x="2" y="6" width="3" height="4" fill="currentColor"/>
-                        <rect x="5" y="4" width="2" height="8" fill="currentColor"/>
-                        <rect x="7" y="2" width="2" height="12" fill="currentColor"/>
-                        <g class="mute-x">
-                          <rect x="11" y="5" width="2" height="2" fill="currentColor"/>
-                          <rect x="13" y="7" width="2" height="2" fill="currentColor"/>
-                          <rect x="11" y="9" width="2" height="2" fill="currentColor"/>
-                          <rect x="15" y="5" width="1" height="2" fill="currentColor"/>
-                          <rect x="15" y="9" width="1" height="2" fill="currentColor"/>
-                        </g>
-                        <g class="mute-waves">
-                          <rect x="11" y="5" width="2" height="6" fill="currentColor"/>
-                          <rect x="14" y="3" width="2" height="10" fill="currentColor"/>
-                        </g>
-                      </svg>
-                    </button>
-                    <button id="hud-audition-btn" class="dock-btn" type="button" data-i18n="hud_audition_btn">试听当前候选</button>
-                    <span class="dock-timecode" id="hud-timecode">00:00.0 / 00:14.1</span>
-                  </div>
-
-                  <div class="dock-right">
-                    <span class="dock-filename" id="hud-filename">demo-apex-clip.mp4</span>
-                    <button id="hero-load-video" class="dock-btn dock-btn--sky" type="button" data-i18n="hero_try_local">预览本地录像</button>
-                    <input id="local-video-input" type="file" accept="video/*,.mkv,.webm,.mp4,.mov" hidden>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Right: Sample Candidate List (or Honest Local Preview Panel when User Uploads Video) -->
-              <aside class="inspector-column">
-                <div id="demo-candidates-view" class="inspector-view">
-                  <div class="inspector-head">
-                    <h2 class="inspector-title" data-i18n="hud_clips_title">示例枪声候选</h2>
-                    <span class="inspector-count" id="hud-clip-count">2 / 3 保留</span>
-                  </div>
-                  <p class="inspector-note" data-i18n="hud_clips_note">
-                    以下为内置 14 秒实机样本的预设候选区间。点击跳转复核，或切换是否加入导出：
-                  </p>
-                  <div class="clip-list" id="hud-clips-list"></div>
-                  <div class="inspector-footer">
-                    <span class="inspector-hint" data-i18n="hud_drop_hint">支持拖入任意 MP4 / MKV / MOV 预览画面，或进入工作区执行完整识别</span>
-                    <a class="primary-btn primary-btn--full" href="index.html" data-i18n="hud_open_full">打开本地选片工作区</a>
-                  </div>
-                </div>
-
-                <div id="custom-video-view" class="inspector-view" hidden>
-                  <div class="inspector-head">
-                    <h2 class="inspector-title" data-i18n="custom_preview_title">本地录像快速预览</h2>
-                    <button id="reset-demo-btn" class="text-link" type="button" data-i18n="custom_reset_demo">恢复内置样本</button>
-                  </div>
-                  <dl class="media-facts">
-                    <div>
-                      <dt data-i18n="custom_fact_file">文件</dt>
-                      <dd id="custom-fact-filename">--</dd>
-                    </div>
-                    <div>
-                      <dt data-i18n="custom_fact_duration">时长</dt>
-                      <dd id="custom-fact-duration">--</dd>
-                    </div>
-                    <div>
-                      <dt data-i18n="custom_fact_resolution">画面规格</dt>
-                      <dd id="custom-fact-resolution">--</dd>
-                    </div>
-                  </dl>
-                  <p class="inspector-note" data-i18n="custom_preview_note">
-                    展示页仅做本机播放与抽帧预览，不运行音频模型，也不会伪造识别结果。进入本地选片工作区即可对这段录像执行完整 EfficientSED 枪声识别与裁切导出。
-                  </p>
-                  <div class="inspector-footer">
-                    <a class="primary-btn primary-btn--full" href="index.html" data-i18n="custom_open_workspace">在本地选片工作区分析这段录像</a>
-                  </div>
-                </div>
-              </aside>
-            </div>
-
-            <!-- Recessed Pixel-Anime Timeline Bar -->
-            <div class="timeline-panel">
-              <div class="timeline-meta">
-                <span class="timeline-label" id="reel-title" data-i18n="reel_title">样本关键帧与枪声波形预览</span>
-                <div class="timeline-legend" id="reel-legend">
-                  <span class="legend-item"><i class="swatch swatch--gunshot"></i><span data-i18n="layer_gunshot">枪声峰值</span></span>
-                  <span class="legend-item"><i class="swatch swatch--select"></i><span data-i18n="layer_select">候选选区</span></span>
-                  <span class="legend-item"><i class="swatch swatch--wave"></i><span data-i18n="layer_wave">音频波形</span></span>
-                </div>
-                <span class="timeline-hint" data-i18n="reel_hint">点击或拖拽时间轴任意位置寻道</span>
-              </div>
-
-              <div class="game-reel-viewport" id="game-reel-viewport" role="slider" aria-label="录像时间轴" tabindex="0">
-                <div class="game-reel-playhead" aria-hidden="true"></div>
-                <div class="game-reel-track" id="game-reel-track">
-                  <div class="reel-ruler" id="reel-ruler"></div>
-                  <div class="reel-filmstrip" id="reel-filmstrip" aria-hidden="true"></div>
-                  <canvas class="reel-custom-strip" id="reel-custom-strip" hidden aria-hidden="true"></canvas>
-                  <div class="reel-candidates" id="reel-candidates"></div>
-                  <div class="reel-waveform" id="reel-waveform"></div>
-                </div>
-              </div>
+            <div class="hero-cta-meta">
+              <a
+                id="join-room"
+                class="text-link-subtle"
+                data-room-link="join"
+                target="_blank"
+                rel="noopener noreferrer"
+                data-i18n="join_room_short"
+              >凭口令加入 ↗</a>
+              <a class="scroll-cue" href="#preview" id="scroll-to-stage" data-i18n="hero_scroll_cue">↓ 实机演示</a>
             </div>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Real Workflow Walkthrough -->
-    <section id="walkthrough" class="section">
+    <!-- BAND 2: FULL-BLEED INK CINEMA DUAL STAGE -->
+    <section id="preview" class="stage-band" data-suppress-trail aria-label="双模实机演示舞台">
+      <div class="container container--stage">
+        <div class="band-eyebrow band-eyebrow--ink mono">
+          <span><strong data-i18n="sec01_tag">01 / 实机演示</strong></span>
+          <span data-i18n="sec01_meta">14 秒 Apex 实机片段</span>
+        </div>
+
+        <div class="stage-tabs" role="tablist" aria-label="切换本地选片或联机复盘演示">
+          <button
+            id="tab-clip"
+            type="button"
+            role="tab"
+            class="stage-tab is-active"
+            aria-selected="true"
+            data-stage-mode="clip"
+          >
+            <span class="stage-tab-main">
+              <span class="stage-tab-idx mono">01</span>
+              <span class="stage-tab-title" data-i18n="tab_clip_title">本地枪声选片</span>
+            </span>
+            <span class="stage-tab-badge" data-i18n="tab_clip_badge">本机 0 上传</span>
+          </button>
+
+          <button
+            id="tab-room"
+            type="button"
+            role="tab"
+            class="stage-tab"
+            aria-selected="false"
+            data-stage-mode="room"
+          >
+            <span class="stage-tab-main">
+              <span class="stage-tab-idx mono">02</span>
+              <span class="stage-tab-title" data-i18n="tab_room_title">多人联机复盘</span>
+            </span>
+            <span class="stage-tab-badge" data-i18n="tab_room_badge">6 人同帧</span>
+          </button>
+        </div>
+
+        <div class="workbench-shell" data-suppress-trail>
+          <div class="stage-bar mono">
+            <div class="stage-bar-left">
+              <span class="stage-gems" aria-hidden="true"><i></i><i></i><i></i></span>
+              <span id="stage-bar-title" class="stage-bar-title">01 / 本地枪声选片 · 波形与候选</span>
+            </div>
+            <span id="stage-bar-clock" class="stage-clock">00:00.0 / 00:14.1</span>
+          </div>
+
+          <div class="workbench-body">
+            <div class="player-column">
+              <div class="player-stage" id="hud-viewport">
+                <video
+                  id="hud-video"
+                  class="hud-video"
+                  src="demo-apex-clip.mp4"
+                  muted
+                  loop
+                  autoplay
+                  playsinline
+                  preload="auto"
+                ></video>
+
+                <div class="drop-veil" aria-hidden="true" data-i18n="drop_veil">松开以预览你的本地录像</div>
+
+                <svg class="room-brush-svg" viewBox="0 0 960 540" aria-hidden="true">
+                  <path class="room-stroke room-stroke--a" pathLength="1" d="M571 105 C509 68 447 109 445 173 S532 252 579 217 C636 173 610 98 534 95"/>
+                  <path class="room-stroke room-stroke--b" pathLength="1" d="M312 356 Q398 310 473 324 T580 296"/>
+                </svg>
+                <span class="room-ink-tag room-ink-tag--a mono" data-i18n="room_tag_a">小林 · 标注掩体</span>
+                <span class="room-ink-tag room-ink-tag--b mono" data-i18n="room_tag_b">小北 · 拉枪路线</span>
+                <canvas id="room-laser-canvas" class="room-laser-canvas" aria-hidden="true"></canvas>
+                <span id="stage-flag" class="stage-flag mono">本地选片 · 0 上传</span>
+              </div>
+
+              <!-- Clip Mode Transport Dock -->
+              <div id="dock-clip" class="player-dock">
+                <div class="dock-group">
+                  <button id="hud-play-btn" class="dock-btn" type="button" aria-label="播放或暂停">❚❚</button>
+                  <button id="hud-mute-btn" class="dock-btn dock-btn--icon" type="button" aria-label="静音或取消静音">
+                    <svg viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
+                      <rect x="2" y="6" width="3" height="4" fill="currentColor"/>
+                      <rect x="5" y="4" width="2" height="8" fill="currentColor"/>
+                      <rect x="7" y="2" width="2" height="12" fill="currentColor"/>
+                      <g class="mute-x">
+                        <rect x="11" y="5" width="2" height="2" fill="currentColor"/>
+                        <rect x="13" y="7" width="2" height="2" fill="currentColor"/>
+                        <rect x="11" y="9" width="2" height="2" fill="currentColor"/>
+                        <rect x="15" y="5" width="1" height="2" fill="currentColor"/>
+                        <rect x="15" y="9" width="1" height="2" fill="currentColor"/>
+                      </g>
+                      <g class="mute-waves">
+                        <rect x="11" y="5" width="2" height="6" fill="currentColor"/>
+                        <rect x="14" y="3" width="2" height="10" fill="currentColor"/>
+                      </g>
+                    </svg>
+                  </button>
+                  <button id="hud-audition-btn" class="dock-btn" type="button" data-i18n="hud_audition_btn">试听当前候选</button>
+                  <span id="hud-timecode" class="dock-clock mono">00:00.0 / 00:14.1</span>
+                </div>
+
+                <div class="dock-group">
+                  <span id="hud-filename" class="dock-filename mono">demo-apex-clip.mp4</span>
+                  <button id="hero-load-video" class="dock-btn dock-btn--accent" type="button" data-i18n="hero_try_local">预览本地录像</button>
+                  <input id="local-video-input" type="file" accept="video/*,.mkv,.webm,.mp4,.mov" hidden>
+                </div>
+              </div>
+
+              <!-- Room Mode Transport Dock -->
+              <div id="dock-room" class="player-dock" hidden>
+                <div class="dock-group">
+                  <button type="button" class="dock-btn" data-room-scene="play" data-i18n="room_scene_play">1× 同步</button>
+                  <button type="button" class="dock-btn" data-room-scene="slow" data-i18n="room_scene_slow">0.5× 慢放</button>
+                  <button type="button" class="dock-btn is-active" data-room-scene="draw" data-i18n="room_scene_draw">暂停画笔</button>
+                  <button id="room-laser-btn" type="button" class="dock-btn" data-i18n="room_laser_off">激光笔: 关</button>
+                </div>
+                <div class="dock-group">
+                  <button id="room-step-back" type="button" class="dock-btn mono">← -1f</button>
+                  <button id="room-step-fwd" type="button" class="dock-btn mono">+1f →</button>
+                  <span id="room-frame-code" class="dock-clock mono">F-0372</span>
+                </div>
+              </div>
+
+              <!-- Clip Mode Timeline -->
+              <div id="tl-clip" class="timeline-panel">
+                <div class="timeline-meta mono">
+                  <span id="reel-title" data-i18n="reel_title">关键帧与枪声波形（拖或点时间轴寻道）</span>
+                  <span class="timeline-legend" id="reel-legend">
+                    <span><i class="swatch swatch--gunshot"></i><span data-i18n="layer_gunshot">枪声峰值</span></span>
+                    <span><i class="swatch swatch--select"></i><span data-i18n="layer_select">候选选区</span></span>
+                    <span><i class="swatch swatch--wave"></i><span data-i18n="layer_wave">音频波形</span></span>
+                  </span>
+                </div>
+                <div class="game-reel-viewport" id="game-reel-viewport" role="slider" aria-label="本地选片时间轴" tabindex="0">
+                  <div class="game-reel-playhead" aria-hidden="true"></div>
+                  <div class="game-reel-track" id="game-reel-track">
+                    <div class="reel-ruler" id="reel-ruler"></div>
+                    <div class="reel-filmstrip" id="reel-filmstrip" aria-hidden="true"></div>
+                    <canvas class="reel-custom-strip" id="reel-custom-strip" hidden aria-hidden="true"></canvas>
+                    <div class="reel-candidates" id="reel-candidates"></div>
+                    <div class="reel-waveform" id="reel-waveform"></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Room Mode Sync Timeline -->
+              <div id="tl-room" class="timeline-panel" hidden>
+                <div class="timeline-meta mono">
+                  <span data-i18n="room_tl_title">全员同步进度轴（开激光笔后在画面滑出轨迹）</span>
+                  <span data-i18n="room_tl_meta">3/3 成员就绪 · P2P</span>
+                </div>
+                <div class="room-reel-viewport" id="room-reel-viewport" role="slider" aria-label="联机复盘同步时间轴" tabindex="0">
+                  <div class="room-filmstrip" aria-hidden="true"></div>
+                  <div class="room-playhead" id="room-playhead" aria-hidden="true"></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Inspector Column -->
+            <aside class="inspector-column">
+              <!-- Clip Inspector -->
+              <div id="aside-clip" class="inspector-pane">
+                <div id="demo-candidates-view" class="inspector-view">
+                  <div class="inspector-head">
+                    <h2 class="inspector-title" data-i18n="hud_clips_title">示例枪声候选</h2>
+                    <span class="inspector-count mono" id="hud-clip-count">2 / 3 保留</span>
+                  </div>
+                  <div class="clip-list" id="hud-clips-list"></div>
+                  <p class="inspector-note" data-i18n="hud_drop_hint">
+                    点击候选跳看，或直接拖入本地 MP4 / MKV / MOV 快速预览。
+                  </p>
+                  <div class="inspector-footer">
+                    <a class="primary-btn primary-btn--sodium primary-btn--sm primary-btn--full" href="index.html" data-i18n="hud_open_full">打开本地选片工作区 →</a>
+                  </div>
+                </div>
+
+                <div id="custom-video-view" class="inspector-view" hidden>
+                  <div class="inspector-head">
+                    <h2 class="inspector-title" data-i18n="custom_preview_title">本地录像预览</h2>
+                    <button id="reset-demo-btn" class="reset-link" type="button" data-i18n="custom_reset_demo">恢复样本</button>
+                  </div>
+                  <dl class="media-facts">
+                    <div>
+                      <dt data-i18n="custom_fact_file">文件</dt>
+                      <dd id="custom-fact-filename" class="mono">--</dd>
+                    </div>
+                    <div>
+                      <dt data-i18n="custom_fact_duration">时长</dt>
+                      <dd id="custom-fact-duration" class="mono">--</dd>
+                    </div>
+                    <div>
+                      <dt data-i18n="custom_fact_resolution">画面规格</dt>
+                      <dd id="custom-fact-resolution" class="mono">--</dd>
+                    </div>
+                  </dl>
+                  <p class="inspector-note" data-i18n="custom_preview_note">
+                    此处仅做本机播放预览，进入工作区即可自动标出交火片段并导出。
+                  </p>
+                  <div class="inspector-footer">
+                    <a class="primary-btn primary-btn--sodium primary-btn--sm primary-btn--full" href="index.html" data-i18n="custom_open_workspace">去工作区分析这段录像 →</a>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Room Inspector -->
+              <div id="aside-room" class="inspector-pane" hidden>
+                <div class="inspector-head">
+                  <h2 class="inspector-title" data-i18n="room_aside_title">房间同步状态</h2>
+                  <span class="inspector-count mono" data-i18n="room_online_badge">3 / 6 在线</span>
+                </div>
+                <div class="member-list">
+                  <div class="member-row">
+                    <span class="member-left"><span class="member-avatar member-avatar--a">林</span><span data-i18n="room_m1_name">小林（房主）</span></span>
+                    <span class="member-ready mono" data-i18n="room_m1_state">本地原片</span>
+                  </div>
+                  <div class="member-row">
+                    <span class="member-left"><span class="member-avatar member-avatar--b">北</span><span data-i18n="room_m2_name">小北</span></span>
+                    <span class="member-ready mono" data-i18n="room_m2_state">就绪 · P2P</span>
+                  </div>
+                  <div class="member-row">
+                    <span class="member-left"><span class="member-avatar member-avatar--c">阿</span><span data-i18n="room_m3_name">阿哲</span></span>
+                    <span class="member-ready mono" data-i18n="room_m3_state">就绪 · 中转</span>
+                  </div>
+                </div>
+                <div id="room-status-log" class="inspector-note mono">暂停帧画笔（F-0372）· 双人实时标注</div>
+                <div class="inspector-footer">
+                  <a class="primary-btn primary-btn--sodium primary-btn--sm primary-btn--full" data-room-link="create" target="_blank" rel="noopener noreferrer" data-i18n="room_aside_cta">创建复盘房 →</a>
+                </div>
+              </div>
+            </aside>
+          </div>
+        </div>
+
+        <div id="stage-workflow-strip" class="workflow-strip" aria-live="polite"></div>
+      </div>
+    </section>
+
+    <!-- BAND 3: WORKFLOW, SPEC RULER & DUAL HIGHLIGHTS -->
+    <section class="workflow-band" aria-label="工作流与核心亮点">
       <div class="container">
-        <div class="section-head">
-          <h2 class="section-title" data-i18n="walk_title">从拖入整局录像到成片写入硬盘</h2>
-          <p class="section-sub" data-i18n="walk_sub">
-            完整操作实录：本地流式扫描、时间轴微调切点、批量直写指定文件夹。
+        <div class="band-eyebrow band-eyebrow--paper mono">
+          <span><strong data-i18n="sec02_tag">02 / 工作流</strong></span>
+          <span data-i18n="sec02_meta">选片留本机 · 复盘按需分享</span>
+        </div>
+
+        <div class="section-head-split">
+          <h2 class="section-h2 reveal-text" data-i18n-html="wf_title">选片和复盘分开跑，<br>想分享哪段再发给队友。</h2>
+          <p class="section-lead" data-i18n="wf_lead">
+            整局大文件始终留在本机，点一下「传至复盘房」才把选中片段发进房间。
+          </p>
+        </div>
+
+        <div class="pipeline-grid" role="list" aria-label="选片到复盘流程">
+          <article class="pipe-node" role="listitem">
+            <div class="pipe-top mono">
+              <span class="pipe-tag">01</span>
+              <span class="pipe-arrow" aria-hidden="true">→</span>
+            </div>
+            <h3 class="pipe-title" data-i18n="pipe1_title">本地枪声选片</h3>
+            <p class="pipe-desc" data-i18n="pipe1_desc">整局录像全程离线，自动标出交火片段。</p>
+          </article>
+
+          <article class="pipe-node pipe-node--boundary" role="listitem">
+            <div class="pipe-top mono">
+              <span class="pipe-tag" data-i18n="pipe2_tag">02 · 手动发送</span>
+              <span class="pipe-arrow" aria-hidden="true">→</span>
+            </div>
+            <h3 class="pipe-title" data-i18n="pipe2_title">点「传至复盘房」</h3>
+            <p class="pipe-desc" data-i18n="pipe2_desc">只发你选中的片段，绝不自动上传整盘。</p>
+          </article>
+
+          <article class="pipe-node" role="listitem">
+            <div class="pipe-top mono">
+              <span class="pipe-tag">03</span>
+              <span class="pipe-arrow" aria-hidden="true">→</span>
+            </div>
+            <h3 class="pipe-title" data-i18n="pipe3_title">多人同帧复盘</h3>
+            <p class="pipe-desc" data-i18n="pipe3_desc">最多 6 人原画慢放，画笔激光笔实时同步。</p>
+          </article>
+
+          <article class="pipe-node" role="listitem">
+            <div class="pipe-top mono">
+              <span class="pipe-tag">04</span>
+              <span class="pipe-arrow" aria-hidden="true">■</span>
+            </div>
+            <h3 class="pipe-title" data-i18n="pipe4_title">离房自动清理</h3>
+            <p class="pipe-desc" data-i18n="pipe4_desc">复盘结束或空闲 6 小时自动清空，不留存。</p>
+          </article>
+        </div>
+
+        <div class="spec-ruler" aria-label="核心规格">
+          <div class="spec-cell">
+            <div data-px-text="0 BYTE" data-px-class="spec-px-svg" data-px-label="0 BYTE"></div>
+            <span class="spec-label" data-i18n="spec1_label">整局原盘不上传</span>
+          </div>
+          <div class="spec-cell">
+            <div data-px-text="4 LAYERS" data-px-class="spec-px-svg" data-px-label="4 LAYERS"></div>
+            <span class="spec-label" data-i18n="spec2_label">枪声语音四层声波</span>
+          </div>
+          <div class="spec-cell">
+            <div data-px-text="6P SYNC" data-px-class="spec-px-svg" data-px-label="6P SYNC"></div>
+            <span class="spec-label" data-i18n="spec3_label">最多 6 人同帧复盘</span>
+          </div>
+          <div class="spec-cell">
+            <div data-px-text="P2P LIMIT" data-px-class="spec-px-svg" data-px-label="P2P LIMIT"></div>
+            <span class="spec-label" data-i18n="spec4_label">支持限速不卡游戏</span>
+          </div>
+        </div>
+
+        <div class="ledger-grid">
+          <div class="ledger-col">
+            <div class="ledger-head">
+              <h3 data-i18n="ledger_clip_title">本地枪声选片</h3>
+              <span class="mono">01</span>
+            </div>
+            <ol class="ledger-list">
+              <li class="ledger-item">
+                <span class="ledger-num mono">01</span>
+                <div>
+                  <strong data-i18n="lc1_title">大文件边扫边看</strong>
+                  <p data-i18n="lc1_desc">几十 GB 录像秒开，出第一段就能审。</p>
+                </div>
+              </li>
+              <li class="ledger-item">
+                <span class="ledger-num mono">02</span>
+                <div>
+                  <strong data-i18n="lc2_title">自动标出交火段</strong>
+                  <p data-i18n="lc2_desc">声波聚类枪声，I / O 微调支持百步撤销。</p>
+                </div>
+              </li>
+              <li class="ledger-item">
+                <span class="ledger-num mono">03</span>
+                <div>
+                  <strong data-i18n="lc3_title">原画批量直写目录</strong>
+                  <p data-i18n="lc3_desc">一次选好文件夹自动保存，不弹下载框。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <div class="ledger-col">
+            <div class="ledger-head">
+              <h3 data-i18n="ledger_room_title">多人联机复盘</h3>
+              <span class="mono">02</span>
+            </div>
+            <ol class="ledger-list">
+              <li class="ledger-item">
+                <span class="ledger-num mono">01</span>
+                <div>
+                  <strong data-i18n="lr1_title">原画同步慢放逐帧</strong>
+                  <p data-i18n="lr1_desc">0.25×–2× 同频播放，告别糊画质共享。</p>
+                </div>
+              </li>
+              <li class="ledger-item">
+                <span class="ledger-num mono">02</span>
+                <div>
+                  <strong data-i18n="lr2_title">激光笔与暂停画笔</strong>
+                  <p data-i18n="lr2_desc">按 P 划轨迹，按 B 暂停画掩体和枪线。</p>
+                </div>
+              </li>
+              <li class="ledger-item">
+                <span class="ledger-num mono">03</span>
+                <div>
+                  <strong data-i18n="lr3_title">直连限速自动清理</strong>
+                  <p data-i18n="lr3_desc">可限上传不抢带宽，离房或 6 小时清空。</p>
+                </div>
+              </li>
+            </ol>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- BAND 4: 38S WALKTHROUGH, COMPARISON & CLOSING -->
+    <section id="walkthrough" class="closing-band" aria-label="操作实录与对比">
+      <div class="container">
+        <div class="band-eyebrow band-eyebrow--sodium mono">
+          <span><strong data-i18n="sec03_tag">03 / 操作实录</strong></span>
+          <span data-i18n="sec03_meta">38 秒完整流程</span>
+        </div>
+
+        <div class="section-head-split">
+          <h2 class="section-h2 reveal-text" data-i18n-html="walk_title">从拖入整局录像，<br>到成片直写硬盘。</h2>
+          <p class="section-lead" data-i18n="walk_sub">
+            38 秒真实工作区录屏，从扫盘、调切点到批量落盘一气呵成。
           </p>
         </div>
 
         <div class="walkthrough-grid">
-          <div class="walkthrough-media">
-            <div class="px-window-bar" aria-hidden="true">
-              <div class="px-window-gems">
-                <span class="px-gem px-gem--pink"></span>
-                <span class="px-gem px-gem--gold"></span>
-                <span class="px-gem px-gem--mint"></span>
-              </div>
-              <span class="px-window-label">WORKFLOW // 38S SESSION</span>
-              <div class="px-window-bars">
-                <span></span><span></span><span></span>
-              </div>
+          <div class="walkthrough-media" data-suppress-trail>
+            <div class="stage-bar mono">
+              <span class="stage-bar-left">
+                <span class="stage-gems" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span data-i18n="walk_bar_title">操作实录 // 38S</span>
+              </span>
+              <span id="walk-clock">00:00 / 00:38</span>
             </div>
             <video
               id="walkthrough-video"
@@ -299,193 +510,94 @@
               autoplay
               playsinline
               controls
+              preload="metadata"
             ></video>
           </div>
 
-          <ol class="walkthrough-steps">
-            <li class="walk-step is-active" data-seek="2" tabindex="0" role="button">
-              <div class="walk-step-top">
-                <span class="walk-step-index">01</span>
-                <span class="walk-step-time">00:02</span>
-              </div>
-              <h3 data-i18n="wstep1_title">导入整场录像，边分析边浮现候选</h3>
-              <p data-i18n="wstep1_desc">支持一次拖入多场 MP4、MKV、MOV 录像排队，后台流式解码并逐步浮现枪声候选，无需等整片扫完。</p>
+          <ol class="walkthrough-steps" aria-label="实录步骤">
+            <li>
+              <button type="button" class="walk-step is-active" data-seek="2">
+                <span class="walk-step-top mono">
+                  <span>01</span>
+                  <span>00:02 →</span>
+                </span>
+                <span class="walk-step-title" data-i18n="wstep1_title">拖入录像，边扫边出候选</span>
+                <span class="walk-step-desc" data-i18n="wstep1_desc">支持多场排队，不用等整片扫完。</span>
+              </button>
             </li>
-
-            <li class="walk-step" data-seek="13" tabindex="0" role="button">
-              <div class="walk-step-top">
-                <span class="walk-step-index">02</span>
-                <span class="walk-step-time">00:13</span>
-              </div>
-              <h3 data-i18n="wstep2_title">自动放大选片邻域，快捷键精调切点</h3>
-              <p data-i18n="wstep2_desc">点击候选自动聚焦至约 3 倍视野；拖动两端手柄或按 I / O 微调起止，按 Shift + Space 单独试听选片。</p>
+            <li>
+              <button type="button" class="walk-step" data-seek="13">
+                <span class="walk-step-top mono">
+                  <span>02</span>
+                  <span>00:13 →</span>
+                </span>
+                <span class="walk-step-title" data-i18n="wstep2_title">聚焦声波，微调前后切点</span>
+                <span class="walk-step-desc" data-i18n="wstep2_desc">按 I / O 精调，Shift+Space 试听。</span>
+              </button>
             </li>
-
-            <li class="walk-step" data-seek="25" tabindex="0" role="button">
-              <div class="walk-step-top">
-                <span class="walk-step-index">03</span>
-                <span class="walk-step-time">00:25</span>
-              </div>
-              <h3 data-i18n="wstep3_title">锁定导出批次，独立成片直写本地目录</h3>
-              <p data-i18n="wstep3_desc">无需等分析结束即可先导出已选片段。通过浏览器原生目录授权，成片逐个直接落盘，不触发重复下载弹窗。</p>
+            <li>
+              <button type="button" class="walk-step" data-seek="25">
+                <span class="walk-step-top mono">
+                  <span>03</span>
+                  <span>00:25 →</span>
+                </span>
+                <span class="walk-step-title" data-i18n="wstep3_title">批量直写目录或传复盘房</span>
+                <span class="walk-step-desc" data-i18n="wstep3_desc">原画直接落盘，也能一键发给队友。</span>
+              </button>
             </li>
           </ol>
         </div>
-      </div>
-    </section>
 
-    <!-- Local vs Cloud Architecture Comparison -->
-    <section id="compare" class="section section--tinted">
-      <div class="container">
-        <div class="section-head">
-          <h2 class="section-title" data-i18n="comp_title">几十 GB 的高码率游戏原盘，为什么更适合本机剪辑</h2>
-          <p class="section-sub" data-i18n="comp_sub">
-            云端工具擅长处理在线直播链接，而本地录制的大体积原片在浏览器本机处理更有优势。
-          </p>
-        </div>
-
-        <div class="compare-grid">
-          <div class="compare-col compare-col--cloud">
-            <h3 data-i18n="comp_cloud_title">传统云端 AI 剪辑站</h3>
-            <ul class="compare-list">
-              <li>
-                <svg class="cmp-icon cmp-icon--muted" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><rect x="3" y="7" width="10" height="2" fill="currentColor"/></svg>
-                <span data-i18n="comp_cloud_1">10 GB 至 30 GB 本地录屏需要数十分钟上传云端</span>
-              </li>
-              <li>
-                <svg class="cmp-icon cmp-icon--muted" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><rect x="3" y="7" width="10" height="2" fill="currentColor"/></svg>
-                <span data-i18n="comp_cloud_2">长对局或高频录屏常受免费时长与服务器排队限制</span>
-              </li>
-              <li>
-                <svg class="cmp-icon cmp-icon--muted" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><rect x="3" y="7" width="10" height="2" fill="currentColor"/></svg>
-                <span data-i18n="comp_cloud_3">黑盒自动切片容易掐头去尾，缺少原片声波上下文</span>
-              </li>
-              <li>
-                <svg class="cmp-icon cmp-icon--muted" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><rect x="3" y="7" width="10" height="2" fill="currentColor"/></svg>
-                <span data-i18n="comp_cloud_4">导出十几个片段后需逐个点击下载，整理繁琐</span>
-              </li>
-            </ul>
+        <div id="compare" class="compare-block">
+          <div class="band-eyebrow band-eyebrow--sodium mono">
+            <span><strong data-i18n="sec04_tag">04 / 对比</strong></span>
+            <span data-i18n="sec04_meta">本机 vs 云端</span>
           </div>
 
-          <div class="compare-col compare-col--local">
-            <h3 data-i18n="comp_local_title">Apex Local Cut 本地选片工作区</h3>
-            <ul class="compare-list">
-              <li>
-                <svg class="cmp-icon cmp-icon--accent" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><rect x="2" y="8" width="2" height="2" fill="currentColor"/><rect x="4" y="10" width="2" height="2" fill="currentColor"/><rect x="6" y="8" width="2" height="2" fill="currentColor"/><rect x="8" y="6" width="2" height="2" fill="currentColor"/><rect x="10" y="4" width="2" height="2" fill="currentColor"/><rect x="12" y="2" width="2" height="2" fill="currentColor"/></svg>
-                <span data-i18n-html="comp_local_1"><strong>0 字节上传</strong>：流式分块读取本机原片，几秒内开始分析</span>
-              </li>
-              <li>
-                <svg class="cmp-icon cmp-icon--accent" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><rect x="2" y="8" width="2" height="2" fill="currentColor"/><rect x="4" y="10" width="2" height="2" fill="currentColor"/><rect x="6" y="8" width="2" height="2" fill="currentColor"/><rect x="8" y="6" width="2" height="2" fill="currentColor"/><rect x="10" y="4" width="2" height="2" fill="currentColor"/><rect x="12" y="2" width="2" height="2" fill="currentColor"/></svg>
-                <span data-i18n-html="comp_local_2"><strong>边扫边看</strong>：首个枪声候选出现即可进入复核，无需死等</span>
-              </li>
-              <li>
-                <svg class="cmp-icon cmp-icon--accent" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><rect x="2" y="8" width="2" height="2" fill="currentColor"/><rect x="4" y="10" width="2" height="2" fill="currentColor"/><rect x="6" y="8" width="2" height="2" fill="currentColor"/><rect x="8" y="6" width="2" height="2" fill="currentColor"/><rect x="10" y="4" width="2" height="2" fill="currentColor"/><rect x="12" y="2" width="2" height="2" fill="currentColor"/></svg>
-                <span data-i18n-html="comp_local_3"><strong>4 组声音图层与悬停参考帧</strong>：枪声、语音、音乐、冲击分层可视，0.1 秒级微调</span>
-              </li>
-              <li>
-                <svg class="cmp-icon cmp-icon--accent" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true"><rect x="2" y="8" width="2" height="2" fill="currentColor"/><rect x="4" y="10" width="2" height="2" fill="currentColor"/><rect x="6" y="8" width="2" height="2" fill="currentColor"/><rect x="8" y="6" width="2" height="2" fill="currentColor"/><rect x="10" y="4" width="2" height="2" fill="currentColor"/><rect x="12" y="2" width="2" height="2" fill="currentColor"/></svg>
-                <span data-i18n-html="comp_local_4"><strong>原生目录直写</strong>：一次授权输出文件夹，批量成片自动落盘</span>
-              </li>
-            </ul>
+          <div class="compare-table" role="table" aria-label="本地选片与云端剪辑站对比">
+            <div class="compare-row compare-row--head" role="row">
+              <div class="compare-cell" role="columnheader" data-i18n="cmp_h_dim">维度</div>
+              <div class="compare-cell" role="columnheader" data-i18n="cmp_h_cloud">云端剪辑站</div>
+              <div class="compare-cell" role="columnheader" data-i18n="cmp_h_local">Apex Local Cut</div>
+            </div>
+
+            <div class="compare-row" role="row">
+              <div class="compare-cell compare-dim" role="cell" data-i18n="cmp1_dim">上传等待</div>
+              <div class="compare-cell compare-cloud" role="cell" data-i18n="cmp1_cloud">几十 GB 录像上传动辄几十分钟</div>
+              <div class="compare-cell compare-local" role="cell" data-i18n="cmp1_local">0 字节上传，本机几秒开扫</div>
+            </div>
+
+            <div class="compare-row" role="row">
+              <div class="compare-cell compare-dim" role="cell" data-i18n="cmp2_dim">排队限制</div>
+              <div class="compare-cell compare-cloud" role="cell" data-i18n="cmp2_cloud">受免费时长和服务器队列限制</div>
+              <div class="compare-cell compare-local" role="cell" data-i18n="cmp2_local">本机不排队，边扫边审候选</div>
+            </div>
+
+            <div class="compare-row" role="row">
+              <div class="compare-cell compare-dim" role="cell" data-i18n="cmp3_dim">切点微调</div>
+              <div class="compare-cell compare-cloud" role="cell" data-i18n="cmp3_cloud">黑盒自动切，容易掐头去尾</div>
+              <div class="compare-cell compare-local" role="cell" data-i18n="cmp3_local">四层声波可视，0.1 秒精调</div>
+            </div>
+
+            <div class="compare-row" role="row">
+              <div class="compare-cell compare-dim" role="cell" data-i18n="cmp4_dim">批量保存</div>
+              <div class="compare-cell compare-cloud" role="cell" data-i18n="cmp4_cloud">十几个片段要逐个点下载</div>
+              <div class="compare-cell compare-local" role="cell" data-i18n="cmp4_local">一次授权直写，支持传复盘房</div>
+            </div>
           </div>
         </div>
-      </div>
-    </section>
 
-    <!-- Core Capabilities -->
-    <section id="features" class="section">
-      <div class="container">
-        <div class="section-head">
-          <h2 class="section-title" data-i18n="features_title">为长局录像复核打磨的核心细节</h2>
+        <div class="closing-bar">
+          <div>
+            <div data-px-text="LOCAL/CUT" data-px-class="closing-px-svg" data-px-label="LOCAL/CUT"></div>
+            <h2 class="closing-title" data-i18n-html="closing_title">选片留在本机，<br>复盘拉上队友。</h2>
+          </div>
+          <div class="closing-actions">
+            <a class="primary-btn primary-btn--lg" href="index.html" data-i18n="hero_primary_cta">进入本地选片工作区 →</a>
+            <a class="ghost-btn ghost-btn--lg" data-room-link="create" target="_blank" rel="noopener noreferrer" data-i18n="create_room">创建复盘房</a>
+            <a class="ghost-btn ghost-btn--lg" data-room-link="join" target="_blank" rel="noopener noreferrer" data-i18n="join_room_btn">凭口令加入</a>
+          </div>
         </div>
-
-        <div class="features-grid">
-          <article class="feature-item">
-            <span class="feature-icon" aria-hidden="true">
-              <!-- 16x16 Pixel Monitor / Local Disk -->
-              <svg viewBox="0 0 16 16" shape-rendering="crispEdges">
-                <rect x="2" y="2" width="12" height="2" fill="currentColor"/>
-                <rect x="2" y="4" width="2" height="6" fill="currentColor"/>
-                <rect x="12" y="4" width="2" height="6" fill="currentColor"/>
-                <rect x="2" y="10" width="12" height="2" fill="currentColor"/>
-                <rect x="7" y="12" width="2" height="2" fill="currentColor"/>
-                <rect x="5" y="14" width="6" height="2" fill="currentColor"/>
-                <rect x="6" y="6" width="4" height="2" fill="currentColor"/>
-              </svg>
-            </span>
-            <h3 data-i18n="feat1_title">大体积原盘秒开，录像全程留在本机</h3>
-            <p data-i18n="feat1_desc">按需分块解复用并结合 WebCodecs 解码，无需将几十 GB 视频整体读入内存，低配电脑也能稳定处理长对局。</p>
-            <div class="raster-feature-foot raster-only mono"><span>01 / LOCAL IO</span><span>WEBCODECS</span></div>
-          </article>
-
-          <article class="feature-item">
-            <span class="feature-icon" aria-hidden="true">
-              <!-- 16x16 Pixel Soundwave Equalizer -->
-              <svg viewBox="0 0 16 16" shape-rendering="crispEdges">
-                <rect x="1" y="7" width="2" height="4" fill="currentColor"/>
-                <rect x="4" y="4" width="2" height="9" fill="currentColor"/>
-                <rect x="7" y="2" width="2" height="12" fill="currentColor"/>
-                <rect x="10" y="5" width="2" height="8" fill="currentColor"/>
-                <rect x="13" y="7" width="2" height="4" fill="currentColor"/>
-              </svg>
-            </span>
-            <h3 data-i18n="feat2_title">自动标出交火起止，减少手动拉条时间</h3>
-            <p data-i18n="feat2_desc">基于本地声音模型逐帧识别枪声并连锁合并相邻交火，前后自动留出缓冲，同时在单行时间轴展示 4 组声音预测。</p>
-            <div class="raster-feature-foot raster-only mono"><span>02 / AUDIO SED</span><span>4 LAYERS</span></div>
-          </article>
-
-          <article class="feature-item">
-            <span class="feature-icon" aria-hidden="true">
-              <!-- 16x16 Pixel Sliders / Trim Controls -->
-              <svg viewBox="0 0 16 16" shape-rendering="crispEdges">
-                <rect x="2" y="3" width="12" height="2" fill="currentColor"/>
-                <rect x="5" y="1" width="3" height="6" fill="currentColor"/>
-                <rect x="2" y="11" width="12" height="2" fill="currentColor"/>
-                <rect x="9" y="9" width="3" height="6" fill="currentColor"/>
-              </svg>
-            </span>
-            <h3 data-i18n="feat3_title">勾选与排除独立记录，调整参数不丢进度</h3>
-            <p data-i18n="feat3_desc">手动裁边、保留勾选与显式排除互不干扰，支持 100 步撤销重做；重新调整检测阈值后人工决定依然完整保留。</p>
-            <div class="raster-feature-foot raster-only mono"><span>03 / PRECISION</span><span>100 UNDO</span></div>
-          </article>
-
-          <article class="feature-item">
-            <span class="feature-icon" aria-hidden="true">
-              <!-- 16x16 Pixel Folder + Save Arrow -->
-              <svg viewBox="0 0 16 16" shape-rendering="crispEdges">
-                <rect x="1" y="3" width="5" height="2" fill="currentColor"/>
-                <rect x="1" y="5" width="14" height="2" fill="currentColor"/>
-                <rect x="1" y="7" width="2" height="6" fill="currentColor"/>
-                <rect x="13" y="7" width="2" height="6" fill="currentColor"/>
-                <rect x="1" y="13" width="14" height="2" fill="currentColor"/>
-                <rect x="7" y="8" width="2" height="4" fill="currentColor"/>
-                <rect x="5" y="10" width="6" height="1" fill="currentColor"/>
-              </svg>
-            </span>
-            <h3 data-i18n="feat4_title">沿用原画规格导出，中途取消不丢已存成片</h3>
-            <p data-i18n="feat4_desc">默认按原片分辨率与帧率导出 MP4 或 WebM；批量导出期间可继续复核，中途取消时已写入硬盘的片段完好保留。</p>
-            <div class="raster-feature-foot raster-only mono"><span>04 / EXPORT</span><span>MP4 / WEBM</span></div>
-          </article>
-        </div>
-      </div>
-    </section>
-
-    <!-- Closing CTA -->
-    <section class="section cta-section">
-      <div class="container cta-box">
-        <svg class="cta-sparkle cta-sparkle--tl" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
-          <rect x="7" y="1" width="2" height="14" fill="#fbbf24"/>
-          <rect x="1" y="7" width="14" height="2" fill="#fbbf24"/>
-          <rect x="6" y="6" width="4" height="4" fill="#1a1b33"/>
-        </svg>
-        <svg class="cta-sparkle cta-sparkle--br" viewBox="0 0 16 16" shape-rendering="crispEdges" aria-hidden="true">
-          <rect x="7" y="2" width="2" height="12" fill="#ff2e63"/>
-          <rect x="2" y="7" width="12" height="2" fill="#ff2e63"/>
-          <rect x="6" y="6" width="4" height="4" fill="#ffd1df"/>
-        </svg>
-        <h2 data-i18n="cta_title">从下一场录像里快速挑出精彩交火</h2>
-        <p data-i18n="cta_desc">无需注册账号，无需安装客户端，打开浏览器即可开始本地选片与导出。</p>
-        <a class="primary-btn primary-btn--lg" href="index.html" data-i18n="cta_button">进入本地选片工作区</a>
       </div>
     </section>
   </main>
@@ -493,11 +605,12 @@
   <footer class="site-footer">
     <div class="container footer-inner">
       <div class="footer-brand">
-        <strong>Apex Local Cut</strong>
-        <span data-i18n="footer_disclaimer">基于游戏音频自动识别交火候选，导出前请预览确认。</span>
+        <strong class="mono">APEX LOCAL CUT</strong>
+        <span data-i18n="footer_disclaimer">基于游戏音频自动标出交火候选，导出前请预览确认。</span>
       </div>
       <div class="footer-links">
         <a href="index.html" data-i18n="footer_workspace">本地选片工作区</a>
+        <a data-room-link="create" target="_blank" rel="noopener noreferrer" data-i18n="nav_room">联机复盘</a>
         <a href="model-lab.html" data-i18n="footer_lab">模型实验室</a>
       </div>
     </div>

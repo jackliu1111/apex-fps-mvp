@@ -1,5 +1,4 @@
 import {
-  initHeroParticleCanvas,
   initSmartTrailCanvas,
   observeSteppedReveals,
   playPixelWipe,
@@ -53,35 +52,22 @@ export function mountRasterTheme({isInRoom, isPlaying, isOverlayActive} = {}) {
 
   const modeToggleBtn = document.getElementById("uiModeToggle");
   const motionToggleBtn = document.getElementById("rasterMotionToggle");
-  const heroCanvas = document.getElementById("hero-canvas");
-  const heroCaption = document.getElementById("heroCycleCaption");
   const trailCanvas = document.getElementById("trail-canvas");
   const videoStage = document.getElementById("videoStage");
   const stageToolBanner = document.getElementById("stageToolBanner");
   const stageModeFlag = document.getElementById("stageModeFlag");
 
-  // Mount crisp static 7x9 pixel SVG assets (hidden automatically in classic mode via CSS)
+  // Mount crisp static 7x9 pixel brand logo (hidden automatically in classic mode via CSS)
   const brandLogo = document.getElementById("rasterBrandLogo");
   if (brandLogo) {
-    brandLogo.innerHTML = svgBitmapText("REVIEW/ROOM", {
+    brandLogo.innerHTML = svgBitmapText("LOCAL/CUT", {
       className: "brand-pixel-logo",
       cell: 3,
       gap: 1,
-      ariaLabel: "REVIEW/ROOM",
+      ariaLabel: "LOCAL/CUT",
     });
   }
-  const kpiSpecs = [
-    ["kpiFps", "60FPS"],
-    ["kpiRates", "0.25-2×"],
-    ["kpiP2p", "P2P"],
-    ["kpiZero", "LOCAL"],
-  ];
-  for (const [id, label] of kpiSpecs) {
-    const el = document.getElementById(id);
-    if (el) el.innerHTML = svgBitmapText(label, {className: "kpi-pixel-svg", cell: 3});
-  }
 
-  const heroCtrl = initHeroParticleCanvas(heroCanvas, heroCaption, motionOn);
   const trailCtrl = initSmartTrailCanvas(
     trailCanvas,
     target => {
@@ -125,11 +111,6 @@ export function mountRasterTheme({isInRoom, isPlaying, isOverlayActive} = {}) {
 
   function syncKinetic() {
     const raster = uiMode === "raster";
-    const inRoom = Boolean(isInRoom?.());
-    const entryEl = document.getElementById("entry");
-    const entryVisible = Boolean(entryEl && !entryEl.hidden);
-    heroCtrl.setMotion(motionOn);
-    heroCtrl.setActive(raster && !inRoom && entryVisible);
     trailCtrl.setMotion(motionOn);
     trailCtrl.setEnabled(raster);
   }

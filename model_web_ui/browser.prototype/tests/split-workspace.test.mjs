@@ -825,11 +825,15 @@ test('index.html and i18n implement 2-tab Clip/Exports navigation, remove legacy
   assert.match(html, /id="review-primary-action"/);
   assert.match(html, /id="review-source-title"/);
 
-  // i18n labels match ADR 0010 & CONTEXT.md
-  assert.equal(translations.zh.nav_analysis, '选片');
-  assert.equal(translations.en.nav_analysis, 'Clip');
+  // i18n labels match Route A unified topbar & CONTEXT.md
+  assert.equal(translations.zh.nav_portal, '主页');
+  assert.equal(translations.en.nav_portal, 'Home');
+  assert.equal(translations.zh.nav_analysis, '本地选片');
+  assert.equal(translations.en.nav_analysis, 'Local Clip');
   assert.equal(translations.zh.nav_exports, '导出任务');
   assert.equal(translations.en.nav_exports, 'Exports');
+  assert.equal(translations.zh.nav_room, '联机复盘');
+  assert.equal(translations.en.nav_room, 'Review Room');
   assert.equal(translations.zh.review_action_reanalyze_offline, '重新离线分析');
   assert.equal(translations.en.review_action_reanalyze_offline, 'Re-analyze Offline');
   assert.equal(translations.zh.library_action_analyze, '开始分析');

@@ -81,7 +81,7 @@ html[data-ui="raster"] {
   --r-font-sans: "Inter Tight", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --r-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 
-  --header: 58px;
+  --header: 56px;
   --gutter: clamp(16px, 2.2vw, 28px);
 
   /* Default surface = sodium (Lobby / Entry) */
@@ -341,7 +341,7 @@ html[data-ui="raster"] .brand {
 
 html[data-ui="raster"] .brand-pixel-logo {
   display: block;
-  height: 17px;
+  height: 16px;
   width: auto;
   color: var(--text);
 }
@@ -350,24 +350,37 @@ html[data-ui="raster"] body[data-surface="ink"] .brand-pixel-logo {
   color: var(--r-sodium);
 }
 
-html[data-ui="raster"] .section-name {
-  padding-left: 14px;
-  border-left: 1px solid var(--line);
-  font-size: 12px;
-  font-weight: 600;
-  letter-spacing: 0.04em;
-  color: var(--muted);
+html[data-ui="raster"] .topbar-nav {
+  display: flex;
+  align-items: center;
+  gap: clamp(14px, 2vw, 28px);
+  padding-left: 0;
+  border-left: 0;
 }
 
-html[data-ui="raster"] .back {
+html[data-ui="raster"] .topbar:has(#crew[hidden]) .topbar-nav {
+  margin-inline: auto;
+}
+
+html[data-ui="raster"] .topbar:has(#crew[hidden]) .ui-controls {
+  margin-left: 0;
+}
+
+html[data-ui="raster"] .topbar-nav .nav-link {
   position: relative;
-  font-size: 13px;
+  font-size: 13.5px;
   font-weight: 600;
   color: var(--text);
-  padding: 4px 2px;
+  background: transparent;
+  padding: 6px 2px;
 }
 
-html[data-ui="raster"] .back::after {
+html[data-ui="raster"] .topbar-nav a.nav-link:hover {
+  background: transparent;
+  color: var(--text);
+}
+
+html[data-ui="raster"] .topbar-nav .nav-link::after {
   content: "";
   position: absolute;
   left: 0;
@@ -379,13 +392,74 @@ html[data-ui="raster"] .back::after {
   transform-origin: left center;
 }
 
-html[data-ui="raster"].motion-on .back:hover::after {
+html[data-ui="raster"].motion-on .topbar-nav a.nav-link:hover::after {
   transform: scaleX(1);
   transition: transform 180ms steps(6);
 }
 
-html[data-ui="raster"]:not(.motion-on) .back:hover::after {
+html[data-ui="raster"]:not(.motion-on) .topbar-nav a.nav-link:hover::after {
   transform: scaleX(1);
+}
+
+html[data-ui="raster"] .topbar-nav .section-name[aria-current="page"] {
+  background: transparent;
+  color: var(--text);
+  font-weight: 700;
+}
+
+html[data-ui="raster"] .topbar-nav .section-name[aria-current="page"]::after {
+  height: 2px;
+  transform: scaleX(1);
+}
+
+html[data-ui="raster"] .topbar:has(#crew:not([hidden])) .topbar-nav {
+  margin-inline: 0;
+  padding-left: 14px;
+  border-left: 1px solid var(--line);
+  gap: 0;
+}
+
+html[data-ui="raster"] .topbar:has(#crew:not([hidden])) .topbar-nav .section-name {
+  padding: 0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+html[data-ui="raster"] .topbar:has(#crew:not([hidden])) .topbar-nav .section-name::after {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  html[data-ui="raster"] .topbar-nav {
+    gap: 14px;
+  }
+}
+
+@media (max-width: 540px) {
+  html[data-ui="raster"] .topbar-nav {
+    gap: 10px;
+  }
+  html[data-ui="raster"] .topbar-nav .nav-link {
+    font-size: 12.5px;
+    padding: 4px 1px;
+  }
+  html[data-ui="raster"] .brand-pixel-logo {
+    height: 13px;
+  }
+}
+
+@media (max-width: 400px) {
+  html[data-ui="raster"] .topbar-nav {
+    gap: 7px;
+  }
+  html[data-ui="raster"] .topbar-nav .nav-link {
+    font-size: 12px;
+  }
+  html[data-ui="raster"] .brand-pixel-logo {
+    height: 11px;
+  }
 }
 
 html[data-ui="raster"] #uiModeToggle,
@@ -475,167 +549,50 @@ html[data-ui="raster"] #routeAlert {
 }
 
 /* ==========================================================================
-   ENTRY / LOBBY (Sodium + Paper Editorial Grid)
+   ENTRY / LOBBY (Sodium + Paper Focused Operation Layout)
    ========================================================================== */
 html[data-ui="raster"] #entry {
-  width: min(94vw, 1420px);
+  width: min(92vw, 1280px);
   margin: 0 auto;
-  padding: 20px 0 64px;
+  padding: 20px 0 28px;
   min-height: calc(100svh - var(--header));
   display: grid;
-  grid-template-columns: minmax(0, 7fr) minmax(360px, 5fr);
-  gap: 28px 32px;
-  align-items: start;
-}
-
-html[data-ui="raster"] .raster-entry-header {
-  grid-column: 1 / -1;
-}
-
-html[data-ui="raster"] .entry-meta-strip {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px 20px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--r-ink);
-  font-size: 12.5px;
-  font-weight: 600;
-}
-
-html[data-ui="raster"] .entry-hero-block {
-  padding: 20px 0 18px;
-  border-bottom: 2px solid var(--r-ink);
-}
-
-html[data-ui="raster"] #hero-canvas {
-  display: block;
-  width: 100%;
-  aspect-ratio: 31 / 12;
-  cursor: pointer;
-}
-
-@media (min-width: 768px) {
-  html[data-ui="raster"] #hero-canvas {
-    aspect-ratio: 44 / 8;
-  }
-}
-
-html[data-ui="raster"] .hero-sub-bar {
-  margin-top: 12px;
-  display: flex;
-  flex-wrap: wrap;
+  grid-template-columns: minmax(0, 1fr) clamp(360px, 31vw, 420px);
+  gap: clamp(28px, 3.6vw, 48px);
   align-items: center;
-  justify-content: space-between;
-  gap: 8px 18px;
-}
-
-html[data-ui="raster"] .hero-cycle-note {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 10px;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-html[data-ui="raster"] .t-micro {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-html[data-ui="raster"] .t-small {
-  font-size: 13px;
-  font-weight: 500;
-}
-
-html[data-ui="raster"] .t-h2 {
-  font-size: clamp(1.3rem, 1.05rem + 1vw, 1.85rem);
-  font-weight: 700;
-  line-height: 1.15;
-  letter-spacing: -0.025em;
-}
-
-html[data-ui="raster"] .entry-kpi-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-bottom: 1px solid var(--r-ink);
-}
-
-@media (min-width: 768px) {
-  html[data-ui="raster"] .entry-kpi-row {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-html[data-ui="raster"] .entry-kpi-cell {
-  padding: 14px 14px 14px 0;
-  border-right: 1px solid var(--r-ink);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-html[data-ui="raster"] .entry-kpi-cell:nth-child(even) {
-  padding-left: 14px;
-}
-
-@media (max-width: 767px) {
-  html[data-ui="raster"] .entry-kpi-cell:nth-child(even) {
-    border-right: 0;
-  }
-  html[data-ui="raster"] .entry-kpi-cell:nth-child(n + 3) {
-    border-top: 1px solid var(--r-ink);
-  }
-}
-
-@media (min-width: 768px) {
-  html[data-ui="raster"] .entry-kpi-cell {
-    padding: 14px;
-  }
-  html[data-ui="raster"] .entry-kpi-cell:first-child {
-    padding-left: 0;
-  }
-  html[data-ui="raster"] .entry-kpi-cell:last-child {
-    border-right: 0;
-    padding-right: 0;
-  }
-}
-
-html[data-ui="raster"] .kpi-pixel-svg {
-  display: block;
-  height: 20px;
-  width: auto;
-  color: var(--r-ink);
-}
-
-html[data-ui="raster"] .kpi-label {
-  font-size: 12.5px;
-  color: var(--muted);
 }
 
 /* Entry Left: Real Interactive Tour */
 html[data-ui="raster"] .cover {
-  width: 100%;
-  justify-self: stretch;
+  width: min(100%, 82vh);
+  justify-self: center;
+}
+
+html[data-ui="raster"] .entry-kicker {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: var(--r-ink);
+  padding-bottom: 10px;
+  margin: 0 0 12px;
+  border-bottom: 1px solid var(--r-ink);
 }
 
 html[data-ui="raster"] .cover-copy h1 {
-  font-size: clamp(26px, 2.3vw, 38px);
+  font-size: clamp(26px, 2.3vw, 36px);
   font-weight: 700;
-  line-height: 1.12;
+  line-height: 1.15;
   letter-spacing: -0.03em;
 }
 
-html[data-ui="raster"] .cover-copy p {
-  font-size: 15px;
+html[data-ui="raster"] .cover-copy p:not(.entry-kicker) {
+  font-size: 14.5px;
   color: var(--muted);
-  margin: 10px 0 18px;
+  margin: 8px 0 16px;
 }
 
 html[data-ui="raster"] .tour {
-  border: 2px solid var(--r-ink);
+  border: 1px solid var(--r-ink);
   background: var(--r-ink);
   box-shadow: none;
 }
@@ -716,12 +673,12 @@ html[data-ui="raster"] .chapters {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 0;
-  margin-top: 14px;
+  margin-top: 12px;
   border: 1px solid var(--r-ink);
 }
 
 html[data-ui="raster"] .chapters button {
-  height: 42px;
+  height: 40px;
   border: 0;
   border-right: 1px solid var(--r-ink);
   color: var(--r-ink);
@@ -747,8 +704,9 @@ html[data-ui="raster"] .chapters button:not([aria-pressed="true"]):hover {
 html[data-ui="raster"] .admission {
   background: var(--r-paper);
   color: var(--r-ink);
-  border: 2px solid var(--r-ink);
-  padding: 22px;
+  border: 1px solid var(--r-ink);
+  box-shadow: none;
+  padding: 20px 22px;
 }
 
 html[data-ui="raster"] .tabs {
@@ -761,7 +719,7 @@ html[data-ui="raster"] .tabs {
 }
 
 html[data-ui="raster"] .tabs a {
-  height: 40px;
+  height: 38px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -785,20 +743,20 @@ html[data-ui="raster"] .tabs a[aria-current]::after {
 }
 
 html[data-ui="raster"] .entry-hint {
-  margin: 14px 0 16px;
+  margin: 12px 0 14px;
   font-size: 13px;
   color: var(--muted);
 }
 
 html[data-ui="raster"] #entryForm label {
-  margin: 14px 0;
+  margin: 12px 0;
   font-size: 13px;
   font-weight: 600;
   gap: 6px;
 }
 
 html[data-ui="raster"] #entryForm input:not([type="checkbox"]) {
-  height: 44px;
+  height: 42px;
   padding: 0 12px;
   border: 1px solid var(--r-ink);
   background: var(--r-paper);
@@ -812,7 +770,7 @@ html[data-ui="raster"] #entryForm input:not([type="checkbox"]):focus {
 }
 
 html[data-ui="raster"] #entryForm .direct-choice {
-  margin: 14px 0 4px;
+  margin: 12px 0 4px;
   font-size: 13px;
 }
 
@@ -825,104 +783,27 @@ html[data-ui="raster"] #entryError:not(:empty) {
 }
 
 html[data-ui="raster"] #submit {
-  margin-top: 16px;
-  height: 46px;
+  margin-top: 14px;
+  height: 44px;
   font-size: 15px;
 }
 
 html[data-ui="raster"] .privacy {
-  margin-top: 16px;
+  margin-top: 14px;
   padding-top: 12px;
   border-top: 1px solid rgba(10, 10, 10, 0.16);
   font-size: 12px;
-}
-
-/* Entry Bottom: 4-Color Module Showcase */
-html[data-ui="raster"] .entry-tracks-section {
-  grid-column: 1 / -1;
-  margin-top: 20px;
-  padding-top: 28px;
-  border-top: 2px solid var(--r-ink);
-}
-
-html[data-ui="raster"] .entry-tracks-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 18px;
-}
-
-html[data-ui="raster"] .entry-tracks-grid {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 14px;
-}
-
-@media (min-width: 768px) {
-  html[data-ui="raster"] .entry-tracks-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 1024px) {
-  html[data-ui="raster"] .entry-tracks-grid {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-html[data-ui="raster"] .raster-module-card {
-  border: 2px solid var(--r-ink);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 14px;
-  color: var(--r-ink);
-  min-height: 150px;
-}
-
-html[data-ui="raster"] .raster-module-card[data-accent="pink"] { background: var(--r-pink); }
-html[data-ui="raster"] .raster-module-card[data-accent="green"] { background: var(--r-green); }
-html[data-ui="raster"] .raster-module-card[data-accent="lavender"] { background: var(--r-lavender); }
-html[data-ui="raster"] .raster-module-card[data-accent="blue"] { background: var(--r-blue); color: var(--r-paper); }
-
-html[data-ui="raster"] .raster-module-card h3 {
-  font-size: 17px;
-  font-weight: 700;
-  line-height: 1.2;
-  margin: 0 0 8px;
-}
-
-html[data-ui="raster"] .raster-module-card p {
-  font-size: 13px;
-  line-height: 1.5;
-  opacity: 0.92;
-}
-
-html[data-ui="raster"] .raster-module-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11.5px;
-  font-weight: 700;
-  padding-top: 8px;
-  border-top: 1px solid currentColor;
 }
 
 @media (max-width: 1023px) {
   html[data-ui="raster"] #entry {
     grid-template-columns: minmax(0, 1fr);
     gap: 24px;
-    width: min(92vw, 720px);
+    width: min(92vw, 680px);
+    align-content: center;
   }
-}
-
-@media (max-width: 850px) {
-  html[data-ui="raster"] #entry:has(#joinTab[aria-current]) .raster-entry-header,
-  html[data-ui="raster"] #entry:has(#joinTab[aria-current]) .entry-tracks-section {
-    display: none;
+  html[data-ui="raster"] .cover {
+    width: 100%;
   }
 }
 

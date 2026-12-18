@@ -11,8 +11,316 @@
     { id: 3, start: 10.4, end: 13.2, score: 0.78, keep: false, labelZh: '换弹与远处枪声', labelEn: 'Reload and distant shots' }
   ];
 
+  const WORKFLOW_STEPS = {
+    zh: {
+      clip: [
+        { idx: '01', title: '拖入整局原盘', desc: '支持几十 GB 录像，边扫边出候选。' },
+        { idx: '02', title: '看声波调切点', desc: '枪声峰值一目了然，按 I / O 微调起止。' },
+        { idx: '03', title: '直写硬盘或进房', desc: '批量保存到本地目录，或传进复盘房。' }
+      ],
+      room: [
+        { idx: '01', title: '发链接拉队友', desc: '最多 6 人同房，只发你选中的片段。' },
+        { idx: '02', title: '全员同步慢放', desc: '0.25×–2× 变速，← / → 逐帧对齐。' },
+        { idx: '03', title: '激光笔与画笔', desc: '按 P 标走位，按 B 暂停帧双人画线。' }
+      ]
+    },
+    en: {
+      clip: [
+        { idx: '01', title: 'Drop full matches', desc: 'Handles multi-GB captures, candidates appear live.' },
+        { idx: '02', title: 'Trim on waveforms', desc: 'Gunfire peaks stand out; fine-tune with I / O.' },
+        { idx: '03', title: 'Save or share clips', desc: 'Batch-write to a folder or hand off to a room.' }
+      ],
+      room: [
+        { idx: '01', title: 'Invite up to 6', desc: 'Share a room link with only the clips you pick.' },
+        { idx: '02', title: 'Synced slow-motion', desc: '0.25×–2× playback plus ← / → frame stepping.' },
+        { idx: '03', title: 'Laser & pause brush', desc: 'Press P for laser trail, B to draw on paused frames.' }
+      ]
+    }
+  };
+
+  const I18N = {
+    zh: {
+      page_title: 'Apex Local Cut · 本地枪声选片与联机复盘',
+      nav_home: '主页',
+      nav_clip: '本地选片',
+      nav_room: '联机复盘',
+      nav_lab: '模型实验室',
+      nav_cta: '打开工作区',
+      hero_meta_right: '本地选片 · 联机复盘',
+      hero_title: '本地识别枪声秒剪，<br>与队友同帧画笔复盘。',
+      hero_desc: '整局原盘留在本机，精选片段按需发给队友。',
+      hero_primary_cta: '进入本地选片工作区 →',
+      create_room: '创建复盘房',
+      join_room_short: '凭口令加入 ↗',
+      join_room_btn: '凭口令加入',
+      hero_scroll_cue: '↓ 实机演示',
+      sec01_tag: '01 / 实机演示',
+      sec01_meta: '14 秒 Apex 实机片段',
+      tab_clip_title: '本地枪声选片',
+      tab_clip_badge: '本机 0 上传',
+      tab_room_title: '多人联机复盘',
+      tab_room_badge: '6 人同帧',
+      stage_bar_clip: '01 / 本地枪声选片 · 波形与候选',
+      stage_bar_room: '02 / 多人联机复盘 · 慢放与画笔',
+      stage_flag_clip: '本地选片 · 0 上传',
+      stage_flag_custom: '本地录像预览',
+      stage_flag_room_play: '1.0× 全员同步',
+      stage_flag_room_slow: '0.5× 慢放拆解',
+      stage_flag_room_draw: '暂停帧双人画笔',
+      stage_flag_room_laser: '激光笔已开启 · 在画面滑动',
+      drop_veil: '松开以预览你的本地录像',
+      hud_audition_btn: '试听当前候选',
+      hero_try_local: '预览本地录像',
+      room_scene_play: '1× 同步',
+      room_scene_slow: '0.5× 慢放',
+      room_scene_draw: '暂停画笔',
+      room_laser_off: '激光笔: 关',
+      room_laser_on: '激光笔: 开（滑动画线）',
+      room_tag_a: '小林 · 标注掩体',
+      room_tag_b: '小北 · 拉枪路线',
+      room_tl_title: '全员同步进度轴（开激光笔后在画面滑出轨迹）',
+      room_tl_meta: '3/3 成员就绪 · P2P',
+      room_aside_title: '房间同步状态',
+      room_online_badge: '3 / 6 在线',
+      room_m1_name: '小林（房主）',
+      room_m1_state: '本地原片',
+      room_m2_name: '小北',
+      room_m2_state: '就绪 · P2P',
+      room_m3_name: '阿哲',
+      room_m3_state: '就绪 · 中转',
+      room_aside_cta: '创建复盘房 →',
+      room_log_play: '全员同步播放 1.0×',
+      room_log_slow: '同步 0.5× 慢放 · 支持 ← / → 逐帧',
+      room_log_draw: '暂停帧画笔（{frame}）· 双人实时标注',
+      room_log_laser: '激光笔就绪：在画面移动显示衰减光轨',
+      room_log_step: '逐帧步进：{frame}（{dir}）',
+      hud_clips_title: '示例枪声候选',
+      hud_drop_hint: '点击候选跳看，或直接拖入本地 MP4 / MKV / MOV 快速预览。',
+      hud_open_full: '打开本地选片工作区 →',
+      custom_preview_title: '本地录像预览',
+      custom_reset_demo: '恢复样本',
+      custom_fact_file: '文件',
+      custom_fact_duration: '时长',
+      custom_fact_resolution: '画面规格',
+      custom_preview_note: '此处仅做本机播放预览，进入工作区即可自动标出交火片段并导出。',
+      custom_open_workspace: '去工作区分析这段录像 →',
+      reel_title: '关键帧与枪声波形（拖或点时间轴寻道）',
+      reel_title_custom: '本地录像抽样帧时间轴',
+      layer_gunshot: '枪声峰值',
+      layer_select: '候选选区',
+      layer_wave: '音频波形',
+      hud_keep: '保留',
+      hud_skip: '排除',
+      keep_count: '{keep} / {total} 保留',
+      sec02_tag: '02 / 工作流',
+      sec02_meta: '选片留本机 · 复盘按需分享',
+      wf_title: '选片和复盘分开跑，<br>想分享哪段再发给队友。',
+      wf_lead: '整局大文件始终留在本机，点一下「传至复盘房」才把选中片段发进房间。',
+      pipe1_title: '本地枪声选片',
+      pipe1_desc: '整局录像全程离线，自动标出交火片段。',
+      pipe2_tag: '02 · 手动发送',
+      pipe2_title: '点「传至复盘房」',
+      pipe2_desc: '只发你选中的片段，绝不自动上传整盘。',
+      pipe3_title: '多人同帧复盘',
+      pipe3_desc: '最多 6 人原画慢放，画笔激光笔实时同步。',
+      pipe4_title: '离房自动清理',
+      pipe4_desc: '复盘结束或空闲 6 小时自动清空，不留存。',
+      spec1_label: '整局原盘不上传',
+      spec2_label: '枪声语音四层声波',
+      spec3_label: '最多 6 人同帧复盘',
+      spec4_label: '支持限速不卡游戏',
+      ledger_clip_title: '本地枪声选片',
+      ledger_room_title: '多人联机复盘',
+      lc1_title: '大文件边扫边看',
+      lc1_desc: '几十 GB 录像秒开，出第一段就能审。',
+      lc2_title: '自动标出交火段',
+      lc2_desc: '声波聚类枪声，I / O 微调支持百步撤销。',
+      lc3_title: '原画批量直写目录',
+      lc3_desc: '一次选好文件夹自动保存，不弹下载框。',
+      lr1_title: '原画同步慢放逐帧',
+      lr1_desc: '0.25×–2× 同频播放，告别糊画质共享。',
+      lr2_title: '激光笔与暂停画笔',
+      lr2_desc: '按 P 划轨迹，按 B 暂停画掩体和枪线。',
+      lr3_title: '直连限速自动清理',
+      lr3_desc: '可限上传不抢带宽，离房或 6 小时清空。',
+      sec03_tag: '03 / 操作实录',
+      sec03_meta: '38 秒完整流程',
+      walk_title: '从拖入整局录像，<br>到成片直写硬盘。',
+      walk_sub: '38 秒真实工作区录屏，从扫盘、调切点到批量落盘一气呵成。',
+      walk_bar_title: '操作实录 // 38S',
+      wstep1_title: '拖入录像，边扫边出候选',
+      wstep1_desc: '支持多场排队，不用等整片扫完。',
+      wstep2_title: '聚焦声波，微调前后切点',
+      wstep2_desc: '按 I / O 精调，Shift+Space 试听。',
+      wstep3_title: '批量直写目录或传复盘房',
+      wstep3_desc: '原画直接落盘，也能一键发给队友。',
+      sec04_tag: '04 / 对比',
+      sec04_meta: '本机 vs 云端',
+      cmp_h_dim: '维度',
+      cmp_h_cloud: '云端剪辑站',
+      cmp_h_local: 'Apex Local Cut',
+      cmp1_dim: '上传等待',
+      cmp1_cloud: '几十 GB 录像上传动辄几十分钟',
+      cmp1_local: '0 字节上传，本机几秒开扫',
+      cmp2_dim: '排队限制',
+      cmp2_cloud: '受免费时长和服务器队列限制',
+      cmp2_local: '本机不排队，边扫边审候选',
+      cmp3_dim: '切点微调',
+      cmp3_cloud: '黑盒自动切，容易掐头去尾',
+      cmp3_local: '四层声波可视，0.1 秒精调',
+      cmp4_dim: '批量保存',
+      cmp4_cloud: '十几个片段要逐个点下载',
+      cmp4_local: '一次授权直写，支持传复盘房',
+      closing_title: '选片留在本机，<br>复盘拉上队友。',
+      footer_disclaimer: '基于游戏音频自动标出交火候选，导出前请预览确认。',
+      footer_workspace: '本地选片工作区',
+      footer_lab: '模型实验室'
+    },
+    en: {
+      page_title: 'Apex Local Cut · Local Gunshot Clipping & Team Review',
+      nav_home: 'Home',
+      nav_clip: 'Local Clip',
+      nav_room: 'Review Room',
+      nav_lab: 'Model Lab',
+      nav_cta: 'Open Workspace',
+      hero_meta_right: 'Local Clip · Team Review',
+      hero_title: 'Find gunfire locally,<br>review frame by frame.',
+      hero_desc: 'Full matches stay on your disk. Share only the clips you pick.',
+      hero_primary_cta: 'Open Local Workspace →',
+      create_room: 'Create Room',
+      join_room_short: 'Join by Code ↗',
+      join_room_btn: 'Join by Code',
+      hero_scroll_cue: '↓ Live Demo',
+      sec01_tag: '01 / Live Demo',
+      sec01_meta: '14s Apex gameplay sample',
+      tab_clip_title: 'Local Gunshot Clipping',
+      tab_clip_badge: '0 Upload',
+      tab_room_title: 'Synced Review Room',
+      tab_room_badge: 'Up to 6P',
+      stage_bar_clip: '01 / Local Clipping · Waveform & Candidates',
+      stage_bar_room: '02 / Review Room · Slow-Mo & Brush',
+      stage_flag_clip: 'LOCAL CLIP · 0 UPLOAD',
+      stage_flag_custom: 'LOCAL VIDEO PREVIEW',
+      stage_flag_room_play: '1.0× SYNCED PLAY',
+      stage_flag_room_slow: '0.5× SLOW-MO',
+      stage_flag_room_draw: 'PAUSED FRAME BRUSH',
+      stage_flag_room_laser: 'LASER ARMED · MOVE OVER VIDEO',
+      drop_veil: 'Drop to preview your local recording',
+      hud_audition_btn: 'Audition clip',
+      hero_try_local: 'Preview local video',
+      room_scene_play: '1× Sync',
+      room_scene_slow: '0.5× Slow',
+      room_scene_draw: 'Pause Brush',
+      room_laser_off: 'Laser: Off',
+      room_laser_on: 'Laser: On (move to draw)',
+      room_tag_a: 'Lin · Cover mark',
+      room_tag_b: 'Bei · Aim line',
+      room_tl_title: 'Synced timeline (enable laser to draw fading trails)',
+      room_tl_meta: '3/3 ready · P2P',
+      room_aside_title: 'Room Sync Status',
+      room_online_badge: '3 / 6 Online',
+      room_m1_name: 'Lin (Host)',
+      room_m1_state: 'Local source',
+      room_m2_name: 'Bei',
+      room_m2_state: 'Ready · P2P',
+      room_m3_name: 'Zhe',
+      room_m3_state: 'Ready · Relay',
+      room_aside_cta: 'Create Review Room →',
+      room_log_play: 'Synced playback at 1.0×',
+      room_log_slow: 'Synced 0.5× slow-mo · ← / → frame step',
+      room_log_draw: 'Paused brush ({frame}) · Dual annotations',
+      room_log_laser: 'Laser ready: glide cursor over video',
+      room_log_step: 'Frame step: {frame} ({dir})',
+      hud_clips_title: 'Sample Gunshot Candidates',
+      hud_drop_hint: 'Click a candidate to seek, or drop any local MP4 / MKV / MOV to preview.',
+      hud_open_full: 'Open Local Workspace →',
+      custom_preview_title: 'Local Video Preview',
+      custom_reset_demo: 'Restore sample',
+      custom_fact_file: 'File',
+      custom_fact_duration: 'Duration',
+      custom_fact_resolution: 'Resolution',
+      custom_preview_note: 'Local playback preview only. Open the workspace to detect gunfire spans and export.',
+      custom_open_workspace: 'Analyze in Workspace →',
+      reel_title: 'Keyframes & gunshot waveform (click or drag)',
+      reel_title_custom: 'Local video sampled frame strip',
+      layer_gunshot: 'Gunshot peak',
+      layer_select: 'Candidate',
+      layer_wave: 'Waveform',
+      hud_keep: 'Keep',
+      hud_skip: 'Skip',
+      keep_count: '{keep} / {total} kept',
+      sec02_tag: '02 / Workflow',
+      sec02_meta: 'Clip locally · Share on demand',
+      wf_title: 'Clip and review stay separate.<br>Share only what you choose.',
+      wf_lead: 'Full captures never leave your drive until you send chosen clips to a review room.',
+      pipe1_title: 'Local Gunshot Clipping',
+      pipe1_desc: 'Runs offline to mark gunfire spans automatically.',
+      pipe2_tag: '02 · Manual Send',
+      pipe2_title: 'Send to Review Room',
+      pipe2_desc: 'Transfers only selected clips, never raw matches.',
+      pipe3_title: 'Synced Team Review',
+      pipe3_desc: 'Up to 6 players with slow-mo, laser, and brush.',
+      pipe4_title: 'Auto-Clean on Exit',
+      pipe4_desc: 'Clears on exit or after 6h idle. Nothing stored.',
+      spec1_label: 'Zero raw match uploads',
+      spec2_label: '4-layer audio timeline',
+      spec3_label: 'Up to 6 players in sync',
+      spec4_label: 'Upload cap protects ping',
+      ledger_clip_title: 'Local Gunshot Clipping',
+      ledger_room_title: 'Synced Review Room',
+      lc1_title: 'Review while scanning',
+      lc1_desc: 'Open multi-GB captures fast; inspect early spans live.',
+      lc2_title: 'Auto-marked firefights',
+      lc2_desc: 'Audio-clustered shots with I/O trim and 100-step undo.',
+      lc3_title: 'Direct folder write',
+      lc3_desc: 'Grant a folder once and batch-save original quality.',
+      lr1_title: 'Original-quality slow-mo',
+      lr1_desc: '0.25×–2× synced speed—no blurry screen shares.',
+      lr2_title: 'Laser & pause brush',
+      lr2_desc: 'Press P for laser, B to draw cover and angles.',
+      lr3_title: 'Capped P2P & auto-purge',
+      lr3_desc: 'Limit upload bandwidth; rooms clear after 6h idle.',
+      sec03_tag: '03 / Walkthrough',
+      sec03_meta: '38s real session',
+      walk_title: 'From raw match drop<br>to clips saved on disk.',
+      walk_sub: '38-second real workspace recording from scan and trim to folder export.',
+      walk_bar_title: 'Walkthrough // 38S',
+      wstep1_title: 'Drop matches, review live',
+      wstep1_desc: 'Queue multiple files without waiting for full scans.',
+      wstep2_title: 'Zoom waveform & trim',
+      wstep2_desc: 'Use I / O to tighten cuts and Shift+Space to audition.',
+      wstep3_title: 'Batch write or send to room',
+      wstep3_desc: 'Save straight to disk or hand off clips to teammates.',
+      sec04_tag: '04 / Compare',
+      sec04_meta: 'Local vs Cloud',
+      cmp_h_dim: 'Area',
+      cmp_h_cloud: 'Cloud Clippers',
+      cmp_h_local: 'Apex Local Cut',
+      cmp1_dim: 'Upload wait',
+      cmp1_cloud: 'Multi-GB uploads take tens of minutes',
+      cmp1_local: '0 bytes uploaded, starts in seconds',
+      cmp2_dim: 'Queues & limits',
+      cmp2_cloud: 'Free-tier caps and server queues',
+      cmp2_local: 'Local compute, review while scanning',
+      cmp3_dim: 'Cut control',
+      cmp3_cloud: 'Black-box cuts clip too early or late',
+      cmp3_local: '4-layer audio view, 0.1s precision trim',
+      cmp4_dim: 'Batch saving',
+      cmp4_cloud: 'Save dozens of clips one by one',
+      cmp4_local: 'One folder grant, or send to a room',
+      closing_title: 'Cut on your machine.<br>Review with your squad.',
+      footer_disclaimer: 'Firefight candidates are detected from game audio. Preview before exporting.',
+      footer_workspace: 'Clipping Workspace',
+      footer_lab: 'Model Lab'
+    }
+  };
+
   const state = {
     lang: 'zh',
+    stageMode: 'clip',
+    roomScene: 'draw',
+    laserOn: false,
+    laserTrail: [],
     duration: 14.12,
     currentTime: 0,
     playing: true,
@@ -20,6 +328,7 @@
     auditionEnd: null,
     objectUrl: null,
     isDraggingReel: false,
+    isDraggingRoomReel: false,
     lastFrameTs: performance.now(),
     clips: BUILTIN_CLIPS.map((c) => ({ ...c })),
     customFilmstripRev: 0
@@ -27,13 +336,35 @@
 
   const els = {
     header: document.getElementById('site-header'),
+    scrollCue: document.getElementById('scroll-to-stage'),
+    previewSection: document.getElementById('preview'),
+    stageTabs: document.querySelectorAll('[data-stage-mode]'),
+    stageBarTitle: document.getElementById('stage-bar-title'),
+    stageBarClock: document.getElementById('stage-bar-clock'),
+    stageFlag: document.getElementById('stage-flag'),
+    workflowStrip: document.getElementById('stage-workflow-strip'),
     video: document.getElementById('hud-video'),
     viewport: document.getElementById('hud-viewport'),
+    laserCanvas: document.getElementById('room-laser-canvas'),
+    dockClip: document.getElementById('dock-clip'),
+    dockRoom: document.getElementById('dock-room'),
+    tlClip: document.getElementById('tl-clip'),
+    tlRoom: document.getElementById('tl-room'),
+    asideClip: document.getElementById('aside-clip'),
+    asideRoom: document.getElementById('aside-room'),
     filename: document.getElementById('hud-filename'),
     playBtn: document.getElementById('hud-play-btn'),
     muteBtn: document.getElementById('hud-mute-btn'),
     auditionBtn: document.getElementById('hud-audition-btn'),
     timecode: document.getElementById('hud-timecode'),
+    roomSceneBtns: document.querySelectorAll('[data-room-scene]'),
+    roomLaserBtn: document.getElementById('room-laser-btn'),
+    roomStepBack: document.getElementById('room-step-back'),
+    roomStepFwd: document.getElementById('room-step-fwd'),
+    roomFrameCode: document.getElementById('room-frame-code'),
+    roomStatusLog: document.getElementById('room-status-log'),
+    roomReelViewport: document.getElementById('room-reel-viewport'),
+    roomPlayhead: document.getElementById('room-playhead'),
     demoView: document.getElementById('demo-candidates-view'),
     customView: document.getElementById('custom-video-view'),
     resetDemoBtn: document.getElementById('reset-demo-btn'),
@@ -55,175 +386,28 @@
     fileInput: document.getElementById('local-video-input'),
     langToggle: document.getElementById('lang-toggle'),
     walkVideo: document.getElementById('walkthrough-video'),
+    walkClock: document.getElementById('walk-clock'),
     walkSteps: document.querySelectorAll('.walk-step')
   };
 
-  const I18N = {
-    zh: {
-      page_title: 'Apex Local Cut · 浏览器本地游戏录像选片与快剪',
-      nav_preview: '实机预览',
-      nav_walkthrough: '操作流程',
-      nav_compare: '本地 vs 云端',
-      nav_features: '核心能力',
-      nav_lab: '模型实验室',
-      nav_room: '联机复盘',
-      nav_cta: '打开工作区',
-      create_room: '创建复盘房',
-      join_room: '加入复盘房',
-      hero_title: '从 Apex 录像中<span class="title-action">自动标出<span class="title-accent">交火片段</span></span>',
-      hero_desc: '浏览器本地识别枪声，微调切点后即可保存成片。联机复盘只分享手动选择的片段，不会自动上传。',
-      hero_primary_cta: '进入本地选片工作区',
-      hero_try_local: '预览本地录像',
-      drop_veil: '松开以预览你的本地录像',
-      hud_audition_btn: '试听当前候选',
-      hud_clips_title: '示例枪声候选',
-      hud_clips_note: '以下为内置 14 秒实机样本的预设候选区间。点击跳转复核，或切换是否加入导出：',
-      hud_drop_hint: '支持拖入任意 MP4 / MKV / MOV 预览画面，或进入工作区执行完整识别',
-      hud_open_full: '打开本地选片工作区',
-      custom_preview_title: '本地录像快速预览',
-      custom_reset_demo: '恢复内置样本',
-      custom_fact_file: '文件',
-      custom_fact_duration: '时长',
-      custom_fact_resolution: '画面规格',
-      custom_preview_note: '展示页仅做本机播放与抽帧预览，不运行音频模型，也不会伪造识别结果。进入本地选片工作区即可对这段录像执行完整 EfficientSED 枪声识别与裁切导出。',
-      custom_open_workspace: '在本地选片工作区分析这段录像',
-      reel_title: '样本关键帧与枪声波形预览',
-      reel_title_custom: '本地录像抽样帧时间轴（未运行音频识别）',
-      layer_gunshot: '枪声峰值',
-      layer_select: '候选选区',
-      layer_wave: '音频波形',
-      reel_hint: '点击或拖拽时间轴任意位置寻道',
-      hud_keep: '保留',
-      hud_skip: '已排除',
-      keep_count: '{keep} / {total} 保留',
-      walk_title: '从拖入整局录像到成片写入硬盘',
-      walk_sub: '完整操作实录：本地流式扫描、时间轴微调切点、批量直写指定文件夹。',
-      wstep1_title: '导入整场录像，边分析边浮现候选',
-      wstep1_desc: '支持一次拖入多场 MP4、MKV、MOV 录像排队，后台流式解码并逐步浮现枪声候选，无需等整片扫完。',
-      wstep2_title: '自动放大选片邻域，快捷键精调切点',
-      wstep2_desc: '点击候选自动聚焦至约 3 倍视野；拖动两端手柄或按 I / O 微调起止，按 Shift + Space 单独试听选片。',
-      wstep3_title: '锁定导出批次，独立成片直写本地目录',
-      wstep3_desc: '无需等分析结束即可先导出已选片段。通过浏览器原生目录授权，成片逐个直接落盘，不触发重复下载弹窗。',
-      comp_title: '几十 GB 的高码率游戏原盘，为什么更适合本机剪辑',
-      comp_sub: '云端工具擅长处理在线直播链接，而本地录制的大体积原片在浏览器本机处理更有优势。',
-      comp_cloud_title: '传统云端 AI 剪辑站',
-      comp_cloud_1: '10 GB 至 30 GB 本地录屏需要数十分钟上传云端',
-      comp_cloud_2: '长对局或高频录屏常受免费时长与服务器排队限制',
-      comp_cloud_3: '黑盒自动切片容易掐头去尾，缺少原片声波上下文',
-      comp_cloud_4: '导出十几个片段后需逐个点击下载，整理繁琐',
-      comp_local_title: 'Apex Local Cut 本地选片工作区',
-      comp_local_1: '<strong>0 字节上传</strong>：流式分块读取本机原片，几秒内开始分析',
-      comp_local_2: '<strong>边扫边看</strong>：首个枪声候选出现即可进入复核，无需死等',
-      comp_local_3: '<strong>4 组声音图层与悬停参考帧</strong>：枪声、语音、音乐、冲击分层可视，0.1 秒级微调',
-      comp_local_4: '<strong>原生目录直写</strong>：一次授权输出文件夹，批量成片自动落盘',
-      features_title: '为长局录像复核打磨的核心细节',
-      feat1_title: '大体积原盘秒开，录像全程留在本机',
-      feat1_desc: '按需分块解复用并结合 WebCodecs 解码，无需将几十 GB 视频整体读入内存，低配电脑也能稳定处理长对局。',
-      feat2_title: '自动标出交火起止，减少手动拉条时间',
-      feat2_desc: '基于本地声音模型逐帧识别枪声并连锁合并相邻交火，前后自动留出缓冲，同时在单行时间轴展示 4 组声音预测。',
-      feat3_title: '勾选与排除独立记录，调整参数不丢进度',
-      feat3_desc: '手动裁边、保留勾选与显式排除互不干扰，支持 100 步撤销重做；重新调整检测阈值后人工决定依然完整保留。',
-      feat4_title: '沿用原画规格导出，中途取消不丢已存成片',
-      feat4_desc: '默认按原片分辨率与帧率导出 MP4 或 WebM；批量导出期间可继续复核，中途取消时已写入硬盘的片段完好保留。',
-      cta_title: '从下一场录像里快速挑出精彩交火',
-      cta_desc: '无需注册账号，无需安装客户端，打开浏览器即可开始本地选片与导出。',
-      cta_button: '进入本地选片工作区',
-      footer_disclaimer: '基于游戏音频自动识别交火候选，导出前请预览确认。',
-      footer_workspace: '本地选片工作区',
-      footer_lab: '模型实验室',
-      raster_meta_tagline: '本地识别枪声 · 微调切点 · 批量直写硬盘 · 联机同步复盘',
-      raster_hero_hint: '悬停像素微散 · 点击切换词组',
-      kpi_upload: '原片全程留在本机 · 0 字节自动上传',
-      kpi_codec: '流式分块解码 · 几十 GB 原盘秒开',
-      kpi_layers: '枪声 / 语音 / 音乐 / 冲击四层可视',
-      kpi_disk: '一次授权目录 · 批量原画成片直写'
-    },
-    en: {
-      page_title: 'Apex Local Cut · Local Browser Gameplay Clipping Workspace',
-      nav_preview: 'Live preview',
-      nav_walkthrough: 'Walkthrough',
-      nav_compare: 'Local vs cloud',
-      nav_features: 'Capabilities',
-      nav_lab: 'Model Lab',
-      nav_room: 'Team review',
-      nav_cta: 'Open workspace',
-      create_room: 'Create room',
-      join_room: 'Join room',
-      hero_title: 'Find <span class="title-accent">firefights</span> in your Apex recordings',
-      hero_desc: 'Detect gunfire, trim clips and save them locally. Nothing uploads automatically. You choose what to share with teammates.',
-      hero_primary_cta: 'Open local workspace',
-      hero_try_local: 'Preview local video',
-      drop_veil: 'Release to preview your local recording',
-      hud_audition_btn: 'Audition clip',
-      hud_clips_title: 'Sample gunshot candidates',
-      hud_clips_note: 'Preset intervals for the built-in 14s sample clip. Click a row to seek or toggle export inclusion:',
-      hud_drop_hint: 'Drop any local MP4 / MKV / MOV to preview playback, or launch the workspace for full analysis',
-      hud_open_full: 'Open Local Clipping Workspace',
-      custom_preview_title: 'Local video preview',
-      custom_reset_demo: 'Restore built-in sample',
-      custom_fact_file: 'File',
-      custom_fact_duration: 'Duration',
-      custom_fact_resolution: 'Resolution',
-      custom_preview_note: 'This portal previews local playback and frame thumbnails only, without running audio inference or fabricating detections. Open the workspace to run full EfficientSED gunshot detection and export.',
-      custom_open_workspace: 'Analyze this recording in Workspace',
-      reel_title: 'Sample keyframes and gunshot waveform',
-      reel_title_custom: 'Local video frame strip (audio detection runs in Workspace)',
-      layer_gunshot: 'Gunshot peak',
-      layer_select: 'Candidate span',
-      layer_wave: 'Audio waveform',
-      reel_hint: 'Click or drag anywhere on the timeline to scrub',
-      hud_keep: 'Keep',
-      hud_skip: 'Excluded',
-      keep_count: '{keep} / {total} kept',
-      walk_title: 'From full match recording to saved clips on disk',
-      walk_sub: 'Real session walkthrough: stream locally, fine-tune cut points, and write batches straight to a folder.',
-      wstep1_title: 'Queue full matches and review while scanning',
-      wstep1_desc: 'Drop multiple MP4, MKV, or MOV recordings at once. Gunshot candidates appear progressively while analysis runs in the background.',
-      wstep2_title: 'Auto-zoom clip context and trim with shortcuts',
-      wstep2_desc: 'Click any candidate to zoom into a 3x context window. Drag handles or press I and O to trim, and Shift + Space to audition.',
-      wstep3_title: 'Lock an export batch and write straight to disk',
-      wstep3_desc: 'Submit export batches before scanning finishes. Standalone clips write directly to your chosen folder via native directory access.',
-      comp_title: 'Why multi-GB match captures belong on your own machine',
-      comp_sub: 'Cloud clippers fit short stream links, while local browser processing handles huge raw recordings without waiting.',
-      comp_cloud_title: 'Cloud AI clippers',
-      comp_cloud_1: 'Uploading 10 GB to 30 GB local recordings takes tens of minutes',
-      comp_cloud_2: 'Long sessions hit free-tier quotas and server queues',
-      comp_cloud_3: 'Black-box auto-cuts clip too early or late without waveform context',
-      comp_cloud_4: 'Dozens of clips require repetitive one-by-one browser downloads',
-      comp_local_title: 'Apex Local Cut workspace',
-      comp_local_1: '<strong>0 bytes uploaded</strong>: stream local files in chunks and start in seconds',
-      comp_local_2: '<strong>Review immediately</strong>: inspect early candidates while analysis runs',
-      comp_local_3: '<strong>4 audio layers and hover frames</strong>: gunshot, speech, music, and impact with 0.1s trim',
-      comp_local_4: '<strong>Direct folder write</strong>: grant folder access once and save every clip to disk',
-      features_title: 'Built for fast review of long gameplay sessions',
-      feat1_title: 'Open huge recordings fast with zero uploads',
-      feat1_desc: 'Chunked demuxing and WebCodecs decoding avoid loading multi-gigabyte files into RAM, keeping long sessions responsive.',
-      feat2_title: 'Pinpoint combat spans without scrubbing hours of footage',
-      feat2_desc: 'On-device audio inference detects gunshot frames, pads context, merges nearby bursts, and overlays 4 sound groups on one track.',
-      feat3_title: 'Keep and exclude decisions survive threshold tuning',
-      feat3_desc: 'Manual trims, keep toggles, and exclusions stay separate with 100-step undo and redo even after recomputing thresholds.',
-      feat4_title: 'Export at source quality and keep saved files on cancel',
-      feat4_desc: 'Exports MP4 or WebM at original resolution and frame rate. Cancelling mid-batch preserves every clip already written to disk.',
-      cta_title: 'Ready to cut your next Apex recording?',
-      cta_desc: 'No account, no installer, and no cloud upload. Start reviewing locally in your browser.',
-      cta_button: 'Open local workspace',
-      footer_disclaimer: 'Combat candidates are detected from game audio. Preview before exporting.',
-      footer_workspace: 'Clipping Workspace',
-      footer_lab: 'Model Lab',
-      raster_meta_tagline: 'Detect gunfire locally · Precision trim · Direct disk export · Synced team review',
-      raster_hero_hint: 'Hover to scatter pixels · Click to cycle',
-      kpi_upload: 'Files stay on your machine · 0 bytes uploaded',
-      kpi_codec: 'Chunked WebCodecs decode · Instant open',
-      kpi_layers: 'Gunshot, speech, music & impact layers',
-      kpi_disk: 'Grant folder once · Batch write straight to disk'
-    }
-  };
+  const laserCtx = els.laserCanvas ? els.laserCanvas.getContext('2d') : null;
 
   function formatTime(sec) {
     const clamped = Math.max(0, Number.isFinite(sec) ? sec : 0);
     const mins = Math.floor(clamped / 60);
     const rem = clamped % 60;
     return `${String(mins).padStart(2, '0')}:${rem.toFixed(1).padStart(4, '0')}`;
+  }
+
+  function formatWalkClock(sec) {
+    const s = Math.max(0, Math.floor(Number.isFinite(sec) ? sec : 0));
+    const m = Math.floor(s / 60);
+    const rem = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(rem).padStart(2, '0')}`;
+  }
+
+  function formatFrame(sec) {
+    return `F-${String(Math.floor(Math.max(0, sec) * 60)).padStart(4, '0')}`;
   }
 
   function updateHeaderScroll() {
@@ -236,7 +420,39 @@
     els.muteBtn.dataset.muted = els.video.muted ? 'true' : 'false';
   }
 
-  function syncModeUI() {
+  function syncLaserSize() {
+    if (!els.laserCanvas || !els.viewport) return;
+    const rect = els.viewport.getBoundingClientRect();
+    els.laserCanvas.width = Math.max(320, Math.round(rect.width));
+    els.laserCanvas.height = Math.max(180, Math.round(rect.height));
+  }
+
+  function renderWorkflowStrip() {
+    if (!els.workflowStrip) return;
+    const steps = WORKFLOW_STEPS[state.lang][state.stageMode];
+    els.workflowStrip.replaceChildren();
+    steps.forEach((step) => {
+      const cell = document.createElement('div');
+      cell.className = 'workflow-cell';
+
+      const idx = document.createElement('span');
+      idx.className = 'workflow-idx mono';
+      idx.textContent = step.idx;
+
+      const title = document.createElement('strong');
+      title.className = 'workflow-title';
+      title.textContent = step.title;
+
+      const desc = document.createElement('span');
+      desc.className = 'workflow-desc';
+      desc.textContent = step.desc;
+
+      cell.append(idx, title, desc);
+      els.workflowStrip.appendChild(cell);
+    });
+  }
+
+  function syncClipCustomUI() {
     const dict = I18N[state.lang];
     const custom = state.isCustomVideo;
     if (els.demoView) els.demoView.hidden = custom;
@@ -248,21 +464,149 @@
     if (els.reelCustomStrip) els.reelCustomStrip.hidden = !custom;
     if (els.reelCandidates) els.reelCandidates.hidden = custom;
     if (els.reelWaveform) els.reelWaveform.hidden = custom;
+    if (state.stageMode === 'clip' && els.stageFlag) {
+      els.stageFlag.textContent = custom ? dict.stage_flag_custom : dict.stage_flag_clip;
+    }
+  }
+
+  function setLaser(on) {
+    const dict = I18N[state.lang];
+    state.laserOn = Boolean(on);
+    if (state.laserOn) syncLaserSize();
+    if (els.laserCanvas) els.laserCanvas.classList.toggle('is-armed', state.laserOn);
+    if (els.roomLaserBtn) {
+      els.roomLaserBtn.classList.toggle('is-active', state.laserOn);
+      els.roomLaserBtn.textContent = state.laserOn ? dict.room_laser_on : dict.room_laser_off;
+    }
+    if (state.stageMode === 'room') {
+      if (state.laserOn) {
+        if (els.stageFlag) els.stageFlag.textContent = dict.stage_flag_room_laser;
+        if (els.roomStatusLog) els.roomStatusLog.textContent = dict.room_log_laser;
+      } else {
+        setRoomScene(state.roomScene, false);
+      }
+    }
+  }
+
+  function setRoomScene(scene, shouldSeek = true) {
+    const dict = I18N[state.lang];
+    const valid = scene === 'play' || scene === 'slow' || scene === 'draw' ? scene : 'draw';
+    state.roomScene = valid;
+
+    els.roomSceneBtns.forEach((btn) => {
+      btn.classList.toggle('is-active', btn.dataset.roomScene === valid);
+    });
+
+    if (els.viewport) {
+      els.viewport.classList.toggle('is-drawing', state.stageMode === 'room' && valid === 'draw');
+    }
+    if (state.stageMode !== 'room') return;
+
+    if (valid === 'play') {
+      if (els.video) {
+        els.video.playbackRate = 1;
+        els.video.play().catch(() => {});
+      }
+      state.playing = true;
+      if (els.stageFlag) els.stageFlag.textContent = dict.stage_flag_room_play;
+      if (els.roomStatusLog) els.roomStatusLog.textContent = dict.room_log_play;
+    } else if (valid === 'slow') {
+      if (els.video) {
+        els.video.playbackRate = 0.5;
+        if (shouldSeek && (state.currentTime < 5 || state.currentTime > 9.5)) {
+          seekTo(Math.min(5.4, state.duration * 0.38));
+        }
+        els.video.play().catch(() => {});
+      }
+      state.playing = true;
+      if (els.stageFlag) els.stageFlag.textContent = dict.stage_flag_room_slow;
+      if (els.roomStatusLog) els.roomStatusLog.textContent = dict.room_log_slow;
+    } else {
+      const target = Math.min(6.2, Math.max(0.5, state.duration * 0.44));
+      if (els.video) {
+        els.video.playbackRate = 1;
+        if (shouldSeek) seekTo(target);
+        els.video.pause();
+      }
+      state.playing = false;
+      const frame = formatFrame(shouldSeek ? target : state.currentTime);
+      if (els.stageFlag) els.stageFlag.textContent = dict.stage_flag_room_draw;
+      if (els.roomStatusLog) {
+        els.roomStatusLog.textContent = dict.room_log_draw.replace('{frame}', frame);
+      }
+    }
+  }
+
+  function stepRoomFrame(delta) {
+    const dict = I18N[state.lang];
+    const dir = delta >= 0 ? 1 : -1;
+    if (els.video) els.video.pause();
+    state.playing = false;
+    const nextT = Math.max(0, Math.min(state.duration, state.currentTime + dir / 60));
+    seekTo(nextT);
+    const frame = formatFrame(nextT);
+    if (els.roomStatusLog) {
+      els.roomStatusLog.textContent = dict.room_log_step
+        .replace('{frame}', frame)
+        .replace('{dir}', dir > 0 ? '+1f' : '-1f');
+    }
+  }
+
+  function setStageMode(mode) {
+    const dict = I18N[state.lang];
+    const next = mode === 'room' ? 'room' : 'clip';
+    state.stageMode = next;
+    const isClip = next === 'clip';
+
+    els.stageTabs.forEach((tab) => {
+      const active = tab.dataset.stageMode === next;
+      tab.classList.toggle('is-active', active);
+      tab.setAttribute('aria-selected', String(active));
+    });
+
+    if (els.dockClip) els.dockClip.hidden = !isClip;
+    if (els.tlClip) els.tlClip.hidden = !isClip;
+    if (els.asideClip) els.asideClip.hidden = !isClip;
+    if (els.dockRoom) els.dockRoom.hidden = isClip;
+    if (els.tlRoom) els.tlRoom.hidden = isClip;
+    if (els.asideRoom) els.asideRoom.hidden = isClip;
+
+    if (els.stageBarTitle) {
+      els.stageBarTitle.textContent = isClip ? dict.stage_bar_clip : dict.stage_bar_room;
+    }
+
+    if (isClip) {
+      if (els.viewport) els.viewport.classList.remove('is-drawing');
+      setLaser(false);
+      if (els.video) {
+        els.video.playbackRate = 1;
+        els.video.play().catch(() => {});
+      }
+      state.playing = true;
+      if (els.playBtn) els.playBtn.textContent = '❚❚';
+      syncClipCustomUI();
+      buildReel();
+    } else {
+      setRoomScene(state.roomScene, true);
+      if (state.laserOn) setLaser(true);
+    }
+
+    renderWorkflowStrip();
   }
 
   function buildReel() {
     if (!els.reelTrack) return;
-    const vpWidth = els.reelViewport ? els.reelViewport.clientWidth : 1100;
+    const vpWidth = els.reelViewport ? els.reelViewport.clientWidth : 960;
     const totalWidth = state.isCustomVideo
       ? Math.max(vpWidth, 320)
-      : Math.max(vpWidth + 320, Math.round(state.duration * 100));
+      : Math.max(vpWidth + 280, Math.round(state.duration * 96));
     els.reelTrack.style.width = `${totalWidth}px`;
 
     if (!state.isCustomVideo && els.reelFilmstrip) {
       els.reelFilmstrip.style.backgroundSize = `${totalWidth}px 100%`;
     }
 
-    els.reelRuler.innerHTML = '';
+    els.reelRuler.replaceChildren();
     const dur = Math.max(0.1, state.duration);
     const tickCount = Math.max(4, Math.min(10, Math.floor(totalWidth / 120)));
     const stepSec = dur / tickCount;
@@ -278,8 +622,8 @@
       els.reelRuler.appendChild(tick);
     }
 
-    els.reelCandidates.innerHTML = '';
-    els.reelWaveform.innerHTML = '';
+    els.reelCandidates.replaceChildren();
+    els.reelWaveform.replaceChildren();
     if (state.isCustomVideo) return;
 
     state.clips.forEach((clip) => {
@@ -311,14 +655,14 @@
     if (!canvas || !Number.isFinite(duration) || duration <= 0) return;
     const rev = ++state.customFilmstripRev;
     const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const width = Math.max(320, els.reelViewport?.clientWidth || 1000);
-    const height = 84;
+    const width = Math.max(320, els.reelViewport?.clientWidth || 960);
+    const height = 74;
     canvas.width = Math.round(width * dpr);
     canvas.height = Math.round(height * dpr);
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.scale(dpr, dpr);
-    ctx.fillStyle = '#eceef2';
+    ctx.fillStyle = '#141417';
     ctx.fillRect(0, 0, width, height);
 
     const frameCount = Math.max(4, Math.min(10, Math.round(width / 120)));
@@ -346,7 +690,7 @@
         });
         if (rev !== state.customFilmstripRev || !state.isCustomVideo) return;
         ctx.drawImage(probe, i * tileW, 0, tileW, height);
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.35)';
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
         ctx.lineWidth = 1;
         ctx.beginPath();
         ctx.moveTo(i * tileW, 0);
@@ -354,7 +698,7 @@
         ctx.stroke();
       }
     } catch {
-      // Leave clean neutral scrub surface if browser codec cannot seek offscreen probe
+      // Keep neutral dark surface if codec cannot seek offscreen probe
     } finally {
       probe.removeAttribute('src');
       probe.load();
@@ -364,7 +708,7 @@
   function renderClipsList() {
     if (!els.clipsList) return;
     const dict = I18N[state.lang];
-    els.clipsList.innerHTML = '';
+    els.clipsList.replaceChildren();
     if (els.clipCount) {
       const keepCount = state.clips.filter((c) => c.keep).length;
       els.clipCount.textContent = dict.keep_count
@@ -382,14 +726,13 @@
 
       const title = document.createElement('span');
       title.className = 'hud-clip-title';
-      title.textContent = `#0${clip.id} · ${formatTime(clip.start)} - ${formatTime(clip.end)}`;
+      title.textContent = `#0${clip.id} · ${state.lang === 'zh' ? clip.labelZh : clip.labelEn}`;
 
       const sub = document.createElement('span');
-      sub.className = 'hud-clip-sub';
-      sub.textContent = state.lang === 'zh' ? clip.labelZh : clip.labelEn;
+      sub.className = 'hud-clip-sub mono';
+      sub.textContent = `${formatTime(clip.start)} – ${formatTime(clip.end)} · ${Math.round(clip.score * 100)}%`;
 
-      meta.appendChild(title);
-      meta.appendChild(sub);
+      meta.append(title, sub);
 
       const toggleBtn = document.createElement('button');
       toggleBtn.type = 'button';
@@ -402,21 +745,29 @@
         buildReel();
       });
 
-      item.appendChild(meta);
-      item.appendChild(toggleBtn);
+      item.append(meta, toggleBtn);
       item.addEventListener('click', () => {
         state.auditionEnd = null;
         seekTo(clip.start + 0.05);
+        if (els.video && state.stageMode === 'clip') {
+          els.video.play().catch(() => {});
+          state.playing = true;
+          if (els.playBtn) els.playBtn.textContent = '❚❚';
+        }
       });
       els.clipsList.appendChild(item);
     });
   }
 
   function seekTo(sec) {
-    const target = Math.max(0, Math.min(Math.max(0, state.duration - 0.05), sec));
+    const target = Math.max(0, Math.min(Math.max(0, state.duration - 0.05), Number(sec) || 0));
     state.currentTime = target;
     if (els.video && els.video.readyState >= 1) {
       els.video.currentTime = target;
+    } else if (els.video) {
+      els.video.addEventListener('loadedmetadata', () => {
+        els.video.currentTime = target;
+      }, { once: true });
     }
   }
 
@@ -425,13 +776,12 @@
       URL.revokeObjectURL(state.objectUrl);
       state.objectUrl = null;
     }
-    if (isCustom) {
-      state.objectUrl = url;
-    }
+    if (isCustom) state.objectUrl = url;
     state.isCustomVideo = isCustom;
     state.auditionEnd = null;
     state.customFilmstripRev++;
-    syncModeUI();
+    if (state.stageMode !== 'clip') setStageMode('clip');
+    syncClipCustomUI();
 
     els.video.src = url;
     if (els.filename) els.filename.textContent = name;
@@ -471,7 +821,7 @@
       if (Number.isFinite(els.video.duration) && els.video.duration > 0) {
         state.duration = els.video.duration;
       }
-      if (!state.isCustomVideo && state.auditionEnd !== null && state.currentTime >= state.auditionEnd) {
+      if (state.stageMode === 'clip' && !state.isCustomVideo && state.auditionEnd !== null && state.currentTime >= state.auditionEnd) {
         state.auditionEnd = null;
         els.video.pause();
         state.playing = false;
@@ -481,14 +831,20 @@
       state.currentTime = (state.currentTime + dt) % Math.max(0.1, state.duration);
     }
 
-    if (els.timecode) {
-      els.timecode.textContent = `${formatTime(state.currentTime)} / ${formatTime(state.duration)}`;
+    const clockStr = `${formatTime(state.currentTime)} / ${formatTime(state.duration)}`;
+    if (els.timecode) els.timecode.textContent = clockStr;
+    if (els.stageBarClock) els.stageBarClock.textContent = clockStr;
+    if (els.roomFrameCode) els.roomFrameCode.textContent = formatFrame(state.currentTime);
+
+    const frac = state.duration > 0 ? Math.max(0, Math.min(1, state.currentTime / state.duration)) : 0;
+
+    if (els.roomPlayhead) {
+      els.roomPlayhead.style.left = `${(frac * 100).toFixed(2)}%`;
     }
 
-    if (els.reelViewport && els.reelTrack) {
+    if (state.stageMode === 'clip' && els.reelViewport && els.reelTrack) {
       const vpWidth = els.reelViewport.clientWidth;
       const trackWidth = Math.max(vpWidth, els.reelTrack.clientWidth || vpWidth);
-      const frac = state.duration > 0 ? Math.max(0, Math.min(1, state.currentTime / state.duration)) : 0;
       const px = frac * trackWidth;
       const minTranslate = vpWidth - trackWidth;
       const translateX = Math.max(minTranslate, Math.min(0, vpWidth * 0.5 - px));
@@ -500,7 +856,7 @@
       }
     }
 
-    if (!state.isCustomVideo) {
+    if (state.stageMode === 'clip' && !state.isCustomVideo) {
       const activeClip = state.clips.find((c) => state.currentTime >= c.start && state.currentTime <= c.end);
       document.querySelectorAll('.hud-clip-item').forEach((el) => {
         const isPlaying = activeClip && Number(el.dataset.clipId) === activeClip.id;
@@ -512,10 +868,30 @@
       });
     }
 
+    if (laserCtx && els.laserCanvas) {
+      laserCtx.clearRect(0, 0, els.laserCanvas.width, els.laserCanvas.height);
+      const now = performance.now();
+      state.laserTrail = state.laserTrail.filter((pt) => now - pt.t < 520);
+      if (state.laserTrail.length > 1) {
+        for (let i = 1; i < state.laserTrail.length; i++) {
+          const a = state.laserTrail[i - 1];
+          const b = state.laserTrail[i];
+          const age = 1 - (now - b.t) / 520;
+          laserCtx.strokeStyle = `rgba(243, 172, 240, ${age.toFixed(2)})`;
+          laserCtx.lineWidth = Math.max(2, 6.5 * age);
+          laserCtx.lineCap = 'round';
+          laserCtx.beginPath();
+          laserCtx.moveTo(a.x, a.y);
+          laserCtx.lineTo(b.x, b.y);
+          laserCtx.stroke();
+        }
+      }
+    }
+
     requestAnimationFrame(tick);
   }
 
-  function scrubFromClientX(clientX) {
+  function scrubClipFromClientX(clientX) {
     if (!els.reelViewport || !els.reelTrack) return;
     const rect = els.reelViewport.getBoundingClientRect();
     const vpWidth = els.reelViewport.clientWidth;
@@ -529,9 +905,72 @@
     seekTo((targetPx / trackWidth) * state.duration);
   }
 
+  function scrubRoomFromClientX(clientX) {
+    if (!els.roomReelViewport) return;
+    const rect = els.roomReelViewport.getBoundingClientRect();
+    const frac = Math.min(1, Math.max(0, (clientX - rect.left) / Math.max(1, rect.width)));
+    seekTo(frac * state.duration);
+  }
+
+  function syncWalkClock() {
+    if (!els.walkVideo) return;
+    const t = els.walkVideo.currentTime || 0;
+    const dur = Number.isFinite(els.walkVideo.duration) && els.walkVideo.duration > 0 ? els.walkVideo.duration : 38;
+    if (els.walkClock) els.walkClock.textContent = `${formatWalkClock(t)} / ${formatWalkClock(dur)}`;
+    if (!els.walkSteps.length) return;
+    let activeStep = els.walkSteps[0];
+    els.walkSteps.forEach((step) => {
+      const sec = Number(step.dataset.seek || 0);
+      if (t >= sec - 0.5) activeStep = step;
+    });
+    els.walkSteps.forEach((s) => s.classList.toggle('is-active', s === activeStep));
+  }
+
   function bindEvents() {
     window.addEventListener('scroll', updateHeaderScroll, { passive: true });
-    window.addEventListener('resize', () => buildReel());
+    window.addEventListener('resize', () => {
+      buildReel();
+      syncLaserSize();
+    });
+
+    if (els.scrollCue && els.previewSection) {
+      els.scrollCue.addEventListener('click', (e) => {
+        e.preventDefault();
+        const reduced = !document.documentElement.classList.contains('motion-on');
+        els.previewSection.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+      });
+    }
+
+    els.stageTabs.forEach((tab) => {
+      tab.addEventListener('click', () => setStageMode(tab.dataset.stageMode));
+    });
+
+    els.roomSceneBtns.forEach((btn) => {
+      btn.addEventListener('click', () => setRoomScene(btn.dataset.roomScene, true));
+    });
+
+    if (els.roomLaserBtn) {
+      els.roomLaserBtn.addEventListener('click', () => setLaser(!state.laserOn));
+    }
+    if (els.roomStepBack) {
+      els.roomStepBack.addEventListener('click', () => stepRoomFrame(-1));
+    }
+    if (els.roomStepFwd) {
+      els.roomStepFwd.addEventListener('click', () => stepRoomFrame(1));
+    }
+
+    if (els.laserCanvas) {
+      els.laserCanvas.addEventListener('pointermove', (e) => {
+        if (!state.laserOn) return;
+        const rect = els.laserCanvas.getBoundingClientRect();
+        state.laserTrail.push({
+          x: ((e.clientX - rect.left) / Math.max(1, rect.width)) * els.laserCanvas.width,
+          y: ((e.clientY - rect.top) / Math.max(1, rect.height)) * els.laserCanvas.height,
+          t: performance.now()
+        });
+        if (state.laserTrail.length > 36) state.laserTrail.shift();
+      });
+    }
 
     if (els.playBtn) {
       els.playBtn.addEventListener('click', () => {
@@ -568,15 +1007,43 @@
     if (els.reelViewport) {
       els.reelViewport.addEventListener('pointerdown', (e) => {
         state.isDraggingReel = true;
-        scrubFromClientX(e.clientX);
+        scrubClipFromClientX(e.clientX);
       });
-      window.addEventListener('pointermove', (e) => {
-        if (state.isDraggingReel) scrubFromClientX(e.clientX);
-      });
-      window.addEventListener('pointerup', () => {
-        state.isDraggingReel = false;
+      els.reelViewport.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          seekTo(state.currentTime - 0.5);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          seekTo(state.currentTime + 0.5);
+        }
       });
     }
+
+    if (els.roomReelViewport) {
+      els.roomReelViewport.addEventListener('pointerdown', (e) => {
+        state.isDraggingRoomReel = true;
+        scrubRoomFromClientX(e.clientX);
+      });
+      els.roomReelViewport.addEventListener('keydown', (e) => {
+        if (e.key === 'ArrowLeft') {
+          e.preventDefault();
+          stepRoomFrame(-1);
+        } else if (e.key === 'ArrowRight') {
+          e.preventDefault();
+          stepRoomFrame(1);
+        }
+      });
+    }
+
+    window.addEventListener('pointermove', (e) => {
+      if (state.isDraggingReel) scrubClipFromClientX(e.clientX);
+      if (state.isDraggingRoomReel) scrubRoomFromClientX(e.clientX);
+    });
+    window.addEventListener('pointerup', () => {
+      state.isDraggingReel = false;
+      state.isDraggingRoomReel = false;
+    });
 
     if (els.loadVideoBtn && els.fileInput) {
       els.loadVideoBtn.addEventListener('click', () => els.fileInput.click());
@@ -597,6 +1064,7 @@
 
     if (els.viewport) {
       els.viewport.addEventListener('dragover', (e) => {
+        if (state.stageMode !== 'clip') return;
         e.preventDefault();
         els.viewport.classList.add('is-dragover');
       });
@@ -604,6 +1072,7 @@
         els.viewport.classList.remove('is-dragover');
       });
       els.viewport.addEventListener('drop', (e) => {
+        if (state.stageMode !== 'clip') return;
         e.preventDefault();
         els.viewport.classList.remove('is-dragover');
         const file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
@@ -613,23 +1082,28 @@
       });
     }
 
-    if (els.walkSteps && els.walkVideo) {
+    if (els.walkSteps.length && els.walkVideo) {
       const activateStep = (step) => {
         els.walkSteps.forEach((s) => s.classList.remove('is-active'));
         step.classList.add('is-active');
         const sec = Number(step.dataset.seek || 0);
-        els.walkVideo.currentTime = sec;
-        els.walkVideo.play().catch(() => {});
+        if (els.walkVideo.readyState >= 1) {
+          els.walkVideo.currentTime = sec;
+          els.walkVideo.play().catch(() => {});
+        } else {
+          els.walkVideo.addEventListener('loadedmetadata', () => {
+            els.walkVideo.currentTime = sec;
+            els.walkVideo.play().catch(() => {});
+          }, { once: true });
+          els.walkVideo.load();
+        }
+        if (els.walkClock) els.walkClock.textContent = `${formatWalkClock(sec)} / 00:38`;
       };
       els.walkSteps.forEach((step) => {
         step.addEventListener('click', () => activateStep(step));
-        step.addEventListener('keydown', (e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault();
-            activateStep(step);
-          }
-        });
       });
+      els.walkVideo.addEventListener('timeupdate', syncWalkClock);
+      els.walkVideo.addEventListener('loadedmetadata', syncWalkClock);
     }
 
     if (els.langToggle) {
@@ -640,9 +1114,9 @@
   }
 
   function applyLang(lang) {
-    state.lang = lang;
-    const dict = I18N[lang];
-    document.documentElement.lang = lang === 'zh' ? 'zh-CN' : 'en';
+    state.lang = lang === 'en' ? 'en' : 'zh';
+    const dict = I18N[state.lang];
+    document.documentElement.lang = state.lang === 'zh' ? 'zh-CN' : 'en';
     document.querySelectorAll('[data-i18n]').forEach((el) => {
       const key = el.getAttribute('data-i18n');
       if (dict[key]) el.textContent = dict[key];
@@ -652,16 +1126,29 @@
       if (dict[key]) el.innerHTML = dict[key];
     });
     if (els.langToggle) {
-      els.langToggle.textContent = lang === 'zh' ? 'EN' : '中文';
+      els.langToggle.textContent = state.lang === 'zh' ? 'EN' : '中文';
     }
-    syncModeUI();
+    if (els.stageBarTitle) {
+      els.stageBarTitle.textContent = state.stageMode === 'clip' ? dict.stage_bar_clip : dict.stage_bar_room;
+    }
+    if (els.roomLaserBtn) {
+      els.roomLaserBtn.textContent = state.laserOn ? dict.room_laser_on : dict.room_laser_off;
+    }
+    if (state.stageMode === 'room') {
+      setRoomScene(state.roomScene, false);
+    } else {
+      syncClipCustomUI();
+    }
     renderClipsList();
-    window.dispatchEvent(new CustomEvent('landing-lang-change', { detail: { lang } }));
+    renderWorkflowStrip();
+    window.dispatchEvent(new CustomEvent('landing-lang-change', { detail: { lang: state.lang } }));
   }
 
   syncMuteIcon();
-  syncModeUI();
+  syncLaserSize();
+  syncClipCustomUI();
   renderClipsList();
+  renderWorkflowStrip();
   buildReel();
   bindEvents();
   updateHeaderScroll();

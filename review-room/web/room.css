@@ -32,13 +32,16 @@ button.subtle:hover:not(:disabled),.controls button:not(.primary):hover:not(:dis
 i {font-style:normal}
 h2 {font-size:16px;font-weight:640}
 .topbar {height:var(--header);gap:20px;padding:0 var(--gutter);background:var(--bg)}
-.brand,.section-name {white-space:nowrap}
-.brand {font-weight:730;font-size:19px;letter-spacing:-.55px;gap:10px}
-.section-name {padding-left:20px;border-left:1px solid var(--line);color:var(--muted);font-weight:550}
-.crew,.back {margin-left:auto}
-.back {font-size:13px;color:var(--muted)}
-.back:hover {color:var(--text)}
-.crew {gap:14px}
+.brand,.topbar-nav,.nav-link,.section-name {white-space:nowrap}
+.brand {font-weight:730;font-size:19px;letter-spacing:-.55px;gap:10px;flex-shrink:0}
+.topbar-nav {display:flex;align-items:center;gap:4px;padding-left:18px;border-left:1px solid var(--line)}
+.topbar-nav .nav-link {display:inline-flex;align-items:center;gap:5px;padding:6px 10px;border-radius:8px;font-size:13.5px;font-weight:550;color:var(--muted)}
+.topbar-nav a.nav-link:hover {color:var(--text);background:var(--control)}
+.topbar-nav .section-name[aria-current="page"] {color:var(--accent);background:var(--wash);font-weight:620}
+.topbar:has(#crew:not([hidden])) .topbar-nav {padding-left:20px;gap:0}
+.topbar:has(#crew:not([hidden])) .topbar-nav .section-name {padding:0;background:transparent;color:var(--muted);font-weight:550}
+.crew {margin-left:auto;gap:14px}
+.topbar:has(#crew[hidden]) .ui-controls {margin-left:auto}
 #inviteButton {min-height:37px;padding-inline:16px}
 #inviteButton .icon {width:16px}
 #roster {padding-block:2px;border-radius:16px}
@@ -113,7 +116,7 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 #memberNetwork {width:100%}
 .confirm-row {margin-top:18px;display:flex;justify-content:flex-end;gap:8px}
 @media(max-width:1100px) {
-  .topbar:has(#crew:not([hidden])) :is(.section-name,#leave span) {display:none}
+  .topbar:has(#crew:not([hidden])) :is(.topbar-nav,#leave span) {display:none}
 }
 @media(max-width:810px) {
   .topbar:has(#crew:not([hidden])) .brand span {display:none}
@@ -121,7 +124,8 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 @media(max-width:900px) {
   .topbar {padding:0 14px;gap:12px}
   .crew {gap:8px}
-  .section-name {display:none}
+  .topbar-nav {padding-left:12px;gap:2px}
+  .topbar-nav .nav-link {padding:5px 8px;font-size:13px}
 }
 @media(max-width:720px) {
   #avatars .avatar:nth-child(n+4),#inviteButton span {display:none}
@@ -130,7 +134,10 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 @media(max-width:540px){
   #avatars .avatar:nth-child(n+2),#queueToggle i,#queueCount {display:none}
   #routeAlert:not([hidden]) {font-size:0;display:block;width:7px;height:7px;border-radius:50%;background:var(--accent)}
-  .topbar {padding:0 8px;gap:4px}
+  .topbar {padding:0 8px;gap:6px}
+  .topbar:has(#crew[hidden]) .brand .brand-text {display:none}
+  .topbar-nav {padding-left:8px;gap:2px}
+  .topbar-nav .nav-link {padding:4px 7px;font-size:12.5px}
   .crew {gap:3px}
   #queueToggle,#inviteButton {padding:6px}
 }
