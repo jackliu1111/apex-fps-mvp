@@ -26,6 +26,7 @@ body:has(#review-page[hidden]) .navigation button { border-radius: var(--radius-
 body:has(#review-page[hidden]) .navigation [aria-current="page"] {
   color: var(--text);
   background: var(--surface-low);
+  border-color: var(--border);
 }
 body:has(#review-page[hidden]) .workspace-status {
   min-height: 36px;

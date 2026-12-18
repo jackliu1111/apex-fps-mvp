@@ -171,9 +171,9 @@ strong { font-weight: 600; }
   background: transparent;
   border: 1px solid transparent;
   text-decoration: none;
-  font-size: var(--text-sm);
+  font-size: 13.5px;
   font-weight: 500;
-  margin-right: 4px;
+  line-height: 1.35;
   transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
 }
 .navigation svg, #review-saved-link svg {
@@ -183,6 +183,8 @@ strong { font-weight: 600; }
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+.navigation a svg { opacity: 0.72; transition: opacity 140ms ease; }
+.navigation a:hover svg { opacity: 1; }
 .navigation a:hover {
   background: var(--surface-low);
   border-color: var(--border);
@@ -190,22 +192,23 @@ strong { font-weight: 600; }
 }
 .navigation button {
   min-height: 34px;
-  border: 0;
+  border: 1px solid transparent;
   border-radius: var(--radius-pill);
   color: var(--muted);
-  padding: 6px 14px;
+  padding: 6px 12px;
   background: transparent;
   box-shadow: none;
   font-size: 13.5px;
   font-weight: 500;
 }
-.navigation button:hover:not(:disabled) { color: var(--text); background: var(--surface-low); }
+.navigation button:hover:not(:disabled) { color: var(--text); background: var(--surface-low); border-color: var(--border); }
 .navigation [aria-current="page"] {
   color: var(--text);
   font-weight: 600;
   background: var(--surface-low);
+  border-color: var(--border);
 }
-.navigation button:disabled { color: #a1a1aa; background: transparent; opacity: 0.6; }
+.navigation button:disabled { color: #a1a1aa; background: transparent; border-color: transparent; opacity: 0.6; }
 .session-notice {
   color: var(--muted);
   font-size: 12px;
@@ -1007,7 +1010,6 @@ canvas { display: block; width: 100%; aspect-ratio: 16 / 9; }
   .brand { gap: 6px; font-size: 13.5px; }
   .brand-badge { width: 24px; height: 24px; }
   .navigation { gap: 2px; }
-  .navigation a { margin-right: 2px; }
   .navigation button, .navigation a { padding: 5px 10px; font-size: 12.5px; }
   .lang-toggle { padding: 3px 9px; }
 }

@@ -1,51 +1,24 @@
 /* ==========================================================================
-   RASTER/27 Swiss Grid × Pixel Brutalism Theme for site/landing.html
-   Strictly scoped under html[data-ui="raster"] so Classic Pixel-Anime mode
-   (html[data-ui="classic"]) stays completely untouched for gray-release A/B.
+   Apex Local Cut — RASTER/27 Production Theme (Layout A: Swiss Poster Monolith)
+   Scoped strictly under html[data-ui="raster"].
+   0px geometry, 1px/2px Swiss hairline rules, 0 drop-shadows, 0 gradients,
+   pure surface isolation: Sodium (#F3ACF0) -> Ink (#0A0A0A) -> Paper (#FFFFFF) -> Sodium.
    ========================================================================== */
 
-html:not([data-ui="raster"]) .raster-only {
-  display: none !important;
-}
-
-.ui-mode-btn {
-  white-space: nowrap;
-}
-
-@media (max-width: 960px) {
-  #raster-motion-toggle {
-    display: none !important;
-  }
-}
-
-/* Global smart cursor trail */
-#trail-canvas {
-  position: fixed;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 60;
-}
-
-/* ==========================================================================
-   RASTER/27 DESIGN TOKENS & GLOBAL DISCIPLINE
-   ========================================================================== */
 html[data-ui="raster"] {
   --r-sodium: #F3ACF0;
   --r-ink: #0A0A0A;
   --r-ink-elev: #141417;
-  --r-ink-panel: #1A1A1F;
   --r-paper: #FFFFFF;
+  --r-paper-muted: #F4F4F6;
   --r-blue: #2370E8;
-  --r-pink: #D873B3;
-  --r-green: #2BA676;
-  --r-lavender: #A98BF7;
-  --r-coral: #FF5A5A;
   --r-mint: #22C98A;
+  --r-coral: #FF5A5A;
+  --r-lavender: #A98BF7;
+  --header-h: 56px;
 
-  --r-font-sans: "Inter Tight", "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
-  --r-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--r-sodium);
+  color: var(--r-ink);
 }
 
 html[data-ui="raster"] *,
@@ -55,41 +28,31 @@ html[data-ui="raster"] *::after {
 }
 
 html[data-ui="raster"] body {
-  background-color: var(--r-sodium);
+  background: var(--r-sodium);
   background-image: none;
   color: var(--r-ink);
-  font-family: var(--r-font-sans);
 }
 
-html[data-ui="raster"] .mono,
-html[data-ui="raster"] .dock-timecode,
-html[data-ui="raster"] .dock-filename,
-html[data-ui="raster"] .inspector-count,
-html[data-ui="raster"] .hud-clip-title,
-html[data-ui="raster"] .walk-step-index,
-html[data-ui="raster"] .walk-step-time,
-html[data-ui="raster"] .reel-tick,
-html[data-ui="raster"] .px-window-label,
-html[data-ui="raster"] #ui-mode-toggle,
-html[data-ui="raster"] #raster-motion-toggle,
-html[data-ui="raster"] #lang-toggle {
-  font-family: var(--r-font-mono);
-  font-variant-numeric: tabular-nums;
-  font-feature-settings: "tnum" 1, "zero" 1;
+html[data-ui="raster"] button:focus-visible,
+html[data-ui="raster"] a:focus-visible,
+html[data-ui="raster"] [tabindex]:focus-visible {
+  outline: 2px solid var(--r-blue);
+  outline-offset: 2px;
 }
 
-html[data-ui="raster"] .container {
-  max-width: 1360px;
-  padding-inline: clamp(16px, 2.4vw, 32px);
+/* ==========================================================================
+   SMART CURSOR TRAIL & STEPPED REVEALS
+   ========================================================================== */
+#trail-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 60;
 }
 
-html[data-ui="raster"] .px-sparkle,
-html[data-ui="raster"] .cta-sparkle {
-  display: none !important;
-}
-
-/* Stepped Text Reveal & Reduced Motion */
-@keyframes landingRevealClip {
+@keyframes rasterRevealClip {
   from { clip-path: inset(0 100% 0 0); }
   to { clip-path: inset(0 0 0 0); }
 }
@@ -100,7 +63,7 @@ html[data-ui="raster"].motion-on .reveal-text.is-pending {
 
 html[data-ui="raster"].motion-on .reveal-text.is-shown {
   opacity: 1;
-  animation: landingRevealClip 320ms steps(8) both;
+  animation: rasterRevealClip 320ms steps(8) both;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -112,11 +75,14 @@ html[data-ui="raster"].motion-on .reveal-text.is-shown {
 }
 
 /* ==========================================================================
-   HEADER (Sharp Sodium Bar)
+   HEADER — SODIUM SWISS TOPBAR (56px, 1px hairline)
    ========================================================================== */
 html[data-ui="raster"] .site-header {
+  height: 56px;
   background: var(--r-sodium);
+  color: var(--r-ink);
   backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-bottom: 1px solid var(--r-ink);
   box-shadow: none;
 }
@@ -127,71 +93,30 @@ html[data-ui="raster"] .site-header.is-scrolled {
   box-shadow: none;
 }
 
-html[data-ui="raster"] .header-inner {
-  height: 60px;
-  gap: 14px;
-}
-
-html[data-ui="raster"] .nav-links {
-  gap: 16px;
-}
-
-html[data-ui="raster"] .header-actions {
-  gap: 6px;
-  flex-shrink: 0;
-}
-
-html[data-ui="raster"] .nav-cta {
-  padding: 0 12px;
-  height: 34px;
-  font-size: 12.5px;
-  white-space: nowrap;
-}
-
-html[data-ui="raster"] .brand .brand-mark,
-html[data-ui="raster"] .brand .brand-text {
-  display: none;
+html[data-ui="raster"] .brand-mark,
+html[data-ui="raster"] .brand-text {
+  display: none !important;
 }
 
 html[data-ui="raster"] .brand-pixel-logo {
   display: block;
-  height: 17px;
+  height: 16px;
   width: auto;
   color: var(--r-ink);
 }
 
 html[data-ui="raster"] .nav-links a {
-  position: relative;
-  color: var(--r-ink);
   font-weight: 600;
-  font-size: 13.5px;
-  padding: 6px 2px;
+  color: var(--r-ink);
 }
 
 html[data-ui="raster"] .nav-links a::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
   height: 1px;
   background: var(--r-ink);
-  transform: scaleX(0);
-  transform-origin: left center;
 }
 
 html[data-ui="raster"].motion-on .nav-links a:hover::after {
-  transform: scaleX(1);
   transition: transform 180ms steps(6);
-}
-
-html[data-ui="raster"]:not(.motion-on) .nav-links a:hover::after {
-  transform: scaleX(1);
-}
-
-html[data-ui="raster"] .nav-links a:hover {
-  color: var(--r-ink);
-  background: transparent;
 }
 
 html[data-ui="raster"] .icon-btn,
@@ -200,30 +125,21 @@ html[data-ui="raster"] .quiet-btn {
   background: transparent;
   color: var(--r-ink);
   box-shadow: none;
-  height: 34px;
-  padding: 0 10px;
-  font-size: 12px;
   font-weight: 600;
-}
-
-html[data-ui="raster"] .icon-btn {
-  width: 34px;
-  padding: 0;
 }
 
 html[data-ui="raster"] .icon-btn:hover,
 html[data-ui="raster"] .quiet-btn:hover {
   background: var(--r-ink);
   color: var(--r-sodium);
-  transform: none;
-  box-shadow: none;
+  border-color: var(--r-ink);
 }
 
 html[data-ui="raster"] #raster-motion-toggle[aria-pressed="false"] {
-  opacity: 0.65;
+  opacity: 0.62;
 }
 
-/* Primary Electric-Blue Stepped Wipe CTA */
+/* Electric-Blue Stepped-Wipe Primary Buttons */
 html[data-ui="raster"] .primary-btn {
   position: relative;
   isolation: isolate;
@@ -233,12 +149,6 @@ html[data-ui="raster"] .primary-btn {
   color: var(--r-sodium);
   border: 1px solid var(--r-ink);
   box-shadow: none;
-  font-weight: 700;
-  transform: none;
-}
-
-html[data-ui="raster"] .primary-btn--lg::before {
-  display: block;
 }
 
 html[data-ui="raster"] .primary-btn::before {
@@ -264,8 +174,6 @@ html[data-ui="raster"] .primary-btn:hover {
   background: var(--r-ink);
   color: var(--r-paper);
   border-color: var(--r-blue);
-  transform: none;
-  box-shadow: none;
 }
 
 html[data-ui="raster"] .primary-btn:active {
@@ -273,518 +181,290 @@ html[data-ui="raster"] .primary-btn:active {
   box-shadow: none;
 }
 
-/* ==========================================================================
-   HERO BAND (Sodium Editorial Grid + Particle Canvas + KPI Strip)
-   ========================================================================== */
-html[data-ui="raster"] .hero {
-  padding: 84px 0 64px;
+html[data-ui="raster"] .primary-btn--sodium {
   background: var(--r-sodium);
+  color: var(--r-ink);
+  border-color: var(--r-sodium);
 }
 
-html[data-ui="raster"] .raster-meta-strip {
+html[data-ui="raster"] .primary-btn--sodium:hover {
+  background: var(--r-sodium);
+  color: var(--r-paper);
+  border-color: var(--r-blue);
+}
+
+html[data-ui="raster"] .ghost-btn {
+  background: transparent;
+  color: var(--r-ink);
+  border: 1px solid var(--r-ink);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .ghost-btn:hover {
+  background: var(--r-ink);
+  color: var(--r-sodium);
+}
+
+/* ==========================================================================
+   BAND 1 — SWISS POSTER MONOLITH (Full VP1, ~55% Open Sodium)
+   ========================================================================== */
+html[data-ui="raster"] .hero-poster {
+  min-height: calc(100svh - 56px);
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  padding: 0;
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
+  flex-direction: column;
+}
+
+html[data-ui="raster"] .poster-inner {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
   justify-content: space-between;
-  gap: 8px 20px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--r-ink);
-  font-size: 12.5px;
+  gap: 0;
+  padding-top: clamp(18px, 2.4svh, 28px);
+  padding-bottom: clamp(32px, 4.5svh, 52px);
+}
+
+html[data-ui="raster"] .poster-meta-bar {
+  color: rgba(10, 10, 10, 0.76);
   font-weight: 600;
 }
 
-html[data-ui="raster"] .raster-hero-canvas-block {
-  padding: 20px 0 18px;
-  border-bottom: 2px solid var(--r-ink);
+/* Unobstructed floating dot-matrix canvas directly on #F3ACF0 */
+html[data-ui="raster"] .poster-stage {
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: clamp(24px, 4.5svh, 64px) 0 clamp(20px, 3.8svh, 52px);
 }
 
-html[data-ui="raster"] #landing-hero-canvas {
+html[data-ui="raster"] .poster-dot-canvas {
   display: block;
   width: 100%;
-  aspect-ratio: 31 / 12;
+  max-width: 1160px;
+  height: clamp(156px, 27svh, 260px);
+  background: transparent;
+  border: 0;
   cursor: pointer;
 }
 
-@media (min-width: 768px) {
-  html[data-ui="raster"] #landing-hero-canvas {
-    aspect-ratio: 44 / 8;
-  }
-}
-
-html[data-ui="raster"] .raster-hero-sub {
-  margin-top: 12px;
+/* Bottom-right enlarged Chinese caption, bottom-left pure sodium space */
+html[data-ui="raster"] .poster-caption-row {
+  width: 100%;
+  max-width: 1160px;
+  margin-top: clamp(14px, 2svh, 24px);
   display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px 18px;
-  font-size: 13px;
-  font-weight: 600;
+  align-items: baseline;
+  justify-content: flex-end;
 }
 
-html[data-ui="raster"] .raster-hero-hint {
-  font-size: 12px;
-  color: rgba(10, 10, 10, 0.72);
-}
-
-html[data-ui="raster"] .raster-kpi-row {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  border-bottom: 1px solid var(--r-ink);
-}
-
-@media (min-width: 768px) {
-  html[data-ui="raster"] .raster-kpi-row {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-html[data-ui="raster"] .raster-kpi-cell {
-  padding: 14px 14px 14px 0;
-  border-right: 1px solid var(--r-ink);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-}
-
-html[data-ui="raster"] .raster-kpi-cell:nth-child(even) {
-  padding-left: 14px;
-}
-
-@media (max-width: 767px) {
-  html[data-ui="raster"] .raster-kpi-cell:nth-child(even) {
-    border-right: 0;
-  }
-  html[data-ui="raster"] .raster-kpi-cell:nth-child(n + 3) {
-    border-top: 1px solid var(--r-ink);
-  }
-}
-
-@media (min-width: 768px) {
-  html[data-ui="raster"] .raster-kpi-cell {
-    padding: 14px;
-  }
-  html[data-ui="raster"] .raster-kpi-cell:first-child {
-    padding-left: 0;
-  }
-  html[data-ui="raster"] .raster-kpi-cell:last-child {
-    border-right: 0;
-    padding-right: 0;
-  }
-}
-
-html[data-ui="raster"] .kpi-pixel-svg {
-  display: block;
-  height: 20px;
-  width: auto;
+html[data-ui="raster"] .poster-dot-caption {
+  font-size: clamp(17px, 1.55vw, 22px);
+  line-height: 1.3;
+  font-weight: 700;
+  letter-spacing: -0.015em;
   color: var(--r-ink);
+  text-align: right;
 }
 
-html[data-ui="raster"] .raster-kpi-label {
-  font-size: 12.5px;
-  color: rgba(10, 10, 10, 0.76);
-}
-
-/* Hero Copy & CTA Row */
-html[data-ui="raster"] .hero-center {
-  text-align: left;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 14px 32px;
-  align-items: end;
-  padding-top: 28px;
-  padding-bottom: 24px;
+html[data-ui="raster"] .poster-foot {
+  border-top: 1px solid var(--r-ink);
+  padding-top: clamp(20px, 2.8svh, 32px);
 }
 
 html[data-ui="raster"] .hero-title {
-  grid-column: 1;
-  margin: 0;
-  font-size: clamp(28px, 2.8vw, 44px);
-  font-weight: 700;
-  line-height: 1.12;
-  letter-spacing: -0.03em;
   color: var(--r-ink);
-}
-
-html[data-ui="raster"] .title-accent {
-  color: var(--r-paper);
-  background: var(--r-ink);
-  padding: 0 8px 2px;
-  box-shadow: none;
-  border: 0;
 }
 
 html[data-ui="raster"] .hero-desc {
-  grid-column: 1;
-  margin: 0;
-  max-width: 60ch;
-  font-size: 15.5px;
+  color: rgba(10, 10, 10, 0.8);
+}
+
+html[data-ui="raster"] .text-link-subtle {
+  border-bottom-color: rgba(10, 10, 10, 0.45);
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .text-link-subtle:hover,
+html[data-ui="raster"] .scroll-cue:hover {
+  color: var(--r-blue);
+  border-bottom-color: var(--r-blue);
+}
+
+html[data-ui="raster"] .scroll-cue {
   color: rgba(10, 10, 10, 0.78);
 }
 
-html[data-ui="raster"] .hero-cta {
-  grid-column: 2;
-  grid-row: 1 / span 2;
-  margin: 0;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-html[data-ui="raster"] .room-actions {
-  border: 2px solid var(--r-ink);
-  background: var(--r-paper);
-  box-shadow: none;
-}
-
-html[data-ui="raster"] .room-actions a {
-  height: 44px;
-  color: var(--r-ink);
-  background: var(--r-paper);
-  font-weight: 700;
-}
-
-html[data-ui="raster"] .room-actions a:first-child {
-  background: var(--r-paper);
-  border-right: 1px solid var(--r-ink);
-}
-
-html[data-ui="raster"] .room-actions a:hover {
+/* ==========================================================================
+   BAND 2 — PURE #0A0A0A INK FULL-BLEED CINEMA STAGE
+   ========================================================================== */
+html[data-ui="raster"] .stage-band {
   background: var(--r-ink);
+  color: var(--r-paper);
+  border-top: 2px solid var(--r-ink);
+}
+
+html[data-ui="raster"] .band-eyebrow--ink {
+  border-bottom-color: rgba(243, 172, 240, 0.28);
+  color: rgba(255, 255, 255, 0.58);
+}
+
+html[data-ui="raster"] .band-eyebrow--ink strong {
   color: var(--r-sodium);
 }
 
-@media (max-width: 1024px) {
-  html[data-ui="raster"] .hero-center {
-    grid-template-columns: 1fr;
-    gap: 14px;
-  }
-  html[data-ui="raster"] .hero-cta {
-    grid-column: 1;
-    grid-row: auto;
-    justify-content: flex-start;
-  }
+html[data-ui="raster"] .stage-tabs {
+  border-color: rgba(243, 172, 240, 0.34);
+  background: var(--r-ink);
 }
 
-/* ==========================================================================
-   INTERACTIVE NLE WORKBENCH SHOWCASE (Ink Cinema Frame #0A0A0A)
-   ========================================================================== */
-html[data-ui="raster"] .workbench-shell {
+html[data-ui="raster"] .stage-tab {
   background: var(--r-ink);
-  border: 2px solid var(--r-ink);
-  box-shadow: none;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+html[data-ui="raster"] .stage-tab + .stage-tab {
+  border-left-color: rgba(243, 172, 240, 0.34);
+}
+
+html[data-ui="raster"] .stage-tab:hover {
+  background: rgba(243, 172, 240, 0.08);
   color: var(--r-paper);
 }
 
-html[data-ui="raster"] .px-window-bar {
-  background: var(--r-ink-elev);
-  border-bottom: 1px solid rgba(243, 172, 240, 0.34);
-  color: var(--r-sodium);
+html[data-ui="raster"] .stage-tab.is-active {
+  background: var(--r-sodium);
+  color: var(--r-ink);
 }
 
-html[data-ui="raster"] .px-window-bar::after {
-  display: none;
-}
-
-html[data-ui="raster"] .px-gem {
-  border: 0;
-  width: 10px;
-  height: 10px;
-}
-
-html[data-ui="raster"] .px-gem--pink { background: var(--r-pink); }
-html[data-ui="raster"] .px-gem--gold { background: var(--r-lavender); }
-html[data-ui="raster"] .px-gem--mint { background: var(--r-mint); }
-
-html[data-ui="raster"] .px-window-label {
-  color: var(--r-sodium);
-  letter-spacing: 0.06em;
-}
-
-html[data-ui="raster"] .px-window-bars span:nth-child(1) { background: var(--r-pink); }
-html[data-ui="raster"] .px-window-bars span:nth-child(2) { background: var(--r-green); }
-html[data-ui="raster"] .px-window-bars span:nth-child(3) { background: var(--r-lavender); }
-html[data-ui="raster"] .px-window-bars span:nth-child(4) { background: var(--r-blue); }
-
-html[data-ui="raster"] .workbench-stage {
+html[data-ui="raster"] .workbench-shell {
   background: var(--r-ink);
+  border-color: rgba(243, 172, 240, 0.34);
+  box-shadow: none;
+}
+
+html[data-ui="raster"] .stage-bar {
+  background: var(--r-ink-elev);
+  border-bottom-color: rgba(243, 172, 240, 0.34);
+  color: var(--r-sodium);
 }
 
 html[data-ui="raster"] .player-column {
-  border-right: 1px solid rgba(243, 172, 240, 0.34);
+  border-right-color: rgba(243, 172, 240, 0.34);
 }
 
-html[data-ui="raster"] .player-stage {
-  background: #050507;
-}
-
-html[data-ui="raster"] .drop-veil {
-  background: rgba(35, 112, 232, 0.9);
-  border: 2px solid var(--r-sodium);
-  color: var(--r-paper);
-}
-
-html[data-ui="raster"] .player-dock {
+html[data-ui="raster"] .workflow-strip {
+  border-color: rgba(243, 172, 240, 0.34);
   background: var(--r-ink-elev);
-  border-top: 1px solid rgba(255, 255, 255, 0.14);
 }
 
-html[data-ui="raster"] .dock-btn {
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  background: var(--r-ink);
-  color: var(--r-paper);
-  box-shadow: none;
-  font-weight: 600;
+html[data-ui="raster"] .workflow-cell + .workflow-cell {
+  border-left-color: rgba(243, 172, 240, 0.24);
 }
 
-html[data-ui="raster"] .dock-btn:hover {
-  border-color: var(--r-sodium);
+html[data-ui="raster"] .workflow-idx {
   color: var(--r-sodium);
-  background: var(--r-ink);
-  transform: none;
-  box-shadow: none;
-}
-
-html[data-ui="raster"] .dock-btn--ink {
-  background: var(--r-sodium);
-  color: var(--r-ink);
-  border-color: var(--r-sodium);
-}
-
-html[data-ui="raster"] .dock-btn--ink:hover {
-  background: var(--r-blue);
-  color: var(--r-paper);
-  border-color: var(--r-blue);
-}
-
-html[data-ui="raster"] .dock-btn--sky {
-  background: transparent;
-  color: var(--r-sodium);
-  border-color: var(--r-sodium);
-}
-
-html[data-ui="raster"] .dock-btn--sky:hover {
-  background: var(--r-sodium);
-  color: var(--r-ink);
-}
-
-html[data-ui="raster"] .dock-timecode {
-  color: var(--r-sodium);
-}
-
-html[data-ui="raster"] .dock-filename {
-  color: rgba(255, 255, 255, 0.68);
-}
-
-/* Inspector Sidebar inside Showcase */
-html[data-ui="raster"] .inspector-column {
-  background: var(--r-ink-elev);
-  color: var(--r-paper);
-}
-
-html[data-ui="raster"] .inspector-title {
-  color: var(--r-sodium);
-  font-weight: 700;
-}
-
-html[data-ui="raster"] .inspector-count {
-  background: var(--r-ink);
-  border: 1px solid rgba(243, 172, 240, 0.45);
-  color: var(--r-sodium);
-  box-shadow: none;
-}
-
-html[data-ui="raster"] .inspector-note,
-html[data-ui="raster"] .inspector-hint {
-  color: rgba(255, 255, 255, 0.68);
-}
-
-html[data-ui="raster"] .hud-clip-item {
-  background: var(--r-ink);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  box-shadow: none;
-}
-
-html[data-ui="raster"] .hud-clip-item:hover {
-  border-color: var(--r-sodium);
-  background: rgba(243, 172, 240, 0.08);
-  transform: none;
-  box-shadow: none;
-}
-
-html[data-ui="raster"] .hud-clip-item.is-playing {
-  background: rgba(35, 112, 232, 0.25);
-  border-color: var(--r-blue);
-  box-shadow: none;
-}
-
-html[data-ui="raster"] .hud-clip-title {
-  color: var(--r-paper);
-}
-
-html[data-ui="raster"] .hud-clip-item.is-playing .hud-clip-title::before {
-  background: var(--r-sodium);
-}
-
-html[data-ui="raster"] .hud-clip-sub {
-  color: rgba(255, 255, 255, 0.68);
-}
-
-html[data-ui="raster"] .hud-clip-tag {
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  background: transparent;
-  color: rgba(255, 255, 255, 0.72);
-  box-shadow: none;
-}
-
-html[data-ui="raster"] .hud-clip-tag--keep {
-  background: var(--r-mint);
-  border-color: var(--r-mint);
-  color: var(--r-ink);
-}
-
-html[data-ui="raster"] .inspector-column .primary-btn {
-  background: var(--r-sodium);
-  color: var(--r-ink);
-  border-color: var(--r-sodium);
-}
-
-html[data-ui="raster"] .inspector-column .primary-btn:hover {
-  color: var(--r-paper);
-  border-color: var(--r-blue);
-}
-
-html[data-ui="raster"] .media-facts {
-  background: var(--r-ink);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-}
-
-html[data-ui="raster"] .media-facts > div {
-  border-bottom-color: rgba(255, 255, 255, 0.12);
-}
-
-html[data-ui="raster"] .media-facts dt {
-  color: rgba(255, 255, 255, 0.62);
-}
-
-html[data-ui="raster"] .media-facts dd {
-  color: var(--r-paper);
-}
-
-html[data-ui="raster"] .text-link {
-  color: var(--r-sodium);
-}
-
-/* Timeline Bar inside Showcase */
-html[data-ui="raster"] .timeline-panel {
-  background: var(--r-ink);
-  border-top: 1px solid rgba(243, 172, 240, 0.34);
-}
-
-html[data-ui="raster"] .timeline-label {
-  color: var(--r-paper);
-}
-
-html[data-ui="raster"] .legend-item,
-html[data-ui="raster"] .timeline-hint {
-  color: rgba(255, 255, 255, 0.68);
-}
-
-html[data-ui="raster"] .swatch--gunshot { background: var(--r-coral); }
-html[data-ui="raster"] .swatch--select { background: var(--r-blue); }
-html[data-ui="raster"] .swatch--wave { background: rgba(255, 255, 255, 0.45); }
-
-html[data-ui="raster"] .game-reel-viewport {
-  background: #050507;
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  box-shadow: none;
-}
-
-html[data-ui="raster"] .game-reel-playhead {
-  background: var(--r-sodium);
-}
-
-html[data-ui="raster"] .game-reel-playhead::before {
-  background: var(--r-sodium);
-  border-color: var(--r-ink);
-}
-
-html[data-ui="raster"] .reel-ruler {
-  background: var(--r-ink-elev);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
-}
-
-html[data-ui="raster"] .reel-tick {
-  color: rgba(255, 255, 255, 0.68);
-  border-left-color: rgba(255, 255, 255, 0.22);
-}
-
-html[data-ui="raster"] .reel-candidate-block {
-  background: rgba(35, 112, 232, 0.26);
-  border: 1px solid var(--r-blue);
-}
-
-html[data-ui="raster"] .reel-candidate-block.is-active {
-  background: rgba(243, 172, 240, 0.24);
-  border-color: var(--r-sodium);
-}
-
-html[data-ui="raster"] .reel-candidate-block.is-excluded {
-  background: rgba(255, 255, 255, 0.08);
-  border-color: rgba(255, 255, 255, 0.35);
-}
-
-html[data-ui="raster"] .reel-bar {
-  background: rgba(255, 255, 255, 0.36);
-}
-
-html[data-ui="raster"] .reel-bar.is-mid {
-  background: var(--r-lavender);
-}
-
-html[data-ui="raster"] .reel-bar.is-hot {
-  background: var(--r-coral);
 }
 
 /* ==========================================================================
-   WALKTHROUGH SECTION (Paper Surface #FFFFFF)
+   BAND 3 — PURE #FFFFFF PAPER WORKFLOW & LEDGER
    ========================================================================== */
-html[data-ui="raster"] #walkthrough {
+html[data-ui="raster"] .workflow-band {
   background: var(--r-paper);
   color: var(--r-ink);
   border-top: 2px solid var(--r-ink);
-  padding: 64px 0;
 }
 
-html[data-ui="raster"] .section-title {
-  font-size: clamp(24px, 2.2vw, 34px);
-  font-weight: 700;
-  letter-spacing: -0.025em;
-}
-
-html[data-ui="raster"] .section-sub {
+html[data-ui="raster"] .band-eyebrow--paper,
+html[data-ui="raster"] .band-eyebrow--sodium {
+  border-bottom-color: var(--r-ink);
   color: rgba(10, 10, 10, 0.72);
 }
 
-html[data-ui="raster"] .walkthrough-media {
-  border: 2px solid var(--r-ink);
-  box-shadow: none;
-  background: var(--r-ink);
-}
-
-html[data-ui="raster"] .walkthrough-steps {
-  border: 2px solid var(--r-ink);
-  background: var(--r-paper);
-  box-shadow: none;
-}
-
-html[data-ui="raster"] .walk-step {
-  border-bottom: 1px solid var(--r-ink);
-  background: var(--r-paper);
+html[data-ui="raster"] .band-eyebrow--paper strong,
+html[data-ui="raster"] .band-eyebrow--sodium strong {
   color: var(--r-ink);
 }
 
+html[data-ui="raster"] .section-lead,
+html[data-ui="raster"] .pipe-desc,
+html[data-ui="raster"] .ledger-item p {
+  color: rgba(10, 10, 10, 0.72);
+}
+
+html[data-ui="raster"] .pipeline-grid,
+html[data-ui="raster"] .spec-ruler,
+html[data-ui="raster"] .ledger-grid,
+html[data-ui="raster"] .ledger-head,
+html[data-ui="raster"] .pipe-node + .pipe-node,
+html[data-ui="raster"] .spec-cell + .spec-cell,
+html[data-ui="raster"] .ledger-col + .ledger-col {
+  border-color: var(--r-ink);
+}
+
+html[data-ui="raster"] .pipe-node--boundary {
+  background: var(--r-paper-muted);
+  border-left-color: var(--r-ink);
+}
+
+html[data-ui="raster"] .pipe-tag {
+  background: var(--r-ink);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .pipe-node--boundary .pipe-tag {
+  background: var(--r-blue);
+  color: var(--r-paper);
+}
+
+html[data-ui="raster"] .pipe-arrow,
+html[data-ui="raster"] .ledger-head span,
+html[data-ui="raster"] .ledger-num {
+  color: rgba(10, 10, 10, 0.52);
+}
+
+html[data-ui="raster"] .spec-px-svg,
+html[data-ui="raster"] .closing-px-svg {
+  color: var(--r-ink);
+}
+
+html[data-ui="raster"] .spec-label {
+  color: rgba(10, 10, 10, 0.84);
+}
+
+html[data-ui="raster"] .ledger-item {
+  border-bottom-color: rgba(10, 10, 10, 0.16);
+}
+
+/* ==========================================================================
+   BAND 4 — #F3ACF0 SODIUM WALKTHROUGH, COMPARE & CLOSING
+   ========================================================================== */
+html[data-ui="raster"] .closing-band {
+  background: var(--r-sodium);
+  color: var(--r-ink);
+  border-top: 2px solid var(--r-ink);
+}
+
+html[data-ui="raster"] .walkthrough-media {
+  background: var(--r-ink);
+  border: 2px solid var(--r-ink);
+}
+
+html[data-ui="raster"] .walkthrough-steps,
+html[data-ui="raster"] .walk-step,
+html[data-ui="raster"] .compare-table,
+html[data-ui="raster"] .compare-row,
+html[data-ui="raster"] .compare-cell + .compare-cell,
+html[data-ui="raster"] .closing-bar {
+  border-color: var(--r-ink);
+}
+
 html[data-ui="raster"] .walk-step:hover {
-  background: rgba(10, 10, 10, 0.05);
+  background: rgba(10, 10, 10, 0.06);
 }
 
 html[data-ui="raster"] .walk-step.is-active {
@@ -792,220 +472,34 @@ html[data-ui="raster"] .walk-step.is-active {
   color: var(--r-paper);
 }
 
-html[data-ui="raster"] .walk-step.is-active .walk-step-index {
+html[data-ui="raster"] .walk-step.is-active .walk-step-top {
   color: var(--r-sodium);
 }
 
-html[data-ui="raster"] .walk-step.is-active .walk-step-index::before {
-  background: var(--r-sodium);
-}
-
-html[data-ui="raster"] .walk-step.is-active .walk-step-time {
-  background: var(--r-sodium);
-  color: var(--r-ink);
-  border-color: var(--r-sodium);
-}
-
-html[data-ui="raster"] .walk-step.is-active h3 {
-  color: var(--r-paper);
-}
-
-html[data-ui="raster"] .walk-step.is-active p {
-  color: rgba(255, 255, 255, 0.76);
-}
-
-/* ==========================================================================
-   LOCAL VS CLOUD COMPARISON (Ink Dark Section #0A0A0A)
-   ========================================================================== */
-html[data-ui="raster"] #compare {
-  background: var(--r-ink);
-  color: var(--r-paper);
-  border-top: 2px solid var(--r-ink);
-  padding: 64px 0;
-}
-
-html[data-ui="raster"] #compare::before {
-  display: none;
-}
-
-html[data-ui="raster"] #compare .section-title {
-  color: var(--r-sodium);
-}
-
-html[data-ui="raster"] #compare .section-sub {
-  color: rgba(255, 255, 255, 0.72);
-}
-
-html[data-ui="raster"] .compare-col {
-  box-shadow: none;
-}
-
-html[data-ui="raster"] .compare-col--cloud {
-  background: var(--r-ink-elev);
-  border: 1px solid rgba(255, 255, 255, 0.22);
-  color: rgba(255, 255, 255, 0.78);
-}
-
-html[data-ui="raster"] .compare-col--cloud h3 {
-  color: rgba(255, 255, 255, 0.72);
-  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
-  padding-bottom: 12px;
-}
-
-html[data-ui="raster"] .compare-col--cloud .compare-list {
-  color: rgba(255, 255, 255, 0.68);
-}
-
-html[data-ui="raster"] .compare-col--local {
-  background: var(--r-ink-panel);
-  border: 2px solid var(--r-sodium);
-  color: var(--r-paper);
-}
-
-html[data-ui="raster"] .compare-col--local h3 {
-  color: var(--r-sodium);
-  border-bottom: 1px solid rgba(243, 172, 240, 0.34);
-  padding-bottom: 12px;
-}
-
-html[data-ui="raster"] .compare-col--local .compare-list {
-  color: rgba(255, 255, 255, 0.86);
-}
-
-html[data-ui="raster"] .compare-col--local .compare-list strong {
-  color: var(--r-paper);
-}
-
-html[data-ui="raster"] .cmp-icon--accent {
-  color: var(--r-mint);
-}
-
-html[data-ui="raster"] .cmp-icon--muted {
-  color: rgba(255, 255, 255, 0.42);
-}
-
-/* ==========================================================================
-   CORE CAPABILITIES (Sodium Ground + 4-Color Solid Brutalist Cards)
-   ========================================================================== */
-html[data-ui="raster"] #features {
-  background: var(--r-sodium);
-  color: var(--r-ink);
-  border-top: 2px solid var(--r-ink);
-  padding: 64px 0;
-}
-
-html[data-ui="raster"] .features-grid {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
-  border: 0;
+html[data-ui="raster"] .compare-table {
   background: transparent;
-  box-shadow: none;
 }
 
-@media (max-width: 1100px) {
-  html[data-ui="raster"] .features-grid {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
+html[data-ui="raster"] .compare-row--head {
+  background: var(--r-ink);
+  color: var(--r-sodium);
 }
 
-@media (max-width: 640px) {
-  html[data-ui="raster"] .features-grid {
-    grid-template-columns: 1fr;
-  }
+html[data-ui="raster"] .compare-row--head .compare-cell + .compare-cell {
+  border-left-color: rgba(243, 172, 240, 0.34);
 }
 
-html[data-ui="raster"] .feature-item {
-  border: 2px solid var(--r-ink) !important;
-  padding: 20px;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
+html[data-ui="raster"] .compare-cloud {
+  color: rgba(10, 10, 10, 0.68);
+}
+
+html[data-ui="raster"] .compare-local {
   color: var(--r-ink);
-  min-height: 230px;
-}
-
-html[data-ui="raster"] .feature-item:nth-child(1) { background: var(--r-pink); }
-html[data-ui="raster"] .feature-item:nth-child(2) { background: var(--r-green); }
-html[data-ui="raster"] .feature-item:nth-child(3) { background: var(--r-lavender); }
-html[data-ui="raster"] .feature-item:nth-child(4) { background: var(--r-blue); color: var(--r-paper); }
-
-html[data-ui="raster"] .feature-icon {
-  background: var(--r-ink) !important;
-  color: var(--r-sodium) !important;
-  border: 0;
-  box-shadow: none;
-  width: 36px;
-  height: 36px;
-}
-
-html[data-ui="raster"] .feature-item:nth-child(4) .feature-icon {
-  background: var(--r-paper) !important;
-  color: var(--r-ink) !important;
-}
-
-html[data-ui="raster"] .feature-item h3 {
-  font-size: 17px;
-  font-weight: 700;
-  color: inherit;
-  margin: 0;
-}
-
-html[data-ui="raster"] .feature-item p {
-  font-size: 13.5px;
-  line-height: 1.55;
-  color: inherit;
-  opacity: 0.92;
-  margin: 0;
-}
-
-html[data-ui="raster"] .raster-feature-foot {
-  margin-top: auto;
-  padding-top: 10px;
-  border-top: 1px solid currentColor;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  font-size: 11.5px;
-  font-weight: 700;
 }
 
 /* ==========================================================================
-   CLOSING CTA & FOOTER (Ink #0A0A0A)
+   FOOTER — #0A0A0A INK
    ========================================================================== */
-html[data-ui="raster"] .cta-section {
-  background: var(--r-sodium);
-  padding: 0 0 64px;
-}
-
-html[data-ui="raster"] .cta-box {
-  background: var(--r-ink);
-  color: var(--r-paper);
-  border: 2px solid var(--r-ink);
-  box-shadow: none;
-  padding: 44px 32px;
-}
-
-html[data-ui="raster"] .cta-box h2 {
-  color: var(--r-sodium);
-  font-size: clamp(24px, 2.4vw, 34px);
-}
-
-html[data-ui="raster"] .cta-box p {
-  color: rgba(255, 255, 255, 0.78);
-}
-
-html[data-ui="raster"] .cta-box .primary-btn {
-  background: var(--r-sodium);
-  color: var(--r-ink);
-  border-color: var(--r-sodium);
-}
-
-html[data-ui="raster"] .cta-box .primary-btn:hover {
-  color: var(--r-paper);
-  border-color: var(--r-blue);
-}
-
 html[data-ui="raster"] .site-footer {
   background: var(--r-ink);
   color: rgba(255, 255, 255, 0.72);
@@ -1014,14 +508,38 @@ html[data-ui="raster"] .site-footer {
 
 html[data-ui="raster"] .footer-brand strong {
   color: var(--r-sodium);
-  font-family: var(--r-font-mono);
 }
 
-html[data-ui="raster"] .footer-links a {
+html[data-ui="raster"] .footer-links {
   color: var(--r-paper);
-  font-weight: 600;
 }
 
 html[data-ui="raster"] .footer-links a:hover {
   color: var(--r-sodium);
+}
+
+/* ==========================================================================
+   RESPONSIVE RASTER ADJUSTMENTS
+   ========================================================================== */
+@media (max-width: 960px) {
+  html[data-ui="raster"] .poster-dot-canvas {
+    height: auto;
+    aspect-ratio: 31 / 12;
+    min-height: 132px;
+  }
+
+  html[data-ui="raster"] .player-column {
+    border-right: 0;
+    border-bottom-color: rgba(243, 172, 240, 0.34);
+  }
+
+  html[data-ui="raster"] .stage-tab + .stage-tab {
+    border-left: 0;
+    border-top-color: rgba(243, 172, 240, 0.34);
+  }
+
+  html[data-ui="raster"] .workflow-cell + .workflow-cell {
+    border-left: 0;
+    border-top-color: rgba(243, 172, 240, 0.24);
+  }
 }

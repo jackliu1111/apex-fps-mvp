@@ -1,14 +1,11 @@
 /* Admission and the review workspace share the same paper, type and action colors. */
 body {min-height:100dvh; background:var(--bg)}
 .lobby .topbar {height:var(--header)}
-.lobby .back {color:var(--muted); gap:5px}
-.lobby .back:hover {color:var(--text)}
-.lobby .back .icon {width:16px}
 #entry {
   display:grid; grid-template-columns:minmax(0,1fr) clamp(340px,29vw,400px);
-  width:min(86vw,1260px); margin:auto; gap:clamp(50px,7vw,112px);
+  width:min(86vw,1260px); margin:auto; gap:clamp(42px,6vw,96px);
   min-height:calc(100svh - var(--header)); align-items:center;
-  padding:34px 0 clamp(52px,10vh,116px);
+  padding:20px 0 clamp(28px,5vh,56px);
 }
 .cover {min-width:0; width:min(100%,82vh); justify-self:center}
 .cover-copy h1 {

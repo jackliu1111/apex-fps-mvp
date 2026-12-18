@@ -839,10 +839,10 @@ test('onRowTransition fires after rows are mounted in listContainer for added an
   ]);
 });
 
-test('i18n dictionary uses ADR 0010 Clip/选片 nav and Recording Library/录像库 heading with zero forbidden 分析队列 copy', () => {
-  assert.equal(translations.zh.nav_analysis, '选片');
+test('i18n dictionary uses unified Local Clip/本地选片 nav and Recording Library/录像库 heading with zero forbidden 分析队列 copy', () => {
+  assert.equal(translations.zh.nav_analysis, '本地选片');
   assert.equal(translations.zh.page_heading, '录像库');
-  assert.equal(translations.en.nav_analysis, 'Clip');
+  assert.equal(translations.en.nav_analysis, 'Local Clip');
   assert.equal(translations.en.page_heading, 'Recording Library');
   for (const [lang, dict] of Object.entries(translations)) {
     for (const [key, value] of Object.entries(dict)) {

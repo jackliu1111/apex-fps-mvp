@@ -32,3 +32,27 @@ test("landing.html wires raster stylesheet, module, mode toggle, and pixel mount
   assert.match(html, /id="landing-hero-canvas"/);
   assert.match(html, /id="trail-canvas"/);
 });
+
+test("landing.html uses unified navigation, dual-mode stage, and strict CSP", async () => {
+  const html = await readFile(new URL("../landing.html", import.meta.url), "utf8");
+  // Unified Route-A navigation
+  assert.match(html, /aria-current="page"[^>]*data-i18n="nav_home"/);
+  assert.match(html, /href="index\.html"[^>]*data-i18n="nav_clip"/);
+  assert.match(html, /data-room-link="create"[^>]*data-i18n="nav_room"/);
+  assert.match(html, /href="model-lab\.html"[^>]*data-i18n="nav_lab"/);
+
+  // Dual interactive stage + local video preview + walkthrough
+  assert.match(html, /id="tab-clip"/);
+  assert.match(html, /id="tab-room"/);
+  assert.match(html, /id="local-video-input"/);
+  assert.match(html, /id="room-laser-btn"/);
+  assert.match(html, /id="walkthrough-video"/);
+
+  // Strict CSP: zero inline style attributes or style tags
+  assert.doesNotMatch(html, /\sstyle="/i);
+  assert.doesNotMatch(html, /<style[\s>]/i);
+
+  // Clean player-facing copy without internal codename or hint clutter
+  assert.doesNotMatch(html, /RASTER\/27/);
+  assert.doesNotMatch(html, /悬停微散/);
+});

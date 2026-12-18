@@ -93,7 +93,7 @@ function resetRoomUI() {
   entry.classList.remove("outgoing");
   entry.getAnimations().forEach(animation => animation.cancel());
   room.hidden = byId("crew").hidden = true;
-  byId("back").hidden = false;
+  byId("portal").hidden = byId("back").hidden = false;
   for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   byId("invite").value = byId("sharePass").value = "";
   byId("pass").value = byId("key").value = "";
@@ -151,7 +151,7 @@ function enterRoom() {
       entry.hidden = true;
       entry.classList.remove("outgoing");
       document.body.classList.remove("lobby");
-      byId("home").hidden = byId("back").hidden = true;
+      byId("home").hidden = byId("portal").hidden = byId("back").hidden = true;
       byId("crew").hidden = room.hidden = false;
       rasterTheme.syncSurface(true);
       window.scrollTo(0, 0);
@@ -170,7 +170,7 @@ function enterRoom() {
     };
   } else entry.hidden = true;
   document.body.classList.remove("lobby");
-  byId("home").hidden = byId("back").hidden = true;
+  byId("home").hidden = byId("portal").hidden = byId("back").hidden = true;
   byId("crew").hidden = room.hidden = false;
   rasterTheme.syncSurface(true);
   window.scrollTo(0, 0);
