@@ -101,7 +101,56 @@ test("changing the focus cancels old requests and a late member asks only for lo
   await pipeline.close();
 });
 
-test("quota eviction removes the oldest inactive cache and waits for selection before downloading it again", {timeout: 3000}, async () => {
+test("quota pressure defers new downloads without revoking ready files before or after relay cleanup", {timeout: 3000}, async t => {
+  const old = {id: "old", size: 1, chunkSize: 1, ready: [true]};
+  const purged = {...old, id: "purged", cloudPurged: true, ready: [false]};
+  const next = {...old, id: "next"};
+  const removed = [], progress = [], errors = [];
+  const blocked = Promise.withResolvers();
+  const done = Promise.withResolvers();
+  const pipeline = createDownloadPipeline({
+    store: {
+      async open(clip) {
+        return {
+          ready: [clip !== next],
+          allocated: clip !== next,
+          prepare() {
+            if (!removed.length) throw new DOMException("full", "QuotaExceededError");
+          },
+          async write() {},
+          async file() { return new Blob(["x"]); },
+          async close() {},
+        };
+      },
+      async remove(id) { removed.push(id); },
+    },
+    async fetchChunk() { return new Response("x").body; },
+    onFile(id) { if (id === next.id) done.resolve(); },
+    onProgress(id, fraction, deferred) {
+      progress.push([id, fraction, !!deferred]);
+      if (id === next.id && deferred) blocked.resolve();
+    },
+    onError(id, error) { errors.push([id, error.message]); },
+  });
+  t.after(() => pipeline.close());
+  const selection = {active: "", focus: next.id};
+  pipeline.update([purged, old, next], new Set(), selection);
+  await Promise.race([blocked.promise, done.promise]);
+  assert.deepEqual(removed, []);
+  assert.deepEqual(progress.filter(([id]) => id !== next.id), [["purged", 1, false], ["old", 1, false]]);
+  assert.equal(errors[0][0], next.id);
+  assert.match(errors[0][1], /空间不足/);
+  // Deferral releases the background lease. Removing a clip should resume
+  // the queued download even though it no longer holds the lease.
+  pipeline.update([purged, next], new Set(), {active: "", focus: ""});
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(removed, ["old"]);
+  assert.deepEqual(progress.at(-1), [next.id, 0, false]);
+  pipeline.update([purged, next], new Set(), selection);
+  await done.promise;
+});
+
+test("quota eviction removes the oldest inactive incomplete cache and waits for selection before downloading it again", {timeout: 3000}, async () => {
   const removed = [];
   const evicted = [];
   const requested = [];
@@ -110,14 +159,11 @@ test("quota eviction removes the oldest inactive cache and waits for selection b
   let restoreOld;
   const oldRestored = new Promise(resolve => { restoreOld = resolve; });
   let restored = false;
-  let loaded = 0;
-  let loadInitial;
-  const initialDone = new Promise(resolve => { loadInitial = resolve; });
   const store = {
     async open(clip) {
       const present = clip.id !== "target" && !removed.includes(clip.id);
       return {
-        ready: [present],
+        ready: [false],
         allocated: present,
         cachedAt: {protected: 1, oldest: 2, newer: 3}[clip.id],
         async write() {
@@ -139,7 +185,6 @@ test("quota eviction removes the oldest inactive cache and waits for selection b
     },
     onProgress() {},
     onFile(id) {
-      if (++loaded === 3) loadInitial();
       if (id === "target") completeTarget();
       if (id === "oldest" && restored) restoreOld();
     },
@@ -150,7 +195,7 @@ test("quota eviction removes the oldest inactive cache and waits for selection b
     id, size: 1, chunkSize: 1, ready: [true],
   }));
   pipeline.update(clips, new Set(), {focus: "", active: "protected"});
-  await initialDone;
+  await new Promise(resolve => setImmediate(resolve));
   pipeline.update(clips, new Set(), {focus: "target", active: "protected"});
   await targetDone;
   assert.deepEqual(removed, ["oldest"]);
@@ -165,7 +210,7 @@ test("quota eviction removes the oldest inactive cache and waits for selection b
   await pipeline.close();
 });
 
-test("a quota error when opening storage evicts inactive media and retries the cache open", async () => {
+test("a quota error when opening storage evicts incomplete inactive media and retries the cache open", async () => {
   const old = {id: "old", size: 2, chunkSize: 2, ready: [true]};
   const active = {id: "active", size: 2, chunkSize: 2, ready: [true]};
   const events = [];
@@ -180,7 +225,8 @@ test("a quota error when opening storage evicts inactive media and retries the c
           throw new DOMException("full", "QuotaExceededError");
         }
         return {
-          ready: clip.id === old.id ? [true] : [],
+          ready: [false],
+          allocated: clip.id === old.id,
           async write(_index, stream) { await new Response(stream).arrayBuffer(); },
           async file() { return new Blob(["ok"]); },
           async close() {},
@@ -199,8 +245,8 @@ test("a quota error when opening storage evicts inactive media and retries the c
     onProgress() {},
     onError(_id, error) { assert.fail(error); },
   });
-  pipeline.update([old], new Set(), {active: old.id, focus: old.id});
-  await complete.get(old.id).promise;
+  pipeline.update([old], new Set(), {active: old.id, focus: ""});
+  await new Promise(resolve => setImmediate(resolve));
   pipeline.update([old, active], new Set(), {active: active.id, focus: active.id});
   assert.equal(await (await complete.get(active.id).promise).text(), "ok");
   assert.deepEqual(events, [
@@ -223,7 +269,8 @@ test("concurrent cache discovery wakes a quota-blocked active clip", {timeout: 3
         if (clip.id === old.id) await discoverOld.promise;
         else if (removed.length === 0) throw new DOMException("full", "QuotaExceededError");
         return {
-          ready: clip.id === old.id ? [true] : [],
+          ready: [false],
+          allocated: clip.id === old.id,
           async write(_index, stream) { await new Response(stream).arrayBuffer(); },
           async file() { return new Blob(["ok"]); },
           async close() {},
@@ -346,4 +393,50 @@ test("a waiting primary upload does not block another sender's ready chunks", as
   await new Promise(resolve => setImmediate(resolve));
   await pipeline.close();
   assert.deepEqual(fetched.sort(), ["a","b"]);
+});
+
+test("quota recovery rechecks a candidate that finished while the previous removal failed", {timeout: 3000}, async t => {
+  const removing = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  const attempts = [];
+  const settled = Promise.withResolvers();
+  const pipeline = createDownloadPipeline({
+    store: {
+      async open({id}) {
+        return {
+          ready: [false], allocated: id !== "target", cachedAt: id === "old" ? 1 : 2,
+          prepare() {
+            if (id === "target" && attempts.length < 2) throw new DOMException("full", "QuotaExceededError");
+          },
+          async write() {},
+          async file() { return new Blob(["x"]); },
+          async close() {},
+        };
+      },
+      async remove(id) {
+        attempts.push(id);
+        if (id === "old") {
+          removing.resolve();
+          await finished.promise;
+          await new Promise(resolve => setImmediate(resolve));
+          throw new Error("remove failed");
+        }
+      },
+    },
+    async fetchChunk({id}) {
+      if (id === "pending") await removing.promise;
+      return new Response("x").body;
+    },
+    onFile(id) {
+      if (id === "pending") finished.resolve();
+      if (id === "target") settled.resolve();
+    },
+    onProgress(id, _, deferred) { if (id === "target" && deferred) settled.resolve(); },
+    onError() {},
+  });
+  t.after(() => pipeline.close());
+  const clips = ["old", "pending", "target"].map(id => ({id, size: 1, chunkSize: 1, ready: [true]}));
+  pipeline.update(clips, new Set(), {active: "target", focus: "target", parallel: ["pending"]});
+  await settled.promise;
+  assert.deepEqual(attempts, ["old"]);
 });

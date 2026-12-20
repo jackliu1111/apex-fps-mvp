@@ -6,9 +6,10 @@ async function directoryOperation(action) {
   catch (error) { if (error.name !== 'AbortError') error.needsDestination = true; throw error; }
 }
 
-async function newOutputFile(directory, proposedName) {
+async function newOutputFile(directory, proposedName, versioned) {
   for (let attempt = 0; attempt < 100; attempt++) {
-    const name = attempt ? proposedName.replace(/(\.[^.]+)$/, `-${attempt}$1`) : proposedName;
+    const suffix = versioned ? `__v${String(attempt + 1).padStart(2, '0')}` : `-${attempt}`;
+    const name = attempt ? proposedName.replace(/(\.[^.]+)$/, suffix + '$1') : proposedName;
     try { await directory.getFileHandle(name); continue; }
     catch (error) { if (error.name !== 'NotFoundError') throw error; }
     const handle = await directory.getFileHandle(name, { create: true });
@@ -18,7 +19,7 @@ async function newOutputFile(directory, proposedName) {
 }
 
 /** Each conversion owns its input/encoder; cancelling export cannot cancel analysis or preview. */
-export function createBrowserConverter({ MB, makeId = () => crypto.randomUUID(), maxBufferedBytes = MAX_EXPORT_BUFFER_BYTES, onOutputFileCreated = () => {} }) {
+export function createBrowserConverter({ MB, outputName, makeId = () => crypto.randomUUID(), maxBufferedBytes = MAX_EXPORT_BUFFER_BYTES, onOutputFileCreated = () => {} }) {
   if (!Number.isFinite(maxBufferedBytes) || maxBufferedBytes < 1) throw new Error('写入缓冲预算无效');
   const bufferLimit = Math.floor(Math.min(maxBufferedBytes, MAX_EXPORT_BUFFER_BYTES));
   return async function convert({ batch, clip, source, index = 0, signal = new AbortController().signal,
@@ -27,7 +28,7 @@ export function createBrowserConverter({ MB, makeId = () => crypto.randomUUID(),
     if (!source?.file) throw new Error('原录像暂不可用，请重新关联');
     if (!source.directoryHandle) throw new Error('请先选择输出目录');
     const format = exportSettings(batch.output).format;
-    let name = `${source.file.name.replace(/\.[^.]+$/, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100)}-${String(index + 1).padStart(2, '0')}-${makeId()}.${format}`;
+    let name = outputName?.({ clip, index, format }) ?? `${source.file.name.replace(/\.[^.]+$/, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100)}-${String(index + 1).padStart(2, '0')}-${makeId()}.${format}`;
     const readSource = createMediaReadSource({ MB, file: source.file, priority: 'export' });
     const input = new MB.Input({ source: readSource, formats: MB.ALL_FORMATS });
     let conversion, cancelWork, closeWork, primaryError, streamError, abortListener, diskFile, diskWriter, diskClosed = false, writtenBytes = 0, pendingBytes = 0;
@@ -37,7 +38,7 @@ export function createBrowserConverter({ MB, makeId = () => crypto.randomUUID(),
       const audio = batch.audio?.trackId !== undefined ? tracks.find((track) => track.id === batch.audio.trackId)
         : Number.isInteger(batch.audio?.trackIndex) ? tracks[batch.audio.trackIndex] : await input.getPrimaryAudioTrack();
       if (!video || !audio) throw new Error('提交时指定的声画轨不可用');
-      diskFile = await directoryOperation(() => newOutputFile(source.directoryHandle, name)); name = diskFile.name;
+      diskFile = await directoryOperation(() => newOutputFile(source.directoryHandle, name, !!outputName)); name = diskFile.name;
       onOutputFileCreated(name);
       diskWriter = await directoryOperation(() => diskFile.handle.createWritable());
       const writable = new WritableStream({

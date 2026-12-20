@@ -1,3 +1,4 @@
+import {mountAutoCut} from "./auto-cut.mjs";
 import {arrival, formatBytes, percent, rateLabel} from "./clip-status.mjs";
 import {createPeerTransport} from "./peer-transport.mjs";
 import {downloadFocus, downloadRoute, mountNetwork} from "./transfer-network.mjs";
@@ -504,8 +505,33 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     add.style.setProperty("--checked", percent + "%");
   }
 
-  // The stage, top bar and drag target share one serial
-  // preflight queue. Another selection during hashing joins the same batch.
+  async function registerFile(file, {handle, signal, details, progress}) {
+    const check = () => {
+      signal?.throwIfAborted();
+      if (!connected || disposed) throw Error("请在房间重连后重试");
+    };
+    check();
+    const {metadata, warning} = await inspectVideo(file);
+    const fingerprint = await fingerprintVideo(file, bytes => { check(); progress?.(bytes); });
+    check();
+    const clip = await request(base, {
+      signal, method: "POST", headers: {...headers, "Content-Type": "application/json"},
+      body: JSON.stringify({...metadata, ...details, fingerprint, preferDirect: !!session.p2p}),
+    });
+    check();
+    if (handle) void saveFileHandle(session.room, clip.id, handle);
+    attachSource(clip.id, file);
+    return {clip, warning: warning ? file.name + " · 此视频可能需要软件解码，部分设备播放会卡顿" : ""};
+  }
+
+  const autoCut = mountAutoCut(send, async (artifact, details, signal) => {
+    const file = await artifact.fileHandle.getFile();
+    if (file.size !== artifact.size || file.lastModified !== artifact.lastModified) throw Error("本地成片已更改");
+    const {warning} = await registerFile(file, {handle: artifact.fileHandle, signal, details});
+    if (warning) showNotice(warning);
+  });
+
+  // Manual selections share one serial preflight queue.
   async function addFiles(files, isExample = false) {
     if (!connected || disposed || !files.length) return;
     pendingFiles.push(...files);
@@ -526,30 +552,21 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         showCheck(file, ++index);
         feedback.hidden = false;
         try {
-          const {metadata, warning} = await inspectVideo(file);
           let lastPercent = -1;
-          const fingerprint = await fingerprintVideo(file, bytes => {
-            if (disposed || !connected) throw new Error("复盘房连接已关闭");
-            const percent = Math.floor(bytes * 100 / file.size);
-            if (lastPercent === percent) return;
-            showCheck(file, index, percent);
-            lastPercent = percent;
+          const {clip, warning} = await registerFile(file, {
+            handle: pendingHandles.get(file),
+            progress(bytes) {
+              const percent = Math.floor(bytes * 100 / file.size);
+              if (lastPercent === percent) return;
+              showCheck(file, index, percent);
+              lastPercent = percent;
+            },
           });
-          if (disposed) return;
-          if (!connected) throw new Error("等待重连，请重新添加");
-          const clip = await request(base, {
-            method: "POST", headers: {...headers, "Content-Type": "application/json"},
-            body: JSON.stringify({...metadata, fingerprint, preferDirect: !!session.p2p}),
-          });
-          if (disposed) return;
-          const handle = pendingHandles.get(file);
-          if (handle) void saveFileHandle(session.room, clip.id, handle);
           if (isExample && index === 1) {
             session.exampleClip = clip.id;
             saveSession();
           }
-          attachSource(clip.id, file);
-          if (warning) messages.push(file.name + " · 此视频可能需要软件解码，部分设备播放会卡顿");
+          if (warning) messages.push(warning);
         } catch (error) {
           messages.push(file.name + " · " + error.message);
         }
@@ -688,6 +705,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   return {
+    autoCut,
     onMessage(message) {
       if (!connected || !state) return;
       if (message.type === "arrangement_result") return library.editResult(message);
@@ -720,6 +738,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     update(snapshot) {
       state = snapshot;
       const restart = !connected;
+      autoCut.sync(snapshot, restart);
       if (restart) {
         connected = true;
         workerPlan = undefined;
@@ -752,6 +771,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       worker?.postMessage({type: "pause"});
     },
     async dispose(remove = true) {
+      autoCut.dispose();
       disposed = true;
       connected = false;
       pendingFiles.length = 0;

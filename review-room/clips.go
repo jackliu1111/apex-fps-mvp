@@ -36,6 +36,7 @@ type clipMetadata struct {
 
 type publicClip struct {
 	clipMetadata
+	AutoCut        *cutRange      `json:"autoCut,omitempty"`
 	GroupID        string         `json:"groupId,omitempty"`
 	DisplayName    string         `json:"displayName,omitempty"`
 	GroupingLocked bool           `json:"groupingLocked,omitempty"`
@@ -157,6 +158,8 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		OperationID   string
 		Fingerprint   string
 		RecordingTime json.RawMessage
+		AutoCut       *cutRange
+		Task          cutTask
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&input) != nil ||
 		(input.Fingerprint != "" && !validFingerprint(input.Fingerprint)) {
@@ -182,18 +185,20 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	}
 	if m.ingest {
 		metadata.PreferDirect = false
-		if input.OperationID != "" {
-			if len(input.OperationID) > 80 {
-				s.mu.Unlock()
-				reject(w, 400, "无效操作")
-				return
-			}
-			if m.operations == nil {
-				m.operations = make(map[string]string)
-			}
-			if s.replayRegistration(w, r, m, input.OperationID, input.Fingerprint) {
-				return
-			}
+	}
+	// A lost POST response must not duplicate an automatic cut or its group.
+	retryable := input.OperationID != "" && (m.ingest || (input.AutoCut != nil && input.Fingerprint != ""))
+	if retryable {
+		if len(input.OperationID) > 80 {
+			s.mu.Unlock()
+			reject(w, 400, "无效操作")
+			return
+		}
+		if m.operations == nil {
+			m.operations = make(map[string]string)
+		}
+		if s.replayRegistration(w, r, m, input.OperationID, input.Fingerprint) {
+			return
 		}
 	}
 	if len(r.clips) >= maxRoomClips {
@@ -208,7 +213,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 			reject(w, http.StatusConflict, "请等待房间重新连接")
 			return
 		}
-		if m.ingest && input.OperationID != "" && s.replayRegistration(w, r, m, input.OperationID, input.Fingerprint) {
+		if retryable && s.replayRegistration(w, r, m, input.OperationID, input.Fingerprint) {
 			return
 		}
 		if reason := s.storageRefusalLocked(r, source, metadata.Size, true); reason != "" {
@@ -248,10 +253,17 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
-	if m.ingest && input.OperationID != "" {
+	if retryable {
 		m.operations[input.OperationID] = id
 	}
 	r.clips = append(r.clips, c)
+	if !m.ingest {
+		// HTTP can overtake the first WebSocket update, especially on reconnect.
+		if cut := input.AutoCut; cut != nil && cut.TaskID != "" && cut.TaskID == input.Task.ID && r.cutTask(m.ID, cut.TaskID) == nil {
+			r.reportCut(m, input.Task)
+		}
+		r.groupCut(c, input.AutoCut)
+	}
 	r.arrangementVersion++
 	r.active = s.now()
 	if m.ingest {
@@ -514,6 +526,7 @@ type chunkReady struct {
 }
 
 type roomCommand struct {
+	Task               cutTask
 	EditID             uint64
 	Op                 string
 	ArrangementVersion *uint64
@@ -574,6 +587,11 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 	}
 	now := s.now()
 	switch cmd.Type {
+	case "cut_status":
+		if r.reportCut(m, cmd.Task) {
+			r.broadcast(r.snapshot())
+		}
+		return
 	case "edit_arrangement", "reorder_clips":
 		if message := r.editArrangement(cmd); message != "" {
 			if cmd.EditID != 0 {

@@ -31,6 +31,7 @@
     <div class="room-actions" role="group" aria-label="房间视频">
       <button id="queueToggle" aria-expanded="false" aria-controls="queue" title="展开复盘清单"><i data-icon="sidebar"></i>清单 <span id="queueCount">0</span></button>
       <button type="button" id="addClips" title="选择本机录像分享给房间成员，支持多选" aria-label="上传录像"><i data-icon="upload"></i><span>上传<span class="wide-label">录像</span></span><span id="addStatus" hidden></span></button>
+      <button id="autoCut" type="button" aria-haspopup="dialog">自动剪辑</button>
     </div>
     <button id="roster" class="subtle" aria-label="在线成员" title="查看成员" aria-haspopup="dialog">
       <span id="avatars" aria-hidden="true"></span><span id="count"></span><span id="routeAlert" hidden></span>
@@ -226,6 +227,7 @@
           </div>
         </form>
         <div id="queueBody">
+          <div id="cutActivity" hidden aria-label="队伍剪辑进度"></div>
           <details id="arrangeSuggestions" hidden>
             <summary></summary>
             <p>按文件名估算，未标时区时采用分享者的设备时区。请核对后再分组。</p>
@@ -323,6 +325,19 @@
   <p id="relayHost" class="hint"></p>
   <p id="relaySpeed"></p>
   <p class="hint">↑ 发送　↓ 接收。仅统计当前复盘房页面的视频流量，包含等待上传的时间。工作区直传固定走服务器中转，工作区的上传流量不计入此处。</p>
+</dialog>
+<dialog id="cutDialog" aria-labelledby="cutTitle">
+  <div class="dialog-head"><h2 id="cutTitle">自动剪辑</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <p>选择专用的 Apex 原片目录。开启后，新增或继续写入的录像（含子目录）会在本机分析，战斗片段自动分享给当前房间。队友会看到录像完成时间、时长和剪辑进度。</p>
+  <p>请保持页面打开。跳过历史录像和 highlights 目录。成片长期保存在所选目录下的 ApexLocalCut，原片保持不变。</p>
+  <div id="cutStatus" role="status"></div>
+  <div id="cutDrop" hidden>也可以将一个录像目录拖入这里，再点击开启</div>
+  <div class="cut-actions">
+    <button id="cutResume" class="primary" hidden></button>
+    <button id="cutPick">选择目录并开启</button>
+    <button id="cutStop" hidden>停止自动剪辑</button>
+  </div>
+  <ul id="cutTasks"></ul>
 </dialog>
 <dialog id="inviteDialog" aria-labelledby="inviteTitle">
   <div class="dialog-head"><h2 id="inviteTitle">邀请队友</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>

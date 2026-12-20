@@ -168,7 +168,7 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
     if (freed || storageVersion !== version) return true;
     entry.blocked = true;
     onProgress(entry.clip.id, progress(entry), true);
-    onError(entry.clip.id, new Error("本地缓存空间不足，无法保存此复盘片段"));
+    onError(entry.clip.id, new Error("本地缓存空间不足，已保留完整片段。请释放空间后重试，或改用普通窗口"));
     plan();
     return false;
   }
@@ -217,7 +217,10 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
   }
 
   function isEvictable(entry) {
-    return entry.clip.id !== active && entry.cache &&
+    // Once the bitmap is complete, the relay may purge its copy as soon
+    // as playback validation finishes. Protect it even during finalization
+    // and before the next cloudPurged snapshot reaches this worker.
+    return entry.clip.id !== active && entry.cache && progress(entry) < 1 &&
       (entry.cache.allocated || entry.ready.some(Boolean));
   }
 
@@ -315,6 +318,9 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
       }
       if (remove) {
         await store.remove(id);
+        // Deferred background clips have already surrendered their relay
+        // leases. Report them unblocked so the server can reschedule them.
+        for (const pending of entries.keys()) unblock(pending);
         storageChanged();
       }
     })().catch(error => onError(id, error));
@@ -332,7 +338,8 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
       // recovery. Only evict an idle cache, never wait on that write here.
       if (ready.some((_, index) => queue.hasRunning(keyFor(id, index)))) continue;
       if (signal.aborted) return false;
-      if (id === active || entries.get(id) !== candidate) continue;
+      // A previous removal may have failed while this candidate finished.
+      if (entries.get(id) !== candidate || !isEvictable(candidate)) continue;
       entries.delete(id);
       cancelEntry(candidate);
       evicted.add(id);

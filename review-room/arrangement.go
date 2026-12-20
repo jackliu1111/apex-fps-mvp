@@ -10,8 +10,10 @@ import (
 )
 
 type clipGroup struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	automatic bool
+	match     int
+	ID        string `json:"id"`
+	Name      string `json:"name"`
 }
 
 // A filename-derived clue for suggestions, never an authoritative clock.

@@ -340,7 +340,7 @@ function connect() {
   socket = ws;
   ws.onopen = () => {
     if (socket !== ws) return;
-    ws.send(JSON.stringify({token: session.token, mediaDeltas: true, retryP2P: true, p2p: supportsDirect && !!session.p2p, sourceClipIds: clips?.sourceClipIds || []}));
+    ws.send(JSON.stringify({token: session.token, mediaDeltas: true, retryP2P: true, p2p: supportsDirect && !!session.p2p, resumeCutTasks: !!clips?.autoCut.active, sourceClipIds: clips?.sourceClipIds || []}));
     playback.startClock();
   };
   ws.onmessage = ({data}) => {
@@ -506,6 +506,8 @@ byId("copy").onclick = async () => {
 };
 
 byId("leave").onclick = async () => {
+  if (clips?.autoCut.busy && !confirm("离开将停止自动剪辑和未完成的上传，已保存的成片留在本地。确定离开？")) return;
+  clips?.autoCut.stop();
   const button = byId("leave");
   button.disabled = true;
   leaving = true;

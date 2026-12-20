@@ -48,7 +48,7 @@ function localTime(at) {
 }
 
 function validTime(time) {
-  return validInstant(time?.at) && (time.source === "filename_start" || time.source === "filename_end");
+  return validInstant(time?.at) && (time.source === "live_start" || time.source === "filename_start" || time.source === "filename_end");
 }
 
 function interval(clip) {
@@ -63,6 +63,7 @@ function interval(clip) {
 export function formatClipTime(clip) {
   if (!validTime(clip.recordingTime)) return "";
   const {at, source} = clip.recordingTime;
+  if (source === "live_start") return localTime(at) + " · 按录像完成时间估算";
   return localTime(at) + " · 文件名估算" + (source === "filename_end" ? "结束" : "开始");
 }
 
