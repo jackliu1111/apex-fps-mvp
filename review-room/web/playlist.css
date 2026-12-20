@@ -208,6 +208,8 @@
 #cutDialog { max-width:min(500px,94vw); overflow-wrap:anywhere; }
 #cutDialog p { line-height:1.65; font-size:14px; }
 #cutStatus { border-left:3px solid currentColor; padding:9px 12px; background:var(--control); font-weight:600; }
+#cutDrop { margin-top:12px; padding:16px; text-align:center; font-size:14px; border:1px dashed currentColor; border-radius:8px; }
+#cutDrop.dragging { background:var(--control); border-style:solid; }
 .cut-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
 .cut-actions button { max-width:100%; white-space:normal; }
 #cutTasks { padding:0; margin:12px 0 0; max-height:36vh; overflow:auto; list-style:none; }

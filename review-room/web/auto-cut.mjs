@@ -37,10 +37,13 @@ export function mountAutoCut(send, share) {
   }
   const open = byId("autoCut"), dialog = byId("cutDialog"), pick = byId("cutPick");
   const resume = byId("cutResume"), end = byId("cutStop"), list = byId("cutTasks");
+  const drop = byId("cutDrop");
+  const canDrop = typeof window.DataTransferItem?.prototype.getAsFileSystemHandle === "function";
   const store = createWatchDirStore({dbName: "room-cut-preferences"});
   let saved, controller, disposed = false;
   const status = text => { byId("cutStatus").textContent = text; };
   function render() {
+    drop.hidden = !!controller || !canDrop;
     end.hidden = !controller;
     pick.hidden = !!controller;
     resume.hidden = !!controller || !saved;
@@ -74,16 +77,21 @@ export function mountAutoCut(send, share) {
       }
     };
   }
+  async function authorize(previous) {
+    const mode = "readwrite";
+    if (!previous) return window.showDirectoryPicker({mode, id: "room-recordings"});
+    if (await previous.requestPermission({mode}) !== "granted") throw Error("未获得读写权限");
+    return previous;
+  }
   async function start(previous) {
     if (controller || disposed) return;
     const run = controller = new AbortController();
-    render();
     status("等待目录授权");
     try {
-      const mode = "readwrite";
-      const root = previous || await window.showDirectoryPicker({mode, id: "room-recordings"});
-      run.signal.throwIfAborted();
-      if (previous && await root.requestPermission({mode}) !== "granted") throw Error("未获得读写权限");
+      // Invoke the native prompt while the initiating button is still focused.
+      const permission = authorize(previous);
+      render();
+      const root = await permission;
       run.signal.throwIfAborted();
       status("正在检查已有录像");
       list.replaceChildren();
@@ -95,7 +103,10 @@ export function mountAutoCut(send, share) {
       saved = root;
       void store.save(root);
     } catch (error) {
-      if (controller === run) stop(error.name === "AbortError" ? "未开启" : error.message);
+      if (controller === run) {
+        const cancelled = canDrop ? "未开启。若选择框未出现，请直接拖入录像目录" : "未开启";
+        stop(error.name === "AbortError" ? cancelled : error.message);
+      }
     }
   }
   list.replaceChildren();
@@ -104,10 +115,34 @@ export function mountAutoCut(send, share) {
   void store.load().then(handle => { if (!disposed && !saved) { saved = handle; render(); } });
   open.onclick = () => {
     if (!window.showDirectoryPicker) {
-      status("请使用桌面 Chrome 或 Edge，通过 HTTPS 或 localhost 打开");
-      pick.disabled = resume.disabled = true;
+      if (!controller) status(canDrop ? "请拖入录像目录" : "请使用桌面 Chrome 或 Edge，通过 HTTPS 或 localhost 打开");
+      pick.disabled = true;
     }
     dialog.showModal();
+  };
+  drop.ondragover = event => {
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    drop.classList.add("dragging");
+  };
+  drop.ondragleave = () => drop.classList.remove("dragging");
+  drop.ondrop = async event => {
+    event.preventDefault();
+    drop.classList.remove("dragging");
+    if (controller || disposed) return;
+    const files = Array.from(event.dataTransfer.items).filter(item => item.kind === "file");
+    try {
+      // Read the handle before the drag data store closes. Request write access
+      // only on a subsequent click so the browser has fresh user activation.
+      const handle = files.length === 1 && await files[0].getAsFileSystemHandle();
+      if (disposed || controller) return;
+      if (handle?.kind !== "directory") return status("请只拖入一个录像目录");
+      saved = handle;
+      status("已选择 " + handle.name + "，请点击开启并允许读写");
+      render();
+    } catch {
+      if (!disposed && !controller) status("无法读取拖入的目录，请重新选择");
+    }
   };
   pick.onclick = () => start(null);
   resume.onclick = () => start(saved);
@@ -126,6 +161,7 @@ export function mountAutoCut(send, share) {
       dialog.close();
       saved = null;
       list.replaceChildren();
+      drop.ondragover = drop.ondragleave = drop.ondrop = null;
       open.onclick = pick.onclick = resume.onclick = end.onclick = null;
     },
   };
