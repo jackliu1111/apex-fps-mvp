@@ -394,3 +394,49 @@ test("a waiting primary upload does not block another sender's ready chunks", as
   await pipeline.close();
   assert.deepEqual(fetched.sort(), ["a","b"]);
 });
+
+test("quota recovery rechecks a candidate that finished while the previous removal failed", {timeout: 3000}, async t => {
+  const removing = Promise.withResolvers();
+  const finished = Promise.withResolvers();
+  const attempts = [];
+  const settled = Promise.withResolvers();
+  const pipeline = createDownloadPipeline({
+    store: {
+      async open({id}) {
+        return {
+          ready: [false], allocated: id !== "target", cachedAt: id === "old" ? 1 : 2,
+          prepare() {
+            if (id === "target" && attempts.length < 2) throw new DOMException("full", "QuotaExceededError");
+          },
+          async write() {},
+          async file() { return new Blob(["x"]); },
+          async close() {},
+        };
+      },
+      async remove(id) {
+        attempts.push(id);
+        if (id === "old") {
+          removing.resolve();
+          await finished.promise;
+          await new Promise(resolve => setImmediate(resolve));
+          throw new Error("remove failed");
+        }
+      },
+    },
+    async fetchChunk({id}) {
+      if (id === "pending") await removing.promise;
+      return new Response("x").body;
+    },
+    onFile(id) {
+      if (id === "pending") finished.resolve();
+      if (id === "target") settled.resolve();
+    },
+    onProgress(id, _, deferred) { if (id === "target" && deferred) settled.resolve(); },
+    onError() {},
+  });
+  t.after(() => pipeline.close());
+  const clips = ["old", "pending", "target"].map(id => ({id, size: 1, chunkSize: 1, ready: [true]}));
+  pipeline.update(clips, new Set(), {active: "target", focus: "target", parallel: ["pending"]});
+  await settled.promise;
+  assert.deepEqual(attempts, ["old"]);
+});

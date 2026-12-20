@@ -338,7 +338,8 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
       // recovery. Only evict an idle cache, never wait on that write here.
       if (ready.some((_, index) => queue.hasRunning(keyFor(id, index)))) continue;
       if (signal.aborted) return false;
-      if (id === active || entries.get(id) !== candidate) continue;
+      // A previous removal may have failed while this candidate finished.
+      if (entries.get(id) !== candidate || !isEvictable(candidate)) continue;
       entries.delete(id);
       cancelEntry(candidate);
       evicted.add(id);
