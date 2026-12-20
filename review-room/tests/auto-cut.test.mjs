@@ -1,16 +1,15 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {clipName, sourceClock, cutMetadata, recordings, openOutput} from "../web/auto-cut-files.mjs";
+import {clipName, cutMetadata, recordings, openOutput} from "../web/auto-cut-files.mjs";
 
 test("traceable names use original position, room clock uses exact relative milliseconds", () => {
   const clip = {start:495.123,end:587.9};
   assert.equal(clipName("排位_第一局.mkv",1,clip), "排位_第一局__F02__00-08-15_00-09-47.mp4");
-  const time = sourceClock("2026-12-20_20-15-32Z.mp4",900);
-  assert.equal(cutMetadata(time,clip).recordingTime.at,Date.parse("2026-12-20T20:23:47.123Z"));
-  assert.equal(sourceClock("2026-12-20_201532_排位_恶灵.mp4",900).start, new Date(2026,11,20,20,15,32).getTime());
-  const replay = sourceClock("Replay 2026-12-20_20-30-32Z.mp4",900);
-  assert.equal(replay.start,time.start);
-  assert.equal(cutMetadata(sourceClock("unknown.mp4",900),clip).recordingTime,undefined);
+  const time = {id: "one", start: Date.parse("2026-12-20T20:15:32Z")};
+  const {autoCut} = cutMetadata(time,clip);
+  assert.equal(autoCut.taskId, "one");
+  assert.equal(autoCut.startMs,495123);
+  assert.equal(autoCut.endMs,587900);
 });
 
 test("nested source discovery excludes output, highlights, and known edits", async () => {

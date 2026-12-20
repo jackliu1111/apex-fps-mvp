@@ -46,9 +46,10 @@ async function run(page, name) {
   await page.waitForFunction(() => document.querySelector("#cutStatus").textContent.includes("正在监听"),null,{timeout:8000});
   await page.evaluate(async name => {
     await window.record("highlights","2026-12-20_20-15-30.mp4");
-    await window.record("2026-12", name + ".mp4");
+    await window.record("_recording_obs", "temporary.mp4");
+    await window.record("_2026-12", name + ".mp4");
   }, name);
-  await page.waitForFunction(() => document.querySelector("#cutTasks").textContent.includes("已交给"),null,{timeout:45000});
+  await page.waitForFunction(() => /重试上传|已交给/.test(document.querySelector("#cutTasks").textContent),null,{timeout:45000});
   const manifest = await page.evaluate(async name => {
     let dir = await window.showDirectoryPicker();
     dir = await dir.getDirectoryHandle("ApexLocalCut");
@@ -59,7 +60,7 @@ async function run(page, name) {
   assert.equal(manifest.source, name+".mp4");
   assert(manifest.clips[0].endMs < manifest.durationMs);
   console.log(manifest.clips[0]);
-  await page.click("#cutDialog [data-close]");
+
 }
 try {
   const a = await join("Jack",url.href);
@@ -71,19 +72,26 @@ try {
     await pending.promise;
     await route.continue();
   });
+  await a.route("**/api/rooms/*/clips", route => route.fulfill({status:507,json:{error:"容量不足"}}), {times:1});
   const runs = Promise.all([run(a,"game"),run(b,"任意录像")]);
   runs.catch(() => {});
   await b.waitForFunction(() => document.querySelector("#cutActivity")?.innerText.includes("Jack") &&
     document.querySelector("#cutActivity")?.innerText.includes("分析"),null,{timeout:13000});
   assert.equal(clients[1].state.clips.length,0);
+  assert(await a.evaluate(() => !window.dispatchEvent(new Event("beforeunload", {cancelable:true}))), "pending export must warn on navigation");
   pending.resolve();
   await runs;
+  await b.waitForFunction(() => /Jack.*待重试/.test(document.querySelector("#cutActivity").innerText),null,{timeout:3000});
+  await a.click("#cutTasks button");
+  await b.waitForFunction(() => /Jack.*剪辑完成/.test(document.querySelector("#cutActivity").innerText));
+  for (const page of [a,b]) await page.click("#cutDialog [data-close]");
   await b.waitForFunction(() => document.querySelector("#player").readyState >= 2);
   await a.click("#playToggle");
   await b.waitForFunction(() => document.querySelector("#player").currentTime > .2);
   await a.click("#playToggle");
   await a.click("#autoCut");
   await a.click("#cutStop");
+  assert(await a.evaluate(() => window.dispatchEvent(new Event("beforeunload", {cancelable:true}))));
   assert.equal(await a.innerText("#autoCut"),"自动剪辑");
   await a.waitForTimeout(4000);
   for (const {state} of clients) {

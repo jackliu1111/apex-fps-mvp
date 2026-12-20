@@ -2,7 +2,7 @@ import {createWatchDirStore} from "/cut/watch-dir-store.mjs";
 
 const byId = id => document.getElementById(id);
 const stages = {queued: "等待分析", analyzing: "分析中", cutting: "剪辑中", done: "剪辑完成",
-  stopped: "已停止", failed: "处理失败", empty: "无战斗"};
+  retry: "登记失败 · 待重试", stopped: "已停止", failed: "处理失败", empty: "无战斗"};
 const active = task => ["queued", "analyzing", "cutting"].includes(task.stage);
 
 function showActivity({members, cutTasks = []}) {
@@ -22,10 +22,17 @@ function showActivity({members, cutTasks = []}) {
 
 export function mountAutoCut(send, share) {
   const reports = new Map();
+  const busy = () => Array.from(reports.values()).some(active);
+  function warn(event) {
+    event.preventDefault();
+    event.returnValue = true;
+  }
   function report(task) {
     const prev = reports.get(task.id);
     if (prev?.stage === task.stage && prev.percent === task.percent) return;
     reports.set(task.id, task);
+    if (busy()) window.addEventListener("beforeunload", warn);
+    else window.removeEventListener("beforeunload", warn);
     send({type: "cut_status", task});
   }
   const open = byId("autoCut"), dialog = byId("cutDialog"), pick = byId("cutPick");
@@ -81,7 +88,9 @@ export function mountAutoCut(send, share) {
       status("正在检查已有录像");
       list.replaceChildren();
       const {startEngine} = await import("./auto-cut-engine.mjs");
-      await startEngine({root, signal: run.signal, status, job, share, stop, report});
+      await startEngine({root, signal: run.signal, status, job, stop, report,
+        share: (artifact, details, signal) => share(artifact, {...details, task: reports.get(details.autoCut.taskId)}, signal),
+      });
       run.signal.throwIfAborted();
       saved = root;
       void store.save(root);
@@ -108,6 +117,7 @@ export function mountAutoCut(send, share) {
       showActivity(snapshot);
       if (restart) for (const task of reports.values()) send({type: "cut_status", task});
     },
+    get busy() { return busy(); },
     get active() { return !!controller; },
     stop,
     dispose() {

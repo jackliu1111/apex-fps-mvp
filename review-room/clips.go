@@ -159,6 +159,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		Fingerprint   string
 		RecordingTime json.RawMessage
 		AutoCut       *cutRange
+		Task          cutTask
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&input) != nil ||
 		(input.Fingerprint != "" && !validFingerprint(input.Fingerprint)) {
@@ -257,6 +258,10 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	}
 	r.clips = append(r.clips, c)
 	if !m.ingest {
+		// HTTP can overtake the first WebSocket update, especially on reconnect.
+		if cut := input.AutoCut; cut != nil && cut.TaskID != "" && cut.TaskID == input.Task.ID && r.cutTask(m.ID, cut.TaskID) == nil {
+			r.reportCut(m, input.Task)
+		}
 		r.groupCut(c, input.AutoCut)
 	}
 	r.arrangementVersion++

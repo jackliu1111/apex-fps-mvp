@@ -1,5 +1,3 @@
-import {recordingTimeFromName} from "./recording-time.mjs";
-
 const pad = n => String(n).padStart(2, "0");
 const output = "ApexLocalCut";
 const marker = ".apex-local-cut-v1";
@@ -20,21 +18,10 @@ export function clipName(name, index, clip) {
   return stem(name) + "__F" + pad(index + 1) + "__" + clock(clip.start) + "_" + clock(clip.end) + ".mp4";
 }
 
-export function sourceClock(name, duration) {
-  // Evo stores the local start clock before optional mode and legend labels.
-  const normalized = name.replace(/^(20\d\d-\d\d-\d\d)_(\d\d)(\d\d)(\d\d)(?:_[^./\\]+)?\.mp4$/i, "$1_$2-$3-$4.mp4");
-  const hint = recordingTimeFromName(normalized);
-  if (!hint) return null;
-  return {...hint, start: hint.at - (hint.source === "filename_end" ? Math.round(duration * 1000) : 0)};
-}
-
 export function cutMetadata(time, clip) {
   const startMs = Math.round(clip.start * 1000), endMs = Math.round(clip.end * 1000);
-  const at = time && time.start + startMs;
-  return {
-    autoCut: {taskId: time?.id, startMs, endMs, offsetMinutes: at ? -new Date(at).getTimezoneOffset() : 0},
-    recordingTime: at && !time.id ? {at, source: "filename_start"} : undefined,
-  };
+  const offsetMinutes = -new Date(time.start + startMs).getTimezoneOffset();
+  return {autoCut: {taskId: time.id, startMs, endMs, offsetMinutes}};
 }
 
 // Adapt nested paths to the existing stable-write watcher. Only leaf names go into exports.
@@ -43,7 +30,7 @@ export async function* recordings(root, signal, prefix = "") {
     signal.throwIfAborted();
     if (name.startsWith(".")) continue;
     if (entry.kind === "directory") {
-      if (name.startsWith("_") || /^(apexlocalcut|highlights|\$recycle.bin|system volume information)$/i.test(name)) continue;
+      if (/^(_recording|_recording_obs|apexlocalcut|highlights|\$recycle.bin|system volume information)$/i.test(name)) continue;
       yield* recordings(entry, signal, prefix + name + "/");
     } else if (!/__F\d+__|_未完成|_(击杀|击倒|剪辑|助攻|助攻击倒|冠军|倒地|被扶起|被复活|成盒|死亡)\d+\./i.test(name)) {
       yield [prefix + name, entry];
@@ -57,7 +44,7 @@ async function lookup(action) {
 }
 
 export async function openOutput(root) {
-  if (/^(apexlocalcut|highlights)$/i.test(root.name)) throw Error("请选原始录像目录，不能监听成片目录");
+  if (/^(_recording|_recording_obs|apexlocalcut|highlights)$/i.test(root.name)) throw Error("请选原始录像目录，不能监听成片目录");
   const existing = await lookup(() => root.getDirectoryHandle(output));
   if (existing) {
     if (!await lookup(() => existing.getFileHandle(marker))) throw Error("已有同名 ApexLocalCut 目录，未写入。请更换录像目录。");

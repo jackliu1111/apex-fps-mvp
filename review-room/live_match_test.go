@@ -3,10 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"github.com/coder/websocket"
-	"github.com/coder/websocket/wsjson"
 	"testing"
 	"time"
+
+	"github.com/coder/websocket"
+	"github.com/coder/websocket/wsjson"
 )
 
 type reportedTask struct {
@@ -36,11 +37,13 @@ func awaitTask(t *testing.T, ws *websocket.Conn, id, stage string) reportedTask 
 		}
 	}
 }
+
 func reportCut(t *testing.T, ws *websocket.Conn, id string, end, duration int64, stage string, pct int) {
 	t.Helper()
 	sendClipCommand(t, ws, map[string]any{"type": "cut_status", "task": map[string]any{
 		"id": id, "completedAt": end, "durationMs": duration, "stage": stage, "percent": pct}})
 }
+
 func TestPeerSeesAnalysisBeforeAnyUpload(t *testing.T) {
 	f := setup(t, "")
 	a := f.create(t, "")
@@ -113,5 +116,33 @@ func TestLiveClipUsesReportedClockAndKeepsManualTitle(t *testing.T) {
 	state = readArrangement(t, host, func(s snapshot) bool { return len(s.Clips) == 2 })
 	if state.Groups[0].Name != "进圈路线" {
 		t.Fatal(state.Groups)
+	}
+}
+
+func TestRefreshDoesNotLeavePhantomAnalysis(t *testing.T) {
+	f := setup(t, "")
+	a := f.create(t, "")
+	host := f.connect(t, a)
+	guest := f.connect(t, f.join(t, a, "guest"))
+	reportCut(t, host, "refresh", time.Now().UnixMilli(), 1200000, "analyzing", 40)
+	awaitTask(t, guest, "refresh", "analyzing")
+	f.connect(t, a)
+	awaitTask(t, guest, "refresh", "stopped")
+}
+
+func TestLiveRegistrationBeforeSocketReport(t *testing.T) {
+	f := setup(t, "")
+	a := f.create(t, "")
+	host := f.connect(t, a)
+	readState(t, host, a.Member, 1, 1)
+	fields := []byte(`{"name":"plain.mp4","width":1280,"height":720,"duration":10,"size":60,"autoCut":{"taskId":"race","startMs":0,"endMs":10000,"offsetMinutes":0},"task":{"id":"race","completedAt":1797768000000,"durationMs":1200000,"stage":"cutting","percent":40}}`)
+	data := clipRequest(t, f, "POST", "/api/rooms/"+a.Room+"/clips", a.Token, fields, 201)
+	var c publicClip
+	if err := json.Unmarshal(data, &c); err != nil || c.GroupID == "" {
+		t.Fatal(string(data))
+	}
+	reportCut(t, host, "race", 1797768000000, 1200000, "done", 100)
+	if got := awaitTask(t, host, "race", "done"); got.Match != 1 {
+		t.Fatal(got)
 	}
 }

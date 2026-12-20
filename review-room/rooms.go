@@ -258,6 +258,7 @@ func (r *room) session(token string) *member {
 }
 
 func (r *room) remove(m *member) {
+	r.stopCuts(m.ID)
 	r.clearLaser(m.ID)
 	r.resetTransfers(m)
 	if m.peer != nil {

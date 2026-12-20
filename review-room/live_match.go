@@ -28,7 +28,7 @@ func (r *room) reportCut(m *member, t cutTask) bool {
 		return false
 	}
 	switch t.Stage {
-	case "queued", "analyzing", "cutting", "done", "empty", "failed", "stopped":
+	case "queued", "analyzing", "cutting", "done", "empty", "failed", "retry", "stopped":
 	default:
 		return false
 	}
@@ -86,4 +86,13 @@ func (r *room) matchRecording(t cutTask) int {
 		return last + 1
 	}
 	return target
+}
+
+func (r *room) stopCuts(member string) {
+	for i := range r.cutTasks {
+		task := &r.cutTasks[i]
+		if task.Member == member && (task.Stage == "queued" || task.Stage == "analyzing" || task.Stage == "cutting") {
+			task.Stage = "stopped"
+		}
+	}
 }

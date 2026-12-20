@@ -24,11 +24,12 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	defer conn.CloseNow()
 	conn.SetReadLimit(64 * 1024)
 	var auth struct {
-		MediaDeltas   bool
-		RetryP2P      bool
-		P2P           *bool
-		Token         string
-		SourceClipIDs []string
+		MediaDeltas    bool
+		RetryP2P       bool
+		P2P            *bool
+		Token          string
+		SourceClipIDs  []string
+		ResumeCutTasks bool
 	}
 	ctx, cancel := context.WithTimeout(req.Context(), 5*time.Second)
 	err = wsjson.Read(ctx, conn, &auth)
@@ -56,6 +57,9 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	if !m.ingest {
 		m.RetryP2P = auth.RetryP2P
 		m.P2P = auth.P2P != nil && *auth.P2P
+	}
+	if !auth.ResumeCutTasks {
+		r.stopCuts(m.ID)
 	}
 	m.everConnected = true
 	m.claimCode, m.claimAttempt = "", ""

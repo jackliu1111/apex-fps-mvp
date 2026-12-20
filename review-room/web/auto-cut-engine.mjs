@@ -49,6 +49,11 @@ export async function startEngine({root, signal, status, job, share, stop, repor
     const manifest = {source: file.name, size: file.size, modified: file.lastModified,
       durationMs: Math.round(duration * 1000), time, strategy: "local-cut-v1", clips: []};
     const convert = createBrowserConverter({MB, outputName: ({index, clip}) => clipName(file.name, index, clip)});
+    const rejected = new Set();
+    let finished = false;
+    function publishResult() {
+      if (finished) send(rejected.size ? "retry" : "done", 100);
+    }
     for (const [index, clip] of candidates.entries()) {
       check();
       const count = (index + 1) + "/" + candidates.length;
@@ -73,14 +78,18 @@ export async function startEngine({root, signal, status, job, share, stop, repor
         row("校验成片");
         try {
           await share(result.artifact, {...metadata, operationId}, signal);
+          rejected.delete(index);
           row("已交给复盘清单");
         } catch (error) {
+          rejected.add(index);
           if (!signal.aborted) row("已保存 · " + error.message, submit);
         }
+        publishResult();
       };
       await submit();
     }
-    send("done", 100);
+    finished = true;
+    publishResult();
     update("已保存 " + candidates.length + " 段");
   }
 
