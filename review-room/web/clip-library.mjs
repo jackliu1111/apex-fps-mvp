@@ -215,7 +215,8 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
         uploading ? "上传" : "等待上传";
       const waiting = !purged && clip.preferDirect && fraction === null && !clip.interrupted;
       const incoming = !purged && !localFiles.has(id) && !cachedFiles.has(id) && arrivals.get(id);
-      const label = incoming && incoming.received === size ? "正在完成缓存" :
+      const deferred = !localFiles.has(id) && !cachedFiles.has(id) && mediaProgress.get(id)?.deferred;
+      const label = deferred ? "缓存空间不足" : incoming && incoming.received === size ? "正在完成缓存" :
         incoming && !clip.interrupted ? "接收 " + percent(incoming.received, size) : "";
       const purgedStatus = purged
         ? (count === online.length ? count + "/" + online.length + " 就绪" : "中转缓存已清理 · " + count + "/" + online.length + " 就绪")
@@ -223,8 +224,8 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       text(info, !connected ? "等待重连" : purgedStatus || label || (waiting ? "等待队友" :
         complete ? count + "/" + online.length + " 就绪" : stage + " " + percent(up, size)));
       info.classList.toggle("is-ready", connected && complete && count === online.length && !waiting);
-      info.classList.toggle("is-interrupted", (clip.interrupted && !complete) || (purged && count < online.length));
-      meter(parts, purged ? null : incoming ? incoming.received : complete || waiting ? null : up, size, uploading ? estimate(id, up, size) : "");
+      info.classList.toggle("is-interrupted", !!deferred || (clip.interrupted && !complete) || (purged && count < online.length));
+      meter(parts, purged || deferred ? null : incoming ? incoming.received : complete || waiting ? null : up, size, uploading ? estimate(id, up, size) : "");
       row.classList.toggle("is-active", active);
       row.classList.toggle("is-next", next === clip);
       if (select.getAttribute("aria-pressed") !== String(active)) select.setAttribute("aria-pressed", String(active));
