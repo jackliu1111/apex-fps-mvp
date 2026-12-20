@@ -204,3 +204,17 @@
   #crew { flex:1; justify-content:space-between; margin:0; }
   .room-actions button { font-size:12px; }
 }
+
+#cutDialog { max-width:min(500px,94vw); overflow-wrap:anywhere; }
+#cutDialog p { line-height:1.65; font-size:14px; }
+#cutStatus { border-left:3px solid currentColor; padding:9px 12px; background:var(--control); font-weight:600; }
+.cut-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
+.cut-actions button { max-width:100%; white-space:normal; }
+#cutTasks { padding:0; margin:12px 0 0; max-height:36vh; overflow:auto; list-style:none; }
+#cutTasks li { display:grid; gap:4px; border-top:1px solid var(--line); padding:10px 0; font-size:13px; }
+#cutTasks span { font-variant-numeric:tabular-nums; opacity:.82; }
+#autoCut.watching { box-shadow:inset 0 -2px currentColor; }
+@media(max-width:650px) {
+  #autoCut { padding-inline:4px; font-size:11px; }
+}
+#cutActivity { margin:6px 2px 12px; padding:8px 10px; border-left:3px solid currentColor; white-space:pre-line; overflow-wrap:anywhere; background:var(--control); color:var(--text); font:500 12px/1.85 system-ui; font-variant-numeric:tabular-nums; max-height:9em; overflow:auto; }

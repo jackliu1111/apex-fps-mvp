@@ -21,6 +21,7 @@ export function isCandidateVideoName(name) {
 export function createDirectoryWatcher({
   pollIntervalMs = 2000,
   stablePollsRequired = 2,
+  trackReplacements = false,
   stableDurationMs = pollIntervalMs * stablePollsRequired,
   probeFile,
   onStatus = () => {},
@@ -79,7 +80,7 @@ export function createDirectoryWatcher({
         if (exportedNames.has(name) || !isCandidateVideoName(name)) continue;
 
         let entry = tracked.get(name);
-        if (entry?.state === 'ready') continue;
+        if (entry?.state === 'ready' && !trackReplacements) continue;
 
         let file;
         try {
@@ -123,7 +124,7 @@ export function createDirectoryWatcher({
         }
 
         const changed = file.size !== entry.size || file.lastModified !== entry.lastModified;
-        if (entry.state === 'ignored' && !changed) continue;
+        if ((entry.state === 'ignored' || entry.state === 'ready') && !changed) continue;
         entry.size = file.size;
         entry.lastModified = file.lastModified;
         entry.file = file;

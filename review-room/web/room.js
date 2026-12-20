@@ -506,6 +506,8 @@ byId("copy").onclick = async () => {
 };
 
 byId("leave").onclick = async () => {
+  if (clips?.autoCut.active && !confirm("离开将停止自动剪辑和未完成的上传，已保存的成片留在本地。确定离开？")) return;
+  clips?.autoCut.stop();
   const button = byId("leave");
   button.disabled = true;
   leaving = true;

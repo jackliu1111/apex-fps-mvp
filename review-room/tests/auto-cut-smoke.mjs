@@ -1,0 +1,100 @@
+// Use an isolated Chrome profile and real File System Access handles in OPFS.
+// Only the directory picker is substituted. The model, export and relay are real.
+import assert from "node:assert/strict";
+import {readFile} from "node:fs/promises";
+import {chromium} from "playwright-core";
+import {observeMedia} from "./observe-media.mjs";
+
+const url = new URL(process.argv[2]);
+assert.equal(url.hostname, "127.0.0.1");
+const source = await readFile(new URL("../../site/demo-apex-clip.mp4", import.meta.url));
+const browser = await chromium.launch({channel:"chrome"});
+const clients = [];
+async function join(name, address, pass) {
+  const page = await browser.newPage();
+  const client = {page};
+  clients.push(client);
+  page.on("pageerror", e => console.error(e));
+
+  page.on("response", r => {if (r.status() >= 400) console.error(r.url(),r.status());});
+  page.on("websocket", ws => ws.on("framereceived", ({payload}) => {
+    client.state = observeMedia(client.state, JSON.parse(payload.toString()));
+  }));
+  await page.route("**/sample.mp4", route => route.fulfill({body:source,contentType:"video/mp4"}));
+  await page.goto(address);
+  await page.locator("#directEnabled").uncheck();
+  await page.fill("#name", name);
+  if (pass) await page.fill("#pass", pass);
+  await page.click("#submit");
+  await page.locator("#room").waitFor();
+  return page;
+}
+async function run(page, name) {
+  await page.evaluate(async () => {
+    const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("Recordings", {create:true});
+    window.showDirectoryPicker = async () => root;
+    window.record = async (dir,name) => {
+      const dest = await root.getDirectoryHandle(dir,{create:true});
+      const writer = await (await dest.getFileHandle(name,{create:true})).createWritable();
+      await writer.write(await (await fetch("/sample.mp4")).blob());
+      await writer.close();
+    };
+    await window.record("old","2026-11-19_10-10-10.mp4");
+  });
+  await page.click("#autoCut");
+  await page.click("#cutPick");
+  await page.waitForFunction(() => document.querySelector("#cutStatus").textContent.includes("正在监听"),null,{timeout:8000});
+  await page.evaluate(async name => {
+    await window.record("highlights","2026-12-20_20-15-30.mp4");
+    await window.record("2026-12", name + ".mp4");
+  }, name);
+  await page.waitForFunction(() => document.querySelector("#cutTasks").textContent.includes("已交给"),null,{timeout:45000});
+  const manifest = await page.evaluate(async name => {
+    let dir = await window.showDirectoryPicker();
+    dir = await dir.getDirectoryHandle("ApexLocalCut");
+    for await (const entry of dir.values()) if (entry.kind === "directory") { dir = await entry.getDirectoryHandle(name); break; }
+    return JSON.parse(await (await (await dir.getFileHandle("manifest.json")).getFile()).text());
+  },name);
+  assert.equal(manifest.clips.length, 1);
+  assert.equal(manifest.source, name+".mp4");
+  assert(manifest.clips[0].endMs < manifest.durationMs);
+  console.log(manifest.clips[0]);
+  await page.click("#cutDialog [data-close]");
+}
+try {
+  const a = await join("Jack",url.href);
+  await a.click("#inviteButton");
+  const b = await join("队友",await a.inputValue("#invite"),await a.inputValue("#sharePass"));
+  await a.click("#inviteDialog [data-close]");
+  const pending = Promise.withResolvers();
+  for (const page of [a,b]) await page.route("**/assets/efficientsed/model.json", async route => {
+    await pending.promise;
+    await route.continue();
+  });
+  const runs = Promise.all([run(a,"game"),run(b,"任意录像")]);
+  runs.catch(() => {});
+  await b.waitForFunction(() => document.querySelector("#cutActivity")?.innerText.includes("Jack") &&
+    document.querySelector("#cutActivity")?.innerText.includes("分析"),null,{timeout:13000});
+  assert.equal(clients[1].state.clips.length,0);
+  pending.resolve();
+  await runs;
+  await b.waitForFunction(() => document.querySelector("#player").readyState >= 2);
+  await a.click("#playToggle");
+  await b.waitForFunction(() => document.querySelector("#player").currentTime > .2);
+  await a.click("#playToggle");
+  await a.click("#autoCut");
+  await a.click("#cutStop");
+  assert.equal(await a.innerText("#autoCut"),"自动剪辑");
+  await a.waitForTimeout(4000);
+  for (const {state} of clients) {
+    assert.equal(state.clips.length,2);
+    assert.equal(state.groups.length,1);
+    assert.match(state.groups[0].name, /^第 1 局 · 战斗 01 · /);
+    assert(state.clips.every(c => c.groupId === state.groups[0].id && c.autoCut && c.name.includes("__F01__")));
+    assert(state.clips.every(c => state.members.every(member => c.progress[member.id] === 1)));
+    console.log(state.groups[0].name, state.clips.map(c => [c.displayName,c.size]));
+  }
+} catch (e) {
+  for (const {page} of clients) console.log(await page.locator("#cutDialog").textContent());
+  throw e;
+} finally { await browser.close(); }

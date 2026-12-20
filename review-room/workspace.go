@@ -253,7 +253,7 @@ func (s *server) replayRegistration(w http.ResponseWriter, r *room, m *member, o
 		return true
 	}
 	c := r.clip(id)
-	if c == nil || c.removing || c.ingestOwner != m.ID {
+	if c == nil || c.removing || (m.ingest && c.ingestOwner != m.ID) || (!m.ingest && c.Uploader != m.ID) {
 		s.mu.Unlock()
 		reject(w, 404, "原片段已删除")
 		return true

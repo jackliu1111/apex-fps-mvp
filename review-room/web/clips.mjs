@@ -1,3 +1,4 @@
+import {mountAutoCut} from "./auto-cut.mjs";
 import {arrival, formatBytes, percent, rateLabel} from "./clip-status.mjs";
 import {createPeerTransport} from "./peer-transport.mjs";
 import {downloadFocus, downloadRoute, mountNetwork} from "./transfer-network.mjs";
@@ -506,6 +507,26 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   // The stage, top bar and drag target share one serial
   // preflight queue. Another selection during hashing joins the same batch.
+  const autoCut = mountAutoCut(send, async (artifact, details, signal) => {
+    const check = () => {
+      signal.throwIfAborted();
+      if (!connected || disposed) throw Error("请在房间重连后重试");
+    };
+    check();
+    const file = await artifact.fileHandle.getFile();
+    if (file.size !== artifact.size || file.lastModified !== artifact.lastModified) throw Error("本地成片已更改");
+    const {metadata} = await inspectVideo(file);
+    const fingerprint = await fingerprintVideo(file, check);
+    check();
+    const clip = await request(base, {
+      signal, method: "POST", headers: {...headers, "Content-Type": "application/json"},
+      body: JSON.stringify({...metadata, ...details, fingerprint, preferDirect: !!session.p2p}),
+    });
+    check();
+    void saveFileHandle(session.room, clip.id, artifact.fileHandle);
+    attachSource(clip.id, file);
+  });
+
   async function addFiles(files, isExample = false) {
     if (!connected || disposed || !files.length) return;
     pendingFiles.push(...files);
@@ -688,6 +709,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   return {
+    autoCut,
     onMessage(message) {
       if (!connected || !state) return;
       if (message.type === "arrangement_result") return library.editResult(message);
@@ -720,6 +742,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     update(snapshot) {
       state = snapshot;
       const restart = !connected;
+      autoCut.sync(snapshot, restart);
       if (restart) {
         connected = true;
         workerPlan = undefined;
@@ -752,6 +775,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       worker?.postMessage({type: "pause"});
     },
     async dispose(remove = true) {
+      autoCut.dispose();
       disposed = true;
       connected = false;
       pendingFiles.length = 0;

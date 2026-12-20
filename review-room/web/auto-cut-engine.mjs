@@ -1,0 +1,122 @@
+import * as MB from "/assets/vendor/mediabunny.mjs";
+import {createBrowserAnalysis} from "/cut/browser-analysis.mjs";
+import {createBrowserConverter} from "/cut/browser-export.mjs";
+import {createDirectoryWatcher} from "/cut/directory-watcher.mjs";
+import {probeRecordingFile} from "/cut/recording-probe.mjs";
+import {clipName, cutMetadata, newRecordingDirectory, openOutput, recordings, saveManifest} from "./auto-cut-files.mjs";
+
+export async function startEngine({root, signal, status, job, share, stop, report}) {
+  const check = () => signal.throwIfAborted();
+  check();
+  const output = await openOutput(root);
+  check();
+  let current, tail = Promise.resolve();
+  const analysis = createBrowserAnalysis({MB, onChange(record) {
+    if (!signal.aborted && record.status === "analyzing" && record.duration) {
+      const percent = Math.floor(100 * record.processedUntil / record.duration);
+      current.update("分析中 · " + percent + "%");
+      current.send("analyzing", percent);
+    }
+  }});
+
+  async function process({file, handle}, task) {
+    check();
+    current = task;
+    const {update, send, time} = task;
+    send("analyzing");
+    update("读取音视频");
+    const fresh = await handle.getFile();
+    check();
+    if (file.size !== fresh.size || file.lastModified !== fresh.lastModified) throw Error("原片变化，等待重新接入");
+    const [record] = await analysis.importFiles([file]);
+    await analysis.whenIdle();
+    check();
+    if (record.status !== "complete") throw Error(record.error || "分析未完成");
+    const {duration, origin, candidates} = record;
+    analysis.remove(record.id);
+
+    const verify = async () => {
+      const next = await handle.getFile();
+      check();
+      if (file.size !== next.size || file.lastModified !== next.lastModified) throw Error("原片变化，等待重新接入");
+    };
+    await verify();
+    if (!candidates.length) {
+      send("empty", 100);
+      return update("未发现战斗");
+    }
+    const directoryHandle = await newRecordingDirectory(output, file.name, time);
+    const manifest = {source: file.name, size: file.size, modified: file.lastModified,
+      durationMs: Math.round(duration * 1000), time, strategy: "local-cut-v1", clips: []};
+    const convert = createBrowserConverter({MB, outputName: ({index, clip}) => clipName(file.name, index, clip)});
+    for (const [index, clip] of candidates.entries()) {
+      check();
+      const count = (index + 1) + "/" + candidates.length;
+      send("cutting", 100 * index / candidates.length);
+      update("剪辑 " + count);
+      const result = await convert({batch: {}, source: {file, origin, directoryHandle}, clip, index, signal,
+        onProgress: value => { if (!signal.aborted) {
+          update("剪辑 " + count + " · " + Math.floor(value * 100) + "%");
+          send("cutting", 100 * (index + value) / candidates.length);
+        } }});
+      await verify();
+      if (result.verificationError || !result.artifact || !result.measuredDuration) throw Error(result.verificationError || "成片校验失败");
+      const metadata = cutMetadata(time, clip);
+      manifest.clips.push({name: result.name, index: index + 1, ...metadata.autoCut,
+        measuredDurationMs: Math.round(result.measuredDuration * 1000), saved: true});
+      await saveManifest(directoryHandle, manifest);
+      check();
+      const row = job(result.name);
+      const operationId = crypto.randomUUID();
+      const submit = async () => {
+        check();
+        row("校验成片");
+        try {
+          await share(result.artifact, {...metadata, operationId}, signal);
+          row("已交给复盘清单");
+        } catch (error) {
+          if (!signal.aborted) row("已保存 · " + error.message, submit);
+        }
+      };
+      await submit();
+    }
+    send("done", 100);
+    update("已保存 " + candidates.length + " 段");
+  }
+
+  function enqueue(item, update) {
+    // Freeze the clock before the queue, model download or export can introduce delay.
+    const now = Date.now(), modified = item.file.lastModified;
+    const completedAt = modified <= now && now - modified <= 90000 ? modified : now;
+    const durationMs = Math.round(item.meta.duration * 1000);
+    const id = crypto.randomUUID();
+    const time = {id, completedAt, start: completedAt - durationMs, source: "live_start"};
+    function send(stage, percent = 0) {
+      if (!signal.aborted) report({id, completedAt, durationMs, stage, percent: Math.min(100, Math.floor(percent / 10) * 10)});
+    }
+    send("queued");
+    update("等待分析");
+    tail = tail.then(() => process(item, {update, send, time})).catch(error => {
+      if (signal.aborted) return;
+      for (const record of [...analysis.records]) analysis.remove(record.id);
+      send("failed");
+      update(error.message);
+    });
+  }
+
+  const watcher = createDirectoryWatcher({
+    trackReplacements: true,
+    probeFile: file => probeRecordingFile(file, MB),
+    onReady: item => enqueue(item, job(item.file.name)),
+    onPermissionLost: () => stop("目录授权已失效，请重新选择"),
+    onStatus: state => {
+      if (signal.aborted || !state.watching) return;
+      const ignored = state.tracked.find(entry => entry.state === "ignored");
+      status(ignored ? "无法读取 · " + ignored.name : "正在监听 · " + root.name);
+    },
+    onError: error => { if (!signal.aborted) status(error.message); },
+  });
+  signal.addEventListener("abort", () => { watcher.stop(); void analysis.dispose(); }, {once: true});
+  await watcher.start({name: root.name, entries: () => recordings(root, signal),
+    queryPermission: () => root.queryPermission({mode: "readwrite"})});
+}

@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/jackliu1111/apex-fps-mvp/site"
 )
 
 //go:embed web/*
@@ -23,6 +25,9 @@ func (s *server) handler() http.Handler {
 	if err != nil {
 		panic(err)
 	}
+	cut := http.FileServerFS(site.CutAssets)
+	mux.Handle("GET /cut/", http.StripPrefix("/cut", cut))
+	mux.Handle("GET /assets/", cut)
 	static := http.FileServerFS(files)
 	etags := embeddedETags(files)
 	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {

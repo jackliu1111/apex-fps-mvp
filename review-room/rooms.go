@@ -111,6 +111,7 @@ func (r *room) publishProgress(c *clip) {
 }
 
 type snapshot struct {
+	CutTasks           []cutTask   `json:"cutTasks,omitempty"`
 	Groups             []clipGroup `json:"groups"`
 	ArrangementVersion uint64      `json:"arrangementVersion"`
 	RejectedPairs      [][2]string `json:"rejectedPairs"`
@@ -145,6 +146,8 @@ type publicMember struct {
 }
 
 type room struct {
+	fightCounts                map[int]int
+	cutTasks                   []cutTask
 	stunURLs                   []string
 	id, pass, host             string
 	members                    []*member // Admission order determines host succession.
@@ -288,7 +291,8 @@ func (r *room) publish() {
 
 func (r *room) snapshot() snapshot {
 	state := snapshot{
-		Groups: append([]clipGroup{}, r.groups...), ArrangementVersion: r.arrangementVersion,
+		CutTasks: slices.Clone(r.cutTasks),
+		Groups:   append([]clipGroup{}, r.groups...), ArrangementVersion: r.arrangementVersion,
 		RejectedPairs: append([][2]string{}, r.rejectedPairs...), NextClip: r.nextClip, PreloadOrder: r.preloadOrder(),
 		StunURLs: append([]string{}, r.stunURLs...),
 		Host:     r.host, Members: make([]publicMember, 0, len(r.members)),
