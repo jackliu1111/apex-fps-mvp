@@ -3,9 +3,10 @@ import {readFile} from "node:fs/promises";
 import {test} from "node:test";
 import {resolveInitialMotion, resolveInitialUiMode, svgBitmapText} from "../landing-raster.mjs";
 
-test("landing resolveInitialUiMode honors URL override, then storage, then raster default", () => {
-  assert.equal(resolveInitialUiMode("", null), "raster");
-  assert.equal(resolveInitialUiMode("", "classic"), "classic");
+test("landing resolveInitialUiMode honors URL override, then storage, then classic default", () => {
+  assert.equal(resolveInitialUiMode("", null), "classic");
+  assert.equal(resolveInitialUiMode("", "raster"), "raster");
+  assert.equal(resolveInitialUiMode("?ui=invalid", "bad"), "classic");
   assert.equal(resolveInitialUiMode("?ui=classic", "raster"), "classic");
   assert.equal(resolveInitialUiMode("?ui=raster", "classic"), "raster");
   assert.equal(resolveInitialUiMode("?ui=bad", "classic"), "classic");

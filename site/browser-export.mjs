@@ -1,3 +1,4 @@
+import { planPacketCopy } from './packet-copy.mjs';
 import { MAX_EXPORT_BUFFER_BYTES, EXPORT_WRITE_CHUNK_BYTES, sourceExportSettings, exportSettings } from './export-policy.mjs';
 import { createMediaReadSource } from './media-read-source.mjs';
 const abortError = () => new DOMException('本批导出已取消', 'AbortError');
@@ -19,7 +20,7 @@ async function newOutputFile(directory, proposedName, versioned) {
 }
 
 /** Each conversion owns its input/encoder; cancelling export cannot cancel analysis or preview. */
-export function createBrowserConverter({ MB, outputName, makeId = () => crypto.randomUUID(), maxBufferedBytes = MAX_EXPORT_BUFFER_BYTES, onOutputFileCreated = () => {} }) {
+export function createBrowserConverter({ MB, preferPacketCopy = false, outputName, makeId = () => crypto.randomUUID(), maxBufferedBytes = MAX_EXPORT_BUFFER_BYTES, onOutputFileCreated = () => {} }) {
   if (!Number.isFinite(maxBufferedBytes) || maxBufferedBytes < 1) throw new Error('写入缓冲预算无效');
   const bufferLimit = Math.floor(Math.min(maxBufferedBytes, MAX_EXPORT_BUFFER_BYTES));
   return async function convert({ batch, clip, source, index = 0, signal = new AbortController().signal,
@@ -28,7 +29,7 @@ export function createBrowserConverter({ MB, outputName, makeId = () => crypto.r
     if (!source?.file) throw new Error('原录像暂不可用，请重新关联');
     if (!source.directoryHandle) throw new Error('请先选择输出目录');
     const format = exportSettings(batch.output).format;
-    let name = outputName?.({ clip, index, format }) ?? `${source.file.name.replace(/\.[^.]+$/, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100)}-${String(index + 1).padStart(2, '0')}-${makeId()}.${format}`;
+    let name;
     const readSource = createMediaReadSource({ MB, file: source.file, priority: 'export' });
     const input = new MB.Input({ source: readSource, formats: MB.ALL_FORMATS });
     let conversion, cancelWork, closeWork, primaryError, streamError, abortListener, diskFile, diskWriter, diskClosed = false, writtenBytes = 0, pendingBytes = 0;
@@ -38,6 +39,11 @@ export function createBrowserConverter({ MB, outputName, makeId = () => crypto.r
       const audio = batch.audio?.trackId !== undefined ? tracks.find((track) => track.id === batch.audio.trackId)
         : Number.isInteger(batch.audio?.trackIndex) ? tracks[batch.audio.trackIndex] : await input.getPrimaryAudioTrack();
       if (!video || !audio) throw new Error('提交时指定的声画轨不可用');
+      const origin = source.origin || 0;
+      const plan = preferPacketCopy && await planPacketCopy({ MB, input, video, audio, format, clip, origin, signal });
+      signal.throwIfAborted();
+      const actualStart = plan?.actualStart ?? clip.start, actualEnd = plan?.actualEnd ?? clip.end;
+      name = outputName?.({ clip: preferPacketCopy ? { ...clip, start: actualStart, end: actualEnd } : clip, index, format }) ?? `${source.file.name.replace(/\.[^.]+$/, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100)}-${String(index + 1).padStart(2, '0')}-${makeId()}.${format}`;
       diskFile = await directoryOperation(() => newOutputFile(source.directoryHandle, name, !!outputName)); name = diskFile.name;
       onOutputFileCreated(name);
       diskWriter = await directoryOperation(() => diskFile.handle.createWritable());
@@ -79,15 +85,19 @@ export function createBrowserConverter({ MB, outputName, makeId = () => crypto.r
       };
       const target = new MB.StreamTarget(writable, { chunked: true, chunkSize: EXPORT_WRITE_CHUNK_BYTES });
       const output = new MB.Output({ format: format === 'mp4' ? new MB.Mp4OutputFormat({ fastStart: false }) : new MB.WebMOutputFormat(), target });
-      const settings = sourceExportSettings(batch.output, video), origin = source.origin || 0;
-      // Deliberately omit frameRate: preserve source timestamps, including VFR.
-      conversion = await MB.Conversion.init({ input, output, trim: { start: origin + clip.start, end: origin + clip.end },
-        video: (track) => track === video ? { codec: settings.videoCodec, width: settings.width,
-          height: settings.height, fit: 'contain', bitrate: settings.videoBitrate, forceTranscode: true } : { discard: true },
-        audio: (track) => track === audio ? { codec: settings.audioCodec, bitrate: settings.audioBitrate, forceTranscode: true } : { discard: true },
-      });
-      if (!conversion.isValid || conversion.discardedTracks.some((entry) => entry.track === video || entry.track === audio)) throw new Error(`浏览器无法按 ${settings.width}×${settings.height} 和原片帧率完整导出 ${format.toUpperCase()} 声画轨；未降低分辨率或帧率。${format === 'mp4' ? '请改选 WebM，或尝试支持 H.264 + AAC 编码的浏览器。' : '请尝试支持该规格的浏览器。'}`);
-      conversion.onProgress = onProgress;
+      const settings = sourceExportSettings(batch.output, video);
+      if (plan?.write) {
+        conversion = { execute: () => plan.write(output, onProgress), cancel: () => output.cancel() };
+      } else {
+        // Deliberately omit frameRate: preserve source timestamps, including VFR.
+        conversion = await MB.Conversion.init({ input, output, trim: { start: origin + clip.start, end: origin + clip.end },
+          video: (track) => track === video ? { codec: settings.videoCodec, width: settings.width,
+            height: settings.height, fit: 'contain', bitrate: settings.videoBitrate, forceTranscode: true } : { discard: true },
+          audio: (track) => track === audio ? { codec: settings.audioCodec, bitrate: settings.audioBitrate, forceTranscode: true } : { discard: true },
+        });
+        if (!conversion.isValid || conversion.discardedTracks.some((entry) => entry.track === video || entry.track === audio)) throw new Error(`浏览器无法按 ${settings.width}×${settings.height} 和原片帧率完整导出 ${format.toUpperCase()} 声画轨；未降低分辨率或帧率。${format === 'mp4' ? '请改选 WebM，或尝试支持 H.264 + AAC 编码的浏览器。' : '请尝试支持该规格的浏览器。'}`);
+        conversion.onProgress = onProgress;
+      }
       signal.throwIfAborted();
       // Pinned Mediabunny deliberately leaves execute() pending after cancellation.
       // Await cancel's resource cleanup, then settle our own public operation.
@@ -130,7 +140,9 @@ export function createBrowserConverter({ MB, outputName, makeId = () => crypto.r
       }
       if (!diskClosed) signal.throwIfAborted();
       return { name, ...(resultFile ? { artifact: { fileHandle: diskFile.handle, size: resultFile.size, lastModified: resultFile.lastModified } } : {}), bytes: resultFile?.size ?? writtenBytes, start: clip.start, end: clip.end,
-        requestedDuration: clip.end - clip.start, measuredDuration, verificationError, actualRange: null, saved: diskClosed };
+        requestedDuration: clip.end - clip.start, measuredDuration, verificationError, saved: diskClosed,
+        actualRange: preferPacketCopy ? { start: actualStart, end: actualEnd } : null,
+        ...(preferPacketCopy ? { actualStart, actualEnd, exportMode: plan.write ? 'copy' : 'transcode', fallbackReason: plan.fallbackReason ?? null } : {}) };
     } catch (error) {
       // Encoder shutdown may reject execute() before our cancellation promise.
       if (signal.aborted && !diskClosed) error = signal.reason || abortError();

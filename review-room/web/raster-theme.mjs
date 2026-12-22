@@ -18,7 +18,7 @@ export function resolveInitialUiMode(search = "", stored = null) {
   if (fromUrl) return fromUrl;
   const fromStorage = normalizeUiMode(stored);
   if (fromStorage) return fromStorage;
-  return "raster";
+  return "classic";
 }
 
 export function resolveInitialMotion(stored = null, prefersReduced = false) {

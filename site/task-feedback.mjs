@@ -44,3 +44,29 @@ export function taskFeedback(node, kind) {
     : [{ backgroundColor: getComputedStyle(node).getPropertyValue('--task-highlight').trim() || '#302522', transform: 'translateX(3px)' }, { backgroundColor: getComputedStyle(node).backgroundColor, transform: 'translateX(0)' }],
   { duration: kind === 'added' ? 200 : 320, easing: 'cubic-bezier(.2,0,0,1)' });
 }
+
+export function createTaskTimes() {
+  const tasks = new Map();
+  return {
+    sync(items, now) {
+      const current = new Set();
+      let running = false;
+      for (const { id, active } of items) {
+        current.add(id);
+        const previous = tasks.get(id);
+        if (active) {
+          running = true;
+          if (!previous || previous.end != null) tasks.set(id, { start: now });
+        } else if (previous && previous.end == null) {
+          previous.end = now;
+        }
+      }
+      for (const id of tasks.keys()) if (!current.has(id)) tasks.delete(id);
+      return running;
+    },
+    seconds(id, now) {
+      const task = tasks.get(id);
+      return task ? ((task.end ?? now) - task.start) / 1000 : null;
+    },
+  };
+}

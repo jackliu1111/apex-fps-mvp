@@ -1,6 +1,6 @@
 import { preview, mountReviewPreview, renderReviewPreview } from './review-preview.mjs';
 import { projectRecordingLibrary, extractBasename } from './recording-library-projection.mjs';
-import { createRecordingLibraryView, createLibraryRowHoverCard } from './recording-library-view.mjs';
+import { formatStatusLabel, createRecordingLibraryView, createLibraryRowHoverCard } from './recording-library-view.mjs';
 import { isLibraryPreview, mountLibraryPreview } from './recording-library-preview.mjs';
 import {
   resolveReviewPrimaryAction,
@@ -18,7 +18,7 @@ import {
   renderWorkspacePreviewCanvas,
 } from './split-workspace-preview.mjs';
 import { createSelectionTimeline, selectionWindow, syncReviewToolbarEmptyState } from './selection-timeline.mjs';
-import { batchSummary, hasSavedClips, justCompleted, taskFeedback, createFrameSignal } from './task-feedback.mjs';
+import { createTaskTimes, batchSummary, hasSavedClips, justCompleted, taskFeedback, createFrameSignal } from './task-feedback.mjs';
 import * as MB from '/assets/vendor/mediabunny.mjs';
 import { createReviewWorkspace } from './review-workspace.mjs';
 import { identifyFile } from './media-identity.mjs';
@@ -807,7 +807,39 @@ function renderPlayer() {
   }
   renderReviewPreview(saved, bound);
 }
+const taskTimes = createTaskTimes();
+let taskTimer;
+const analysisKey = item => item.recordId ?? item.id;
+
+function updateElapsed(node) {
+  const seconds = taskTimes.seconds(node.dataset.task, performance.now());
+  if (seconds == null) return;
+  const label = t('task_elapsed', { time: seconds < 1 ? t('task_under_second') : time(seconds) });
+  if (node.textContent !== label) node.textContent = label;
+}
+
+function appendElapsed(parent, id) {
+  const node = element('span', undefined, 'task-elapsed');
+  node.dataset.task = id;
+  updateElapsed(node);
+  if (node.textContent) parent.append(node);
+}
+
+function syncTaskTimes(items, batches) {
+  const running = taskTimes.sync([
+    ...items.map(item => ({ id: analysisKey(item), active: item.status === 'analyzing' })),
+    ...batches.map(batch => ({ id: batch.id, active: ['queued', 'running'].includes(batch.status) })),
+  ], performance.now());
+  if (running && !taskTimer) {
+    taskTimer = setInterval(() => document.querySelectorAll('.task-elapsed').forEach(updateElapsed), 1000);
+  } else if (!running && taskTimer) {
+    clearInterval(taskTimer);
+    taskTimer = null;
+  }
+}
+
 function formatReviewProgressText(saved, activeItem) {
+  if (activeItem?.phase === 'stopped') return t('library_stopped');
   const isFailed = activeItem?.status === 'failed' || activeItem?.phase === 'failed';
   if (isFailed) {
     return activeItem.error
@@ -820,11 +852,7 @@ function formatReviewProgressText(saved, activeItem) {
   if (status === 'ready') return t('review_progress_compact_ready', { total });
   if (status === 'conformed-coarse') return t('review_progress_compact_coarse', { total });
   if (status === 'analyzing') {
-    return t('review_progress_compact_analyzing', {
-      percent: activeItem?.progressPercent ?? 0,
-      current: time(saved.analysis.processedUntil),
-      total,
-    });
+    return `${time(saved.analysis.processedUntil)} / ${total}`;
   }
   return t('review_progress_compact_unanalyzed', { total });
 }
@@ -849,7 +877,15 @@ function renderReviewPrimaryAction(activeItem) {
     : action.tone === 'warning'
       ? 'review-primary-action review-primary-action-warning'
       : 'quiet review-primary-action';
-  btn.textContent = t(action.labelKey);
+  btn.textContent = '';
+  if (action.kind === 'stop') {
+    btn.append(formatStatusLabel(activeItem, t));
+    appendElapsed(btn, analysisKey(activeItem));
+    if (action.disabled) return;
+    btn.append(element('span', t(action.labelKey), 'stop-label'));
+  } else {
+    btn.textContent = t(action.labelKey);
+  }
 }
 function renderWelcomeState(sessionState) {
   const welcomeNode = $('review-welcome');
@@ -908,7 +944,11 @@ function renderReview(activeItem = null) {
     if (titleNode.title !== displayName) titleNode.title = displayName;
   }
   renderReviewPrimaryAction(activeItem);
-  $('review-progress').textContent = formatReviewProgressText(saved, activeItem);
+  const progress = $('review-progress');
+  progress.textContent = formatReviewProgressText(saved, activeItem);
+  if (activeItem && (activeItem.phase === 'stopped' || !['analyzing', 'unanalyzed'].includes(activeItem.status))) {
+    appendElapsed(progress, analysisKey(activeItem));
+  }
 
   if (!saved) {
     if ($('new-candidates')) $('new-candidates').textContent = '';
@@ -939,7 +979,7 @@ function renderReview(activeItem = null) {
   const selectionSummary = t(summaryKey, { count: selected.length, duration: selected.reduce((total, clip) => total + clip.end - clip.start, 0).toFixed(2), unexported: saved.hasUnexportedChanges ? t('unexported_changes_tag') : '' });
   if ($('selection-summary').textContent !== selectionSummary) $('selection-summary').textContent = selectionSummary;
   $('export').disabled = !selected.length || !record?.file;
-  $('export').textContent = t('submit_export');
+  $('export').textContent = selected.length ? t('export_selected_count', { count: selected.length }) : t('export_none');
   renderRange(saved);
   renderPlayer();
 }
@@ -999,6 +1039,7 @@ function renderExports() {
     row.querySelector('.batch-destination').textContent = batch.destination?.mode === 'directory' ? t('batch_dest_dir', { name: batch.destination.name }) : batch.status === 'awaiting-destination' ? t('batch_dest_awaiting') : t('batch_dest_unrecorded');
     if (live?.pendingDestination && live.pendingDestination.name !== batch.destination?.name) row.querySelector('.batch-destination').textContent += t('batch_dest_pending', { name: live.pendingDestination.name });
     row.querySelector('.batch-state').textContent = `${batchStatusMap[batch.status] || batch.status}${batch.status === 'running' ? ` · ${Math.round(batch.progress * 100)}%` : ''}${live?.waitingReason ? ` · ${live.waitingReason}` : ''}${batch.error ? ` · ${batch.error}` : ''}`;
+    appendElapsed(row.querySelector('.batch-state'), batch.id);
     row.querySelector('.batch-state').classList.toggle('error', batch.status === 'failed');
     row.querySelector('.batch-ranges').textContent = t('batch_ranges_info', {
       time: new Date(batch.createdAt).toLocaleString(getLang() === 'zh' ? 'zh-CN' : 'en-US'),
@@ -1103,6 +1144,7 @@ function render() {
     const clippingWorkspace = $('clipping-workspace');
 
     const baseSnapshot = libraryPreview ? null : buildLibrarySnapshot();
+    if (baseSnapshot) syncTaskTimes(baseSnapshot.items, view.batches);
     const layout = resolveClippingLayout({
       page: currentPage,
       itemCount: baseSnapshot ? baseSnapshot.items.length : 0,

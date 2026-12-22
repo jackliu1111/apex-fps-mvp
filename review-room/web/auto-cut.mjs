@@ -31,6 +31,13 @@ export function mountAutoCut(send, share) {
     const prev = reports.get(task.id);
     if (prev?.stage === task.stage && prev.percent === task.percent) return;
     reports.set(task.id, task);
+    if (task.stage === "analyzing" && prev?.stage !== "analyzing") started = performance.now();
+    if (prev && active(prev) && !active(task)) {
+      const duration = timers.get(task.id);
+      if (duration && prev.stage !== "queued") duration.textContent = "用时 " + elapsed();
+      timers.delete(task.id);
+    }
+    refresh();
     if (busy()) window.addEventListener("beforeunload", warn);
     else window.removeEventListener("beforeunload", warn);
     send({type: "cut_status", task});
@@ -41,14 +48,43 @@ export function mountAutoCut(send, share) {
   const canDrop = typeof window.DataTransferItem?.prototype.getAsFileSystemHandle === "function";
   const store = createWatchDirStore({dbName: "room-cut-preferences"});
   let saved, controller, disposed = false;
-  const status = text => { byId("cutStatus").textContent = text; };
+  const timers = new Map();
+  let started, tick, initializing;
+  function elapsed() {
+    const seconds = Math.floor((performance.now() - started) / 1000);
+    return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+  }
+  function paint() {
+    const task = Array.from(reports.values()).find(active);
+    const running = task && task.stage !== "queued";
+    const label = initializing || (task ? stages[task.stage] : "监听中");
+    const clock = running || initializing ? " " + elapsed() : "";
+    const text = controller ? label + clock : "自动剪辑";
+    if (open.textContent !== text) open.textContent = text;
+    byId("cutTimer").textContent = clock ? text : "";
+    if (running && timers.has(task.id)) timers.get(task.id).textContent = "已用 " + elapsed();
+  }
+  function refresh() {
+    paint();
+    if (controller && (initializing || busy())) {
+      tick ??= setInterval(paint, 1000);
+    } else {
+      clearInterval(tick);
+      tick = null;
+    }
+  }
+  function status(text, phase) {
+    byId("cutStatus").textContent = text;
+    initializing = phase;
+    refresh();
+  }
   function render() {
     drop.hidden = !!controller || !canDrop;
     end.hidden = !controller;
     pick.hidden = !!controller;
     resume.hidden = !!controller || !saved;
     resume.textContent = "开启 · " + (saved?.name || "");
-    open.textContent = controller ? "● 剪辑中" : "自动剪辑";
+    refresh();
     open.classList.toggle("watching", !!controller);
   }
   function stop(message = "已停止监听和新增投递，已登记的片段继续传输") {
@@ -62,10 +98,15 @@ export function mountAutoCut(send, share) {
     status(message);
     render();
   }
-  function job(name) {
+  function job(name, id) {
     const row = document.createElement("li"), label = document.createElement("strong"), info = document.createElement("span");
     label.textContent = name;
     row.append(label, info);
+    if (id) {
+      const duration = document.createElement("small");
+      timers.set(id, duration);
+      row.append(duration);
+    }
     list.prepend(row);
     return (text, retry) => {
       info.textContent = text;
@@ -86,14 +127,15 @@ export function mountAutoCut(send, share) {
   async function start(previous) {
     if (controller || disposed) return;
     const run = controller = new AbortController();
-    status("等待目录授权");
+    started = performance.now();
+    status("等待目录授权", "待授权");
     try {
       // Invoke the native prompt while the initiating button is still focused.
       const permission = authorize(previous);
       render();
       const root = await permission;
       run.signal.throwIfAborted();
-      status("正在检查已有录像");
+      status("正在检查已有录像", "检查中");
       list.replaceChildren();
       const {startEngine} = await import("./auto-cut-engine.mjs");
       await startEngine({root, signal: run.signal, status, job, stop, report,

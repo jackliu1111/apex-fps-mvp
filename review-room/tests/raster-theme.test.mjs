@@ -4,11 +4,11 @@ import {test} from "node:test";
 import {layoutGlyphLines, svgBitmapText} from "../web/kinetic.mjs";
 import {normalizeUiMode, resolveInitialMotion, resolveInitialUiMode} from "../web/raster-theme.mjs";
 
-test("resolveInitialUiMode honors URL override, then storage, then defaults to raster", () => {
-  assert.equal(resolveInitialUiMode("", null), "raster");
+test("resolveInitialUiMode honors URL override, then storage, then defaults to classic", () => {
+  assert.equal(resolveInitialUiMode("", null), "classic");
   assert.equal(resolveInitialUiMode("", "classic"), "classic");
   assert.equal(resolveInitialUiMode("", "raster"), "raster");
-  assert.equal(resolveInitialUiMode("", "unknown"), "raster");
+  assert.equal(resolveInitialUiMode("", "unknown"), "classic");
   assert.equal(resolveInitialUiMode("?ui=classic", "raster"), "classic");
   assert.equal(resolveInitialUiMode("?ui=raster", "classic"), "raster");
   assert.equal(resolveInitialUiMode("?room=abc&ui=classic", null), "classic");

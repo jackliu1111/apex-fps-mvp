@@ -57,6 +57,12 @@ function interval(clip) {
   const length = Math.round(clip.duration * 1000);
   if (!Number.isSafeInteger(length) || length < 1 || length > 86400000) return;
   const start = source === "filename_end" ? at - length : at;
+  const cut = clip.autoCut;
+  if (cut?.requestedStartMs != null) {
+    const origin = start - cut.startMs;
+    return {clip, start: origin + cut.requestedStartMs, end: origin + cut.requestedEndMs,
+      length: cut.requestedEndMs - cut.requestedStartMs};
+  }
   return {clip, start, end: start + length, length};
 }
 

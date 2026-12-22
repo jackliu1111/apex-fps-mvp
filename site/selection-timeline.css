@@ -3015,3 +3015,41 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
   .welcome-methods { grid-template-columns: minmax(0, 1fr); }
   .welcome-standby-card { padding: 18px 16px; }
 }
+
+#review-page .review-primary-action[data-action="stop"] {
+  gap: 8px;
+  font-variant-numeric: tabular-nums;
+}
+.review-primary-action .stop-label {
+  border-left: 1px solid currentColor;
+  padding-left: 8px;
+}
+#review-progress .task-elapsed::before { content: " · "; }
+.task-elapsed { white-space: nowrap; font-variant-numeric: tabular-nums; }
+html[data-ui="classic"] #review-page .review-primary-action[data-action="stop"] {
+  background: #eff6ff;
+  border-color: #93baf4;
+  color: #174590;
+}
+html[data-ui="classic"] #review-page .review-primary-action[data-action="stop"]:hover:not(:disabled) {
+  background: #dbeafe;
+  border-color: #2563eb;
+}
+html[data-ui="classic"] #review-page :is(.timeline-toolbar, .player-transport) button:disabled,
+html[data-ui="classic"] #review-page #export:disabled {
+  color: var(--faint);
+  background: var(--surface-low);
+  border-color: var(--border);
+  opacity: 1;
+}
+html[data-ui="classic"] #review-page .timeline-toolbar button:not(:disabled) {
+  font-weight: 600;
+}
+html[data-ui="classic"] #toggle-current-clip[aria-pressed="true"]:not(:disabled) {
+  color: #fff;
+  background: #147342;
+  border-color: #147342;
+}
+html[data-ui="classic"] #toggle-current-clip[aria-pressed="true"]:hover:not(:disabled) {
+  background: #115b36;
+}

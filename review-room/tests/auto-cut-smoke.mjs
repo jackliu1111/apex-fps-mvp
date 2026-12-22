@@ -44,6 +44,7 @@ async function run(page, name) {
   await page.click("#autoCut");
   await page.click("#cutPick");
   await page.waitForFunction(() => document.querySelector("#cutStatus").textContent.includes("正在监听"),null,{timeout:8000});
+  assert.equal(await page.innerText("#autoCut"), "监听中");
   await page.evaluate(async name => {
     await window.record("highlights","2026-12-20_20-15-30.mp4");
     await window.record("_recording_obs", "temporary.mp4");
@@ -59,7 +60,13 @@ async function run(page, name) {
   assert.equal(manifest.clips.length, 1);
   assert.equal(manifest.source, name+".mp4");
   assert(manifest.clips[0].endMs < manifest.durationMs);
-  console.log(manifest.clips[0]);
+  const clip = manifest.clips[0];
+  assert.equal(clip.exportMode, "copy");
+  assert.equal(clip.fallbackReason, null);
+  assert(clip.startMs < clip.requestedStartMs && clip.endMs >= clip.requestedEndMs);
+  assert.match(await page.innerText("#cutTasks"), /原画剪辑/);
+  await page.locator("#cutTasks small").filter({hasText:/用时 \d+:\d{2}/}).waitFor();
+  console.log(clip);
 
 }
 try {
@@ -79,6 +86,7 @@ try {
     document.querySelector("#cutActivity")?.innerText.includes("分析"),null,{timeout:13000});
   assert.equal(clients[1].state.clips.length,0);
   assert(await a.evaluate(() => !window.dispatchEvent(new Event("beforeunload", {cancelable:true}))), "pending export must warn on navigation");
+  await a.waitForFunction(() => /分析中 0:0[1-9]/.test(document.querySelector("#autoCut").textContent));
   pending.resolve();
   await runs;
   await b.waitForFunction(() => /Jack.*待重试/.test(document.querySelector("#cutActivity").innerText),null,{timeout:3000});
@@ -86,8 +94,12 @@ try {
   await b.waitForFunction(() => /Jack.*剪辑完成/.test(document.querySelector("#cutActivity").innerText));
   for (const page of [a,b]) await page.click("#cutDialog [data-close]");
   await b.waitForFunction(() => document.querySelector("#player").readyState >= 2);
+  const from = await b.locator("#player").evaluate(player => player.currentTime);
+  const {activeClip, clips} = clients[1].state;
+  const {startMs, requestedStartMs} = clips.find(c => c.id === activeClip).autoCut;
+  assert(Math.abs(from - (requestedStartMs - startMs) / 1000) < 1/30);
   await a.click("#playToggle");
-  await b.waitForFunction(() => document.querySelector("#player").currentTime > .2);
+  await b.waitForFunction(start => document.querySelector("#player").currentTime > start + .2, from);
   await a.click("#playToggle");
   await a.click("#autoCut");
   await a.click("#cutStop");

@@ -39,6 +39,8 @@ func (r *room) syncPlaybackForSelection(now time.Time) {
 	if next := r.clip(r.activeClip); next != nil && next.resumeRate > 0 {
 		r.playback.MediaTime = next.resumeTime
 		r.playback.PlaybackRate = next.resumeRate
+	} else if next != nil && next.AutoCut != nil && next.AutoCut.RequestedStart != nil {
+		r.playback.MediaTime = min(next.Duration, float64(*next.AutoCut.RequestedStart-next.AutoCut.Start)/1000)
 	}
 }
 

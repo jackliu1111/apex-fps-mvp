@@ -3,7 +3,7 @@ import {createBrowserAnalysis} from "/cut/browser-analysis.mjs";
 import {createBrowserConverter} from "/cut/browser-export.mjs";
 import {createDirectoryWatcher} from "/cut/directory-watcher.mjs";
 import {probeRecordingFile} from "/cut/recording-probe.mjs";
-import {clipName, cutMetadata, newRecordingDirectory, openOutput, recordings, saveManifest} from "./auto-cut-files.mjs";
+import {clipName, clipProblem, cutMetadata, newRecordingDirectory, openOutput, recordings, saveManifest} from "./auto-cut-files.mjs";
 
 export async function startEngine({root, signal, status, job, share, stop, report}) {
   const check = () => signal.throwIfAborted();
@@ -32,7 +32,7 @@ export async function startEngine({root, signal, status, job, share, stop, repor
     await analysis.whenIdle();
     check();
     if (record.status !== "complete") throw Error(record.error || "分析未完成");
-    const {duration, origin, candidates} = record;
+    const {duration, origin, candidates, outputAudioTrackIndex} = record;
     analysis.remove(record.id);
 
     const verify = async () => {
@@ -47,30 +47,36 @@ export async function startEngine({root, signal, status, job, share, stop, repor
     }
     const directoryHandle = await newRecordingDirectory(output, file.name, time);
     const manifest = {source: file.name, size: file.size, modified: file.lastModified,
-      durationMs: Math.round(duration * 1000), time, strategy: "local-cut-v1", clips: []};
-    const convert = createBrowserConverter({MB, outputName: ({index, clip}) => clipName(file.name, index, clip)});
+      durationMs: Math.round(duration * 1000), time, outputAudioTrackIndex, strategy: "local-cut-v2", clips: []};
+    const convert = createBrowserConverter({MB, preferPacketCopy: true, outputName: ({index, clip}) => clipName(file.name, index, clip)});
     const rejected = new Set();
-    let finished = false;
+    let finished = false, failed = 0;
     function publishResult() {
-      if (finished) send(rejected.size ? "retry" : "done", 100);
+      if (finished) send(rejected.size ? "retry" : failed ? "failed" : "done", 100);
     }
-    for (const [index, clip] of candidates.entries()) {
-      check();
+    async function exportClip(index, clip) {
       const count = (index + 1) + "/" + candidates.length;
       send("cutting", 100 * index / candidates.length);
       update("剪辑 " + count);
-      const result = await convert({batch: {}, source: {file, origin, directoryHandle}, clip, index, signal,
+      const result = await convert({batch: {audio: {trackIndex: outputAudioTrackIndex}}, source: {file, origin, directoryHandle}, clip, index, signal,
         onProgress: value => { if (!signal.aborted) {
           update("剪辑 " + count + " · " + Math.floor(value * 100) + "%");
           send("cutting", 100 * (index + value) / candidates.length);
         } }});
-      await verify();
-      if (result.verificationError || !result.artifact || !result.measuredDuration) throw Error(result.verificationError || "成片校验失败");
-      const metadata = cutMetadata(time, clip);
-      manifest.clips.push({name: result.name, index: index + 1, ...metadata.autoCut,
-        measuredDurationMs: Math.round(result.measuredDuration * 1000), saved: true});
+      const metadata = cutMetadata(time, clip, result.actualRange);
+      const {exportMode, fallbackReason, measuredDuration, bytes} = result;
+      const mode = exportMode === "copy" ? "原画剪辑" : "重编码 · " + fallbackReason;
+      const problem = clipProblem(result);
+      manifest.clips.push({name: result.name, index: index + 1, ...metadata.autoCut, exportMode, fallbackReason,
+        bytes, measuredDurationMs: measuredDuration == null ? null : Math.round(measuredDuration * 1000),
+        saved: result.saved, verificationError: problem});
       await saveManifest(directoryHandle, manifest);
       check();
+      if (problem) {
+        failed++;
+        return job(result.name)(mode + (result.saved ? " · 已保存 · " : " · ") + problem);
+      }
+      await verify();
       const row = job(result.name);
       const operationId = crypto.randomUUID();
       const submit = async () => {
@@ -79,26 +85,38 @@ export async function startEngine({root, signal, status, job, share, stop, repor
         try {
           await share(result.artifact, {...metadata, operationId}, signal);
           rejected.delete(index);
-          row("已交给复盘清单");
+          row(mode + " · 已交给复盘清单");
         } catch (error) {
           rejected.add(index);
-          if (!signal.aborted) row("已保存 · " + error.message, submit);
+          if (!signal.aborted) row(mode + " · 已保存 · " + error.message, submit);
         }
         publishResult();
       };
       await submit();
     }
+    for (const [index, clip] of candidates.entries()) {
+      check();
+      try {
+        await exportClip(index, clip);
+      } catch (error) {
+        check();
+        await verify();
+        failed++;
+        job("片段 " + (index + 1))("处理失败 · " + error.message);
+      }
+    }
     finished = true;
     publishResult();
-    update("已保存 " + candidates.length + " 段");
+    update("已保存 " + manifest.clips.length + " 段" + (failed ? " · 失败 " + failed + " 段" : ""));
   }
 
-  function enqueue(item, update) {
+  function enqueue(item) {
     // Freeze the clock before the queue, model download or export can introduce delay.
     const now = Date.now(), modified = item.file.lastModified;
     const completedAt = modified <= now && now - modified <= 90000 ? modified : now;
     const durationMs = Math.round(item.meta.duration * 1000);
     const id = crypto.randomUUID();
+    const update = job(item.file.name, id);
     const time = {id, completedAt, start: completedAt - durationMs, source: "live_start"};
     function send(stage, percent = 0) {
       if (!signal.aborted) report({id, completedAt, durationMs, stage, percent: Math.min(100, Math.floor(percent / 10) * 10)});
@@ -116,7 +134,7 @@ export async function startEngine({root, signal, status, job, share, stop, repor
   const watcher = createDirectoryWatcher({
     trackReplacements: true,
     probeFile: file => probeRecordingFile(file, MB),
-    onReady: item => enqueue(item, job(item.file.name)),
+    onReady: enqueue,
     onPermissionLost: () => stop("目录授权已失效，请重新选择"),
     onStatus: state => {
       if (signal.aborted || !state.watching) return;

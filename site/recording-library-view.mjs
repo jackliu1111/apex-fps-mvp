@@ -20,7 +20,7 @@ function setText(node, text) {
   if (node && node.textContent !== text) node.textContent = text;
 }
 
-function formatStatusLabel(item, translate) {
+export function formatStatusLabel(item, translate) {
   const phaseKey = {
     identifying: 'library_read_file', preparing: 'status_preparing', video: 'library_read_video',
     audioTracks: 'library_read_tracks', queued: 'library_queued', audio: 'library_load_audio',

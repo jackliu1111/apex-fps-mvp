@@ -15,7 +15,7 @@ type reportedTask struct {
 	Match, Percent    int
 }
 
-func awaitTask(t *testing.T, ws *websocket.Conn, id, stage string) reportedTask {
+func awaitTask(t *testing.T, ws *websocket.Conn, member, id, stage string) reportedTask {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
@@ -31,7 +31,7 @@ func awaitTask(t *testing.T, ws *websocket.Conn, id, stage string) reportedTask 
 			t.Fatal(packet.Error)
 		}
 		for _, task := range packet.CutTasks {
-			if task.ID == id && task.Stage == stage {
+			if task.ID == id && task.Stage == stage && (member == "" || task.Member == member) {
 				return task
 			}
 		}
@@ -50,7 +50,7 @@ func TestPeerSeesAnalysisBeforeAnyUpload(t *testing.T) {
 	host := f.connect(t, a)
 	guest := f.connect(t, f.join(t, a, "guest"))
 	reportCut(t, host, "a", time.Now().UnixMilli(), 1200000, "analyzing", 40)
-	task := awaitTask(t, guest, "a", "analyzing")
+	task := awaitTask(t, guest, a.Member, "a", "analyzing")
 	if task.Member != a.Member || task.Match != 1 || task.Percent != 40 {
 		t.Fatal(task)
 	}
@@ -77,7 +77,7 @@ func TestLiveMatchWindowsAndNoFight(t *testing.T) {
 		{host, "short", 2110, 300, 5},
 	} {
 		reportCut(t, tc.ws, tc.id, end+tc.shift*1000, tc.duration*1000, "empty", 100)
-		if got := awaitTask(t, host, tc.id, "empty"); got.Match != tc.want {
+		if got := awaitTask(t, host, "", tc.id, "empty"); got.Match != tc.want {
 			t.Errorf("%s: match %d, want %d", tc.id, got.Match, tc.want)
 		}
 	}
@@ -91,7 +91,7 @@ func TestLiveClipUsesReportedClockAndKeepsManualTitle(t *testing.T) {
 	guest := f.connect(t, b)
 	add := func(actor admission, ws *websocket.Conn, offset int64) publicClip {
 		reportCut(t, ws, "local", time.Date(2026, 12, 20, 12, 21, 35, 0, time.UTC).UnixMilli()+offset, 1175000+offset, "cutting", 90)
-		awaitTask(t, ws, "local", "cutting")
+		awaitTask(t, ws, actor.Member, "local", "cutting")
 		fields := []byte(`{"name":"plain.mp4","width":1280,"height":720,"duration":92,"size":60,"autoCut":{"taskId":"local","startMs":495000,"endMs":587000,"offsetMinutes":480}}`)
 		data := clipRequest(t, f, "POST", "/api/rooms/"+actor.Room+"/clips", actor.Token, fields, 201)
 		var c publicClip
@@ -125,9 +125,9 @@ func TestRefreshDoesNotLeavePhantomAnalysis(t *testing.T) {
 	host := f.connect(t, a)
 	guest := f.connect(t, f.join(t, a, "guest"))
 	reportCut(t, host, "refresh", time.Now().UnixMilli(), 1200000, "analyzing", 40)
-	awaitTask(t, guest, "refresh", "analyzing")
+	awaitTask(t, guest, a.Member, "refresh", "analyzing")
 	f.connect(t, a)
-	awaitTask(t, guest, "refresh", "stopped")
+	awaitTask(t, guest, a.Member, "refresh", "stopped")
 }
 
 func TestLiveRegistrationBeforeSocketReport(t *testing.T) {
@@ -135,14 +135,18 @@ func TestLiveRegistrationBeforeSocketReport(t *testing.T) {
 	a := f.create(t, "")
 	host := f.connect(t, a)
 	readState(t, host, a.Member, 1, 1)
-	fields := []byte(`{"name":"plain.mp4","width":1280,"height":720,"duration":10,"size":60,"autoCut":{"taskId":"race","startMs":0,"endMs":10000,"offsetMinutes":0},"task":{"id":"race","completedAt":1797768000000,"durationMs":1200000,"stage":"cutting","percent":40}}`)
+	fields := []byte(`{"name":"plain.mp4","width":1280,"height":720,"duration":10,"size":60,"autoCut":{"taskId":"race","requestedStartMs":1250,"requestedEndMs":9750,"startMs":0,"endMs":10000,"offsetMinutes":0},"task":{"id":"race","completedAt":1797768000000,"durationMs":1200000,"stage":"cutting","percent":40}}`)
 	data := clipRequest(t, f, "POST", "/api/rooms/"+a.Room+"/clips", a.Token, fields, 201)
 	var c publicClip
 	if err := json.Unmarshal(data, &c); err != nil || c.GroupID == "" {
 		t.Fatal(string(data))
 	}
+	state := readArrangement(t, host, func(s snapshot) bool { return s.Playback.ClipID == c.ID })
+	if state.Playback.MediaTime != 1.25 || c.RecordingTime.At != 1797768000000-1200000 {
+		t.Fatal("automatic selection lost the cut offset", state.Playback, c.RecordingTime)
+	}
 	reportCut(t, host, "race", 1797768000000, 1200000, "done", 100)
-	if got := awaitTask(t, host, "race", "done"); got.Match != 1 {
+	if got := awaitTask(t, host, a.Member, "race", "done"); got.Match != 1 {
 		t.Fatal(got)
 	}
 }

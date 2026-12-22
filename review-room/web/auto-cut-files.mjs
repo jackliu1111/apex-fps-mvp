@@ -18,10 +18,21 @@ export function clipName(name, index, clip) {
   return stem(name) + "__F" + pad(index + 1) + "__" + clock(clip.start) + "_" + clock(clip.end) + ".mp4";
 }
 
-export function cutMetadata(time, clip) {
+export function clipProblem(result) {
+  if (result.verificationError) return result.verificationError;
+  if (!result.saved || !result.artifact) return "成片未成功保存";
+  if (result.bytes > 2_000_000_000) return "超过 2 GB，仅保存在本地";
+  const expected = result.actualEnd - result.actualStart;
+  if (!(result.measuredDuration > 0 && Math.abs(result.measuredDuration - expected) <= 1)) return "成片时长校验失败";
+  if (result.actualStart > result.start + 1e-6 || result.actualEnd < result.end - 1e-6) return "成片未覆盖完整选片";
+  return null;
+}
+
+export function cutMetadata(time, requested, clip = requested) {
   const startMs = Math.round(clip.start * 1000), endMs = Math.round(clip.end * 1000);
   const offsetMinutes = -new Date(time.start + startMs).getTimezoneOffset();
-  return {autoCut: {taskId: time.id, startMs, endMs, offsetMinutes}};
+  return {autoCut: {taskId: time.id, startMs, endMs, offsetMinutes,
+    requestedStartMs: Math.round(requested.start * 1000), requestedEndMs: Math.round(requested.end * 1000)}};
 }
 
 // Adapt nested paths to the existing stable-write watcher. Only leaf names go into exports.

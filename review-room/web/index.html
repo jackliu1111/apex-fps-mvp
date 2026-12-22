@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="zh-CN" data-ui="raster">
+<html lang="zh-CN" data-ui="classic">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
-<meta name="theme-color" content="#F3ACF0">
+<meta name="theme-color" content="#fcfcfd">
 <title>联机复盘房 · Apex Local Cut</title>
 <link rel="icon" href="/mark.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/room.css">
@@ -41,7 +41,7 @@
   </div>
   <div class="ui-controls" role="group" aria-label="界面与动效设置">
     <button type="button" id="rasterMotionToggle" class="subtle raster-only" aria-pressed="true" hidden>动效: 开</button>
-    <button type="button" id="uiModeToggle" class="subtle" aria-pressed="true" title="切换到经典清爽界面"><span>经典版</span></button>
+    <button type="button" id="uiModeToggle" class="subtle" aria-pressed="false" title="切换到新版 RASTER 界面"><span>新版界面</span></button>
   </div>
 </header>
 <main>
@@ -329,12 +329,12 @@
 <dialog id="cutDialog" aria-labelledby="cutTitle">
   <div class="dialog-head"><h2 id="cutTitle">自动剪辑</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
   <p>选择专用的 Apex 原片目录。开启后，新增或继续写入的录像（含子目录）会在本机分析，战斗片段自动分享给当前房间。队友会看到录像完成时间、时长和剪辑进度。</p>
-  <p>请保持页面打开。跳过历史录像和 highlights 目录。成片长期保存在所选目录下的 ApexLocalCut，原片保持不变。</p>
-  <div id="cutStatus" role="status"></div>
+  <p>兼容的 H.264 + AAC MP4 优先保留原画，可能多保留几帧或提前到上一关键帧。需要重编码时会显示原因。请保持页面打开。跳过历史录像和 highlights 目录。成片长期保存在所选目录下的 ApexLocalCut，原片保持不变。</p>
+  <div class="cut-state"><span id="cutStatus" role="status"></span><strong id="cutTimer" role="timer"></strong></div>
   <div id="cutDrop" hidden>也可以将一个录像目录拖入这里，再点击开启</div>
   <div class="cut-actions">
     <button id="cutResume" class="primary" hidden></button>
-    <button id="cutPick">选择目录并开启</button>
+    <button id="cutPick" class="primary">选择目录并开启</button>
     <button id="cutStop" hidden>停止自动剪辑</button>
   </div>
   <ul id="cutTasks"></ul>
