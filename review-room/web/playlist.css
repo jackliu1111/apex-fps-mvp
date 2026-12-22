@@ -207,7 +207,8 @@
 
 #cutDialog { max-width:min(500px,94vw); overflow-wrap:anywhere; }
 #cutDialog p { line-height:1.65; font-size:14px; }
-#cutStatus { border-left:3px solid currentColor; padding:9px 12px; background:var(--control); font-weight:600; }
+#cutTimer { white-space:nowrap; font-variant-numeric:tabular-nums; }
+.cut-state { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; border-left:3px solid currentColor; padding:9px 12px; background:var(--control); font-weight:600; }
 #cutDrop { margin-top:12px; padding:16px; text-align:center; font-size:14px; border:1px dashed currentColor; border-radius:8px; }
 #cutDrop.dragging { background:var(--control); border-style:solid; }
 .cut-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
@@ -220,3 +221,8 @@
   #autoCut { padding-inline:4px; font-size:11px; }
 }
 #cutActivity { margin:6px 2px 12px; padding:8px 10px; border-left:3px solid currentColor; white-space:pre-line; overflow-wrap:anywhere; background:var(--control); color:var(--text); font:500 12px/1.85 system-ui; font-variant-numeric:tabular-nums; max-height:9em; overflow:auto; }
+#autoCut, #cutTasks small { font-variant-numeric:tabular-nums; }
+#cutTasks small { color:var(--muted); }
+html[data-ui="classic"] #autoCut { background:var(--panel); border-color:var(--border); color:var(--text); }
+html[data-ui="classic"] #autoCut:is(.watching,:hover) { background:var(--wash); color:var(--accent); border-color:currentColor; }
+html[data-ui="classic"] #cutTasks span { opacity:1; }

@@ -15,9 +15,10 @@ test("workspace shares UI mode and motion storage keys with landing page", () =>
   assert.equal(WORKSPACE_MOTION_KEY, LANDING_MOTION_KEY);
 });
 
-test("workspace resolveInitialUiMode honors URL override, then storage, then raster default", () => {
-  assert.equal(resolveInitialUiMode("", null), "raster");
-  assert.equal(resolveInitialUiMode("", "classic"), "classic");
+test("workspace resolveInitialUiMode honors URL override, then storage, then classic default", () => {
+  assert.equal(resolveInitialUiMode("", null), "classic");
+  assert.equal(resolveInitialUiMode("", "raster"), "raster");
+  assert.equal(resolveInitialUiMode("?ui=invalid", "bad"), "classic");
   assert.equal(resolveInitialUiMode("?ui=classic", "raster"), "classic");
   assert.equal(resolveInitialUiMode("?ui=raster", "classic"), "raster");
   assert.equal(resolveInitialUiMode("?ui=invalid", "classic"), "classic");
@@ -37,7 +38,7 @@ test("workspace svgBitmapText generates crispEdges LOCAL/CUT header mark", () =>
 
 test("index.html wires workspace-raster stylesheet, module, mode toggle, pixel logo, and strict CSP", async () => {
   const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
-  assert.match(html, /<html[^>]*data-ui="raster"/);
+  assert.match(html, /<html[^>]*data-ui="classic"/);
   assert.match(html, /href="workspace-raster\.css"/);
   assert.match(html, /src="workspace-raster\.mjs"/);
   assert.match(html, /id="workspace-raster-logo"/);

@@ -195,7 +195,7 @@ html[data-ui="raster"] button:active:not(:disabled) {
 html[data-ui="raster"] button:disabled,
 html[data-ui="raster"] select:disabled,
 html[data-ui="raster"] input:disabled {
-  color: rgba(255, 255, 255, 0.30);
+  color: var(--faint);
   border-color: rgba(255, 255, 255, 0.09);
   background: rgba(255, 255, 255, 0.03);
   box-shadow: none;
@@ -329,7 +329,7 @@ html[data-ui="raster"] :is(
 ):disabled {
   background: rgba(255, 255, 255, 0.05);
   border-color: rgba(255, 255, 255, 0.12);
-  color: rgba(255, 255, 255, 0.30);
+  color: var(--faint);
 }
 
 html[data-ui="raster"] :is(
@@ -1082,6 +1082,16 @@ html[data-ui="raster"] #review-page #new-candidates.badge {
   font-weight: 700;
 }
 
+html[data-ui="raster"] #review-page .review-primary-action[data-action="stop"] {
+  color: var(--selection-ink);
+  background: var(--r-blue-soft);
+  border-color: var(--r-blue-bright);
+}
+html[data-ui="raster"] #review-page .review-primary-action[data-action="stop"]:hover:not(:disabled) {
+  color: var(--r-paper);
+  background: var(--r-ink-hover);
+}
+
 html[data-ui="raster"] #review-page .review-primary-action-warning {
   background: rgba(245, 158, 11, 0.16);
   border-color: var(--r-amber);
@@ -1181,7 +1191,7 @@ html[data-ui="raster"] #review-page #play-selection:hover:not(:disabled) {
 html[data-ui="raster"] #review-page #play-selection:disabled {
   background: rgba(255, 255, 255, 0.03);
   border-color: rgba(255, 255, 255, 0.09);
-  color: rgba(255, 255, 255, 0.28);
+  color: var(--faint);
 }
 
 html[data-ui="raster"] #review-page #play-selection[data-playing="true"] {
@@ -1210,7 +1220,7 @@ html[data-ui="raster"] #review-page :is(#prev-candidate, #next-candidate) {
 }
 
 html[data-ui="raster"] #review-page :is(#prev-candidate, #next-candidate):disabled {
-  color: rgba(255, 255, 255, 0.24);
+  color: var(--faint);
   background: transparent;
 }
 
@@ -1236,7 +1246,7 @@ html[data-ui="raster"] #review-page :is(#player-mute, #player-fullscreen):hover:
 }
 
 html[data-ui="raster"] #review-page :is(#player-mute, #player-fullscreen):disabled {
-  color: rgba(255, 255, 255, 0.22);
+  color: var(--faint);
 }
 
 /* ==========================================================================
@@ -1264,7 +1274,7 @@ html[data-ui="raster"] .timeline-popover[open] > .timeline-popover-trigger {
 
 html[data-ui="raster"] .timeline-toolbar button:disabled,
 html[data-ui="raster"] .timeline-popover[data-disabled="true"] > .timeline-popover-trigger {
-  color: rgba(255, 255, 255, 0.28);
+  color: var(--faint);
   border-color: rgba(255, 255, 255, 0.08);
   background: rgba(255, 255, 255, 0.02);
   opacity: 1;
@@ -1498,7 +1508,7 @@ html[data-ui="raster"] #review-page #export-format {
 html[data-ui="raster"] #review-page #export-format:disabled {
   background: rgba(255, 255, 255, 0.03);
   border-color: rgba(255, 255, 255, 0.09);
-  color: rgba(255, 255, 255, 0.30);
+  color: var(--faint);
 }
 
 /* Preview Harness Banner (?workspacePreview=...) */

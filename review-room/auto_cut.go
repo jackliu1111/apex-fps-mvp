@@ -7,10 +7,21 @@ import (
 )
 
 type cutRange struct {
-	TaskID string `json:"taskId,omitempty"`
-	Start  int64  `json:"startMs"`
-	End    int64  `json:"endMs"`
-	Offset int    `json:"offsetMinutes"`
+	TaskID         string `json:"taskId,omitempty"`
+	Start          int64  `json:"startMs"`
+	End            int64  `json:"endMs"`
+	RequestedStart *int64 `json:"requestedStartMs,omitempty"`
+	RequestedEnd   *int64 `json:"requestedEndMs,omitempty"`
+	Offset         int    `json:"offsetMinutes"`
+}
+
+func (c *clip) fightInterval() (start, end int64) {
+	cut := c.AutoCut
+	origin := c.RecordingTime.At - cut.Start
+	if cut.RequestedStart != nil {
+		return origin + *cut.RequestedStart, origin + *cut.RequestedEnd
+	}
+	return c.RecordingTime.At, origin + cut.End
 }
 
 func cutClock(ms int64) string {
@@ -26,6 +37,11 @@ func (r *room) groupCut(c *clip, cut *cutRange) {
 	if cut == nil || cut.Start < 0 || cut.End <= cut.Start || cut.End > 7*86400000 || cut.Offset < -840 || cut.Offset > 840 || math.Abs(float64(cut.End-cut.Start)-c.Duration*1000) > 1000 {
 		return
 	}
+	if start, end := cut.RequestedStart, cut.RequestedEnd; start != nil || end != nil {
+		if start == nil || end == nil || *start < cut.Start || *end > cut.End || *end <= *start {
+			return
+		}
+	}
 	c.AutoCut = cut
 	c.DisplayName = fmt.Sprintf("%s · %s–%s", c.UploaderName, cutClock(cut.Start), cutClock(cut.End))
 	match := 0
@@ -39,13 +55,13 @@ func (r *room) groupCut(c *clip, cut *cutRange) {
 	} else if c.RecordingTime == nil || c.RecordingTime.Source != "filename_start" {
 		return
 	}
-	at := c.RecordingTime.At
+	at, until := c.fightInterval()
 	target := ""
 	for _, g := range r.groups {
 		if !g.automatic || g.match != match {
 			continue
 		}
-		start, end, longest := at, at+cut.End-cut.Start, cut.End-cut.Start
+		start, end, longest := at, until, until-at
 		members := 0
 		for _, old := range r.clips {
 			if old.GroupID != g.ID {
@@ -56,10 +72,10 @@ func (r *room) groupCut(c *clip, cut *cutRange) {
 				break
 			}
 			members++
-			length := old.AutoCut.End - old.AutoCut.Start
-			start = max(start, old.RecordingTime.At)
-			end = min(end, old.RecordingTime.At+length)
-			longest = max(longest, length)
+			oldStart, oldEnd := old.fightInterval()
+			start = max(start, oldStart)
+			end = min(end, oldEnd)
+			longest = max(longest, oldEnd-oldStart)
 		}
 		if members == 0 || (end-start)*5 < longest*3 {
 			continue

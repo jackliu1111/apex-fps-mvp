@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {clipName, cutMetadata, recordings, openOutput} from "../web/auto-cut-files.mjs";
+import {clipName, clipProblem, cutMetadata, recordings, openOutput} from "../web/auto-cut-files.mjs";
 
 test("traceable names use original position, room clock uses exact relative milliseconds", () => {
   const clip = {start:495.123,end:587.9};
@@ -44,4 +44,15 @@ test("same path is processed once per stable file, including a later replacement
     }
     assert.deepEqual(ready,[12,30]);
   } finally { watcher.stop(); }
+});
+
+test("only saved clips covering the request within room limits can be shared", () => {
+  const clip = {saved:true, artifact:{}, start:5, end:10, actualStart:4, actualEnd:10,
+    measuredDuration:6, bytes:2_000_000_000};
+  assert.equal(clipProblem(clip), null);
+  assert.match(clipProblem({...clip, bytes:clip.bytes + 1}), /2 GB/);
+  assert.match(clipProblem({...clip, actualStart:5.01, measuredDuration:4.99}), /覆盖/);
+  assert.match(clipProblem({...clip, measuredDuration:80}), /时长/);
+  assert.equal(clipProblem({...clip, verificationError:"解码失败"}), "解码失败");
+  assert.ok(clipProblem({...clip, saved:false}));
 });

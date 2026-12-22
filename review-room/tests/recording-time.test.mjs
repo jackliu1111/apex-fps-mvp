@@ -102,3 +102,9 @@ test("never exceed the room's six-viewpoint reject limit even with past uploader
   assert.ok(groups.every(g => g.clipIds.length <= 6));
   assert.equal(ids.length, new Set(ids).size);
 });
+
+test("group suggestions exclude extra keyframe context", () => {
+  const a = {...clip("a", 10, 10), autoCut: {startMs: 10000, endMs: 20000, requestedStartMs: 11000, requestedEndMs: 16000}};
+  const b = {...clip("b", 10, 10), autoCut: {startMs: 10000, endMs: 20000, requestedStartMs: 16000, requestedEndMs: 20000}};
+  assert.deepEqual(suggestGroups({clips: [a, b, clip("c", 11, 5)]}).map(g => g.clipIds), [["a", "c"]]);
+});

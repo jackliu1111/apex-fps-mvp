@@ -38,8 +38,10 @@ try {
   page.setDefaultTimeout(12000);
   page.on("pageerror", err => errors.push(err.message));
 
-  // 1. Default landing opens in RASTER mode with Sodium surface, unified topbar, and slimmed #entry
+  // 1. Switch from the classic default to RASTER mode with Sodium surface, unified topbar, and slimmed #entry
   await page.goto(address.origin);
+  assert.equal(await page.evaluate(() => document.documentElement.dataset.ui), "classic");
+  await page.click("#uiModeToggle");
   await page.locator("#entry").waitFor({state: "visible"});
   assert.equal(await page.evaluate(() => document.documentElement.dataset.ui), "raster");
   assert.equal(await page.evaluate(() => document.body.dataset.surface), "sodium");
