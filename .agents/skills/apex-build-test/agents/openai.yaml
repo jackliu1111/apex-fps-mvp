@@ -1,0 +1,3 @@
+interface:
+  display_name: "Apex 构建与测试"
+  short_description: "构建本地复盘房，运行主站与房间测试，生成浏览器录屏和原画成片证据"

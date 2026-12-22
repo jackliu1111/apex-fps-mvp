@@ -14,7 +14,11 @@ __pycache__/
 .DS_Store
 
 # Local agent tooling and regenerable caches are not part of source archives.
-/.agents/
+!/.agents/
+/.agents/*
+!/.agents/skills/
+/.agents/skills/*
+!/.agents/skills/apex-build-test/
 /skills-lock.json
 /.taste-skill/
 .archify/
