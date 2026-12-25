@@ -16,6 +16,7 @@ import (
 
 // DefaultAllowedOrigins lists the public web origins permitted to call the local helper.
 var DefaultAllowedOrigins = []string{
+	"https://112.126.89.38",
 	"https://www.fpslocalcut.top",
 	"https://review.fpslocalcut.top",
 	"https://www.fpslocalcut.top:8443",

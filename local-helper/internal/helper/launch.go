@@ -9,8 +9,10 @@ import (
 )
 
 const (
-	DefaultWorkspaceURL  = "https://www.fpslocalcut.top/"
-	DefaultReviewRoomURL = "https://review.fpslocalcut.top/"
+	DefaultWorkspaceURL  = "https://112.126.89.38/"
+	DefaultReviewRoomURL = "https://112.126.89.38/review/"
+	AltWorkspaceURL      = "https://www.fpslocalcut.top/"
+	AltReviewRoomURL     = "https://review.fpslocalcut.top/"
 )
 
 // PairingURL builds an allowlisted web URL carrying loopback pairing parameters
