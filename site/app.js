@@ -42,6 +42,7 @@ import { createAimReviewModal } from './aim-review-modal.mjs';
 import { createUploadStager } from './room-upload-staging.mjs';
 import { createRoomUploadQueue } from './room-upload-queue.mjs';
 import { mountRoomUploadUI } from './room-upload-ui.mjs';
+import { mountLocalHelperUI } from './local-helper-ui.mjs';
 
 const $ = (id) => document.getElementById(id);
 const syncAimReviewButton = (expanded) => {
@@ -1706,6 +1707,7 @@ async function copyDiagnostics({ allowDownloadFallback = true } = {}) {
 if ($('copy-diagnostics')) {
   $('copy-diagnostics').onclick = () => { void copyDiagnostics(); };
 }
+const localHelperUI = mountLocalHelperUI({ t, onLanguageChange });
 $('import-files').disabled = false;
 if (libraryPreview) {
   libraryPreviewHarness = mountLibraryPreview({
@@ -1756,6 +1758,7 @@ window.reviewApp = {
   collectDiagnostics: getDiagnosticsSnapshot,
   copyDiagnostics,
   diagnosticLog,
+  localHelper: localHelperUI.client,
   ready,
   bindings,
   shouldWarnOnLeave,

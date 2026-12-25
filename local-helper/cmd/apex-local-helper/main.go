@@ -1,0 +1,107 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/jackliu1111/apex-fps-mvp/local-helper/internal/helper"
+)
+
+func main() {
+	addr := flag.String("addr", helper.DefaultAddr, "IPv4 loopback listen address (127.0.0.1:<port>)")
+	strictAddr := flag.Bool("strict-addr", false, "Fail instead of falling back to an ephemeral port if --addr is busy")
+	token := flag.String("token", "", "Session token (random 256-bit token generated if omitted)")
+	openTarget := flag.String("open", "none", "Optional page to launch with pairing fragment: none, workspace, room, or an allowlisted URL")
+	printJSON := flag.Bool("print-json", false, "Emit a single JSON startup summary line to stdout")
+	flag.Parse()
+
+	srv, err := helper.NewServer(helper.Config{
+		Addr:       *addr,
+		StrictAddr: *strictAddr,
+		Token:      *token,
+	})
+	if err != nil {
+		log.Fatalf("init local helper: %v", err)
+	}
+
+	ln, actualAddr, err := srv.Listen()
+	if err != nil {
+		log.Fatalf("listen failed: %v", err)
+	}
+
+	workspacePairURL, err := helper.PairingURL(helper.DefaultWorkspaceURL, actualAddr, srv.Token(), nil)
+	if err != nil {
+		log.Fatalf("build workspace pairing url: %v", err)
+	}
+	roomPairURL, err := helper.PairingURL(helper.DefaultReviewRoomURL, actualAddr, srv.Token(), nil)
+	if err != nil {
+		log.Fatalf("build review room pairing url: %v", err)
+	}
+
+	if *printJSON {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
+			"ok":           true,
+			"addr":         actualAddr,
+			"token":        srv.Token(),
+			"version":      helper.Version,
+			"workspaceUrl": workspacePairURL,
+			"roomUrl":      roomPairURL,
+		})
+	} else {
+		fmt.Printf("Apex Local Helper v%s (Scheme %s)\n", helper.Version, helper.Scheme)
+		fmt.Printf("Listening:     http://%s\n", actualAddr)
+		fmt.Printf("Session Token: %s\n", srv.Token())
+		fmt.Printf("Workspace URL: %s\n", workspacePairURL)
+		fmt.Printf("Review Room:   %s\n", roomPairURL)
+		fmt.Println("Press Ctrl+C to stop.")
+	}
+
+	if target := strings.TrimSpace(*openTarget); target != "" && !strings.EqualFold(target, "none") {
+		var launchURL string
+		switch strings.ToLower(target) {
+		case "workspace":
+			launchURL = workspacePairURL
+		case "room":
+			launchURL = roomPairURL
+		default:
+			launchURL, err = helper.PairingURL(target, actualAddr, srv.Token(), nil)
+			if err != nil {
+				log.Printf("skip --open %q: %v", target, err)
+			}
+		}
+		if launchURL != "" {
+			if err := helper.OpenBrowser(launchURL); err != nil {
+				log.Printf("open browser failed: %v", err)
+			}
+		}
+	}
+
+	httpServer := &http.Server{
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+
+	go func() {
+		<-ctx.Done()
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		_ = httpServer.Shutdown(shutdownCtx)
+	}()
+
+	if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		log.Fatalf("server error: %v", err)
+	}
+}

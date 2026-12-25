@@ -36,6 +36,7 @@
         <span class="room-upload-tray-label" data-i18n="room_upload_tray_short">Uploads</span>
         <span id="room-upload-tray-badge" class="room-upload-tray-badge" aria-live="polite" aria-atomic="true"></span>
       </button>
+      <button id="local-helper-toggle" class="quiet helper-toggle" type="button" data-helper-state="disconnected" title="Connect optional local helper" aria-label="Local Helper" data-i18n-title="helper_toggle_title" data-i18n-aria="helper_toggle_aria"><span class="helper-dot" aria-hidden="true"></span><span id="local-helper-toggle-label" data-i18n="helper_btn_connect">Local Helper</span></button>
       <button id="copy-diagnostics" class="quiet diag-toggle" type="button" title="Copy sanitized environment & runtime diagnostics (no file names or paths)" aria-label="Copy diagnostics to clipboard" data-i18n-title="diagnostics_title" data-i18n-aria="diagnostics_aria"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/><path d="M8 14h2l1.5-3 2 6 1.5-3h1"/></svg><span class="diag-label" data-i18n="diagnostics_btn">Diagnostics</span></button>
       <button id="raster-motion-toggle" class="quiet raster-only" type="button" aria-pressed="true" hidden>Motion: ON</button>
       <button id="ui-mode-toggle" class="quiet ui-mode-btn" type="button" aria-pressed="false">New UI</button>
@@ -546,6 +547,41 @@
       <ul id="room-upload-tasks" class="room-upload-tasks"></ul>
     </div>
   </aside>
+  <dialog id="local-helper-dialog" class="local-helper-dialog" aria-labelledby="local-helper-dialog-title">
+    <form id="local-helper-form" class="local-helper-form">
+      <div class="room-upload-dialog-head">
+        <h2 id="local-helper-dialog-title" data-i18n="helper_dialog_title">Local Helper (Optional)</h2>
+        <button id="local-helper-close" type="button" class="quiet icon-only" aria-label="Close" title="Close">×</button>
+      </div>
+      <p class="helper-intro" data-i18n="helper_dialog_intro">Connect the optional local helper to avoid Windows browser file-lock errors and folder permission resets. Without the helper, pure browser mode continues to work normally.</p>
+      <div class="helper-status-row">
+        <span id="local-helper-state-badge" class="helper-state-badge" data-state="disconnected" role="status" aria-live="polite"></span>
+      </div>
+      <div class="room-upload-fields">
+        <label class="room-upload-field">
+          <span data-i18n="helper_addr_label">Loopback Address</span>
+          <input id="local-helper-addr" type="text" value="127.0.0.1:18794" autocomplete="off" spellcheck="false" required>
+        </label>
+        <label class="room-upload-field">
+          <span data-i18n="helper_token_label">Session Token</span>
+          <input id="local-helper-token" type="password" autocomplete="off" spellcheck="false">
+        </label>
+      </div>
+      <p id="local-helper-feedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
+      <details id="local-helper-lna-guide" class="helper-lna-guide">
+        <summary data-i18n="helper_lna_summary">First-time Chrome / Edge local network permission guide</summary>
+        <ol class="helper-lna-steps">
+          <li data-i18n="helper_lna_step1">Start the local helper on this computer, then click “Connect Local Helper” below (connections are never triggered automatically on page load).</li>
+          <li data-i18n="helper_lna_step2">When Chrome or Edge asks to allow access to other apps and services on this device, click Allow once.</li>
+          <li data-i18n="helper_lna_step3">If previously blocked, click the site settings icon in the address bar, set Local network access to Allow, and retry.</li>
+        </ol>
+      </details>
+      <div class="room-upload-dialog-actions">
+        <button id="local-helper-disconnect" type="button" class="quiet" hidden data-i18n="helper_action_disconnect">Disconnect</button>
+        <button id="local-helper-connect" type="submit" class="primary" data-i18n="helper_action_connect">Connect Local Helper</button>
+      </div>
+    </form>
+  </dialog>
   <script type="module" src="i18n.js"></script>
   <script type="module" src="workspace-raster.mjs"></script>
   <script type="module" src="app.js"></script>

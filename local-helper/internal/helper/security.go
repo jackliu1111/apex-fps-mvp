@@ -1,0 +1,150 @@
+package helper
+
+import (
+	"crypto/rand"
+	"crypto/subtle"
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"net"
+	"net/url"
+	"path"
+	"strings"
+)
+
+// DefaultAllowedOrigins lists the public web origins permitted to call the local helper.
+var DefaultAllowedOrigins = []string{
+	"https://www.fpslocalcut.top",
+	"https://review.fpslocalcut.top",
+	"https://www.fpslocalcut.top:8443",
+}
+
+// AllowedOrigin returns true when origin is an exact allowlisted public origin
+// or a loopback origin (127.0.0.1 / localhost) over http or https.
+func AllowedOrigin(origin string, extra []string) bool {
+	if origin == "" || strings.TrimSpace(origin) != origin {
+		return false
+	}
+	u, err := url.Parse(origin)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return false
+	}
+	if u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
+		return false
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return false
+	}
+	normalized := scheme + "://" + strings.ToLower(u.Host)
+	for _, allowed := range DefaultAllowedOrigins {
+		if normalized == strings.ToLower(allowed) {
+			return true
+		}
+	}
+	for _, allowed := range extra {
+		if normalized == strings.ToLower(strings.TrimSpace(allowed)) {
+			return true
+		}
+	}
+	host := strings.ToLower(u.Hostname())
+	if host != "127.0.0.1" && host != "localhost" {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		for i := 0; i < len(port); i++ {
+			if port[i] < '0' || port[i] > '9' {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// AllowedHost verifies that the HTTP Host header matches the bound loopback address
+// (127.0.0.1:<port> or localhost:<port>) to block DNS rebinding attacks.
+func AllowedHost(hostHeader, listenAddr string) bool {
+	if hostHeader == "" || listenAddr == "" {
+		return false
+	}
+	_, listenPort, err := net.SplitHostPort(listenAddr)
+	if err != nil || listenPort == "" {
+		return false
+	}
+	reqHost, reqPort, err := net.SplitHostPort(strings.ToLower(strings.TrimSpace(hostHeader)))
+	if err != nil {
+		return false
+	}
+	if reqPort != listenPort {
+		return false
+	}
+	return reqHost == "127.0.0.1" || reqHost == "localhost"
+}
+
+// ValidateLoopbackListenAddr ensures the server only binds to IPv4 loopback.
+func ValidateLoopbackListenAddr(addr string) error {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return fmt.Errorf("invalid listen address %q: %w", addr, err)
+	}
+	if host != "127.0.0.1" {
+		return fmt.Errorf("local helper must bind only to 127.0.0.1, got %q", host)
+	}
+	return nil
+}
+
+// GenerateToken produces a 256-bit cryptographically random URL-safe session token.
+func GenerateToken() (string, error) {
+	buf := make([]byte, 32)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(buf), nil
+}
+
+// TokensEqual compares two session tokens in constant time.
+func TokensEqual(provided, expected string) bool {
+	if provided == "" || expected == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(provided), []byte(expected)) == 1
+}
+
+var windowsReservedNames = map[string]struct{}{
+	"CON": {}, "PRN": {}, "AUX": {}, "NUL": {},
+	"COM1": {}, "COM2": {}, "COM3": {}, "COM4": {}, "COM5": {}, "COM6": {}, "COM7": {}, "COM8": {}, "COM9": {},
+	"LPT1": {}, "LPT2": {}, "LPT3": {}, "LPT4": {}, "LPT5": {}, "LPT6": {}, "LPT7": {}, "LPT8": {}, "LPT9": {},
+}
+
+// ValidateFileName rejects path traversal, separators, control characters,
+// trailing dots/spaces, and Windows reserved device names.
+func ValidateFileName(name string) error {
+	if name == "" || name == "." || name == ".." {
+		return errors.New("file name is empty or relative")
+	}
+	if len(name) > 255 {
+		return errors.New("file name is too long")
+	}
+	if strings.ContainsAny(name, `/\<>:"|?*`) {
+		return errors.New("file name contains forbidden characters")
+	}
+	for i := 0; i < len(name); i++ {
+		if name[i] < 0x20 || name[i] == 0x7f {
+			return errors.New("file name contains control characters")
+		}
+	}
+	if strings.HasSuffix(name, ".") || strings.HasSuffix(name, " ") {
+		return errors.New("file name cannot end with a dot or space")
+	}
+	if path.Clean(name) != name {
+		return errors.New("file name must be a single path segment")
+	}
+	base := name
+	if dot := strings.IndexByte(base, '.'); dot >= 0 {
+		base = base[:dot]
+	}
+	if _, reserved := windowsReservedNames[strings.ToUpper(base)]; reserved {
+		return errors.New("file name uses a reserved Windows device name")
+	}
+	return nil
+}
