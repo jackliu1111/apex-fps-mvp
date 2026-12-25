@@ -372,7 +372,7 @@ export function createWorkspaceEngineBridge({
       watchDirRestorePending = false;
       watchDirStatusOverride = null;
       watchDirError = null;
-      if (persist && watchDirStore && typeof watchDirStore.save === 'function') {
+      if (persist && !dirHandle.__isLocalHelper && watchDirStore && typeof watchDirStore.save === 'function') {
         await watchDirStore.save(dirHandle);
       }
       emit();

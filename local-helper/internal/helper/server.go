@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -31,6 +32,7 @@ type Config struct {
 	ConfigPath    string
 	DisableConfig bool
 	ExportDir     string
+	WatchDir      string
 	PickDirFunc   func(ctx context.Context, prompt string) (string, error)
 	ReplaceFunc   func(src, dst string) error
 }
@@ -60,6 +62,7 @@ type Server struct {
 	listenAddr string
 	scopes     *ScopeStore
 	writes     *writeManager
+	watch      *watchBroker
 	pickDir    func(ctx context.Context, prompt string) (string, error)
 }
 
@@ -91,8 +94,18 @@ func NewServer(cfg Config) (*Server, error) {
 			return nil, fmt.Errorf("configure export dir: %w", err)
 		}
 	}
+	if cfg.WatchDir != "" {
+		if _, err := scopes.Set(ScopeWatch, cfg.WatchDir); err != nil {
+			return nil, fmt.Errorf("configure watch dir: %w", err)
+		}
+	}
 	if exportDir, err := scopes.Get(ScopeExport); err == nil {
 		SweepStaleTemps(exportDir)
+	}
+
+	watch := newWatchBroker()
+	if watchDir, err := scopes.Get(ScopeWatch); err == nil {
+		watch.SetDir(watchDir)
 	}
 
 	pickFn := cfg.PickDirFunc
@@ -104,12 +117,14 @@ func NewServer(cfg Config) (*Server, error) {
 		listenAddr: cfg.Addr,
 		scopes:     scopes,
 		writes:     newWriteManager(cfg.ReplaceFunc),
+		watch:      watch,
 		pickDir:    pickFn,
 	}, nil
 }
 
 // Close releases active resources and removes any uncommitted write temp files.
 func (s *Server) Close() {
+	s.watch.Close()
 	s.writes.CloseAll()
 }
 
@@ -149,6 +164,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /local-api/pair/verify", s.requireAuth(s.handlePairVerify))
 	mux.HandleFunc("POST /local-api/pick-dir", s.requireAuth(s.handlePickDir))
 	mux.HandleFunc("POST /local-api/scopes/{scope}", s.requireAuth(s.handleSetScope))
+	mux.HandleFunc("GET /local-api/files", s.requireAuth(s.handleListFiles))
+	mux.HandleFunc("GET /local-api/watch", s.requireAuth(s.handleWatchSSE))
 	mux.HandleFunc("GET /local-api/export/exists", s.requireAuth(s.handleExportExists))
 	mux.HandleFunc("POST /local-api/writes", s.requireAuth(s.handleCreateWrite))
 	mux.HandleFunc("PUT /local-api/writes/{id}", s.requireAuth(s.handleWriteChunk))
@@ -217,7 +234,7 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) capabilities() []string {
-	return []string{"pair-health", "pick-dir", "export-write"}
+	return []string{"pair-health", "pick-dir", "export-write", "watch-sse", "range-read"}
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -267,8 +284,13 @@ func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prompt := strings.TrimSpace(body.Prompt)
-	if prompt == "" && scope == ScopeExport {
-		prompt = "选择导出输出目录"
+	if prompt == "" {
+		switch scope {
+		case ScopeWatch:
+			prompt = "选择只读录像监听目录"
+		case ScopeExport:
+			prompt = "选择导出输出目录"
+		}
 	}
 	selected, err := s.pickDir(r.Context(), prompt)
 	if err != nil {
@@ -286,6 +308,8 @@ func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
 	}
 	if scope == ScopeExport {
 		SweepStaleTemps(resolved)
+	} else if scope == ScopeWatch {
+		s.watch.SetDir(resolved)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
@@ -315,6 +339,8 @@ func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
 	}
 	if scope == ScopeExport {
 		SweepStaleTemps(resolved)
+	} else if scope == ScopeWatch {
+		s.watch.SetDir(resolved)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
@@ -322,6 +348,134 @@ func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
 		"name":   filepath.Base(resolved),
 		"scopes": s.scopes.StatusMap(),
 	})
+}
+
+func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	if scope == "" {
+		scope = ScopeWatch
+	}
+	if !ValidateScope(scope) {
+		writeMappedError(w, errInvalidScope)
+		return
+	}
+	if scope == ScopeWatch {
+		if _, err := s.scopes.Get(ScopeWatch); err != nil {
+			writeMappedError(w, err)
+			return
+		}
+		snap := s.watch.Snapshot()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":    true,
+			"scope": snap.Scope,
+			"name":  snap.Name,
+			"files": snap.Files,
+		})
+		return
+	}
+	scopeDir, err := s.scopes.Get(scope)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	entries, err := os.ReadDir(scopeDir)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	list := make([]FileEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || IsInternalTempName(entry.Name()) {
+			continue
+		}
+		if err := ValidateFileName(entry.Name()); err != nil {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		list = append(list, FileEntry{
+			Token:     EncodeFileToken(entry.Name()),
+			RelPath:   entry.Name(),
+			Name:      entry.Name(),
+			Size:      info.Size(),
+			ModTimeMs: info.ModTime().UnixMilli(),
+			Ready:     true,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":    true,
+		"scope": scope,
+		"name":  filepath.Base(scopeDir),
+		"files": list,
+	})
+}
+
+func (s *Server) handleWatchSSE(w http.ResponseWriter, r *http.Request) {
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	if scope == "" {
+		scope = ScopeWatch
+	}
+	if scope != ScopeWatch {
+		writeMappedError(w, errInvalidScope)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, apiError{OK: false, Code: "sse_unsupported", Error: "streaming unsupported"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-store")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	writeEvent := func(event string, payload any) bool {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return false
+		}
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+
+	snap, ch, unsub := s.watch.Subscribe()
+	defer unsub()
+	if !writeEvent("snapshot", snap) {
+		return
+	}
+
+	keepalive := time.NewTicker(20 * time.Second)
+	defer keepalive.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-keepalive.C:
+			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case notif, open := <-ch:
+			if !open {
+				return
+			}
+			if notif.Snapshot != nil {
+				if !writeEvent("snapshot", notif.Snapshot) {
+					return
+				}
+			} else if notif.File != nil {
+				if !writeEvent("file", notif.File) {
+					return
+				}
+			}
+		}
+	}
 }
 
 func (s *Server) handleExportExists(w http.ResponseWriter, r *http.Request) {
@@ -453,7 +607,16 @@ func (s *Server) handleReadFile(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
-	fullPath, name, info, err := ResolveScopedFile(scopeDir, r.PathValue("token"))
+	var (
+		fullPath string
+		name     string
+		info     os.FileInfo
+	)
+	if scope == ScopeWatch {
+		fullPath, name, info, err = ResolveScopedRelFile(scopeDir, r.PathValue("token"))
+	} else {
+		fullPath, name, info, err = ResolveScopedFile(scopeDir, r.PathValue("token"))
+	}
 	if err != nil {
 		writeMappedError(w, err)
 		return
