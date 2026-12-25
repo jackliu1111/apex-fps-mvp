@@ -343,10 +343,24 @@ engineBridge = createWorkspaceEngineBridge({
   watchDirStore,
   identified,
   identify: identifyFile,
+  async showDirectoryPicker(opts) {
+    if (localHelperUI?.client?.isConnected()) {
+      await localHelperUI.client.pickDirectory('watch');
+      return localHelperUI.client.createWatchDirectoryHandle();
+    }
+    if (typeof window.showDirectoryPicker === 'function') {
+      return window.showDirectoryPicker(opts);
+    }
+    throw new Error(t('err_watch_dir_support'));
+  },
   getActiveSourceId: () => activeSourceId,
   isLibraryEmpty: () => view.sources.length === 0 && queue.records.length === 0,
   translate: t,
   onStateChange() {
+    if (!isRendering) render();
+  },
+  onWatchDirectoryChange({ handle }) {
+    syncHelperWatchSubscription(handle);
     if (!isRendering) render();
   },
   onIntake(event) {
@@ -1719,18 +1733,49 @@ async function copyDiagnostics({ allowDownloadFallback = true } = {}) {
 if ($('copy-diagnostics')) {
   $('copy-diagnostics').onclick = () => { void copyDiagnostics(); };
 }
+let stopHelperWatchSSE = null;
+function syncHelperWatchSubscription(handle) {
+  if (stopHelperWatchSSE) {
+    stopHelperWatchSSE();
+    stopHelperWatchSSE = null;
+  }
+  if (!handle?.__isLocalHelper || !localHelperUI?.client?.isConnected()) return;
+  stopHelperWatchSSE = localHelperUI.client.subscribeWatch(({ event, data }) => {
+    if (event === 'file' && data?.type === 'ready') {
+      void engineBridge.pollWatchDirectory().catch(() => {});
+    } else if (event === 'snapshot' && data?.name) {
+      void engineBridge.pollWatchDirectory().catch(() => {});
+    }
+  });
+}
+
 localHelperUI = mountLocalHelperUI({
   t,
   onLanguageChange,
   onStatusChange(state) {
-    if (state.status === 'connected' && state.scopes?.export?.configured) {
-      if (!directoryHandle || directoryHandle.__isLocalHelper) {
+    if (state.status === 'connected') {
+      if (state.scopes?.export?.configured && (!directoryHandle || directoryHandle.__isLocalHelper)) {
         directoryHandle = localHelperUI.client.createExportDirectoryHandle();
         renderOutputDirectory();
       }
-    } else if (state.status !== 'connected' && directoryHandle?.__isLocalHelper) {
-      directoryHandle = null;
-      renderOutputDirectory();
+      if (state.scopes?.watch?.configured) {
+        const curWatch = engineBridge.getWatchDirectoryHandle();
+        if (!curWatch || curWatch.__isLocalHelper) {
+          void engineBridge.setWatchDirectoryHandle(
+            localHelperUI.client.createWatchDirectoryHandle(),
+            { persist: false },
+          ).catch(() => {});
+        }
+      }
+    } else {
+      if (directoryHandle?.__isLocalHelper) {
+        directoryHandle = null;
+        renderOutputDirectory();
+      }
+      if (engineBridge.getWatchDirectoryHandle()?.__isLocalHelper) {
+        syncHelperWatchSubscription(null);
+        engineBridge.stopWatchingDirectory();
+      }
     }
   },
 });

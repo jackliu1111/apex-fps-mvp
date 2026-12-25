@@ -24,6 +24,7 @@ type writeSession struct {
 	id       string
 	scope    string
 	scopeDir string
+	relPath  string
 	name     string
 	tmpPath  string
 	file     *os.File
@@ -35,6 +36,7 @@ type writeSession struct {
 type CommitResult struct {
 	OK        bool   `json:"ok"`
 	Scope     string `json:"scope"`
+	RelPath   string `json:"relPath"`
 	Name      string `json:"name"`
 	Size      int64  `json:"size"`
 	Token     string `json:"token"`
@@ -65,36 +67,40 @@ func randomWriteID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-// Create opens a staged temp file inside scopeDir for a validated file name.
-func (m *writeManager) Create(scope, scopeDir, name string) (string, string, error) {
+// Create opens a staged temp file inside scopeDir (or nested ApexLocalCut/ subdir)
+// for a validated file name or relative output path.
+func (m *writeManager) Create(scope, scopeDir, relOrName string) (string, string, string, error) {
 	if !IsWritableScope(scope) {
-		return "", "", errScopeReadOnly
+		return "", "", "", errScopeReadOnly
 	}
-	if _, err := ValidateTargetForWrite(scopeDir, name); err != nil {
-		return "", "", err
+	dstPath, cleanRel, err := ValidateTargetRelForWrite(scope, scopeDir, relOrName)
+	if err != nil {
+		return "", "", "", err
 	}
 	id, err := randomWriteID()
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
-	tmpPath := filepath.Join(scopeDir, tempFilePrefix+id+tempFileSuffix)
+	tmpPath := filepath.Join(filepath.Dir(dstPath), tempFilePrefix+id+tempFileSuffix)
 	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o644)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 
+	leaf := filepath.Base(dstPath)
 	s := &writeSession{
 		id:       id,
 		scope:    scope,
 		scopeDir: scopeDir,
-		name:     name,
+		relPath:  cleanRel,
+		name:     leaf,
 		tmpPath:  tmpPath,
 		file:     f,
 	}
 	m.mu.Lock()
 	m.sessions[id] = s
 	m.mu.Unlock()
-	return id, name, nil
+	return id, cleanRel, leaf, nil
 }
 
 func (m *writeManager) get(id string) (*writeSession, bool) {
@@ -178,7 +184,7 @@ func (m *writeManager) Commit(id string) (CommitResult, error) {
 		return CommitResult{}, closeErr
 	}
 
-	dstPath, err := ValidateTargetForWrite(s.scopeDir, s.name)
+	dstPath, cleanRel, err := ValidateTargetRelForWrite(s.scope, s.scopeDir, s.relPath)
 	if err != nil {
 		_ = os.Remove(s.tmpPath)
 		return CommitResult{}, err
@@ -191,12 +197,17 @@ func (m *writeManager) Commit(id string) (CommitResult, error) {
 	if err != nil {
 		return CommitResult{}, err
 	}
+	tok := EncodeFileToken(s.name)
+	if s.scope == ScopeRoomAutoCut {
+		tok = EncodeRelPathToken(cleanRel)
+	}
 	return CommitResult{
 		OK:        true,
 		Scope:     s.scope,
+		RelPath:   cleanRel,
 		Name:      s.name,
 		Size:      info.Size(),
-		Token:     EncodeFileToken(s.name),
+		Token:     tok,
 		ModTimeMs: info.ModTime().UnixMilli(),
 	}, nil
 }

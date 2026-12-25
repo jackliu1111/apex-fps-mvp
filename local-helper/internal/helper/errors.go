@@ -9,8 +9,10 @@ import (
 var (
 	errInvalidScope    = errors.New("invalid directory scope")
 	errScopeUnset      = errors.New("directory scope is not configured")
-	errScopeReadOnly   = errors.New("directory scope is read-only")
-	errInvalidDir      = errors.New("path is not a valid directory")
+	errScopeReadOnly       = errors.New("directory scope is read-only")
+	errForeignOutputDir    = errors.New("ApexLocalCut directory exists without managed marker")
+	errOutsideOutputSubdir = errors.New("writes in room-auto-cut scope must stay inside ApexLocalCut")
+	errInvalidDir          = errors.New("path is not a valid directory")
 	errInvalidName     = errors.New("invalid file name")
 	errPathEscape      = errors.New("path escapes configured directory")
 	errNotRegular      = errors.New("not a regular file")
@@ -45,6 +47,10 @@ func mapError(err error) (int, string, string) {
 		return http.StatusConflict, "scope_not_configured", "directory scope is not configured"
 	case errors.Is(err, errScopeReadOnly):
 		return http.StatusForbidden, "scope_read_only", "this directory scope is read-only"
+	case errors.Is(err, errOutsideOutputSubdir):
+		return http.StatusForbidden, "outside_output_subdir", "writes in room-auto-cut scope are restricted to ApexLocalCut"
+	case errors.Is(err, errForeignOutputDir):
+		return http.StatusConflict, "foreign_output_dir", "ApexLocalCut already exists and is not managed by Apex Local Cut"
 	case errors.Is(err, errInvalidName), errors.Is(err, errPathEscape), errors.Is(err, errNotRegular):
 		return http.StatusForbidden, "invalid_file_name", "file name or path is not allowed"
 	case errors.Is(err, errWriteNotFound):

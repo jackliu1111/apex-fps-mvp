@@ -13,6 +13,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 )
 
 const (
@@ -30,9 +31,11 @@ type Config struct {
 	Version       string
 	ConfigPath    string
 	DisableConfig bool
-	ExportDir     string
-	PickDirFunc   func(ctx context.Context, prompt string) (string, error)
-	ReplaceFunc   func(src, dst string) error
+	ExportDir      string
+	WatchDir       string
+	RoomAutoCutDir string
+	PickDirFunc    func(ctx context.Context, prompt string) (string, error)
+	ReplaceFunc    func(src, dst string) error
 }
 
 // ScopeStatus reports whether a directory scope is configured without exposing raw paths.
@@ -60,6 +63,7 @@ type Server struct {
 	listenAddr string
 	scopes     *ScopeStore
 	writes     *writeManager
+	watchers   map[string]*watchBroker
 	pickDir    func(ctx context.Context, prompt string) (string, error)
 }
 
@@ -91,8 +95,29 @@ func NewServer(cfg Config) (*Server, error) {
 			return nil, fmt.Errorf("configure export dir: %w", err)
 		}
 	}
+	if cfg.WatchDir != "" {
+		if _, err := scopes.Set(ScopeWatch, cfg.WatchDir); err != nil {
+			return nil, fmt.Errorf("configure watch dir: %w", err)
+		}
+	}
+	if cfg.RoomAutoCutDir != "" {
+		if _, err := scopes.Set(ScopeRoomAutoCut, cfg.RoomAutoCutDir); err != nil {
+			return nil, fmt.Errorf("configure room-auto-cut dir: %w", err)
+		}
+	}
 	if exportDir, err := scopes.Get(ScopeExport); err == nil {
 		SweepStaleTemps(exportDir)
+	}
+
+	watchers := map[string]*watchBroker{
+		ScopeWatch:       newWatchBroker(ScopeWatch),
+		ScopeRoomAutoCut: newWatchBroker(ScopeRoomAutoCut),
+	}
+	if watchDir, err := scopes.Get(ScopeWatch); err == nil {
+		watchers[ScopeWatch].SetDir(watchDir)
+	}
+	if cutDir, err := scopes.Get(ScopeRoomAutoCut); err == nil {
+		watchers[ScopeRoomAutoCut].SetDir(cutDir)
 	}
 
 	pickFn := cfg.PickDirFunc
@@ -104,12 +129,16 @@ func NewServer(cfg Config) (*Server, error) {
 		listenAddr: cfg.Addr,
 		scopes:     scopes,
 		writes:     newWriteManager(cfg.ReplaceFunc),
+		watchers:   watchers,
 		pickDir:    pickFn,
 	}, nil
 }
 
 // Close releases active resources and removes any uncommitted write temp files.
 func (s *Server) Close() {
+	for _, b := range s.watchers {
+		b.Close()
+	}
 	s.writes.CloseAll()
 }
 
@@ -149,7 +178,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /local-api/pair/verify", s.requireAuth(s.handlePairVerify))
 	mux.HandleFunc("POST /local-api/pick-dir", s.requireAuth(s.handlePickDir))
 	mux.HandleFunc("POST /local-api/scopes/{scope}", s.requireAuth(s.handleSetScope))
+	mux.HandleFunc("GET /local-api/files", s.requireAuth(s.handleListFiles))
+	mux.HandleFunc("GET /local-api/watch", s.requireAuth(s.handleWatchSSE))
 	mux.HandleFunc("GET /local-api/export/exists", s.requireAuth(s.handleExportExists))
+	mux.HandleFunc("POST /local-api/room-auto-cut/open", s.requireAuth(s.handleRoomAutoCutOpen))
+	mux.HandleFunc("GET /local-api/room-auto-cut/exists", s.requireAuth(s.handleRoomAutoCutExists))
 	mux.HandleFunc("POST /local-api/writes", s.requireAuth(s.handleCreateWrite))
 	mux.HandleFunc("PUT /local-api/writes/{id}", s.requireAuth(s.handleWriteChunk))
 	mux.HandleFunc("POST /local-api/writes/{id}/commit", s.requireAuth(s.handleCommitWrite))
@@ -217,7 +250,7 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) capabilities() []string {
-	return []string{"pair-health", "pick-dir", "export-write"}
+	return []string{"pair-health", "pick-dir", "export-write", "watch-sse", "range-read", "room-auto-cut"}
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -267,8 +300,15 @@ func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	prompt := strings.TrimSpace(body.Prompt)
-	if prompt == "" && scope == ScopeExport {
-		prompt = "选择导出输出目录"
+	if prompt == "" {
+		switch scope {
+		case ScopeWatch:
+			prompt = "选择只读录像监听目录"
+		case ScopeExport:
+			prompt = "选择导出输出目录"
+		case ScopeRoomAutoCut:
+			prompt = "选择房间自动剪辑原片目录（仅写入 ApexLocalCut 子目录）"
+		}
 	}
 	selected, err := s.pickDir(r.Context(), prompt)
 	if err != nil {
@@ -286,6 +326,8 @@ func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
 	}
 	if scope == ScopeExport {
 		SweepStaleTemps(resolved)
+	} else if b, ok := s.watchers[scope]; ok {
+		b.SetDir(resolved)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
@@ -315,6 +357,8 @@ func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
 	}
 	if scope == ScopeExport {
 		SweepStaleTemps(resolved)
+	} else if b, ok := s.watchers[scope]; ok {
+		b.SetDir(resolved)
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
@@ -322,6 +366,135 @@ func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
 		"name":   filepath.Base(resolved),
 		"scopes": s.scopes.StatusMap(),
 	})
+}
+
+func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	if scope == "" {
+		scope = ScopeWatch
+	}
+	if !ValidateScope(scope) {
+		writeMappedError(w, errInvalidScope)
+		return
+	}
+	if b, ok := s.watchers[scope]; ok {
+		if _, err := s.scopes.Get(scope); err != nil {
+			writeMappedError(w, err)
+			return
+		}
+		snap := b.Snapshot()
+		writeJSON(w, http.StatusOK, map[string]any{
+			"ok":    true,
+			"scope": snap.Scope,
+			"name":  snap.Name,
+			"files": snap.Files,
+		})
+		return
+	}
+	scopeDir, err := s.scopes.Get(scope)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	entries, err := os.ReadDir(scopeDir)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	list := make([]FileEntry, 0, len(entries))
+	for _, entry := range entries {
+		if entry.IsDir() || entry.Type()&os.ModeSymlink != 0 || IsInternalTempName(entry.Name()) {
+			continue
+		}
+		if err := ValidateFileName(entry.Name()); err != nil {
+			continue
+		}
+		info, err := entry.Info()
+		if err != nil || !info.Mode().IsRegular() {
+			continue
+		}
+		list = append(list, FileEntry{
+			Token:     EncodeFileToken(entry.Name()),
+			RelPath:   entry.Name(),
+			Name:      entry.Name(),
+			Size:      info.Size(),
+			ModTimeMs: info.ModTime().UnixMilli(),
+			Ready:     true,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":    true,
+		"scope": scope,
+		"name":  filepath.Base(scopeDir),
+		"files": list,
+	})
+}
+
+func (s *Server) handleWatchSSE(w http.ResponseWriter, r *http.Request) {
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	if scope == "" {
+		scope = ScopeWatch
+	}
+	broker, ok := s.watchers[scope]
+	if !ok {
+		writeMappedError(w, errInvalidScope)
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		writeJSON(w, http.StatusInternalServerError, apiError{OK: false, Code: "sse_unsupported", Error: "streaming unsupported"})
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-store")
+	w.Header().Set("Connection", "keep-alive")
+	w.Header().Set("X-Accel-Buffering", "no")
+	w.WriteHeader(http.StatusOK)
+
+	writeEvent := func(event string, payload any) bool {
+		raw, err := json.Marshal(payload)
+		if err != nil {
+			return false
+		}
+		if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw); err != nil {
+			return false
+		}
+		flusher.Flush()
+		return true
+	}
+
+	snap, ch, unsub := broker.Subscribe()
+	defer unsub()
+	if !writeEvent("snapshot", snap) {
+		return
+	}
+
+	keepalive := time.NewTicker(20 * time.Second)
+	defer keepalive.Stop()
+	for {
+		select {
+		case <-r.Context().Done():
+			return
+		case <-keepalive.C:
+			if _, err := fmt.Fprint(w, ": keepalive\n\n"); err != nil {
+				return
+			}
+			flusher.Flush()
+		case notif, open := <-ch:
+			if !open {
+				return
+			}
+			if notif.Snapshot != nil {
+				if !writeEvent("snapshot", notif.Snapshot) {
+					return
+				}
+			} else if notif.File != nil {
+				if !writeEvent("file", notif.File) {
+					return
+				}
+			}
+		}
+	}
 }
 
 func (s *Server) handleExportExists(w http.ResponseWriter, r *http.Request) {
@@ -359,10 +532,75 @@ func (s *Server) handleExportExists(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
+func (s *Server) handleRoomAutoCutOpen(w http.ResponseWriter, r *http.Request) {
+	scopeDir, err := s.scopes.Get(ScopeRoomAutoCut)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	if _, err := EnsureRoomAutoCutOutputDir(scopeDir); err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "name": RoomAutoCutOutputDirName})
+}
+
+func (s *Server) handleRoomAutoCutExists(w http.ResponseWriter, r *http.Request) {
+	relRaw := r.URL.Query().Get("path")
+	cleanRel, err := ValidateRoomAutoCutOutputPath(relRaw)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	scopeDir, err := s.scopes.Get(ScopeRoomAutoCut)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	canonicalDir, err := ResolveDirectory(scopeDir)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	target := filepath.Join(canonicalDir, filepath.FromSlash(cleanRel))
+	if !isWithinDir(canonicalDir, target) {
+		writeMappedError(w, errPathEscape)
+		return
+	}
+	linfo, err := os.Lstat(target)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "exists": false, "relPath": cleanRel})
+			return
+		}
+		writeMappedError(w, err)
+		return
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		writeMappedError(w, errPathEscape)
+		return
+	}
+	kind := "file"
+	if linfo.IsDir() {
+		kind = "directory"
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"exists":    true,
+		"kind":      kind,
+		"relPath":   cleanRel,
+		"name":      filepath.Base(target),
+		"size":      linfo.Size(),
+		"modTimeMs": linfo.ModTime().UnixMilli(),
+		"token":     EncodeRelPathToken(cleanRel),
+	})
+}
+
 func (s *Server) handleCreateWrite(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Scope string `json:"scope"`
-		Name  string `json:"name"`
+		Scope   string `json:"scope"`
+		Name    string `json:"name"`
+		RelPath string `json:"relPath"`
 	}
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, apiError{OK: false, Code: "invalid_json", Error: "invalid request body"})
@@ -385,16 +623,21 @@ func (s *Server) handleCreateWrite(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
-	id, name, err := s.writes.Create(scope, scopeDir, body.Name)
+	targetRel := body.Name
+	if scope == ScopeRoomAutoCut && strings.TrimSpace(body.RelPath) != "" {
+		targetRel = body.RelPath
+	}
+	id, cleanRel, name, err := s.writes.Create(scope, scopeDir, targetRel)
 	if err != nil {
 		writeMappedError(w, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, map[string]any{
-		"ok":    true,
-		"id":    id,
-		"scope": scope,
-		"name":  name,
+		"ok":      true,
+		"id":      id,
+		"scope":   scope,
+		"relPath": cleanRel,
+		"name":    name,
 	})
 }
 
@@ -453,7 +696,16 @@ func (s *Server) handleReadFile(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
-	fullPath, name, info, err := ResolveScopedFile(scopeDir, r.PathValue("token"))
+	var (
+		fullPath string
+		name     string
+		info     os.FileInfo
+	)
+	if scope == ScopeWatch || scope == ScopeRoomAutoCut {
+		fullPath, name, info, err = ResolveScopedRelFile(scopeDir, r.PathValue("token"))
+	} else {
+		fullPath, name, info, err = ResolveScopedFile(scopeDir, r.PathValue("token"))
+	}
 	if err != nil {
 		writeMappedError(w, err)
 		return
@@ -486,7 +738,21 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
-	fullPath, _, _, err := ResolveScopedFile(scopeDir, r.PathValue("token"))
+	var fullPath string
+	if scope == ScopeRoomAutoCut {
+		rel, derr := DecodeRelPathToken(r.PathValue("token"))
+		if derr != nil {
+			writeMappedError(w, derr)
+			return
+		}
+		if _, oerr := ValidateRoomAutoCutOutputPath(rel); oerr != nil {
+			writeMappedError(w, oerr)
+			return
+		}
+		fullPath, _, _, err = ResolveScopedRelFile(scopeDir, r.PathValue("token"))
+	} else {
+		fullPath, _, _, err = ResolveScopedFile(scopeDir, r.PathValue("token"))
+	}
 	if err != nil {
 		writeMappedError(w, err)
 		return
