@@ -23,6 +23,7 @@ func main() {
 	token := flag.String("token", "", "Session token (random 256-bit token generated if omitted)")
 	configPath := flag.String("config", "", "Optional path to persisted helper config JSON")
 	exportDir := flag.String("export-dir", "", "Optional preconfigured export output directory")
+	watchDir := flag.String("watch-dir", "", "Optional preconfigured read-only watch directory")
 	openTarget := flag.String("open", "none", "Optional page to launch with pairing fragment: none, workspace, room, or an allowlisted URL")
 	printJSON := flag.Bool("print-json", false, "Emit a single JSON startup summary line to stdout")
 	flag.Parse()
@@ -33,6 +34,7 @@ func main() {
 		Token:      *token,
 		ConfigPath: *configPath,
 		ExportDir:  *exportDir,
+		WatchDir:   *watchDir,
 	})
 	if err != nil {
 		log.Fatalf("init local helper: %v", err)

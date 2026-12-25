@@ -503,6 +503,131 @@ export function createLocalHelperClient({
     };
   }
 
+  function makeRangeFile(entry, scope = 'watch') {
+    const size = Number(entry.size) || 0;
+    const name = entry.name || entry.relPath || 'recording.mp4';
+    const lower = name.toLowerCase();
+    const type = lower.endsWith('.mkv')
+      ? 'video/x-matroska'
+      : lower.endsWith('.webm')
+        ? 'video/webm'
+        : lower.endsWith('.mov')
+          ? 'video/quicktime'
+          : 'video/mp4';
+    const token = entry.token;
+    return {
+      name,
+      relPath: entry.relPath || name,
+      size,
+      lastModified: Number(entry.modTimeMs) || 0,
+      type,
+      __isLocalHelperFile: true,
+      slice(start = 0, end = size) {
+        const s = Math.max(0, Math.floor(start));
+        const e = Math.min(size, Math.floor(end));
+        return {
+          size: Math.max(0, e - s),
+          async arrayBuffer() {
+            if (e <= s) return new ArrayBuffer(0);
+            const res = await fetchImpl(
+              `${state.origin}/local-api/files/${encodeURIComponent(token)}?scope=${encodeURIComponent(scope)}`,
+              {
+                method: 'GET',
+                mode: 'cors',
+                cache: 'no-store',
+                headers: authHeaders({ Range: `bytes=${s}-${e - 1}` }),
+              },
+            );
+            if (res.status !== 206 && res.status !== 200) {
+              let body = null;
+              try { body = await res.json(); } catch {}
+              throw makeApiError(res.status, body, `Range read failed (${res.status})`);
+            }
+            return res.arrayBuffer();
+          },
+        };
+      },
+    };
+  }
+
+  async function listFiles(scope = 'watch') {
+    if (state.status !== 'connected') {
+      throw makeApiError(409, { code: 'scope_not_configured', error: 'Local helper is not connected.' });
+    }
+    const res = await fetchImpl(`${state.origin}/local-api/files?scope=${encodeURIComponent(scope)}`, {
+      method: 'GET',
+      mode: 'cors',
+      cache: 'no-store',
+      headers: authHeaders(),
+    });
+    let body = null;
+    try { body = await res.json(); } catch {}
+    if (!res.ok || !body?.ok) {
+      throw makeApiError(res.status, body, 'Failed to list files.');
+    }
+    return Array.isArray(body.files) ? body.files : [];
+  }
+
+  function createWatchDirectoryHandle() {
+    const scope = 'watch';
+    return {
+      kind: 'directory',
+      __isLocalHelper: true,
+      get name() {
+        return state.scopes?.watch?.name || 'Local Helper';
+      },
+      async queryPermission({ mode = 'read' } = {}) {
+        if (mode !== 'read') return 'denied';
+        return state.status === 'connected' && state.scopes?.watch?.configured ? 'granted' : 'prompt';
+      },
+      async requestPermission({ mode = 'read' } = {}) {
+        if (mode !== 'read') return 'denied';
+        return state.status === 'connected' && state.scopes?.watch?.configured ? 'granted' : 'denied';
+      },
+      async *entries() {
+        const items = await listFiles(scope);
+        for (const item of items) {
+          if (!item.ready) continue;
+          const key = item.relPath || item.name;
+          const fileObj = makeRangeFile(item, scope);
+          yield [key, {
+            kind: 'file',
+            name: item.name,
+            relPath: key,
+            readyVerified: true,
+            __isLocalHelper: true,
+            async getFile() {
+              return fileObj;
+            },
+          }];
+        }
+      },
+    };
+  }
+
+  function subscribeWatch(onEvent, { scope = 'watch', EventSourceImpl = globalThis.EventSource } = {}) {
+    if (state.status !== 'connected' || typeof EventSourceImpl !== 'function') {
+      return () => {};
+    }
+    const url = `${state.origin}/local-api/watch?scope=${encodeURIComponent(scope)}&token=${encodeURIComponent(state.token)}`;
+    const es = new EventSourceImpl(url);
+    const forward = (eventName) => (ev) => {
+      try {
+        const data = JSON.parse(ev.data);
+        onEvent?.({ event: eventName, data });
+      } catch {}
+    };
+    const onSnap = forward('snapshot');
+    const onFile = forward('file');
+    es.addEventListener('snapshot', onSnap);
+    es.addEventListener('file', onFile);
+    return () => {
+      try { es.removeEventListener('snapshot', onSnap); } catch {}
+      try { es.removeEventListener('file', onFile); } catch {}
+      try { es.close(); } catch {}
+    };
+  }
+
   function subscribe(fn) {
     listeners.add(fn);
     return () => listeners.delete(fn);
@@ -518,7 +643,10 @@ export function createLocalHelperClient({
     disconnect,
     consumeLocationFragment,
     pickDirectory,
+    listFiles,
     createExportDirectoryHandle,
+    createWatchDirectoryHandle,
+    subscribeWatch,
     isConnected: () => state.status === 'connected',
   };
 }

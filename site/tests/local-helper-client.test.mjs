@@ -355,3 +355,92 @@ test('export directory handle supports pickDirectory, random-offset write/commit
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('watch directory handle enforces read-only permissions, serves Range slices, and accelerates directory-watcher', async () => {
+  const { createDirectoryWatcher } = await import('../directory-watcher.mjs');
+  const payload = Buffer.from('0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+  const token = Buffer.from('2026-12/match-01.mp4').toString('base64url');
+  let listedFiles = [];
+
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (req.headers['x-helper-token'] !== 'watch-tok') {
+      res.statusCode = 401;
+      return res.end(JSON.stringify({ ok: false, error: 'unauthorized' }));
+    }
+    if (req.method === 'GET' && url.pathname === '/local-api/health') {
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({
+        ok: true, scheme: 'A', version: '0.2.0', platform: 'windows',
+        authRequired: true, authenticated: true, capabilities: ['watch-sse', 'range-read'],
+        scopes: { watch: { configured: true, name: 'EvoVideos' } },
+      }));
+    }
+    if (req.method === 'GET' && url.pathname === '/local-api/files') {
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ ok: true, scope: 'watch', name: 'EvoVideos', files: listedFiles }));
+    }
+    if (req.method === 'GET' && url.pathname === `/local-api/files/${token}`) {
+      const m = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range || '');
+      if (m) {
+        const s = Number(m[1]), e = Number(m[2]);
+        res.statusCode = 206;
+        res.setHeader('Content-Range', `bytes ${s}-${e}/${payload.length}`);
+        return res.end(payload.subarray(s, e + 1));
+      }
+      return res.end(payload);
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    const client = createLocalHelperClient({
+      storage: createMemoryStorage(),
+      locationObj: { protocol: 'http:', hash: '' },
+      historyObj: { replaceState() {} },
+    });
+    await client.connect({ addr: `127.0.0.1:${port}`, token: 'watch-tok' });
+
+    const watchDir = client.createWatchDirectoryHandle();
+    assert.equal(watchDir.name, 'EvoVideos');
+    assert.equal(await watchDir.queryPermission({ mode: 'read' }), 'granted');
+    assert.equal(await watchDir.queryPermission({ mode: 'readwrite' }), 'denied');
+
+    const readyItems = [];
+    const watcher = createDirectoryWatcher({
+      pollIntervalMs: 60_000,
+      probeFile: async (file) => {
+        const head = Buffer.from(await file.slice(0, 10).arrayBuffer()).toString('utf8');
+        assert.equal(head, '0123456789');
+        return { duration: 12.5 };
+      },
+      onReady: (item) => readyItems.push(item),
+    });
+
+    await watcher.start(watchDir);
+    assert.equal(readyItems.length, 0);
+
+    // New nested file appears already write-lock-verified by helper -> single pollNow() ingests immediately!
+    listedFiles = [{
+      token,
+      relPath: '2026-12/match-01.mp4',
+      name: 'match-01.mp4',
+      size: payload.length,
+      modTimeMs: Date.now(),
+      ready: true,
+    }];
+    await watcher.pollNow();
+    watcher.stop();
+
+    assert.equal(readyItems.length, 1);
+    assert.equal(readyItems[0].name, '2026-12/match-01.mp4');
+    assert.equal(readyItems[0].file.name, 'match-01.mp4');
+    const tail = Buffer.from(await readyItems[0].file.slice(10, 20).arrayBuffer()).toString('utf8');
+    assert.equal(tail, 'ABCDEFGHIJ');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
