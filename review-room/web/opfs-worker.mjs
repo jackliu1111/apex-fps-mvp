@@ -199,6 +199,110 @@ function lookupCopy(room, clip) {
   return workspaceCopies.get(clip.id);
 }
 
+async function openHelperCacheStore(helperCache, room) {
+  const {origin, token} = helperCache;
+  const headers = {"X-Helper-Token": token};
+
+  async function requestJSON(path, options = {}) {
+    const res = await fetch(`${origin}${path}`, {
+      mode: "cors",
+      cache: "no-store",
+      ...options,
+      headers: {...headers, ...(options.headers || {})},
+    });
+    if (res.status === 507) {
+      throw new DOMException("Disk cache quota exceeded", "QuotaExceededError");
+    }
+    let body = null;
+    try { body = await res.json(); } catch {}
+    if (!res.ok || body?.ok === false) {
+      throw new Error(body?.error || `本地缓存请求失败 (${res.status})`);
+    }
+    return body || {ok: true};
+  }
+
+  return {
+    async open(clip) {
+      const opened = await requestJSON("/local-api/cache/clips/open", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({
+          roomId: room,
+          clipId: clip.id,
+          name: clip.name,
+          size: clip.size,
+          chunkSize: clip.chunkSize,
+          chunks: clip.ready.length,
+        }),
+      });
+      const ready = Array.isArray(opened.ready)
+        ? opened.ready.map(Boolean)
+        : Array(clip.ready.length).fill(false);
+      const cachedAt = Number(opened.cachedAtMs) || Date.now();
+      return {
+        ready,
+        allocated: true,
+        cachedAt,
+        close() {},
+        prepare() {},
+        async write(index, stream, signal) {
+          const [start, end] = chunkRange(clip, index);
+          const expected = end - start;
+          const buf = new Uint8Array(expected);
+          const reader = stream.getReader();
+          let offset = 0;
+          try {
+            while (true) {
+              signal.throwIfAborted();
+              const {done, value} = await reader.read();
+              if (done) break;
+              signal.throwIfAborted();
+              if (offset + value.byteLength > expected) throw new Error("收到的分片超出预期大小");
+              buf.set(value, offset);
+              offset += value.byteLength;
+            }
+            if (offset !== expected) throw new Error("收到的分片不完整");
+            signal.throwIfAborted();
+            await requestJSON(
+              `/local-api/cache/rooms/${encodeURIComponent(room)}/clips/${encodeURIComponent(clip.id)}/chunks/${index}`,
+              {method: "PUT", body: buf, signal},
+            );
+          } finally {
+            await reader.cancel().catch(() => {});
+            reader.releaseLock();
+          }
+        },
+        async file() {
+          await requestJSON(
+            `/local-api/cache/rooms/${encodeURIComponent(room)}/clips/${encodeURIComponent(clip.id)}/finalize`,
+            {method: "POST"},
+          );
+          return {
+            __isLocalHelperCache: true,
+            roomId: room,
+            clipId: clip.id,
+            name: clip.name,
+            size: clip.size,
+          };
+        },
+      };
+    },
+    async remove(id) {
+      await fetch(
+        `${origin}/local-api/cache/rooms/${encodeURIComponent(room)}/clips/${encodeURIComponent(id)}`,
+        {method: "DELETE", mode: "cors", cache: "no-store", headers},
+      ).catch(() => {});
+    },
+    async close(remove) {
+      if (!remove) return;
+      await fetch(
+        `${origin}/local-api/cache/rooms/${encodeURIComponent(room)}`,
+        {method: "DELETE", mode: "cors", cache: "no-store", headers},
+      ).catch(() => {});
+    },
+  };
+}
+
 let initialized, store;
 let downloadRateBytesPerSec = 0;
 self.onmessage = async ({data}) => {
@@ -214,9 +318,11 @@ self.onmessage = async ({data}) => {
       return;
     }
     if (data.type === "init") {
-      const {session} = data;
+      const {session, helperCache} = data;
       initialized = (async () => {
-        store = await openStore(session.room, session.member);
+        store = helperCache?.origin && helperCache?.token
+          ? await openHelperCacheStore(helperCache, session.room)
+          : await openStore(session.room, session.member);
         return createDownloadPipeline({
           store,
           onRelayNeed: (id, indices) => self.postMessage({type: "relay_need", id, indices}),

@@ -36,15 +36,23 @@ func IsWritableScope(scope string) bool {
 	}
 }
 
+const (
+	DefaultRoomCacheMaxBytes int64 = 8 * 1024 * 1024 * 1024 // 8 GiB
+	MinRoomCacheMaxBytes     int64 = 1 * 1024 * 1024        // 1 MiB (allows small test limits)
+	MaxRoomCacheMaxBytes     int64 = 512 * 1024 * 1024 * 1024
+)
+
 type persistedConfig struct {
-	Scopes map[string]string `json:"scopes"`
+	Scopes            map[string]string `json:"scopes"`
+	RoomCacheMaxBytes int64             `json:"roomCacheMaxBytes,omitempty"`
 }
 
 // ScopeStore manages canonical directory roots per scope and persists them to disk.
 type ScopeStore struct {
-	mu         sync.RWMutex
-	configPath string
-	dirs       map[string]string
+	mu                sync.RWMutex
+	configPath        string
+	dirs              map[string]string
+	roomCacheMaxBytes int64
 }
 
 // DefaultConfigPath returns the per-user helper config path.
@@ -66,8 +74,9 @@ func DefaultConfigPath() string {
 // NewScopeStore initializes a ScopeStore and loads any valid persisted scopes.
 func NewScopeStore(configPath string) *ScopeStore {
 	s := &ScopeStore{
-		configPath: configPath,
-		dirs:       make(map[string]string),
+		configPath:        configPath,
+		dirs:              make(map[string]string),
+		roomCacheMaxBytes: DefaultRoomCacheMaxBytes,
 	}
 	s.load()
 	return s
@@ -93,6 +102,9 @@ func (s *ScopeStore) load() {
 			s.dirs[scope] = resolved
 		}
 	}
+	if cfg.RoomCacheMaxBytes >= MinRoomCacheMaxBytes && cfg.RoomCacheMaxBytes <= MaxRoomCacheMaxBytes {
+		s.roomCacheMaxBytes = cfg.RoomCacheMaxBytes
+	}
 }
 
 func (s *ScopeStore) persistLocked() error {
@@ -103,7 +115,10 @@ func (s *ScopeStore) persistLocked() error {
 	if err := os.MkdirAll(parent, 0o700); err != nil {
 		return err
 	}
-	payload, err := json.MarshalIndent(persistedConfig{Scopes: s.dirs}, "", "  ")
+	payload, err := json.MarshalIndent(persistedConfig{
+		Scopes:            s.dirs,
+		RoomCacheMaxBytes: s.roomCacheMaxBytes,
+	}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -116,6 +131,30 @@ func (s *ScopeStore) persistLocked() error {
 		return err
 	}
 	return nil
+}
+
+// RoomCacheMaxBytes returns the configured capacity limit for room-cache.
+func (s *ScopeStore) RoomCacheMaxBytes() int64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if s.roomCacheMaxBytes <= 0 {
+		return DefaultRoomCacheMaxBytes
+	}
+	return s.roomCacheMaxBytes
+}
+
+// SetRoomCacheMaxBytes validates and persists the room-cache byte limit.
+func (s *ScopeStore) SetRoomCacheMaxBytes(limit int64) (int64, error) {
+	if limit < MinRoomCacheMaxBytes || limit > MaxRoomCacheMaxBytes {
+		return 0, errInvalidChunk
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.roomCacheMaxBytes = limit
+	if err := s.persistLocked(); err != nil {
+		return 0, err
+	}
+	return limit, nil
 }
 
 // Set validates, canonicalizes, stores, and persists a directory for scope.

@@ -67,6 +67,7 @@ export function mountFilmstrip(player, options = {}) {
     if (failed || job || !source || strip.childElementCount === total) return;
     const video = createElement("video");
     const task = job = {video};
+    if (!source.startsWith("blob:")) video.crossOrigin = "anonymous";
     video.muted = true;
     video.preload = "metadata";
 
@@ -168,8 +169,15 @@ export function mountFilmstrip(player, options = {}) {
     arm();
   }
 
+  function isLocalMediaSrc(src) {
+    return typeof src === "string" && (
+      src.startsWith("blob:") ||
+      /^https?:\/\/(127\.0\.0\.1|localhost):\d+\/local-api\/cache\//.test(src)
+    );
+  }
+
   function update(expanded, playing) {
-    const url = player.src.startsWith("blob:") && !player.hidden ? player.src : null;
+    const url = isLocalMediaSrc(player.src) && !player.hidden ? player.src : null;
     if (!expanded) {
       if (!strip.hidden) reset();
       strip.hidden = true;

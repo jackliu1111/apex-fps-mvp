@@ -883,6 +883,165 @@ export function createLocalHelperClient({
     });
   }
 
+  function mediaMimeForName(fileName) {
+    const lower = String(fileName || '').toLowerCase();
+    if (lower.endsWith('.webm')) return 'video/webm';
+    if (lower.endsWith('.mkv')) return 'video/x-matroska';
+    if (lower.endsWith('.mov')) return 'video/quicktime';
+    if (lower.endsWith('.json')) return 'application/json';
+    return 'video/mp4';
+  }
+
+  function getRoomCacheConfig() {
+    if (state.status !== 'connected') return null;
+    if (!state.scopes?.roomCache?.configured) return null;
+    if (!state.capabilities.includes('room-cache')) return null;
+    return {
+      origin: state.origin,
+      token: state.token,
+      dirName: state.scopes.roomCache.name || '',
+    };
+  }
+
+  function buildRoomCacheClipUrl(roomId, clipId) {
+    return `${state.origin}/local-api/cache/rooms/${encodeURIComponent(roomId)}/clips/${encodeURIComponent(clipId)}?token=${encodeURIComponent(state.token)}`;
+  }
+
+  async function getRoomCacheStats() {
+    if (state.status !== 'connected') {
+      throw makeApiError(409, { code: 'scope_not_configured', error: 'Local helper is not connected.' });
+    }
+    const res = await fetchImpl(`${state.origin}/local-api/cache/stats`, {
+      method: 'GET',
+      mode: 'cors',
+      cache: 'no-store',
+      headers: authHeaders(),
+    });
+    let body = null;
+    try { body = await res.json(); } catch {}
+    if (!res.ok || !body?.ok) {
+      throw makeApiError(res.status, body, 'Failed to read cache stats.');
+    }
+    return body;
+  }
+
+  async function setRoomCacheMaxBytes(maxBytes) {
+    if (state.status !== 'connected') {
+      throw makeApiError(409, { code: 'scope_not_configured', error: 'Local helper is not connected.' });
+    }
+    const res = await fetchImpl(`${state.origin}/local-api/cache/config`, {
+      method: 'POST',
+      mode: 'cors',
+      cache: 'no-store',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ maxBytes: Number(maxBytes) }),
+    });
+    let body = null;
+    try { body = await res.json(); } catch {}
+    if (!res.ok || !body?.ok) {
+      throw makeApiError(res.status, body, 'Failed to update cache capacity limit.');
+    }
+    return body;
+  }
+
+  async function readCachedClipFile(roomId, clipId, name = 'clip.mp4') {
+    if (state.status !== 'connected') return null;
+    const res = await fetchImpl(
+      `${state.origin}/local-api/cache/rooms/${encodeURIComponent(roomId)}/clips/${encodeURIComponent(clipId)}`,
+      {
+        method: 'GET',
+        mode: 'cors',
+        cache: 'no-store',
+        headers: authHeaders(),
+      },
+    );
+    if (res.status === 404 || res.status === 409) return null;
+    if (!res.ok) {
+      let body = null;
+      try { body = await res.json(); } catch {}
+      throw makeApiError(res.status, body, 'Failed to read cached clip from local helper.');
+    }
+    const blob = await res.blob();
+    return new File([blob], name || 'clip.mp4', {
+      type: mediaMimeForName(name),
+      lastModified: Date.now(),
+    });
+  }
+
+  function createCachedClipMedia({ roomId, clipId, name = 'clip.mp4', size = 0 }) {
+    const mediaSize = Number(size) || 0;
+    const mediaName = name || 'clip.mp4';
+    const baseUrl = `${state.origin}/local-api/cache/rooms/${encodeURIComponent(roomId)}/clips/${encodeURIComponent(clipId)}`;
+    return {
+      __isLocalHelperCache: true,
+      roomId,
+      clipId,
+      name: mediaName,
+      size: mediaSize,
+      type: mediaMimeForName(mediaName),
+      url: buildRoomCacheClipUrl(roomId, clipId),
+      slice(start = 0, end = mediaSize) {
+        const s = Math.max(0, Math.floor(start));
+        const e = Math.min(mediaSize, Math.floor(end));
+        return {
+          size: Math.max(0, e - s),
+          async arrayBuffer() {
+            if (e <= s) return new ArrayBuffer(0);
+            const res = await fetchImpl(baseUrl, {
+              method: 'GET',
+              mode: 'cors',
+              cache: 'no-store',
+              headers: authHeaders({ Range: `bytes=${s}-${e - 1}` }),
+            });
+            if (res.status !== 206 && res.status !== 200) {
+              let body = null;
+              try { body = await res.json(); } catch {}
+              throw makeApiError(res.status, body, `Range read failed (${res.status})`);
+            }
+            return res.arrayBuffer();
+          },
+        };
+      },
+      async toFile() {
+        const file = await readCachedClipFile(roomId, clipId, mediaName);
+        if (!file) {
+          throw new DOMException('Cached clip not found', 'NotFoundError');
+        }
+        return file;
+      },
+    };
+  }
+
+  async function removeCachedClip(roomId, clipId) {
+    if (state.status !== 'connected') return null;
+    const res = await fetchImpl(
+      `${state.origin}/local-api/cache/rooms/${encodeURIComponent(roomId)}/clips/${encodeURIComponent(clipId)}`,
+      {
+        method: 'DELETE',
+        mode: 'cors',
+        cache: 'no-store',
+        headers: authHeaders(),
+      },
+    ).catch(() => null);
+    if (!res?.ok) return null;
+    try { return await res.json(); } catch { return { ok: true }; }
+  }
+
+  async function clearRoomCache(roomId) {
+    if (state.status !== 'connected') return null;
+    const res = await fetchImpl(
+      `${state.origin}/local-api/cache/rooms/${encodeURIComponent(roomId)}`,
+      {
+        method: 'DELETE',
+        mode: 'cors',
+        cache: 'no-store',
+        headers: authHeaders(),
+      },
+    ).catch(() => null);
+    if (!res?.ok) return null;
+    try { return await res.json(); } catch { return { ok: true }; }
+  }
+
   function subscribeWatch(onEvent, { scope = 'watch', EventSourceImpl = globalThis.EventSource } = {}) {
     if (state.status !== 'connected' || typeof EventSourceImpl !== 'function') {
       return () => {};
@@ -926,6 +1085,14 @@ export function createLocalHelperClient({
     createWatchDirectoryHandle,
     createRoomAutoCutDirectoryHandle,
     readFileFromDescriptor,
+    getRoomCacheConfig,
+    getRoomCacheStats,
+    setRoomCacheMaxBytes,
+    buildRoomCacheClipUrl,
+    createCachedClipMedia,
+    readCachedClipFile,
+    removeCachedClip,
+    clearRoomCache,
     subscribeWatch,
     isConnected: () => state.status === 'connected',
   };

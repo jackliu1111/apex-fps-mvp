@@ -31,6 +31,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   const example = byId("addExample");
   const drop = byId("room");
   let state, worker, workerPlan, source, sourceUrl, readyClip, resolveClose;
+  let workerBackendKey = "";
+  let switchingWorker = false;
   let receiving = "";
   let connected = false;
   let disposed = false;
@@ -261,7 +263,9 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     updateFlow(connected && !blocked && !pausedAuto && !check?.failed ? id : "", received, cached, size);
     byId("receivePercent").textContent = percent(received, size);
     byId("receiveBytes").textContent = "已接收 " + formatBytes(received) + " / " + formatBytes(size);
-    byId("receiveCache").textContent = "已缓存 " + formatBytes(cached) + " · 断线后保留完整分片";
+    byId("receiveCache").textContent = workerBackendKey && workerBackendKey !== "opfs"
+      ? "已缓存 " + formatBytes(cached) + " · 本机磁盘缓存（不占浏览器 OPFS）"
+      : "已缓存 " + formatBytes(cached) + " · 断线后保留完整分片";
     byId("receiveETA").textContent = blocked || pausedAuto || complete || !connected ? "" :
       "剩余 " + (recent && stable ? rateLabel(sample.rate, size - received).split(" · ")[1] : "正在计算");
     clearTimeout(etaTimer);
@@ -301,26 +305,68 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     source = file;
     readyClip = file ? id : null;
     player.pause();
-    if (sourceUrl) URL.revokeObjectURL(sourceUrl);
-    if (file) {
+    if (sourceUrl) {
+      URL.revokeObjectURL(sourceUrl);
+      sourceUrl = null;
+    }
+    if (file?.__isLocalHelperCache && file.url) {
+      player.crossOrigin = "anonymous";
+      player.src = file.url;
+      player.hidden = false;
+    } else if (file) {
+      player.removeAttribute("crossorigin");
       sourceUrl = URL.createObjectURL(file.slice(0, file.size, mediaType(active?.name ?? file.name) || ""));
       player.src = sourceUrl;
       player.hidden = false;
     } else {
-      sourceUrl = null;
+      player.removeAttribute("crossorigin");
+      player.removeAttribute("src");
+      player.load();
       player.src = "/silence.wav";
       player.hidden = true;
     }
     player.dispatchEvent(new Event("clipchange"));
   }
 
+  function activeHelperCacheConfig() {
+    return localHelper?.getRoomCacheConfig?.() || null;
+  }
+
+  function desiredWorkerBackendKey() {
+    const cfg = activeHelperCacheConfig();
+    return cfg ? `${cfg.origin}|${cfg.token}|${cfg.dirName}` : "opfs";
+  }
+
+  async function stopWorker(remove = false) {
+    const activeWorker = worker;
+    if (!activeWorker) return;
+    worker = null;
+    workerPlan = undefined;
+    workerBackendKey = "";
+    activeWorker.onerror = null;
+    await new Promise(resolve => {
+      const timer = setTimeout(resolve, 1500);
+      resolveClose = () => { clearTimeout(timer); resolve(); };
+      activeWorker.postMessage({type: "close", remove});
+    });
+    resolveClose = null;
+    activeWorker.terminate();
+  }
+
   function startWorker() {
-    if (worker || !navigator.storage?.getDirectory || !navigator.locks) return;
-    worker = new Worker(new URL("./opfs-worker.mjs", import.meta.url), {type: "module"});
-    worker.onmessage = ({data}) => {
+    if (worker || disposed) return;
+    const helperCache = activeHelperCacheConfig();
+    if (!helperCache && (!navigator.storage?.getDirectory || !navigator.locks)) return;
+    workerBackendKey = desiredWorkerBackendKey();
+    if (helperCache) {
+      byId("clipMessages").hidden = true;
+    }
+    const activeWorker = new Worker(new URL("./opfs-worker.mjs", import.meta.url), {type: "module"});
+    worker = activeWorker;
+    activeWorker.onmessage = ({data}) => {
       if (data.type === "closed") {
-        resolveClose?.();
-      } else if (!disposed) {
+        if (worker === activeWorker || !worker) resolveClose?.();
+      } else if (!disposed && worker === activeWorker) {
         switch (data.type) {
           case "read_direct":
             readDirect(data);
@@ -345,7 +391,12 @@ export function mountClips({session, memberRows, player, request, send, showNoti
             }
             break;
           case "file":
-            if (state.clips.some(clip => clip.id === data.id)) validate(data.id, data.file);
+            if (state.clips.some(clip => clip.id === data.id)) {
+              const resolvedFile = data.file?.__isLocalHelperCache && localHelper?.createCachedClipMedia
+                ? localHelper.createCachedClipMedia(data.file)
+                : data.file;
+              validate(data.id, resolvedFile);
+            }
             break;
           case "progress":
             if (data.progress === 1) break;
@@ -375,10 +426,54 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         }
       }
     };
-    worker.onerror = () => showNotice("无法启动本地视频缓存");
-    worker.postMessage({type: "init", session});
+    activeWorker.onerror = () => {
+      if (worker === activeWorker) showNotice("无法启动本地视频缓存");
+    };
+    activeWorker.postMessage({type: "init", session, helperCache});
     syncWorkerRateControl();
   }
+
+  async function syncCacheBackend() {
+    if (disposed || !connected || switchingWorker) return;
+    const nextKey = desiredWorkerBackendKey();
+    if (worker && nextKey === workerBackendKey) return;
+    if (!worker && nextKey === "opfs" && (!navigator.storage?.getDirectory || !navigator.locks)) return;
+    switchingWorker = true;
+    try {
+      const wasHelper = workerBackendKey && workerBackendKey !== "opfs";
+      if (worker) {
+        if (wasHelper && nextKey === "opfs") {
+          for (const [id, media] of cachedFiles) {
+            if (media?.__isLocalHelperCache) {
+              cachedFiles.delete(id);
+              validating.delete(id);
+              arrivals.delete(id);
+              library.cancelPreview(id);
+            }
+          }
+          setPlayer();
+        }
+        await stopWorker(false);
+      }
+      if (disposed || !connected) return;
+      startWorker();
+      if (state) {
+        planDownloads();
+        worker?.postMessage({type: "resume"});
+        library.render(state, connected);
+        setPlayer();
+      }
+    } finally {
+      switchingWorker = false;
+      if (!disposed && connected && desiredWorkerBackendKey() !== workerBackendKey) {
+        void syncCacheBackend();
+      }
+    }
+  }
+
+  const unsubscribeHelper = localHelper?.subscribe?.(() => {
+    void syncCacheBackend();
+  }) || null;
 
   function hasActiveRelayUpload() {
     if (!connected || !state || rateControl.state.pauseUpload) return false;
@@ -454,14 +549,30 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   // Multi-tier one-click recovery:
-  // 1) in-memory localFiles or OPFS cachedFiles (zero dialog!)
-  // 2) IndexedDB persisted FileSystemFileHandle (single permission prompt after reload)
-  // 3) optional fallbackFile from file picker
+  // 1) in-memory localFiles or cachedFiles (materializing local-helper disk cache to a File)
+  // 2) local-helper disk cache lookup across reload (zero dialog!)
+  // 3) IndexedDB persisted FileSystemFileHandle / local-helper descriptor
+  // 4) optional fallbackFile from file picker
   async function restoreCloudClip(id, fallbackFile = null) {
     if (disposed || !connected) return null;
     const clip = state.clips.find(item => item.id === id);
     if (!clip) return null;
     let file = fallbackFile || localFiles.get(id) || cachedFiles.get(id) || null;
+    if (file?.__isLocalHelperCache && typeof file.toFile === "function") {
+      try {
+        file = await file.toFile();
+      } catch {
+        file = null;
+      }
+    }
+    if (!file && localHelper?.isConnected?.() && localHelper?.readCachedClipFile) {
+      try {
+        const candidate = await localHelper.readCachedClipFile(session.room, id, clip.name);
+        if (candidate && candidate.size === clip.size) file = candidate;
+      } catch {
+        // Fall through to IndexedDB handle / picker.
+      }
+    }
     if (!file) {
       const handle = await loadFileHandle(session.room, id);
       if (handle) {
@@ -697,7 +808,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     if (files.length) addFiles(files);
   };
 
-  if (!navigator.storage?.getDirectory || !navigator.locks) {
+  if (!activeHelperCacheConfig() && (!navigator.storage?.getDirectory || !navigator.locks)) {
     byId("clipMessages").textContent = "此浏览器不支持本地视频缓存，请在 HTTPS 下使用 Chrome 或 Edge";
     byId("clipMessages").hidden = false;
   }
@@ -781,6 +892,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       worker?.postMessage({type: "pause"});
     },
     async dispose(remove = true) {
+      const usedHelperCache = Boolean((workerBackendKey && workerBackendKey !== "opfs") || activeHelperCacheConfig());
+      unsubscribeHelper?.();
       autoCut.dispose();
       disposed = true;
       connected = false;
@@ -801,15 +914,11 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       setPlayer();
       byId("clipMessages").textContent = "";
       byId("clipMessages").hidden = true;
-      if (worker) worker.onerror = null;
       await Promise.all([
         upload.close(),
         remove ? clearRoomHandles(session.room) : Promise.resolve(),
-        worker ? new Promise(resolve => {
-          const timer = setTimeout(resolve, 1500);
-          resolveClose = () => { clearTimeout(timer); resolve(); };
-          worker.postMessage({type: "close", remove});
-        }).then(() => worker.terminate()) : Promise.resolve(),
+        stopWorker(remove),
+        remove && usedHelperCache ? localHelper?.clearRoomCache?.(session.room) : Promise.resolve(),
       ]);
     },
   };

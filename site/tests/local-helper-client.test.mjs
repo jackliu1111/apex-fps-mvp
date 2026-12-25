@@ -444,3 +444,92 @@ test('watch directory handle enforces read-only permissions, serves Range slices
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('room-cache helper client supports Range slice, toFile restore, stats, config, and cleanup', async () => {
+  const payload = Buffer.from('APEX-CACHE-STREAM-PAYLOAD-0123456789');
+  let maxBytes = 8 * 1024 ** 3;
+  let clearedRoom = '';
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    if (req.headers['x-helper-token'] !== 'cache-tok' && url.searchParams.get('token') !== 'cache-tok') {
+      res.statusCode = 401;
+      return res.end(JSON.stringify({ ok: false }));
+    }
+    if (req.method === 'GET' && url.pathname === '/local-api/health') {
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({
+        ok: true,
+        authenticated: true,
+        version: '0.2.0',
+        platform: 'windows',
+        capabilities: ['pair-health', 'pick-dir', 'room-cache'],
+        scopes: { roomCache: { configured: true, name: 'ApexCache' } },
+      }));
+    }
+    if (req.method === 'GET' && url.pathname === '/local-api/cache/stats') {
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ ok: true, configured: true, dirName: 'ApexCache', maxBytes, usedBytes: payload.length, clipCount: 1, inFlightReads: 0, pendingDeletes: 0 }));
+    }
+    if (req.method === 'POST' && url.pathname === '/local-api/cache/config') {
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      req.on('end', () => {
+        maxBytes = JSON.parse(raw).maxBytes;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({ ok: true, configured: true, dirName: 'ApexCache', maxBytes, usedBytes: payload.length, clipCount: 1, inFlightReads: 0, pendingDeletes: 0 }));
+      });
+      return;
+    }
+    if (req.method === 'GET' && url.pathname === '/local-api/cache/rooms/r1/clips/c1') {
+      const m = /^bytes=(\d+)-(\d+)$/.exec(req.headers.range || '');
+      if (m) {
+        const s = Number(m[1]), e = Number(m[2]);
+        res.statusCode = 206;
+        res.setHeader('Content-Range', `bytes ${s}-${e}/${payload.length}`);
+        return res.end(payload.subarray(s, e + 1));
+      }
+      return res.end(payload);
+    }
+    if (req.method === 'DELETE' && url.pathname === '/local-api/cache/rooms/r1') {
+      clearedRoom = 'r1';
+      res.setHeader('Content-Type', 'application/json');
+      return res.end(JSON.stringify({ ok: true, removed: 1, deferred: 0 }));
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    const client = createLocalHelperClient({
+      storage: createMemoryStorage(),
+      locationObj: { protocol: 'http:', hash: '' },
+      historyObj: { replaceState() {} },
+    });
+    await client.connect({ addr: `127.0.0.1:${port}`, token: 'cache-tok' });
+
+    const cfg = client.getRoomCacheConfig();
+    assert.deepEqual(cfg, { origin: `http://127.0.0.1:${port}`, token: 'cache-tok', dirName: 'ApexCache' });
+
+    const media = client.createCachedClipMedia({ roomId: 'r1', clipId: 'c1', name: 'fight.mp4', size: payload.length });
+    assert.equal(media.__isLocalHelperCache, true);
+    assert.match(media.url, /\/local-api\/cache\/rooms\/r1\/clips\/c1\?token=cache-tok$/);
+
+    const sliced = Buffer.from(await media.slice(5, 17).arrayBuffer()).toString('utf8');
+    assert.equal(sliced, 'CACHE-STREAM');
+
+    const restoredFile = await media.toFile();
+    assert.equal(restoredFile.name, 'fight.mp4');
+    assert.equal(restoredFile.size, payload.length);
+    assert.equal(Buffer.from(await restoredFile.arrayBuffer()).toString('utf8'), payload.toString('utf8'));
+
+    const updated = await client.setRoomCacheMaxBytes(4 * 1024 ** 3);
+    assert.equal(updated.maxBytes, 4 * 1024 ** 3);
+
+    await client.clearRoomCache('r1');
+    assert.equal(clearedRoom, 'r1');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
