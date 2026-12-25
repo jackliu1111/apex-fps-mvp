@@ -183,6 +183,9 @@
       window.open(body.url, '_blank', 'noopener,noreferrer');
       if (body.pass) {
         invitePassHint.textContent = `已识别房间口令：${body.pass}`;
+        invitePassHint.hidden = false;
+      } else {
+        invitePassHint.hidden = true;
       }
       inviteFeedback.dataset.tone = 'ok';
       inviteFeedback.textContent = '已带本机配对码打开房间链接。进房后点右上角「本机助手 → 连接本机助手」即可生效。';

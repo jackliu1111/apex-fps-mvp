@@ -9,8 +9,10 @@ import (
 )
 
 const (
+	DefaultLandingURL    = "https://112.126.89.38/landing.html"
 	DefaultWorkspaceURL  = "https://112.126.89.38/"
 	DefaultReviewRoomURL = "https://112.126.89.38/review/"
+	AltLandingURL        = "https://www.fpslocalcut.top/landing.html"
 	AltWorkspaceURL      = "https://www.fpslocalcut.top/"
 	AltReviewRoomURL     = "https://review.fpslocalcut.top/"
 )

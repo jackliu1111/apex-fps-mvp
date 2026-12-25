@@ -39,6 +39,9 @@ function makeFakeDir() {
 
 test('resolveReviewRoomOrigin & parseRoomInvitation handle loopback override, prod safety, and Chinese invite text', () => {
   assert.equal(resolveReviewRoomOrigin('www.fpslocalcut.top', '?reviewRoomOrigin=http://127.0.0.1:9999'), 'https://review.fpslocalcut.top');
+  assert.equal(resolveReviewRoomOrigin('112.126.89.38', ''), 'https://112.126.89.38');
+  assert.equal(reviewRoomUrl('112.126.89.38', 'create', ''), 'https://112.126.89.38/review/');
+  assert.equal(reviewRoomUrl('112.126.89.38', 'join', ''), 'https://112.126.89.38/?join=1');
   assert.equal(resolveReviewRoomOrigin('127.0.0.1', ''), 'http://127.0.0.1:18811');
   assert.equal(resolveReviewRoomOrigin('127.0.0.1', '?reviewRoomOrigin=http://127.0.0.1:18821'), 'http://127.0.0.1:18821');
   assert.equal(resolveReviewRoomOrigin('localhost', '?reviewRoomOrigin=https://evil.example.com'), 'http://127.0.0.1:18811');

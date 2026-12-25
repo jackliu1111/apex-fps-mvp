@@ -1,7 +1,8 @@
 // Public deployment setting. Keep local previews on the loopback service.
 const REVIEW_ROOM_ORIGIN = 'https://review.fpslocalcut.top';
+const PRIMARY_SINGLE_ORIGIN = 'https://112.126.89.38';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
-const PUBLIC_ORIGINS = new Set([REVIEW_ROOM_ORIGIN, 'https://www.fpslocalcut.top:8443']);
+const PUBLIC_ORIGINS = new Set([REVIEW_ROOM_ORIGIN, PRIMARY_SINGLE_ORIGIN, 'https://www.fpslocalcut.top:8443']);
 
 function isLoopbackHost(hostname) {
   return LOOPBACK_HOSTS.has(String(hostname || '').toLowerCase());
@@ -22,13 +23,17 @@ export function resolveReviewRoomOrigin(hostname, search = '') {
     }
     return 'http://127.0.0.1:18811';
   }
+  if (String(hostname || '').toLowerCase() === '112.126.89.38') {
+    return PRIMARY_SINGLE_ORIGIN;
+  }
   return REVIEW_ROOM_ORIGIN;
 }
 
 export function reviewRoomUrl(hostname, action, search = '') {
   const origin = resolveReviewRoomOrigin(hostname, search);
   // Never pass workspace URLs, file names or handles to the room.
-  return new URL(action === 'join' ? '/?join=1' : '/', origin).href;
+  if (action === 'join') return new URL('/?join=1', origin).href;
+  return new URL(origin === PRIMARY_SINGLE_ORIGIN ? '/review/' : '/', origin).href;
 }
 
 export function parseRoomInvitation(text, expectedOrigin = REVIEW_ROOM_ORIGIN) {

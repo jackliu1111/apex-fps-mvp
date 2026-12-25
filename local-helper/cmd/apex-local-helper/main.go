@@ -78,6 +78,14 @@ func main() {
 	if err != nil {
 		log.Fatalf("build panel url: %v", err)
 	}
+	landingPairURL, err := helper.PairingURL(helper.DefaultLandingURL, actualAddr, srv.Token(), nil)
+	if err != nil {
+		log.Fatalf("build landing pairing url: %v", err)
+	}
+	altLandingPairURL, err := helper.PairingURL(helper.AltLandingURL, actualAddr, srv.Token(), nil)
+	if err != nil {
+		log.Fatalf("build alternate landing pairing url: %v", err)
+	}
 	workspacePairURL, err := helper.PairingURL(helper.DefaultWorkspaceURL, actualAddr, srv.Token(), nil)
 	if err != nil {
 		log.Fatalf("build workspace pairing url: %v", err)
@@ -102,6 +110,8 @@ func main() {
 			"token":           srv.Token(),
 			"version":         helper.Version,
 			"panelUrl":        panelURL,
+			"landingUrl":      landingPairURL,
+			"altLandingUrl":   altLandingPairURL,
 			"workspaceUrl":    workspacePairURL,
 			"roomUrl":         roomPairURL,
 			"altWorkspaceUrl": altWorkspacePairURL,
@@ -110,13 +120,9 @@ func main() {
 	} else {
 		fmt.Printf("Apex Local Disk Helper v%s (Scheme %s)\n", helper.Version, helper.Scheme)
 		fmt.Println("本机磁盘助手已启动（保持在后台运行，不会自动创建房间）")
-		fmt.Printf("控制面板: %s\n", panelURL)
+		fmt.Printf("统一主页: %s\n", landingPairURL)
+		fmt.Printf("离线面板: %s\n", panelURL)
 		fmt.Printf("本机配对码: %s\n", srv.Token())
-		fmt.Printf("高速节点复盘大厅: %s\n", roomPairURL)
-		fmt.Printf("高速节点本地选片: %s\n", workspacePairURL)
-		fmt.Printf("域名节点复盘大厅: %s\n", altRoomPairURL)
-		fmt.Printf("域名节点本地选片: %s\n", altWorkspacePairURL)
-		fmt.Printf("本机端口: http://%s  |  按 Ctrl+C 或在控制面板/托盘退出\n", actualAddr)
 	}
 
 	httpServer := &http.Server{
@@ -138,12 +144,16 @@ func main() {
 		if *printJSON || *noTray || envNoTray || *addr != helper.DefaultAddr {
 			target = "none"
 		} else {
-			target = "panel"
+			target = "landing"
 		}
 	}
 	if target != "" && !strings.EqualFold(target, "none") {
 		var launchURL string
 		switch strings.ToLower(target) {
+		case "landing", "home":
+			launchURL = landingPairURL
+		case "alt-landing", "domain-landing":
+			launchURL = altLandingPairURL
 		case "panel":
 			launchURL = panelURL
 		case "workspace":
@@ -169,16 +179,16 @@ func main() {
 
 	if useTray {
 		_ = helper.RunTray(ctx, helper.TrayOptions{
-			Tooltip: "Apex 本机磁盘助手（左键打开控制面板）",
+			Tooltip: "Apex 本机磁盘助手（左键打开主页）",
 			Token:   srv.Token(),
-			OnOpenPanel: func() {
-				_ = helper.OpenBrowser(panelURL)
+			OnOpenHome: func() {
+				_ = helper.OpenBrowser(landingPairURL)
 			},
 			OnOpenRoom: func() {
 				_ = helper.OpenBrowser(roomPairURL)
 			},
-			OnOpenWorkspace: func() {
-				_ = helper.OpenBrowser(workspacePairURL)
+			OnOpenPanel: func() {
+				_ = helper.OpenBrowser(panelURL)
 			},
 			OnQuit: cancel,
 		})

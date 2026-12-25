@@ -350,18 +350,17 @@ textarea:focus, input[type="text"]:focus {
 
   <div id="panelBody" hidden>
     <section class="card">
-      <h2>选择服务器进入（自动带好本机配对码）</h2>
-      <p class="muted">点下方按钮会直接打开网页并填好本机配对码，<strong>不会自动创建房间</strong>。</p>
+      <h2>离线应急入口（自动带好本机配对码）</h2>
       <div class="server-grid">
         <div class="server-card recommended">
           <div class="server-title">
             <strong>高速节点</strong>
-            <span class="server-tag">推荐 · 默认</span>
+            <span class="server-tag">推荐</span>
           </div>
           <span class="server-host">112.126.89.38</span>
           <div class="server-actions">
-            <a id="primaryRoomLink" class="btn primary" href="#" target="_blank" rel="noopener noreferrer">进入复盘大厅</a>
-            <a id="primaryWorkspaceLink" class="btn" href="#" target="_blank" rel="noopener noreferrer">打开本地选片</a>
+            <a id="primaryRoomLink" class="btn primary" href="#" target="_blank" rel="noopener noreferrer">复盘大厅</a>
+            <a id="primaryWorkspaceLink" class="btn" href="#" target="_blank" rel="noopener noreferrer">本地选片</a>
           </div>
         </div>
         <div class="server-card">
@@ -371,77 +370,66 @@ textarea:focus, input[type="text"]:focus {
           </div>
           <span class="server-host">fpslocalcut.top</span>
           <div class="server-actions">
-            <a id="domainRoomLink" class="btn primary" href="#" target="_blank" rel="noopener noreferrer">进入复盘大厅</a>
-            <a id="domainWorkspaceLink" class="btn" href="#" target="_blank" rel="noopener noreferrer">打开本地选片</a>
+            <a id="domainRoomLink" class="btn primary" href="#" target="_blank" rel="noopener noreferrer">复盘大厅</a>
+            <a id="domainWorkspaceLink" class="btn" href="#" target="_blank" rel="noopener noreferrer">本地选片</a>
           </div>
         </div>
       </div>
-    </section>
-
-    <section class="card">
-      <h2>队友加入房间：粘贴邀请信息直达</h2>
-      <p class="muted">收到朋友发来的房间邀请链接或整段邀请消息时，直接粘在下面，一键带着本机助手进房间（无需再手动复制配对码）。</p>
-      <textarea id="inviteInput" placeholder="直接粘贴朋友发来的邀请链接或整段文字（例如 https://.../?room=xxxx 房间口令：xxxx）"></textarea>
-      <div class="invite-actions">
-        <span id="invitePassHint" class="muted"></span>
-        <button type="button" id="openInviteBtn" class="primary">带本机助手直接进房</button>
+      <div class="invite-row">
+        <input id="inviteInput" type="text" placeholder="粘朋友发来的房间邀请链接或整段文字，一键直达进房" style="flex:1 1 260px">
+        <button type="button" id="openInviteBtn" class="primary">直接进房</button>
       </div>
+      <span id="invitePassHint" class="muted" hidden></span>
       <p id="inviteFeedback" class="notice" hidden></p>
     </section>
 
     <section class="card">
-      <div class="card-head">
-        <h2>本机配对码</h2>
-        <span class="muted">仅限自己电脑使用，不用发给队友</span>
-      </div>
       <div class="token-box">
         <code id="tokenCode" class="token-code"></code>
-        <button type="button" id="copyTokenBtn">一键复制配对码</button>
+        <button type="button" id="copyTokenBtn">复制配对码</button>
       </div>
-    </section>
-
-    <section class="card">
-      <div class="card-head">
-        <h2>本机目录配置</h2>
-        <span id="cacheStatsText" class="muted"></span>
-      </div>
-      <p class="muted">这里配置的目录会自动记住，重启助手后无需重新选择。</p>
-      <ul class="scope-list">
-        <li class="scope-item">
-          <div class="scope-meta">
-            <strong>复盘房缓存目录（建议非 C 盘）</strong>
-            <small id="scopeRoomCache">未配置（当前使用浏览器 C 盘）</small>
-          </div>
-          <button type="button" data-pick="room-cache">选择目录</button>
-        </li>
-        <li class="scope-item">
-          <div class="scope-meta">
-            <strong>复盘房自动剪辑录像目录</strong>
-            <small id="scopeRoomAutoCut">未配置</small>
-          </div>
-          <button type="button" data-pick="room-auto-cut">选择目录</button>
-        </li>
-        <li class="scope-item">
-          <div class="scope-meta">
-            <strong>本地选片导出目录</strong>
-            <small id="scopeExport">未配置</small>
-          </div>
-          <button type="button" data-pick="export">选择目录</button>
-        </li>
-        <li class="scope-item">
-          <div class="scope-meta">
-            <strong>本地选片只读监听目录</strong>
-            <small id="scopeWatch">未配置</small>
-          </div>
-          <button type="button" data-pick="watch">选择目录</button>
-        </li>
-      </ul>
-      <p id="scopeFeedback" class="notice" hidden></p>
+      <details>
+        <summary style="cursor:pointer;font-weight:600;font-size:13px;color:var(--muted)">本机目录设置（非 C 盘复盘缓存 / 自动剪辑目录）</summary>
+        <div style="margin-top:10px;display:grid;gap:8px">
+          <span id="cacheStatsText" class="muted"></span>
+          <ul class="scope-list">
+            <li class="scope-item">
+              <div class="scope-meta">
+                <strong>复盘房缓存目录（建议非 C 盘）</strong>
+                <small id="scopeRoomCache">未配置（当前使用浏览器 C 盘）</small>
+              </div>
+              <button type="button" data-pick="room-cache">选择</button>
+            </li>
+            <li class="scope-item">
+              <div class="scope-meta">
+                <strong>复盘房自动剪辑目录</strong>
+                <small id="scopeRoomAutoCut">未配置</small>
+              </div>
+              <button type="button" data-pick="room-auto-cut">选择</button>
+            </li>
+            <li class="scope-item">
+              <div class="scope-meta">
+                <strong>本地选片导出目录</strong>
+                <small id="scopeExport">未配置</small>
+              </div>
+              <button type="button" data-pick="export">选择</button>
+            </li>
+            <li class="scope-item">
+              <div class="scope-meta">
+                <strong>本地选片监听目录</strong>
+                <small id="scopeWatch">未配置</small>
+              </div>
+              <button type="button" data-pick="watch">选择</button>
+            </li>
+          </ul>
+          <p id="scopeFeedback" class="notice" hidden></p>
+        </div>
+      </details>
     </section>
 
     <footer class="footer">
-      <span id="footerInfo">关闭此页面后助手仍会在右下角托盘继续运行。</span>
-      <button type="button" id="shutdownBtn" class="danger">退出本机磁盘助手</button>
+      <span>关闭此页后助手仍在右下角托盘后台运行。</span>
+      <button type="button" id="shutdownBtn" class="danger">退出助手</button>
     </footer>
   </div>
 </main>
