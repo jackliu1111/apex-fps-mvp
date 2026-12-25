@@ -27,14 +27,30 @@ func main() {
 	roomAutoCutDir := flag.String("room-auto-cut-dir", "", "Optional preconfigured room auto-cut root directory")
 	roomCacheDir := flag.String("room-cache-dir", "", "Optional preconfigured review-room media cache directory")
 	roomCacheMaxMB := flag.Int64("room-cache-max-mb", 0, "Optional review-room media cache capacity limit in MiB (default 8192)")
-	openTarget := flag.String("open", "none", "Optional page to launch with pairing fragment: none, workspace, room, alt-workspace, alt-room, or an allowlisted URL")
+	openTarget := flag.String("open", "", "Optional page to launch: none, panel, workspace, room, alt-workspace, alt-room, or an allowlisted URL")
+	noTray := flag.Bool("no-tray", false, "Disable native system tray and single-instance wake-up")
 	printJSON := flag.Bool("print-json", false, "Emit a single JSON startup summary line to stdout")
 	flag.Parse()
+
+	envNoTray := strings.TrimSpace(os.Getenv("APEX_HELPER_NO_TRAY")) == "1"
+	useTray := !*noTray && !*printJSON && !envNoTray && *addr == helper.DefaultAddr
+	if useTray {
+		activated, release := helper.TryActivateExistingInstance()
+		if activated {
+			return
+		}
+		defer release()
+	}
 
 	var cacheMaxBytes int64
 	if *roomCacheMaxMB > 0 {
 		cacheMaxBytes = *roomCacheMaxMB * 1024 * 1024
 	}
+
+	baseCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctx, stopSignals := signal.NotifyContext(baseCtx, os.Interrupt, syscall.SIGTERM)
+	defer stopSignals()
 
 	srv, err := helper.NewServer(helper.Config{
 		Addr:              *addr,
@@ -46,6 +62,7 @@ func main() {
 		RoomAutoCutDir:    *roomAutoCutDir,
 		RoomCacheDir:      *roomCacheDir,
 		RoomCacheMaxBytes: cacheMaxBytes,
+		OnShutdown:        cancel,
 	})
 	if err != nil {
 		log.Fatalf("init local helper: %v", err)
@@ -57,6 +74,10 @@ func main() {
 		log.Fatalf("listen failed: %v", err)
 	}
 
+	panelURL, err := helper.PanelURL(actualAddr, srv.Token())
+	if err != nil {
+		log.Fatalf("build panel url: %v", err)
+	}
 	workspacePairURL, err := helper.PairingURL(helper.DefaultWorkspaceURL, actualAddr, srv.Token(), nil)
 	if err != nil {
 		log.Fatalf("build workspace pairing url: %v", err)
@@ -80,6 +101,7 @@ func main() {
 			"addr":            actualAddr,
 			"token":           srv.Token(),
 			"version":         helper.Version,
+			"panelUrl":        panelURL,
 			"workspaceUrl":    workspacePairURL,
 			"roomUrl":         roomPairURL,
 			"altWorkspaceUrl": altWorkspacePairURL,
@@ -87,26 +109,43 @@ func main() {
 		})
 	} else {
 		fmt.Printf("Apex Local Disk Helper v%s (Scheme %s)\n", helper.Version, helper.Scheme)
-		fmt.Println("本机磁盘助手已启动（保持此窗口在后台运行，不会自动创建房间）")
-		fmt.Println()
-		fmt.Println("本机配对码 (Pairing Code):")
-		fmt.Printf("  %s\n", srv.Token())
-		fmt.Println()
-		fmt.Println("如何使用:")
-		fmt.Println("  1. 房主建房 / 自己本地选片: 打开下方快捷链接，进页后点右上角「本机助手 -> 连接本机助手」。")
-		fmt.Println("  2. 队友加入别人的房间: 直接点队友发给你的房间邀请链接，进页后点右上角「本机助手」粘贴上方配对码即可。")
-		fmt.Println("\n[高速节点 · 默认 / Primary Node]")
-		fmt.Printf("  本地选片:  %s\n", workspacePairURL)
-		fmt.Printf("  复盘大厅:  %s\n", roomPairURL)
-		fmt.Println("\n[域名节点 / Domain Node]")
-		fmt.Printf("  本地选片:  %s\n", altWorkspacePairURL)
-		fmt.Printf("  复盘大厅:  %s\n", altRoomPairURL)
-		fmt.Printf("\n本机端口: http://%s  |  关闭本窗口即停止助手 (Ctrl+C)\n", actualAddr)
+		fmt.Println("本机磁盘助手已启动（保持在后台运行，不会自动创建房间）")
+		fmt.Printf("控制面板: %s\n", panelURL)
+		fmt.Printf("本机配对码: %s\n", srv.Token())
+		fmt.Printf("高速节点复盘大厅: %s\n", roomPairURL)
+		fmt.Printf("高速节点本地选片: %s\n", workspacePairURL)
+		fmt.Printf("域名节点复盘大厅: %s\n", altRoomPairURL)
+		fmt.Printf("域名节点本地选片: %s\n", altWorkspacePairURL)
+		fmt.Printf("本机端口: http://%s  |  按 Ctrl+C 或在控制面板/托盘退出\n", actualAddr)
 	}
 
-	if target := strings.TrimSpace(*openTarget); target != "" && !strings.EqualFold(target, "none") {
+	httpServer := &http.Server{
+		Handler:           srv.Handler(),
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+
+	serverErrCh := make(chan error, 1)
+	go func() {
+		if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErrCh <- err
+			cancel()
+		}
+		close(serverErrCh)
+	}()
+
+	target := strings.TrimSpace(*openTarget)
+	if target == "" {
+		if *printJSON || *noTray || envNoTray || *addr != helper.DefaultAddr {
+			target = "none"
+		} else {
+			target = "panel"
+		}
+	}
+	if target != "" && !strings.EqualFold(target, "none") {
 		var launchURL string
 		switch strings.ToLower(target) {
+		case "panel":
+			launchURL = panelURL
 		case "workspace":
 			launchURL = workspacePairURL
 		case "room":
@@ -128,22 +167,29 @@ func main() {
 		}
 	}
 
-	httpServer := &http.Server{
-		Handler:           srv.Handler(),
-		ReadHeaderTimeout: 5 * time.Second,
+	if useTray {
+		_ = helper.RunTray(ctx, helper.TrayOptions{
+			Tooltip: "Apex 本机磁盘助手（左键打开控制面板）",
+			Token:   srv.Token(),
+			OnOpenPanel: func() {
+				_ = helper.OpenBrowser(panelURL)
+			},
+			OnOpenRoom: func() {
+				_ = helper.OpenBrowser(roomPairURL)
+			},
+			OnOpenWorkspace: func() {
+				_ = helper.OpenBrowser(workspacePairURL)
+			},
+			OnQuit: cancel,
+		})
+	} else {
+		<-ctx.Done()
 	}
 
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-
-	go func() {
-		<-ctx.Done()
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-		defer cancel()
-		_ = httpServer.Shutdown(shutdownCtx)
-	}()
-
-	if err := httpServer.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
-		log.Fatalf("server error: %v", err)
+	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer shutdownCancel()
+	_ = httpServer.Shutdown(shutdownCtx)
+	if srvErr := <-serverErrCh; srvErr != nil {
+		log.Fatalf("server error: %v", srvErr)
 	}
 }

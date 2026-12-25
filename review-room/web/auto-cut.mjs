@@ -22,7 +22,16 @@ function showActivity({members, cutTasks = []}) {
   if (box.textContent !== text) box.textContent = text;
 }
 
-export function mountAutoCut(send, share, {localHelper = null} = {}) {
+function isWindowsClient() {
+  try {
+    if (navigator.userAgentData?.platform) return /windows/i.test(navigator.userAgentData.platform);
+    return /Windows/i.test(navigator.userAgent || "");
+  } catch {
+    return false;
+  }
+}
+
+export function mountAutoCut(send, share, {localHelper = null, isWindows = isWindowsClient()} = {}) {
   const reports = new Map();
   const busy = () => Array.from(reports.values()).some(active);
   function warn(event) {
@@ -47,12 +56,19 @@ export function mountAutoCut(send, share, {localHelper = null} = {}) {
   const open = byId("autoCut"), dialog = byId("cutDialog"), pick = byId("cutPick");
   const resume = byId("cutResume"), end = byId("cutStop"), list = byId("cutTasks");
   const drop = byId("cutDrop");
+  const helperGate = byId("cutHelperGate");
+  const helperForm = byId("cutHelperForm");
+  const helperTokenInput = byId("cutHelperToken");
+  const helperConnectBtn = byId("cutHelperConnectBtn");
+  const helperFeedback = byId("cutHelperFeedback");
+  const allowBrowserBtn = byId("cutAllowBrowser");
+  const browserFallback = byId("cutBrowserFallback");
   const helperNotice = byId("cutHelperNotice");
   const helperNoticeText = byId("cutHelperNoticeText");
   const openHelperBtn = byId("cutOpenHelper");
   const canDrop = typeof window.DataTransferItem?.prototype.getAsFileSystemHandle === "function";
   const store = createWatchDirStore({dbName: "room-cut-preferences"});
-  let saved, controller, stopHelperSSE = null, unsubHelper = null, disposed = false;
+  let saved, controller, stopHelperSSE = null, unsubHelper = null, disposed = false, bypassHelperGate = false;
   const timers = new Map();
   let started, tick, initializing;
   function elapsed() {
@@ -90,23 +106,58 @@ export function mountAutoCut(send, share, {localHelper = null} = {}) {
     const helperRoomName = helperConnected && helperState?.scopes?.roomAutoCut?.configured
       ? helperState.scopes.roomAutoCut.name
       : "";
+    const gateActive = Boolean(isWindows && localHelper && !helperConnected && !controller && !bypassHelperGate);
+
+    if (helperGate) {
+      helperGate.hidden = !gateActive;
+    }
+    if (helperTokenInput && document.activeElement !== helperTokenInput && helperState?.token && !helperTokenInput.value) {
+      helperTokenInput.value = helperState.token;
+    }
+    if (helperConnectBtn) {
+      helperConnectBtn.disabled = helperState?.status === "connecting";
+      helperConnectBtn.textContent = helperState?.status === "connecting" ? "连接中…" : "连接并继续";
+    }
+    if (helperFeedback && gateActive) {
+      let msg = "";
+      let tone = "info";
+      if (helperState?.status === "paired_pending") {
+        msg = "已自动填入本机配对码，直接点「连接并继续」即可（首次请点浏览器左上角「允许」）。";
+      } else if (helperState?.errorCode === "invalid_token" || helperState?.errorCode === "token_required") {
+        msg = "配对码不匹配，请从右下角托盘右键「复制本机配对码」后粘贴重试。";
+        tone = "error";
+      } else if (helperState?.errorCode === "lna_blocked_or_not_running" || helperState?.errorCode === "unreachable" || helperState?.errorCode === "timeout") {
+        msg = "未检测到运行中的本机助手：请确认已双击启动助手程序（右下角有托盘图标），并允许浏览器的「本地网络访问」权限。";
+        tone = "error";
+      } else if (helperState?.errorCode === "origin_rejected") {
+        msg = "当前助手版本不支持该页面地址，请点击上方按钮下载最新版。";
+        tone = "error";
+      }
+      helperFeedback.textContent = msg;
+      helperFeedback.hidden = !msg;
+      helperFeedback.dataset.tone = tone;
+    } else if (helperFeedback) {
+      helperFeedback.hidden = true;
+    }
+
     if (helperNotice && helperNoticeText) {
+      helperNotice.hidden = gateActive;
       helperNotice.dataset.mode = helperConnected ? "helper" : helperPending ? "pending" : "browser";
       helperNoticeText.textContent = helperConnected
         ? "已启用本机磁盘助手：录像将由本机后台监听并防锁写入，切回游戏也不中断。"
         : helperPending
-          ? "已记住本机助手配对码；连接后可避免 Windows 写盘报错并支持后台持续监听。"
-          : "当前为纯浏览器模式（需保持页面前台）；Windows 若遇到写盘报错或无法上传，建议先启用本机磁盘助手。";
+          ? "已记住本机助手配对码；连接后可获得防锁写入与后台持续监听。"
+          : "当前为纯浏览器模式（需保持页面前台）。";
     }
     if (openHelperBtn) {
-      openHelperBtn.hidden = helperConnected;
-      openHelperBtn.textContent = helperPending ? "连接本机助手" : "配置本机助手";
+      openHelperBtn.hidden = !helperConnected && !helperPending;
+      openHelperBtn.textContent = helperConnected ? "助手与缓存设置" : "连接本机助手";
     }
-    drop.hidden = !!controller || !canDrop || helperConnected;
+    drop.hidden = gateActive || !!controller || !canDrop || helperConnected;
     end.hidden = !controller;
-    pick.hidden = !!controller;
+    pick.hidden = gateActive || !!controller;
     pick.disabled = !helperConnected && !window.showDirectoryPicker;
-    const canResume = !controller && (Boolean(saved) || Boolean(helperRoomName));
+    const canResume = !gateActive && !controller && (Boolean(saved) || Boolean(helperRoomName));
     resume.hidden = !canResume;
     resume.textContent = helperRoomName && (!saved || saved.__isLocalHelper)
       ? "开启 · " + helperRoomName + "（本机助手）"
@@ -212,6 +263,9 @@ export function mountAutoCut(send, share, {localHelper = null} = {}) {
     });
   }
   open.onclick = () => {
+    bypassHelperGate = false;
+    if (browserFallback) browserFallback.open = false;
+    localHelper?.syncStoredPairing?.();
     const helperConnected = Boolean(localHelper?.isConnected());
     if (!helperConnected && !window.showDirectoryPicker) {
       if (!controller) status(canDrop ? "请拖入录像目录" : "请使用桌面 Chrome 或 Edge，通过 HTTPS 或 localhost 打开");
@@ -246,6 +300,25 @@ export function mountAutoCut(send, share, {localHelper = null} = {}) {
       if (!disposed && !controller) status("无法读取拖入的目录，请重新选择");
     }
   };
+  if (helperForm) {
+    helperForm.onsubmit = async event => {
+      event.preventDefault();
+      if (!localHelper) return;
+      const next = await localHelper.connect({
+        token: helperTokenInput?.value,
+      });
+      if (next.status === "connected") {
+        bypassHelperGate = false;
+        render();
+      }
+    };
+  }
+  if (allowBrowserBtn) {
+    allowBrowserBtn.onclick = () => {
+      bypassHelperGate = true;
+      render();
+    };
+  }
   if (openHelperBtn) {
     openHelperBtn.onclick = () => {
       if (dialog.open) dialog.close();
@@ -280,6 +353,8 @@ export function mountAutoCut(send, share, {localHelper = null} = {}) {
       drop.ondragover = drop.ondragleave = drop.ondrop = null;
       open.onclick = pick.onclick = resume.onclick = end.onclick = null;
       if (openHelperBtn) openHelperBtn.onclick = null;
+      if (helperForm) helperForm.onsubmit = null;
+      if (allowBrowserBtn) allowBrowserBtn.onclick = null;
     },
   };
 }

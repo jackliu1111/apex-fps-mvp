@@ -259,6 +259,20 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 .helper-cache-limit select {font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--text)}
 .helper-cache-stats {font-size:12px;color:var(--muted)}
 .cut-helper-notice {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0 12px;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--control);font-size:13px;line-height:1.45;color:var(--text)}
+.cut-helper-notice[hidden] {display:none}
 .cut-helper-notice[data-mode="helper"] {border-color:color-mix(in srgb,var(--green),transparent 70%);background:color-mix(in srgb,var(--green),transparent 93%);color:var(--green)}
 .cut-helper-notice[data-mode="pending"] {border-color:color-mix(in srgb,var(--accent),transparent 65%);background:var(--wash);color:var(--text)}
 .cut-helper-notice button[hidden] {display:none}
+.cut-helper-gate {margin:10px 0 14px;padding:14px 16px;border-radius:12px;border:1px solid color-mix(in srgb,var(--accent),transparent 65%);background:var(--wash);display:grid;gap:10px}
+.cut-helper-gate[hidden] {display:none}
+.cut-helper-gate h3 {margin:0;font-size:14px;font-weight:650;color:var(--text)}
+.cut-helper-gate .hint {margin:0}
+.cut-gate-steps {display:grid;gap:10px}
+.cut-gate-step {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:8px 11px;border-radius:9px;border:1px solid var(--line);background:var(--surface);font-size:13px;color:var(--text)}
+.cut-gate-form {display:grid;gap:6px;padding:10px 11px;border-radius:9px;border:1px solid var(--line);background:var(--surface)}
+.cut-gate-form label {display:grid;gap:6px;margin:0;font-size:13px;font-weight:550;color:var(--text)}
+.cut-gate-input-row {display:flex;gap:8px;flex-wrap:wrap}
+.cut-gate-input-row input {flex:1 1 200px}
+.cut-browser-fallback {font-size:12px;color:var(--muted)}
+.cut-browser-fallback summary {cursor:pointer}
+.cut-browser-fallback button {margin-top:8px}

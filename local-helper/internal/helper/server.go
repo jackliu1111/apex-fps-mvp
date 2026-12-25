@@ -39,6 +39,7 @@ type Config struct {
 	PickDirFunc       func(ctx context.Context, prompt string) (string, error)
 	ReplaceFunc       func(src, dst string) error
 	RemoveFunc        func(path string) error
+	OnShutdown        func()
 }
 
 // ScopeStatus reports whether a directory scope is configured without exposing raw paths.
@@ -220,15 +221,27 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /local-api/cache/rooms/{room}/clips/{clip}", s.requireAuth(s.handleCacheReadClip))
 	mux.HandleFunc("DELETE /local-api/cache/rooms/{room}/clips/{clip}", s.requireAuth(s.handleCacheDeleteClip))
 	mux.HandleFunc("DELETE /local-api/cache/rooms/{room}", s.requireAuth(s.handleCacheDeleteRoom))
+	mux.HandleFunc("GET /local-api/panel/info", s.requireAuth(s.handlePanelInfo))
+	mux.HandleFunc("POST /local-api/panel/build-invite", s.requireAuth(s.handlePanelBuildInvite))
+	mux.HandleFunc("POST /local-api/shutdown", s.requireAuth(s.handleShutdown))
 	mux.HandleFunc("/local-api/", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "endpoint not found"})
 	}))
+	mux.HandleFunc("GET /panel.js", s.handlePanelJS)
+	mux.HandleFunc("GET /icon.png", s.handlePanelIcon)
+	mux.HandleFunc("GET /panel", s.handlePanelHTML)
+	mux.HandleFunc("GET /{$}", s.handlePanelHTML)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
+		isAPI := strings.HasPrefix(r.URL.Path, "/local-api/")
+		if isAPI {
+			w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
+		} else {
+			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
+		}
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
@@ -239,7 +252,7 @@ func (s *Server) Handler() http.Handler {
 
 		origin := r.Header.Get("Origin")
 		if origin != "" {
-			if !AllowedOrigin(origin, s.cfg.ExtraOrigins) {
+			if !isAPI || !AllowedOrigin(origin, s.cfg.ExtraOrigins) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin not allowed"})
 				return
 			}
