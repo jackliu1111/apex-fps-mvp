@@ -533,3 +533,68 @@ test('room-cache helper client supports Range slice, toFile restore, stats, conf
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('cross-tab pairing reuses shared storage passively and syncs already-open tabs', async () => {
+  const sharedStorage = createMemoryStorage();
+  let fetchCalls = 0;
+  const mockFetch = async () => {
+    fetchCalls += 1;
+    return {
+      ok: true,
+      status: 200,
+      json: async () => ({
+        ok: true,
+        scheme: 'A',
+        version: '0.2.0',
+        platform: 'windows',
+        authenticated: true,
+        capabilities: ['pair-health', 'room-auto-cut', 'room-cache'],
+        scopes: { roomAutoCut: { configured: false }, roomCache: { configured: false } },
+      }),
+    };
+  };
+
+  // Tab B opened before pairing
+  const openTab = createLocalHelperClient({
+    storage: sharedStorage,
+    locationObj: { protocol: 'https:', hash: '' },
+    historyObj: { replaceState() {} },
+    fetchImpl: mockFetch,
+  });
+  assert.equal(openTab.getState().status, 'disconnected');
+
+  // Tab A pairs
+  const tabA = createLocalHelperClient({
+    storage: sharedStorage,
+    locationObj: { protocol: 'https:', hash: '' },
+    historyObj: { replaceState() {} },
+    fetchImpl: mockFetch,
+  });
+  const resA = await tabA.connect({ addr: '127.0.0.1:18794', token: 'shared-tok-42' });
+  assert.equal(resA.status, 'connected');
+  assert.equal(fetchCalls, 1);
+
+  // Tab C opened later via friend invite link immediately sees stored pairing with zero silent fetches
+  const tabC = createLocalHelperClient({
+    storage: sharedStorage,
+    locationObj: { protocol: 'https:', search: '?room=AbCdEfGh12345678', hash: '' },
+    historyObj: { replaceState() {} },
+    fetchImpl: mockFetch,
+  });
+  assert.equal(fetchCalls, 1);
+  assert.equal(tabC.getState().status, 'paired_pending');
+  assert.equal(tabC.getState().token, 'shared-tok-42');
+  assert.equal(tabC.getState().fromFragment, false);
+
+  // Already-open Tab B picks up shared pairing when user opens the dialog
+  assert.equal(openTab.syncStoredPairing(), true);
+  assert.equal(openTab.getState().status, 'paired_pending');
+  assert.equal(openTab.getState().token, 'shared-tok-42');
+
+  const resC = await tabC.connect();
+  assert.equal(resC.status, 'connected');
+  assert.equal(fetchCalls, 2);
+
+  tabC.disconnect();
+  assert.equal(sharedStorage.getItem('apex-local-cut.local-helper.v1'), null);
+});

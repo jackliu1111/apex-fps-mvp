@@ -222,13 +222,27 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 .helper-toggle[data-helper-state="paired_pending"] .helper-dot {background:var(--accent)}
 .helper-toggle[data-helper-state="auth_required"] .helper-dot,
 .helper-toggle[data-helper-state="error"] .helper-dot {background:var(--warning)}
-#localHelperDialog {max-width:min(480px,94vw)}
-.helper-status-line {margin:12px 0 4px}
+#localHelperDialog {max-width:min(520px,94vw)}
+.helper-status-line {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:12px 0 10px}
+.helper-download-link {font-size:12px;font-weight:550;color:var(--accent);text-decoration:none;padding:3px 9px;border-radius:999px;border:1px solid color-mix(in srgb,var(--accent),transparent 70%);background:var(--wash)}
+.helper-download-link:hover {background:color-mix(in srgb,var(--accent),transparent 86%)}
 .helper-badge {display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--control);color:var(--muted);font-size:12px;font-weight:600}
 .helper-badge[data-state="connected"] {border-color:color-mix(in srgb,var(--green),transparent 70%);background:color-mix(in srgb,var(--green),transparent 90%);color:var(--green)}
 .helper-badge[data-state="paired_pending"] {border-color:color-mix(in srgb,var(--accent),transparent 65%);background:var(--wash);color:var(--accent)}
 .helper-badge[data-state="auth_required"],
 .helper-badge[data-state="error"] {border-color:color-mix(in srgb,var(--warning),transparent 65%);background:color-mix(in srgb,var(--warning),transparent 90%);color:var(--warning)}
+.helper-capabilities {list-style:none;margin:0 0 14px;padding:0;display:grid;gap:6px}
+.helper-cap-item {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 11px;border-radius:10px;border:1px solid var(--line);background:var(--control)}
+.helper-cap-item[data-active="true"] {border-color:color-mix(in srgb,var(--green),transparent 72%);background:color-mix(in srgb,var(--green),transparent 94%)}
+.helper-cap-copy {display:grid;gap:2px;min-width:0}
+.helper-cap-copy strong {font-size:13px;font-weight:600;color:var(--text)}
+.helper-cap-copy small {font-size:12px;color:var(--muted);line-height:1.4}
+.helper-cap-tag {flex:none;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;border:1px solid var(--line);background:var(--surface);color:var(--muted)}
+.helper-cap-item[data-active="true"] .helper-cap-tag {border-color:color-mix(in srgb,var(--green),transparent 68%);background:color-mix(in srgb,var(--green),transparent 88%);color:var(--green)}
+.helper-field-hint {display:block;margin-top:4px;font-size:12px;color:var(--muted);font-weight:400;line-height:1.45}
+.helper-advanced {margin:10px 0;padding:8px 12px;border:1px solid var(--line);border-radius:10px;background:var(--surface);font-size:13px;color:var(--muted)}
+.helper-advanced summary {cursor:pointer;color:var(--muted);font-weight:500}
+.helper-advanced[open] summary {margin-bottom:8px;color:var(--text)}
 .helper-feedback {margin:10px 0;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--control);color:var(--text);font-size:13px;line-height:1.5}
 .helper-feedback[data-tone="ok"] {border-color:color-mix(in srgb,var(--green),transparent 70%);background:color-mix(in srgb,var(--green),transparent 92%);color:var(--green)}
 .helper-feedback[data-tone="error"] {border-color:color-mix(in srgb,var(--error),transparent 70%);background:color-mix(in srgb,var(--error),transparent 92%);color:var(--error)}
@@ -244,3 +258,7 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 .helper-cache-limit {display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
 .helper-cache-limit select {font:inherit;padding:4px 8px;border-radius:6px;border:1px solid var(--line);background:var(--surface);color:var(--text)}
 .helper-cache-stats {font-size:12px;color:var(--muted)}
+.cut-helper-notice {display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0 12px;padding:9px 12px;border-radius:10px;border:1px solid var(--line);background:var(--control);font-size:13px;line-height:1.45;color:var(--text)}
+.cut-helper-notice[data-mode="helper"] {border-color:color-mix(in srgb,var(--green),transparent 70%);background:color-mix(in srgb,var(--green),transparent 93%);color:var(--green)}
+.cut-helper-notice[data-mode="pending"] {border-color:color-mix(in srgb,var(--accent),transparent 65%);background:var(--wash);color:var(--text)}
+.cut-helper-notice button[hidden] {display:none}

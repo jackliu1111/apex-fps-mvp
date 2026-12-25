@@ -58,3 +58,22 @@ test('room-cache wires disk cache UI, Range playback, worker backend, and cloud 
   const filmstripJs = fs.readFileSync(path.join(root, 'review-room/web/filmstrip.mjs'), 'utf8');
   assert.match(filmstripJs, /local-api\\\/cache\\\//);
 });
+
+test('helper UX separates local disk helper from room login and links auto-cut context', () => {
+  const roomHtml = fs.readFileSync(path.join(root, 'review-room/web/index.html'), 'utf8');
+  assert.match(roomHtml, /id="localHelperAdvanced"/);
+  assert.match(roomHtml, /id="localHelperToken"\s+type="text"/);
+  assert.match(roomHtml, /id="localHelperCapWrite"/);
+  assert.match(roomHtml, /id="localHelperCapWatch"/);
+  assert.match(roomHtml, /id="localHelperCapCache"/);
+  assert.match(roomHtml, /id="cutHelperNotice"/);
+  assert.match(roomHtml, /id="cutOpenHelper"/);
+  assert.match(roomHtml, /class="helper-download-link"/);
+
+  const siteHtml = fs.readFileSync(path.join(root, 'site/index.html'), 'utf8');
+  assert.match(siteHtml, /id="local-helper-advanced"/);
+  assert.match(siteHtml, /id="local-helper-token"\s+type="text"/);
+  assert.match(siteHtml, /id="local-helper-cap-export"/);
+  assert.match(siteHtml, /id="local-helper-cap-watch"/);
+  assert.match(siteHtml, /class="helper-download-link"/);
+});

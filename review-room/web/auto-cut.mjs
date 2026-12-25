@@ -47,6 +47,9 @@ export function mountAutoCut(send, share, {localHelper = null} = {}) {
   const open = byId("autoCut"), dialog = byId("cutDialog"), pick = byId("cutPick");
   const resume = byId("cutResume"), end = byId("cutStop"), list = byId("cutTasks");
   const drop = byId("cutDrop");
+  const helperNotice = byId("cutHelperNotice");
+  const helperNoticeText = byId("cutHelperNoticeText");
+  const openHelperBtn = byId("cutOpenHelper");
   const canDrop = typeof window.DataTransferItem?.prototype.getAsFileSystemHandle === "function";
   const store = createWatchDirStore({dbName: "room-cut-preferences"});
   let saved, controller, stopHelperSSE = null, unsubHelper = null, disposed = false;
@@ -81,10 +84,24 @@ export function mountAutoCut(send, share, {localHelper = null} = {}) {
     refresh();
   }
   function render() {
+    const helperState = localHelper?.getState?.();
     const helperConnected = Boolean(localHelper?.isConnected());
-    const helperRoomName = helperConnected && localHelper.getState().scopes?.roomAutoCut?.configured
-      ? localHelper.getState().scopes.roomAutoCut.name
+    const helperPending = helperState?.status === "paired_pending";
+    const helperRoomName = helperConnected && helperState?.scopes?.roomAutoCut?.configured
+      ? helperState.scopes.roomAutoCut.name
       : "";
+    if (helperNotice && helperNoticeText) {
+      helperNotice.dataset.mode = helperConnected ? "helper" : helperPending ? "pending" : "browser";
+      helperNoticeText.textContent = helperConnected
+        ? "已启用本机磁盘助手：录像将由本机后台监听并防锁写入，切回游戏也不中断。"
+        : helperPending
+          ? "已记住本机助手配对码；连接后可避免 Windows 写盘报错并支持后台持续监听。"
+          : "当前为纯浏览器模式（需保持页面前台）；Windows 若遇到写盘报错或无法上传，建议先启用本机磁盘助手。";
+    }
+    if (openHelperBtn) {
+      openHelperBtn.hidden = helperConnected;
+      openHelperBtn.textContent = helperPending ? "连接本机助手" : "配置本机助手";
+    }
     drop.hidden = !!controller || !canDrop || helperConnected;
     end.hidden = !controller;
     pick.hidden = !!controller;
@@ -92,7 +109,7 @@ export function mountAutoCut(send, share, {localHelper = null} = {}) {
     const canResume = !controller && (Boolean(saved) || Boolean(helperRoomName));
     resume.hidden = !canResume;
     resume.textContent = helperRoomName && (!saved || saved.__isLocalHelper)
-      ? "开启 · " + helperRoomName + "（本地助手）"
+      ? "开启 · " + helperRoomName + "（本机助手）"
       : "开启 · " + (saved?.name || "");
     refresh();
     open.classList.toggle("watching", !!controller);
@@ -229,6 +246,12 @@ export function mountAutoCut(send, share, {localHelper = null} = {}) {
       if (!disposed && !controller) status("无法读取拖入的目录，请重新选择");
     }
   };
+  if (openHelperBtn) {
+    openHelperBtn.onclick = () => {
+      if (dialog.open) dialog.close();
+      byId("localHelperToggle")?.click();
+    };
+  }
   pick.onclick = () => start(null);
   resume.onclick = () => {
     if (localHelper?.isConnected() && localHelper.getState().scopes?.roomAutoCut?.configured && (!saved || saved.__isLocalHelper)) {
@@ -256,6 +279,7 @@ export function mountAutoCut(send, share, {localHelper = null} = {}) {
       list.replaceChildren();
       drop.ondragover = drop.ondragleave = drop.ondrop = null;
       open.onclick = pick.onclick = resume.onclick = end.onclick = null;
+      if (openHelperBtn) openHelperBtn.onclick = null;
     },
   };
 }
