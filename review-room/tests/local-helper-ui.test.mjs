@@ -59,26 +59,25 @@ test('room-cache wires disk cache UI, Range playback, worker backend, and cloud 
   assert.match(filmstripJs, /local-api\\\/cache\\\//);
 });
 
-test('helper UX separates local disk helper from room login and links auto-cut context', () => {
+test('helper UX uses zero-token auto-connect and links auto-cut context cleanly', () => {
   const roomHtml = fs.readFileSync(path.join(root, 'review-room/web/index.html'), 'utf8');
-  assert.match(roomHtml, /id="localHelperAdvanced"/);
-  assert.match(roomHtml, /id="localHelperToken"\s+type="text"/);
-  assert.match(roomHtml, /id="localHelperCapWrite"/);
-  assert.match(roomHtml, /id="localHelperCapWatch"/);
-  assert.match(roomHtml, /id="localHelperCapCache"/);
+  assert.doesNotMatch(roomHtml, /id="localHelperToken"/);
+  assert.doesNotMatch(roomHtml, /id="cutHelperToken"/);
   assert.match(roomHtml, /id="cutHelperNotice"/);
   assert.match(roomHtml, /id="cutOpenHelper"/);
   assert.match(roomHtml, /id="cutHelperGate"/);
-  assert.match(roomHtml, /id="cutHelperForm"/);
+  assert.match(roomHtml, /id="cutHelperRetryBtn"/);
   assert.match(roomHtml, /id="localHelperToggle"[^>]*hidden/);
   assert.match(roomHtml, /class="helper-download-link"/);
 
   const siteHtml = fs.readFileSync(path.join(root, 'site/index.html'), 'utf8');
-  assert.match(siteHtml, /id="local-helper-advanced"/);
-  assert.match(siteHtml, /id="local-helper-token"\s+type="text"/);
+  assert.doesNotMatch(siteHtml, /id="local-helper-token"/);
   assert.match(siteHtml, /id="local-helper-cap-export"/);
   assert.match(siteHtml, /id="local-helper-cap-watch"/);
   assert.match(siteHtml, /class="helper-download-link"/);
+
+  const landingHtml = fs.readFileSync(path.join(root, 'site/landing.html'), 'utf8');
+  assert.doesNotMatch(landingHtml, /id="landing-helper-bar"/);
 });
 
 test('review-room/web top-level filenames do not collide with site/ on single-origin deployments', () => {

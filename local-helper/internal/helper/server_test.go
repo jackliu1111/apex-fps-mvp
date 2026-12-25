@@ -234,3 +234,65 @@ func TestPairingURLPreservesFragmentAndRejectsEvilOrigin(t *testing.T) {
 		t.Fatalf("expected evil origin to be rejected")
 	}
 }
+
+func TestAutoPairSecurityGuards(t *testing.T) {
+	srv, err := NewServer(Config{Addr: "127.0.0.1:18794", Token: "auto-secret-tok", DisableConfig: true})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+	h := srv.Handler()
+
+	// 1. Missing Origin rejected
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18794/local-api/pair/auto", nil)
+	req.Host = "127.0.0.1:18794"
+	req.Header.Set("X-Apex-Helper-Pair", "1")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("missing origin status = %d, want 403", rec.Code)
+	}
+
+	// 2. Evil Origin rejected
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18794/local-api/pair/auto", nil)
+	req.Host = "127.0.0.1:18794"
+	req.Header.Set("Origin", "https://evil.example")
+	req.Header.Set("X-Apex-Helper-Pair", "1")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("evil origin status = %d, want 403", rec.Code)
+	}
+
+	// 3. Missing custom preflight header rejected
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18794/local-api/pair/auto", nil)
+	req.Host = "127.0.0.1:18794"
+	req.Header.Set("Origin", "https://112.126.89.38")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("missing pair header status = %d, want 403", rec.Code)
+	}
+
+	// 4. Allowlisted Origin + custom preflight header succeeds and returns session token
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18794/local-api/pair/auto", nil)
+	req.Host = "127.0.0.1:18794"
+	req.Header.Set("Origin", "https://112.126.89.38")
+	req.Header.Set("X-Apex-Helper-Pair", "1")
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("valid auto-pair status = %d, want 200", rec.Code)
+	}
+	var payload struct {
+		OK            bool   `json:"ok"`
+		Authenticated bool   `json:"authenticated"`
+		Token         string `json:"token"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatalf("decode auto-pair: %v", err)
+	}
+	if !payload.OK || !payload.Authenticated || payload.Token != "auto-secret-tok" {
+		t.Fatalf("unexpected auto-pair payload: %+v", payload)
+	}
+}

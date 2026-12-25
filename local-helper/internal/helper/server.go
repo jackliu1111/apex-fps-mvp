@@ -178,12 +178,30 @@ func (s *Server) ListenAddr() string {
 	return s.listenAddr
 }
 
+// DefaultFallbackAddrs lists deterministic loopback ports tried in order when
+// DefaultAddr is already occupied and StrictAddr is false.
+var DefaultFallbackAddrs = []string{
+	"127.0.0.1:18794",
+	"127.0.0.1:18795",
+	"127.0.0.1:18796",
+}
+
 // Listen binds to IPv4 loopback. If the requested port is in use and StrictAddr
-// is false, Listen falls back to an ephemeral port on 127.0.0.1.
+// is false, Listen tries DefaultFallbackAddrs before falling back to an ephemeral port.
 func (s *Server) Listen() (net.Listener, string, error) {
 	ln, err := net.Listen("tcp4", s.cfg.Addr)
 	if err != nil && !s.cfg.StrictAddr {
-		ln, err = net.Listen("tcp4", "127.0.0.1:0")
+		if s.cfg.Addr == DefaultAddr {
+			for _, candidate := range DefaultFallbackAddrs[1:] {
+				ln, err = net.Listen("tcp4", candidate)
+				if err == nil {
+					break
+				}
+			}
+		}
+		if err != nil {
+			ln, err = net.Listen("tcp4", "127.0.0.1:0")
+		}
 	}
 	if err != nil {
 		return nil, "", err
@@ -199,6 +217,7 @@ func (s *Server) Listen() (net.Listener, string, error) {
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /local-api/health", s.handleHealth)
+	mux.HandleFunc("POST /local-api/pair/auto", s.handleAutoPair)
 	mux.HandleFunc("POST /local-api/pair/verify", s.requireAuth(s.handlePairVerify))
 	mux.HandleFunc("POST /local-api/pick-dir", s.requireAuth(s.handlePickDir))
 	mux.HandleFunc("POST /local-api/scopes/{scope}", s.requireAuth(s.handleSetScope))
@@ -221,27 +240,16 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /local-api/cache/rooms/{room}/clips/{clip}", s.requireAuth(s.handleCacheReadClip))
 	mux.HandleFunc("DELETE /local-api/cache/rooms/{room}/clips/{clip}", s.requireAuth(s.handleCacheDeleteClip))
 	mux.HandleFunc("DELETE /local-api/cache/rooms/{room}", s.requireAuth(s.handleCacheDeleteRoom))
-	mux.HandleFunc("GET /local-api/panel/info", s.requireAuth(s.handlePanelInfo))
-	mux.HandleFunc("POST /local-api/panel/build-invite", s.requireAuth(s.handlePanelBuildInvite))
 	mux.HandleFunc("POST /local-api/shutdown", s.requireAuth(s.handleShutdown))
 	mux.HandleFunc("/local-api/", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "endpoint not found"})
 	}))
-	mux.HandleFunc("GET /panel.js", s.handlePanelJS)
-	mux.HandleFunc("GET /icon.png", s.handlePanelIcon)
-	mux.HandleFunc("GET /panel", s.handlePanelHTML)
-	mux.HandleFunc("GET /{$}", s.handlePanelHTML)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "not found"})
 	})
 
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		isAPI := strings.HasPrefix(r.URL.Path, "/local-api/")
-		if isAPI {
-			w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
-		} else {
-			w.Header().Set("Cross-Origin-Resource-Policy", "same-origin")
-		}
+		w.Header().Set("Cross-Origin-Resource-Policy", "cross-origin")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Content-Type-Options", "nosniff")
 
@@ -252,14 +260,14 @@ func (s *Server) Handler() http.Handler {
 
 		origin := r.Header.Get("Origin")
 		if origin != "" {
-			if !isAPI || !AllowedOrigin(origin, s.cfg.ExtraOrigins) {
+			if !AllowedOrigin(origin, s.cfg.ExtraOrigins) {
 				writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin not allowed"})
 				return
 			}
 			w.Header().Set("Access-Control-Allow-Origin", origin)
 			w.Header().Set("Vary", "Origin")
 			w.Header().Set("Access-Control-Allow-Methods", "GET, POST, PUT, DELETE, OPTIONS")
-			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Helper-Token, Range")
+			w.Header().Set("Access-Control-Allow-Headers", "Content-Type, X-Helper-Token, X-Apex-Helper-Pair, Range")
 			w.Header().Set("Access-Control-Expose-Headers", "Content-Range, Accept-Ranges, Content-Length")
 			w.Header().Set("Access-Control-Allow-Private-Network", "true")
 		}
@@ -294,7 +302,79 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) capabilities() []string {
-	return []string{"pair-health", "pick-dir", "export-write", "watch-sse", "range-read", "room-auto-cut", "room-cache"}
+	return []string{"pair-health", "auto-pair", "pick-dir", "export-write", "watch-sse", "range-read", "room-auto-cut", "room-cache"}
+}
+
+// handleAutoPair issues the active session token automatically to strictly
+// allowlisted web origins after CORS preflight (enforced via X-Apex-Helper-Pair).
+func (s *Server) handleAutoPair(w http.ResponseWriter, r *http.Request) {
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" || !AllowedOrigin(origin, s.cfg.ExtraOrigins) {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin not allowed"})
+		return
+	}
+	if strings.TrimSpace(r.Header.Get("X-Apex-Helper-Pair")) != "1" {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "pair header required"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"scheme":        Scheme,
+		"version":       s.cfg.Version,
+		"platform":      runtime.GOOS,
+		"authenticated": true,
+		"token":         s.Token(),
+		"capabilities":  s.capabilities(),
+		"scopes":        s.scopes.StatusMap(),
+	})
+}
+
+func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+	if s.cfg.OnShutdown != nil {
+		go s.cfg.OnShutdown()
+	}
+}
+
+// PickDirectory invokes the native folder picker for scope and persists the choice.
+func (s *Server) PickDirectory(ctx context.Context, scope, prompt string) (string, bool, error) {
+	if !ValidateScope(scope) {
+		return "", false, errInvalidScope
+	}
+	if strings.TrimSpace(prompt) == "" {
+		switch scope {
+		case ScopeWatch:
+			prompt = "选择只读录像监听目录"
+		case ScopeExport:
+			prompt = "选择导出输出目录"
+		case ScopeRoomAutoCut:
+			prompt = "选择房间自动剪辑原片目录（仅写入 ApexLocalCut 子目录）"
+		case ScopeRoomCache:
+			prompt = "选择复盘房媒体缓存目录（推荐非 C 盘，可随时清理）"
+		}
+	}
+	selected, err := s.pickDir(ctx, prompt)
+	if err != nil {
+		if errors.Is(err, errPickerCancelled) {
+			return "", true, nil
+		}
+		return "", false, err
+	}
+	if scope == ScopeRoomCache {
+		if err := s.cache.SetRoot(selected); err != nil {
+			return "", false, err
+		}
+	}
+	resolved, err := s.scopes.Set(scope, selected)
+	if err != nil {
+		return "", false, err
+	}
+	if scope == ScopeExport {
+		SweepStaleTemps(resolved)
+	} else if b, ok := s.watchers[scope]; ok {
+		b.SetDir(resolved)
+	}
+	return filepath.Base(resolved), false, nil
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {

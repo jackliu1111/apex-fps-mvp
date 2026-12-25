@@ -332,22 +332,17 @@
   <p>选择专用的 Apex 原片目录。开启后，新增或继续写入的录像（含子目录）会在本机分析，战斗片段自动分享给当前房间。队友会看到录像完成时间、时长和剪辑进度。</p>
   <p>兼容的 H.264 + AAC MP4 优先保留原画，可能多保留几帧或提前到上一关键帧。需要重编码时会显示原因。跳过历史录像和 highlights 目录。成片长期保存在所选目录下的 ApexLocalCut，原片保持不变。</p>
   <section id="cutHelperGate" class="cut-helper-gate" hidden>
-    <h3>Windows 开启自动剪辑需先启用本机磁盘助手</h3>
-    <p class="hint">Windows 浏览器直接写盘容易因文件锁导致剪辑报错或无法上传。只需下载并双击运行一次（无黑框，常驻右下角托盘）。</p>
+    <h3>Windows 开启自动剪辑需先运行本机磁盘助手</h3>
+    <p class="hint">Windows 浏览器直接写盘容易因文件锁导致剪辑报错或无法上传。只需下载并双击运行一次（无黑框，常驻右下角托盘），网页会自动连接，无需输入任何配对码。</p>
     <div class="cut-gate-steps">
       <div class="cut-gate-step">
-        <span>1. 还没安装？先下载并双击运行</span>
-        <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer">下载 Windows 本机助手</a>
+        <span>请确认已下载并双击运行本机助手（右下角出现蓝色托盘图标）</span>
+        <div class="cut-gate-input-row">
+          <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer">下载 Windows 本机助手</a>
+          <button type="button" id="cutHelperRetryBtn" class="primary">已启动，重试检测</button>
+        </div>
       </div>
-      <form id="cutHelperForm" class="cut-gate-form">
-        <label>2. 粘贴助手里的本机配对码
-          <div class="cut-gate-input-row">
-            <input id="cutHelperToken" type="text" autocomplete="off" spellcheck="false" placeholder="在托盘右键「复制本机配对码」或从助手控制面板复制">
-            <button type="submit" id="cutHelperConnectBtn" class="primary">连接并继续</button>
-          </div>
-        </label>
-        <p id="cutHelperFeedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
-      </form>
+      <p id="cutHelperFeedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
     </div>
     <details id="cutBrowserFallback" class="cut-browser-fallback">
       <summary>不使用助手，仅尝试纯浏览器模式（可能遇到 Windows 写盘报错）</summary>
@@ -388,48 +383,20 @@
 </dialog>
 <dialog id="localHelperDialog" aria-labelledby="localHelperTitle">
   <div class="dialog-head"><h2 id="localHelperTitle">本机磁盘助手</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
-  <p class="hint">仅在你自己电脑后台运行，帮浏览器安全读写本地硬盘——<strong>不是复盘房账号，也不用发给队友</strong>。未安装时纯浏览器模式照常可用。</p>
+  <p class="hint">本机磁盘助手在后台自动连接，帮浏览器防锁写盘、后台监听录像目录并将复盘缓存存到非 C 盘。</p>
   <div class="helper-status-line">
     <span id="localHelperBadge" class="helper-badge" data-state="disconnected" role="status" aria-live="polite">未连接 · 纯浏览器模式</span>
     <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer">下载 Windows 助手</a>
   </div>
-  <ul class="helper-capabilities" aria-label="本机磁盘助手能力状态">
-    <li class="helper-cap-item" data-cap="write" data-active="false">
-      <span class="helper-cap-copy"><strong>自动剪辑防报错写入</strong><small>绕开 Windows 浏览器写盘抢锁，减少导出和上传失败</small></span>
-      <span id="localHelperCapWrite" class="helper-cap-tag">浏览器默认</span>
-    </li>
-    <li class="helper-cap-item" data-cap="watch" data-active="false">
-      <span class="helper-cap-copy"><strong>后台持续监听录像目录</strong><small>支持子目录且记住目录，切回游戏也不会中断</small></span>
-      <span id="localHelperCapWatch" class="helper-cap-tag">需保持前台</span>
-    </li>
-    <li class="helper-cap-item" data-cap="cache" data-active="false">
-      <span class="helper-cap-copy"><strong>复盘缓存存到自选盘</strong><small>看队友录像不占 C 盘空间，退房自动清理</small></span>
-      <span id="localHelperCapCache" class="helper-cap-tag">浏览器 C 盘</span>
-    </li>
-  </ul>
-  <form id="localHelperForm">
-    <label>本机配对码
-      <input id="localHelperToken" type="text" autocomplete="off" spellcheck="false" placeholder="先运行电脑上的助手程序，再粘贴黑框里的配对码">
-      <small class="helper-field-hint">仅用于本机防误连，与复盘房密钥和房间口令无关。同域名新开队友邀请链接时会自动记住。</small>
-    </label>
-    <details id="localHelperAdvanced" class="helper-advanced">
-      <summary>高级设置（自定义本机端口）</summary>
-      <label>本机地址<input id="localHelperAddr" type="text" value="127.0.0.1:18794" autocomplete="off" spellcheck="false" required></label>
-    </details>
-    <p id="localHelperFeedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
-    <details id="localHelperLnaGuide" class="helper-lna-guide">
-      <summary>首次连接弹出浏览器权限提示？</summary>
-      <ol>
-        <li>先在本机双击启动磁盘助手（保持黑框在后台运行），再点下方「连接本机助手」。</li>
-        <li>首次连接时浏览器左上角会询问「允许访问此设备上的其他应用和服务」，点一次「允许」即可长期记住。</li>
-        <li>若之前误点了「阻止」，点击地址栏左侧的站点设置图标，将「本地网络访问」改为「允许」后重试。</li>
-      </ol>
-    </details>
-    <div class="helper-actions">
-      <button type="button" id="localHelperDisconnect" hidden>断开本机助手</button>
-      <button type="submit" id="localHelperConnect" class="primary">连接本机助手</button>
-    </div>
-  </form>
+  <p id="localHelperFeedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
+  <details id="localHelperLnaGuide" class="helper-lna-guide">
+    <summary>首次连接弹出浏览器权限提示？</summary>
+    <ol>
+      <li>先在本机双击启动磁盘助手（右下角托盘出现蓝色图标），再点下方「重新检测」。</li>
+      <li>首次连接时浏览器左上角会询问「允许访问此设备上的其他应用和服务」，点一次「允许」即可长期记住。</li>
+      <li>若之前误点了「阻止」，点击地址栏左侧的站点设置图标，将「本地网络访问」改为「允许」后重试。</li>
+    </ol>
+  </details>
   <section id="localHelperCacheSection" class="helper-cache-section" hidden>
     <h3>复盘缓存存放位置（不占 C 盘）</h3>
     <p class="hint">建议选择非 C 盘目录。配置后下载的复盘片段将直写所选磁盘并按本地流播放，退房自动回收。</p>
@@ -450,6 +417,10 @@
       <span id="localHelperCacheStats" class="helper-cache-stats"></span>
     </div>
   </section>
+  <div class="helper-actions">
+    <button type="button" id="localHelperDisconnect" hidden>断开连接</button>
+    <button type="button" id="localHelperConnect" class="primary">重新检测</button>
+  </div>
 </dialog>
 <dialog id="shortcutDialog" aria-labelledby="keysTitle">
   <div class="dialog-head"><h2 id="keysTitle">快捷键</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>

@@ -58,32 +58,6 @@
           <span class="poster-meta-right" data-i18n="hero_meta_right">本地选片 · 联机复盘</span>
         </div>
 
-        <section id="landing-helper-bar" class="landing-helper-bar" data-state="disconnected" aria-label="本机磁盘助手工作条" hidden>
-          <div class="landing-helper-row">
-            <span class="landing-helper-status">
-              <span class="landing-helper-dot" aria-hidden="true"></span>
-              <strong id="landing-helper-label">本机磁盘助手 · 点击连接</strong>
-            </span>
-            <form id="landing-invite-form" class="landing-invite-form">
-              <input id="landing-invite-input" type="text" autocomplete="off" spellcheck="false" placeholder="粘朋友发来的房间邀请链接，直达进房">
-              <button type="submit" class="landing-helper-btn">进房</button>
-            </form>
-            <div class="landing-helper-actions">
-              <button type="button" id="landing-helper-connect" class="primary-btn landing-helper-connect">连接本机助手</button>
-              <button type="button" id="landing-helper-cache" class="landing-helper-btn" hidden>选非 C 盘缓存</button>
-              <details id="landing-helper-more" class="landing-helper-more">
-                <summary>更多</summary>
-                <div class="landing-helper-menu">
-                  <button type="button" id="landing-helper-copy">复制本机配对码</button>
-                  <a id="landing-helper-switch" href="#">切换备用节点</a>
-                  <button type="button" id="landing-helper-quit" class="danger">退出本机助手</button>
-                </div>
-              </details>
-            </div>
-          </div>
-          <p id="landing-helper-feedback" class="landing-helper-feedback" role="status" aria-live="polite" hidden></p>
-        </section>
-
         <div class="poster-stage raster-only">
           <canvas
             id="landing-hero-canvas"
@@ -651,6 +625,5 @@
 
   <script src="landing.js"></script>
   <script type="module" src="landing-raster.mjs"></script>
-  <script type="module" src="landing-helper.mjs"></script>
 </body>
 </html>

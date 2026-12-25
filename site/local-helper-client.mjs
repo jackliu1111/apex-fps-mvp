@@ -1,4 +1,5 @@
 export const DEFAULT_HELPER_ADDR = '127.0.0.1:18794';
+export const DEFAULT_HELPER_CANDIDATES = ['127.0.0.1:18794', '127.0.0.1:18795', '127.0.0.1:18796'];
 export const DEFAULT_STORAGE_KEY = 'apex-local-cut.local-helper.v1';
 export const HELPER_RELEASES_URL = 'https://github.com/jackliu1111/apex-fps-mvp/releases';
 
@@ -94,11 +95,13 @@ function readStoredPairing(storage, storageKey) {
     const parsed = JSON.parse(raw);
     const origin = normalizeHelperOrigin(parsed?.origin || parsed?.addr);
     const token = typeof parsed?.token === 'string' ? parsed.token.trim() : '';
-    if (!origin && !token) return null;
+    const everConnected = Boolean(parsed?.everConnected);
+    if (!origin && !token && !everConnected) return null;
     return {
       origin: origin || `http://${DEFAULT_HELPER_ADDR}`,
       addr: formatHelperAddr(origin || DEFAULT_HELPER_ADDR),
       token,
+      everConnected,
     };
   } catch {
     return null;
@@ -115,6 +118,7 @@ function writeStoredPairing(storage, storageKey, value) {
     storage.setItem(storageKey, JSON.stringify({
       origin: value.origin,
       token: value.token,
+      everConnected: Boolean(value.everConnected),
     }));
   } catch {}
 }
@@ -142,6 +146,7 @@ export function createLocalHelperClient({
       writeStoredPairing(legacyStorage, storageKey, null);
     }
   }
+  let everConnected = Boolean(stored?.everConnected);
   let state = {
     status: stored?.token ? 'paired_pending' : 'disconnected', // 'disconnected' | 'paired_pending' | 'connecting' | 'connected' | 'auth_required' | 'error'
     origin: stored?.origin || `http://${DEFAULT_HELPER_ADDR}`,
@@ -278,7 +283,8 @@ export function createLocalHelperClient({
         return getState();
       }
 
-      writeStoredPairing(storage, storageKey, { origin, token: targetToken });
+      everConnected = true;
+      writeStoredPairing(storage, storageKey, { origin, token: targetToken, everConnected: true });
       setState({
         status: 'connected',
         version: body.version || '',
@@ -309,6 +315,111 @@ export function createLocalHelperClient({
     }
   }
 
+  /**
+   * Automatically discover a running local helper on the default loopback port pool
+   * and perform origin-bound CORS-preflighted pairing with zero manual token entry.
+   */
+  async function autoConnect({ candidates } = {}) {
+    if (typeof fetchImpl !== 'function') {
+      setState({
+        status: 'error',
+        errorCode: 'unsupported',
+        errorDetail: 'fetch is unavailable.',
+      });
+      return getState();
+    }
+    const rawList = Array.isArray(candidates) && candidates.length
+      ? candidates
+      : [state.origin, ...DEFAULT_HELPER_CANDIDATES];
+    const origins = [];
+    for (const item of rawList) {
+      const norm = normalizeHelperOrigin(item);
+      if (norm && !origins.includes(norm)) origins.push(norm);
+    }
+    if (!origins.length) origins.push(`http://${DEFAULT_HELPER_ADDR}`);
+
+    setState({
+      status: 'connecting',
+      errorCode: '',
+      errorDetail: '',
+    });
+
+    const perAttemptTimeout = Math.min(timeoutMs, 1500);
+    let lastErrCode = locationObj?.protocol === 'https:' ? 'lna_blocked_or_not_running' : 'unreachable';
+    let lastErrDetail = '';
+
+    for (const origin of origins) {
+      const controller = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = controller ? setTimeout(() => controller.abort(), perAttemptTimeout) : null;
+      try {
+        const res = await fetchImpl(`${origin}/local-api/pair/auto`, {
+          method: 'POST',
+          mode: 'cors',
+          cache: 'no-store',
+          headers: { 'X-Apex-Helper-Pair': '1' },
+          signal: controller?.signal,
+        });
+        let body = null;
+        try { body = await res.json(); } catch {}
+
+        if (res.status === 403) {
+          setState({
+            status: 'error',
+            origin,
+            addr: formatHelperAddr(origin),
+            errorCode: 'origin_rejected',
+            errorDetail: body?.error || 'Origin rejected by local helper.',
+          });
+          return getState();
+        }
+        if (res.ok && body?.ok && body.authenticated && typeof body.token === 'string' && body.token.trim()) {
+          const nextToken = body.token.trim();
+          everConnected = true;
+          writeStoredPairing(storage, storageKey, { origin, token: nextToken, everConnected: true });
+          setState({
+            status: 'connected',
+            origin,
+            addr: formatHelperAddr(origin),
+            token: nextToken,
+            version: body.version || '',
+            platform: body.platform || '',
+            capabilities: Array.isArray(body.capabilities) ? body.capabilities : [],
+            scopes: body.scopes || null,
+            errorCode: '',
+            errorDetail: '',
+            fromFragment: false,
+          });
+          return getState();
+        }
+        if (res.status === 404 || res.status === 405) {
+          // Older helper build without /pair/auto; try next port or report upgrade needed.
+          lastErrCode = 'upgrade_required';
+          lastErrDetail = 'Running local helper build is outdated.';
+          continue;
+        }
+        lastErrCode = 'http_error';
+        lastErrDetail = body?.error || `HTTP ${res.status}`;
+      } catch (error) {
+        const aborted = error?.name === 'AbortError' || controller?.signal?.aborted;
+        lastErrCode = aborted
+          ? 'timeout'
+          : locationObj?.protocol === 'https:'
+            ? 'lna_blocked_or_not_running'
+            : 'unreachable';
+        lastErrDetail = error?.message || '';
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+
+    setState({
+      status: 'error',
+      errorCode: lastErrCode,
+      errorDetail: lastErrDetail,
+    });
+    return getState();
+  }
+
   function syncStoredPairing() {
     if (state.status === 'connected' || state.status === 'connecting') return false;
     const next = readStoredPairing(storage, storageKey);
@@ -329,6 +440,7 @@ export function createLocalHelperClient({
   }
 
   function disconnect() {
+    everConnected = false;
     writeStoredPairing(storage, storageKey, null);
     if (legacyStorage) writeStoredPairing(legacyStorage, storageKey, null);
     setState({
@@ -1125,9 +1237,11 @@ export function createLocalHelperClient({
     getState,
     subscribe,
     connect,
+    autoConnect,
     disconnect,
     syncStoredPairing,
     consumeLocationFragment,
+    hasPreviousConnection: () => everConnected,
     pickDirectory,
     listFiles,
     createExportDirectoryHandle,

@@ -413,6 +413,9 @@ byId("roomLink").onpaste = event => {
 
 byId("entryForm").onsubmit = async event => {
   event.preventDefault();
+  if (roomLocalHelper.client.hasPreviousConnection?.() && !roomLocalHelper.client.isConnected()) {
+    void roomLocalHelper.client.autoConnect?.();
+  }
   const join = joining();
   const target = roomId || parseInvitation(byId("roomLink").value, location.origin)?.room;
   if (join && !target) {
@@ -579,6 +582,13 @@ for (const tab of [byId("createTab"), byId("joinTab")]) {
 }
 
 const roomLocalHelper = mountRoomLocalHelperUI({onNotice: showNotice});
+
+if (location.hostname === "112.126.89.38") {
+  for (const el of [document.querySelector(".brand"), byId("portal")]) {
+    if (el) el.href = "/landing.html";
+  }
+  if (byId("back")) byId("back").href = "/";
+}
 
 const hashParams = new URLSearchParams(location.hash.replace(/^#/, ""));
 const handoffCode = hashParams.get("handoff") || "";
