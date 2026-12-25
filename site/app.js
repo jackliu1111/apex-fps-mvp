@@ -361,12 +361,20 @@ engineBridge = createWorkspaceEngineBridge({
     note(errorText(err), 'error');
   },
 });
+let localHelperUI = null;
 function directoryCapabilityError() {
+  if (localHelperUI?.client?.isConnected()) return null;
   if (!window.isSecureContext) return t('err_dir_secure');
   if (typeof window.showDirectoryPicker !== 'function') return t('err_dir_support');
   return null;
 }
 async function chooseOutputDirectory() {
+  if (localHelperUI?.client?.isConnected()) {
+    await localHelperUI.client.pickDirectory('export');
+    directoryHandle = localHelperUI.client.createExportDirectoryHandle();
+    renderOutputDirectory();
+    return directoryHandle;
+  }
   const unavailable = directoryCapabilityError();
   if (unavailable) throw new Error(unavailable);
   const selected = await window.showDirectoryPicker({ id: 'apex-clip-exports', mode: 'readwrite' });
@@ -378,7 +386,11 @@ async function chooseOutputDirectory() {
   return selected;
 }
 function renderOutputDirectory() {
-  if (!directoryHandle) return;
+  if (!directoryHandle) {
+    if ($('output-directory')) $('output-directory').textContent = t('output_dir_hint');
+    if ($('choose-directory')) $('choose-directory').textContent = t('choose_directory');
+    return;
+  }
   $('output-directory').textContent = t('output_dir_next', { name: directoryHandle.name });
   $('choose-directory').textContent = t('change_directory');
 }
@@ -1707,7 +1719,21 @@ async function copyDiagnostics({ allowDownloadFallback = true } = {}) {
 if ($('copy-diagnostics')) {
   $('copy-diagnostics').onclick = () => { void copyDiagnostics(); };
 }
-const localHelperUI = mountLocalHelperUI({ t, onLanguageChange });
+localHelperUI = mountLocalHelperUI({
+  t,
+  onLanguageChange,
+  onStatusChange(state) {
+    if (state.status === 'connected' && state.scopes?.export?.configured) {
+      if (!directoryHandle || directoryHandle.__isLocalHelper) {
+        directoryHandle = localHelperUI.client.createExportDirectoryHandle();
+        renderOutputDirectory();
+      }
+    } else if (state.status !== 'connected' && directoryHandle?.__isLocalHelper) {
+      directoryHandle = null;
+      renderOutputDirectory();
+    }
+  },
+});
 $('import-files').disabled = false;
 if (libraryPreview) {
   libraryPreviewHarness = mountLibraryPreview({

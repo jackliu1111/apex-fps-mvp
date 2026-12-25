@@ -211,3 +211,147 @@ test('client completes live loopback HTTP health handshake', async () => {
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('export directory handle supports pickDirectory, random-offset write/commit, abort, and structured errors', async () => {
+  const files = new Map();
+  const sessions = new Map();
+  let nextWriteId = 1;
+  let cancelNextPick = false;
+  let failNextCommitCode = null;
+
+  const server = http.createServer(async (req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    if (req.headers['x-helper-token'] !== 'exp-tok') {
+      res.statusCode = 401;
+      return res.end(JSON.stringify({ ok: false, error: 'unauthorized' }));
+    }
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const chunks = [];
+    for await (const c of req) chunks.push(c);
+    const bodyBuf = Buffer.concat(chunks);
+
+    if (req.method === 'GET' && url.pathname === '/local-api/health') {
+      return res.end(JSON.stringify({
+        ok: true, scheme: 'A', version: '0.2.0', platform: 'windows',
+        authRequired: true, authenticated: true, capabilities: ['pair-health', 'pick-dir', 'export-write'],
+        scopes: { export: { configured: false } },
+      }));
+    }
+    if (req.method === 'POST' && url.pathname === '/local-api/pick-dir') {
+      if (cancelNextPick) {
+        return res.end(JSON.stringify({ ok: false, cancelled: true, scope: 'export' }));
+      }
+      return res.end(JSON.stringify({
+        ok: true, scope: 'export', name: 'ApexExports',
+        scopes: { export: { configured: true, name: 'ApexExports' } },
+      }));
+    }
+    if (req.method === 'GET' && url.pathname === '/local-api/export/exists') {
+      const name = url.searchParams.get('name');
+      if (!files.has(name)) return res.end(JSON.stringify({ ok: true, exists: false, name }));
+      const buf = files.get(name);
+      const token = Buffer.from(name).toString('base64url');
+      return res.end(JSON.stringify({ ok: true, exists: true, name, size: buf.length, modTimeMs: 123456, token }));
+    }
+    if (req.method === 'POST' && url.pathname === '/local-api/writes') {
+      const { name } = JSON.parse(bodyBuf.toString('utf8'));
+      const id = `w${nextWriteId++}`;
+      sessions.set(id, { name, parts: [] });
+      res.statusCode = 201;
+      return res.end(JSON.stringify({ ok: true, id, scope: 'export', name }));
+    }
+    if (req.method === 'PUT' && url.pathname.startsWith('/local-api/writes/')) {
+      const id = url.pathname.split('/').pop();
+      const offset = Number(url.searchParams.get('offset'));
+      const s = sessions.get(id);
+      s.parts.push({ offset, data: bodyBuf });
+      return res.end(JSON.stringify({ ok: true, id, offset, written: bodyBuf.length, maxEnd: offset + bodyBuf.length }));
+    }
+    if (req.method === 'POST' && url.pathname.endsWith('/commit')) {
+      const id = url.pathname.split('/')[3];
+      const s = sessions.get(id);
+      sessions.delete(id);
+      if (failNextCommitCode) {
+        const code = failNextCommitCode;
+        failNextCommitCode = null;
+        res.statusCode = code === 'file_locked' ? 423 : 403;
+        return res.end(JSON.stringify({ ok: false, code, error: code }));
+      }
+      const total = Math.max(...s.parts.map((p) => p.offset + p.data.length));
+      const out = Buffer.alloc(total);
+      for (const p of s.parts) p.data.copy(out, p.offset);
+      files.set(s.name, out);
+      const token = Buffer.from(s.name).toString('base64url');
+      return res.end(JSON.stringify({ ok: true, scope: 'export', name: s.name, size: out.length, token, modTimeMs: 123456 }));
+    }
+    if (req.method === 'DELETE' && url.pathname.startsWith('/local-api/writes/')) {
+      const id = url.pathname.split('/').pop();
+      sessions.delete(id);
+      return res.end(JSON.stringify({ ok: true, id }));
+    }
+    if (req.method === 'GET' && url.pathname.startsWith('/local-api/files/')) {
+      const token = url.pathname.split('/').pop();
+      const name = Buffer.from(token, 'base64url').toString('utf8');
+      const buf = files.get(name);
+      res.setHeader('Content-Type', 'video/mp4');
+      return res.end(buf);
+    }
+    res.statusCode = 404;
+    res.end(JSON.stringify({ ok: false, error: 'not found' }));
+  });
+
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    const client = createLocalHelperClient({
+      storage: createMemoryStorage(),
+      locationObj: { protocol: 'http:', hash: '' },
+      historyObj: { replaceState() {} },
+    });
+    await client.connect({ addr: `127.0.0.1:${port}`, token: 'exp-tok' });
+
+    // Cancelled picker throws AbortError
+    cancelNextPick = true;
+    await assert.rejects(() => client.pickDirectory('export'), (err) => err.name === 'AbortError');
+
+    // Successful picker updates scope name
+    cancelNextPick = false;
+    const picked = await client.pickDirectory('export');
+    assert.equal(picked.name, 'ApexExports');
+
+    const dir = client.createExportDirectoryHandle();
+    assert.equal(dir.name, 'ApexExports');
+    assert.equal(await dir.queryPermission({ mode: 'readwrite' }), 'granted');
+
+    // Non-existent check throws NotFoundError (matches FileSystemDirectoryHandle)
+    await assert.rejects(() => dir.getFileHandle('clip-01.mp4'), (err) => err.name === 'NotFoundError');
+
+    // Random-offset write: body at offset 4, then header at offset 0 -> commit -> readback real File
+    const fh = await dir.getFileHandle('clip-01.mp4', { create: true });
+    const writer = await fh.createWritable();
+    await writer.write({ type: 'write', position: 4, data: new Uint8Array([5, 6, 7, 8]) });
+    await writer.write({ type: 'write', position: 0, data: new Uint8Array([1, 2, 3, 4]) });
+    await writer.close();
+
+    const committedFile = await fh.getFile();
+    assert.equal(committedFile.name, 'clip-01.mp4');
+    assert.deepEqual(Array.from(new Uint8Array(await committedFile.arrayBuffer())), [1, 2, 3, 4, 5, 6, 7, 8]);
+
+    // Abort cleans up session without committing
+    const fhAbort = await dir.getFileHandle('aborted.mp4', { create: true });
+    const wAbort = await fhAbort.createWritable();
+    await wAbort.write({ type: 'write', position: 0, data: new Uint8Array([9, 9]) });
+    await wAbort.abort();
+    assert.equal(sessions.size, 0);
+    assert.equal(files.has('aborted.mp4'), false);
+
+    // Locked error maps cleanly with status 423 and code file_locked
+    failNextCommitCode = 'file_locked';
+    const fhLock = await dir.getFileHandle('locked.mp4', { create: true });
+    const wLock = await fhLock.createWritable();
+    await wLock.write({ type: 'write', position: 0, data: new Uint8Array([1]) });
+    await assert.rejects(() => wLock.close(), (err) => err.status === 423 && err.code === 'file_locked');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});

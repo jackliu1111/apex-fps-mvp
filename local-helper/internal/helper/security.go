@@ -8,7 +8,9 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"path"
+	"path/filepath"
 	"strings"
 )
 
@@ -144,7 +146,114 @@ func ValidateFileName(name string) error {
 		base = base[:dot]
 	}
 	if _, reserved := windowsReservedNames[strings.ToUpper(base)]; reserved {
-		return errors.New("file name uses a reserved Windows device name")
+		return errInvalidName
 	}
 	return nil
+}
+
+// EncodeFileToken encodes a validated file name as a URL-safe opaque token.
+func EncodeFileToken(name string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(name))
+}
+
+// DecodeFileToken decodes and validates a file token.
+func DecodeFileToken(token string) (string, error) {
+	if token == "" {
+		return "", errInvalidName
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return "", errInvalidName
+	}
+	name := string(raw)
+	if err := ValidateFileName(name); err != nil {
+		return "", errInvalidName
+	}
+	return name, nil
+}
+
+func isWithinDir(root, candidate string) bool {
+	rel, err := filepath.Rel(root, candidate)
+	if err != nil {
+		return false
+	}
+	if rel == "." || rel == ".." {
+		return false
+	}
+	return !strings.HasPrefix(rel, ".."+string(filepath.Separator)) && !filepath.IsAbs(rel)
+}
+
+// ValidateTargetForWrite verifies that name resolves directly inside canonical scopeDir
+// and does not traverse or follow a symlink outside scopeDir.
+func ValidateTargetForWrite(scopeDir, name string) (string, error) {
+	if scopeDir == "" {
+		return "", errScopeUnset
+	}
+	if err := ValidateFileName(name); err != nil {
+		return "", errInvalidName
+	}
+	if IsInternalTempName(name) {
+		return "", errInvalidName
+	}
+	canonicalDir, err := ResolveDirectory(scopeDir)
+	if err != nil {
+		return "", err
+	}
+	dst := filepath.Join(canonicalDir, name)
+	if !isWithinDir(canonicalDir, dst) {
+		return "", errPathEscape
+	}
+	if linfo, err := os.Lstat(dst); err == nil {
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			return "", errPathEscape
+		}
+		if linfo.IsDir() {
+			return "", errNotRegular
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	return dst, nil
+}
+
+// ResolveScopedFile validates a token and ensures the existing target is a regular file
+// strictly inside canonical scopeDir (blocking symlink escape).
+func ResolveScopedFile(scopeDir, token string) (string, string, os.FileInfo, error) {
+	if scopeDir == "" {
+		return "", "", nil, errScopeUnset
+	}
+	name, err := DecodeFileToken(token)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if IsInternalTempName(name) {
+		return "", "", nil, errInvalidName
+	}
+	canonicalDir, err := ResolveDirectory(scopeDir)
+	if err != nil {
+		return "", "", nil, err
+	}
+	candidate := filepath.Join(canonicalDir, name)
+	linfo, err := os.Lstat(candidate)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if linfo.Mode()&os.ModeSymlink != 0 {
+		return "", "", nil, errPathEscape
+	}
+	resolved, err := filepath.EvalSymlinks(candidate)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if !isWithinDir(canonicalDir, resolved) {
+		return "", "", nil, errPathEscape
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", "", nil, errNotRegular
+	}
+	return resolved, name, info, nil
 }

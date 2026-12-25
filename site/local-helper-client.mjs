@@ -297,6 +297,212 @@ export function createLocalHelperClient({
     return getState();
   }
 
+  function authHeaders(extra = {}) {
+    return state.token ? { 'X-Helper-Token': state.token, ...extra } : { ...extra };
+  }
+
+  function makeApiError(status, body, fallback) {
+    const code = body?.code || '';
+    const err = new Error(body?.error || fallback || `HTTP ${status}`);
+    err.status = status;
+    err.code = code;
+    if (code === 'dir_not_writable' || code === 'scope_not_configured' || code === 'scope_read_only') {
+      err.needsDestination = true;
+    }
+    return err;
+  }
+
+  async function pickDirectory(scope = 'export', prompt = '') {
+    if (state.status !== 'connected') {
+      throw new Error('Local helper is not connected.');
+    }
+    const res = await fetchImpl(`${state.origin}/local-api/pick-dir`, {
+      method: 'POST',
+      mode: 'cors',
+      cache: 'no-store',
+      headers: authHeaders({ 'Content-Type': 'application/json' }),
+      body: JSON.stringify({ scope, prompt }),
+    });
+    let body = null;
+    try { body = await res.json(); } catch {}
+    if (body?.cancelled) {
+      throw new DOMException('Directory selection cancelled', 'AbortError');
+    }
+    if (!res.ok || !body?.ok) {
+      throw makeApiError(res.status, body, 'Failed to pick directory.');
+    }
+    if (body.scopes) {
+      setState({ scopes: body.scopes });
+    }
+    return { scope: body.scope || scope, name: body.name || '' };
+  }
+
+  function createExportDirectoryHandle() {
+    const scope = 'export';
+    const committedTokens = new Map();
+
+    function makeFileHandle(name, initialMeta = null) {
+      let meta = initialMeta;
+      return {
+        kind: 'file',
+        name,
+        __isLocalHelper: true,
+        async getFile() {
+          const token = meta?.token || committedTokens.get(name)?.token;
+          if (!token) {
+            throw new DOMException('File not found', 'NotFoundError');
+          }
+          const res = await fetchImpl(`${state.origin}/local-api/files/${encodeURIComponent(token)}?scope=${scope}`, {
+            method: 'GET',
+            mode: 'cors',
+            cache: 'no-store',
+            headers: authHeaders(),
+          });
+          if (res.status === 404) {
+            throw new DOMException('File not found', 'NotFoundError');
+          }
+          if (!res.ok) {
+            let body = null;
+            try { body = await res.json(); } catch {}
+            throw makeApiError(res.status, body, 'Failed to read exported file.');
+          }
+          const blob = await res.blob();
+          const mime = name.toLowerCase().endsWith('.webm') ? 'video/webm' : 'video/mp4';
+          return new File([blob], name, {
+            type: mime,
+            lastModified: meta?.modTimeMs || committedTokens.get(name)?.modTimeMs || Date.now(),
+          });
+        },
+        async createWritable() {
+          if (state.status !== 'connected') {
+            throw makeApiError(409, { code: 'scope_not_configured', error: 'Local helper is not connected.' });
+          }
+          const cr = await fetchImpl(`${state.origin}/local-api/writes`, {
+            method: 'POST',
+            mode: 'cors',
+            cache: 'no-store',
+            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ scope, name }),
+          });
+          let created = null;
+          try { created = await cr.json(); } catch {}
+          if (!cr.ok || !created?.id) {
+            throw makeApiError(cr.status, created, 'Failed to create write session.');
+          }
+          const writeId = created.id;
+          let closed = false;
+          let cursor = 0;
+          return {
+            async write(chunk) {
+              if (closed) throw new Error('Write session already closed.');
+              let offset = cursor;
+              let payload = chunk;
+              if (chunk && typeof chunk === 'object' && chunk.type === 'write') {
+                offset = chunk.position ?? cursor;
+                payload = chunk.data;
+              }
+              if (typeof payload === 'string') {
+                payload = new TextEncoder().encode(payload);
+              }
+              const wr = await fetchImpl(`${state.origin}/local-api/writes/${encodeURIComponent(writeId)}?offset=${offset}`, {
+                method: 'PUT',
+                mode: 'cors',
+                cache: 'no-store',
+                headers: authHeaders(),
+                body: payload,
+              });
+              let wbody = null;
+              try { wbody = await wr.json(); } catch {}
+              if (!wr.ok || !wbody?.ok) {
+                throw makeApiError(wr.status, wbody, 'Failed to write chunk.');
+              }
+              const len = payload?.byteLength ?? payload?.size ?? 0;
+              cursor = offset + len;
+            },
+            async close() {
+              if (closed) return;
+              closed = true;
+              const cm = await fetchImpl(`${state.origin}/local-api/writes/${encodeURIComponent(writeId)}/commit`, {
+                method: 'POST',
+                mode: 'cors',
+                cache: 'no-store',
+                headers: authHeaders(),
+              });
+              let cbody = null;
+              try { cbody = await cm.json(); } catch {}
+              if (!cm.ok || !cbody?.ok) {
+                throw makeApiError(cm.status, cbody, 'Failed to commit exported file.');
+              }
+              meta = { token: cbody.token, size: cbody.size, modTimeMs: cbody.modTimeMs };
+              committedTokens.set(name, meta);
+            },
+            async abort() {
+              if (closed) return;
+              closed = true;
+              await fetchImpl(`${state.origin}/local-api/writes/${encodeURIComponent(writeId)}`, {
+                method: 'DELETE',
+                mode: 'cors',
+                cache: 'no-store',
+                headers: authHeaders(),
+              }).catch(() => {});
+            },
+          };
+        },
+      };
+    }
+
+    return {
+      kind: 'directory',
+      __isLocalHelper: true,
+      get name() {
+        return state.scopes?.export?.name || 'Local Helper';
+      },
+      async queryPermission() {
+        return state.status === 'connected' && state.scopes?.export?.configured ? 'granted' : 'prompt';
+      },
+      async requestPermission() {
+        if (state.status === 'connected' && state.scopes?.export?.configured) return 'granted';
+        return 'denied';
+      },
+      async getFileHandle(name, { create = false } = {}) {
+        if (state.status !== 'connected') {
+          throw makeApiError(409, { code: 'scope_not_configured', error: 'Local helper is not connected.' });
+        }
+        if (!create) {
+          const res = await fetchImpl(`${state.origin}/local-api/export/exists?name=${encodeURIComponent(name)}`, {
+            method: 'GET',
+            mode: 'cors',
+            cache: 'no-store',
+            headers: authHeaders(),
+          });
+          let body = null;
+          try { body = await res.json(); } catch {}
+          if (!res.ok || !body?.ok) {
+            throw makeApiError(res.status, body, 'Failed to check file existence.');
+          }
+          if (!body.exists) {
+            throw new DOMException('File not found', 'NotFoundError');
+          }
+          const existingMeta = { token: body.token, size: body.size, modTimeMs: body.modTimeMs };
+          committedTokens.set(name, existingMeta);
+          return makeFileHandle(name, existingMeta);
+        }
+        return makeFileHandle(name, null);
+      },
+      async removeEntry(name) {
+        const entry = committedTokens.get(name);
+        if (!entry?.token) return;
+        committedTokens.delete(name);
+        await fetchImpl(`${state.origin}/local-api/files/${encodeURIComponent(entry.token)}?scope=${scope}`, {
+          method: 'DELETE',
+          mode: 'cors',
+          cache: 'no-store',
+          headers: authHeaders(),
+        }).catch(() => {});
+      },
+    };
+  }
+
   function subscribe(fn) {
     listeners.add(fn);
     return () => listeners.delete(fn);
@@ -311,6 +517,8 @@ export function createLocalHelperClient({
     connect,
     disconnect,
     consumeLocationFragment,
+    pickDirectory,
+    createExportDirectoryHandle,
     isConnected: () => state.status === 'connected',
   };
 }
