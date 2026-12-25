@@ -75,7 +75,7 @@ func TestValidateFileName(t *testing.T) {
 }
 
 func TestServerSecurityAndHealth(t *testing.T) {
-	srv, err := NewServer(Config{Addr: "127.0.0.1:18794", Token: "secret-token-123"})
+	srv, err := NewServer(Config{Addr: "127.0.0.1:18794", Token: "secret-token-123", DisableConfig: true})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}
@@ -181,7 +181,7 @@ func TestListenFallbackWhenPortBusy(t *testing.T) {
 	}
 	defer occupied.Close()
 
-	srv, err := NewServer(Config{Addr: occupied.Addr().String(), Token: "tok"})
+	srv, err := NewServer(Config{Addr: occupied.Addr().String(), Token: "tok", DisableConfig: true})
 	if err != nil {
 		t.Fatalf("NewServer: %v", err)
 	}

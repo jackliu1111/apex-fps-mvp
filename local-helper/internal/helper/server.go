@@ -1,12 +1,16 @@
 package helper
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -14,21 +18,27 @@ import (
 const (
 	DefaultAddr = "127.0.0.1:18794"
 	Scheme      = "A"
-	Version     = "0.1.0"
+	Version     = "0.2.0"
 )
 
 // Config controls how a local helper HTTP server listens and authenticates requests.
 type Config struct {
-	Addr         string
-	StrictAddr   bool
-	Token        string
-	ExtraOrigins []string
-	Version      string
+	Addr          string
+	StrictAddr    bool
+	Token         string
+	ExtraOrigins  []string
+	Version       string
+	ConfigPath    string
+	DisableConfig bool
+	ExportDir     string
+	PickDirFunc   func(ctx context.Context, prompt string) (string, error)
+	ReplaceFunc   func(src, dst string) error
 }
 
 // ScopeStatus reports whether a directory scope is configured without exposing raw paths.
 type ScopeStatus struct {
-	Configured bool `json:"configured"`
+	Configured bool   `json:"configured"`
+	Name       string `json:"name,omitempty"`
 }
 
 // HealthResponse is returned by GET /local-api/health.
@@ -48,6 +58,9 @@ type Server struct {
 	cfg        Config
 	mu         sync.RWMutex
 	listenAddr string
+	scopes     *ScopeStore
+	writes     *writeManager
+	pickDir    func(ctx context.Context, prompt string) (string, error)
 }
 
 // NewServer constructs a validated Server instance.
@@ -68,7 +81,36 @@ func NewServer(cfg Config) (*Server, error) {
 	if cfg.Version == "" {
 		cfg.Version = Version
 	}
-	return &Server{cfg: cfg, listenAddr: cfg.Addr}, nil
+	cfgPath := cfg.ConfigPath
+	if cfgPath == "" && !cfg.DisableConfig {
+		cfgPath = DefaultConfigPath()
+	}
+	scopes := NewScopeStore(cfgPath)
+	if cfg.ExportDir != "" {
+		if _, err := scopes.Set(ScopeExport, cfg.ExportDir); err != nil {
+			return nil, fmt.Errorf("configure export dir: %w", err)
+		}
+	}
+	if exportDir, err := scopes.Get(ScopeExport); err == nil {
+		SweepStaleTemps(exportDir)
+	}
+
+	pickFn := cfg.PickDirFunc
+	if pickFn == nil {
+		pickFn = pickDirectoryNative
+	}
+	return &Server{
+		cfg:        cfg,
+		listenAddr: cfg.Addr,
+		scopes:     scopes,
+		writes:     newWriteManager(cfg.ReplaceFunc),
+		pickDir:    pickFn,
+	}, nil
+}
+
+// Close releases active resources and removes any uncommitted write temp files.
+func (s *Server) Close() {
+	s.writes.CloseAll()
 }
 
 // Token returns the active session token.
@@ -105,6 +147,15 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /local-api/health", s.handleHealth)
 	mux.HandleFunc("POST /local-api/pair/verify", s.requireAuth(s.handlePairVerify))
+	mux.HandleFunc("POST /local-api/pick-dir", s.requireAuth(s.handlePickDir))
+	mux.HandleFunc("POST /local-api/scopes/{scope}", s.requireAuth(s.handleSetScope))
+	mux.HandleFunc("GET /local-api/export/exists", s.requireAuth(s.handleExportExists))
+	mux.HandleFunc("POST /local-api/writes", s.requireAuth(s.handleCreateWrite))
+	mux.HandleFunc("PUT /local-api/writes/{id}", s.requireAuth(s.handleWriteChunk))
+	mux.HandleFunc("POST /local-api/writes/{id}/commit", s.requireAuth(s.handleCommitWrite))
+	mux.HandleFunc("DELETE /local-api/writes/{id}", s.requireAuth(s.handleAbortWrite))
+	mux.HandleFunc("GET /local-api/files/{token}", s.requireAuth(s.handleReadFile))
+	mux.HandleFunc("DELETE /local-api/files/{token}", s.requireAuth(s.handleDeleteFile))
 	mux.HandleFunc("/local-api/", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "endpoint not found"})
 	}))
@@ -166,7 +217,7 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) capabilities() []string {
-	return []string{"pair-health"}
+	return []string{"pair-health", "pick-dir", "export-write"}
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -181,12 +232,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Capabilities:  s.capabilities(),
 	}
 	if authed {
-		resp.Scopes = map[string]ScopeStatus{
-			"watch":       {Configured: false},
-			"export":      {Configured: false},
-			"roomAutoCut": {Configured: false},
-			"roomCache":   {Configured: false},
-		}
+		resp.Scopes = s.scopes.StatusMap()
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -200,7 +246,256 @@ func (s *Server) handlePairVerify(w http.ResponseWriter, r *http.Request) {
 		AuthRequired:  true,
 		Authenticated: true,
 		Capabilities:  s.capabilities(),
+		Scopes:        s.scopes.StatusMap(),
 	})
+}
+
+func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Scope  string `json:"scope"`
+		Prompt string `json:"prompt"`
+	}
+	if r.Body != nil {
+		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body)
+	}
+	scope := strings.TrimSpace(body.Scope)
+	if scope == "" {
+		scope = ScopeExport
+	}
+	if !ValidateScope(scope) {
+		writeMappedError(w, errInvalidScope)
+		return
+	}
+	prompt := strings.TrimSpace(body.Prompt)
+	if prompt == "" && scope == ScopeExport {
+		prompt = "选择导出输出目录"
+	}
+	selected, err := s.pickDir(r.Context(), prompt)
+	if err != nil {
+		if errors.Is(err, errPickerCancelled) {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": false, "cancelled": true, "scope": scope})
+			return
+		}
+		writeMappedError(w, err)
+		return
+	}
+	resolved, err := s.scopes.Set(scope, selected)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	if scope == ScopeExport {
+		SweepStaleTemps(resolved)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"scope":  scope,
+		"name":   filepath.Base(resolved),
+		"scopes": s.scopes.StatusMap(),
+	})
+}
+
+func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
+	scope := r.PathValue("scope")
+	if !ValidateScope(scope) {
+		writeMappedError(w, errInvalidScope)
+		return
+	}
+	var body struct {
+		Path string `json:"path"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{OK: false, Code: "invalid_json", Error: "invalid request body"})
+		return
+	}
+	resolved, err := s.scopes.Set(scope, body.Path)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	if scope == ScopeExport {
+		SweepStaleTemps(resolved)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":     true,
+		"scope":  scope,
+		"name":   filepath.Base(resolved),
+		"scopes": s.scopes.StatusMap(),
+	})
+}
+
+func (s *Server) handleExportExists(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	if err := ValidateFileName(name); err != nil {
+		writeMappedError(w, errInvalidName)
+		return
+	}
+	exportDir, err := s.scopes.Get(ScopeExport)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	dstPath, err := ValidateTargetForWrite(exportDir, name)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	info, err := os.Stat(dstPath)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			writeJSON(w, http.StatusOK, map[string]any{"ok": true, "exists": false, "name": name})
+			return
+		}
+		writeMappedError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":        true,
+		"exists":    true,
+		"name":      name,
+		"size":      info.Size(),
+		"modTimeMs": info.ModTime().UnixMilli(),
+		"token":     EncodeFileToken(name),
+	})
+}
+
+func (s *Server) handleCreateWrite(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Scope string `json:"scope"`
+		Name  string `json:"name"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{OK: false, Code: "invalid_json", Error: "invalid request body"})
+		return
+	}
+	scope := strings.TrimSpace(body.Scope)
+	if scope == "" {
+		scope = ScopeExport
+	}
+	if !ValidateScope(scope) {
+		writeMappedError(w, errInvalidScope)
+		return
+	}
+	if !IsWritableScope(scope) {
+		writeMappedError(w, errScopeReadOnly)
+		return
+	}
+	scopeDir, err := s.scopes.Get(scope)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	id, name, err := s.writes.Create(scope, scopeDir, body.Name)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusCreated, map[string]any{
+		"ok":    true,
+		"id":    id,
+		"scope": scope,
+		"name":  name,
+	})
+}
+
+func (s *Server) handleWriteChunk(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	offsetStr := r.URL.Query().Get("offset")
+	offset, err := strconv.ParseInt(offsetStr, 10, 64)
+	if err != nil || offset < 0 {
+		writeJSON(w, http.StatusBadRequest, apiError{OK: false, Code: "invalid_offset", Error: "offset must be a non-negative integer"})
+		return
+	}
+	written, maxEnd, err := s.writes.WriteChunk(id, offset, r.Body)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":      true,
+		"id":      id,
+		"offset":  offset,
+		"written": written,
+		"maxEnd":  maxEnd,
+	})
+}
+
+func (s *Server) handleCommitWrite(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	res, err := s.writes.Commit(id)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleAbortWrite(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("id")
+	if err := s.writes.Abort(id); err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+}
+
+func (s *Server) handleReadFile(w http.ResponseWriter, r *http.Request) {
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	if scope == "" {
+		scope = ScopeExport
+	}
+	if !ValidateScope(scope) {
+		writeMappedError(w, errInvalidScope)
+		return
+	}
+	scopeDir, err := s.scopes.Get(scope)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	fullPath, name, info, err := ResolveScopedFile(scopeDir, r.PathValue("token"))
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	f, err := os.Open(fullPath)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Accept-Ranges", "bytes")
+	http.ServeContent(w, r, name, info.ModTime(), f)
+}
+
+func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
+	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
+	if scope == "" {
+		scope = ScopeExport
+	}
+	if !ValidateScope(scope) {
+		writeMappedError(w, errInvalidScope)
+		return
+	}
+	if !IsWritableScope(scope) {
+		writeMappedError(w, errScopeReadOnly)
+		return
+	}
+	scopeDir, err := s.scopes.Get(scope)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	fullPath, _, _, err := ResolveScopedFile(scopeDir, r.PathValue("token"))
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	if err := os.Remove(fullPath); err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
 }
 
 func writeJSON(w http.ResponseWriter, status int, payload any) {

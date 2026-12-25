@@ -21,6 +21,8 @@ func main() {
 	addr := flag.String("addr", helper.DefaultAddr, "IPv4 loopback listen address (127.0.0.1:<port>)")
 	strictAddr := flag.Bool("strict-addr", false, "Fail instead of falling back to an ephemeral port if --addr is busy")
 	token := flag.String("token", "", "Session token (random 256-bit token generated if omitted)")
+	configPath := flag.String("config", "", "Optional path to persisted helper config JSON")
+	exportDir := flag.String("export-dir", "", "Optional preconfigured export output directory")
 	openTarget := flag.String("open", "none", "Optional page to launch with pairing fragment: none, workspace, room, or an allowlisted URL")
 	printJSON := flag.Bool("print-json", false, "Emit a single JSON startup summary line to stdout")
 	flag.Parse()
@@ -29,10 +31,13 @@ func main() {
 		Addr:       *addr,
 		StrictAddr: *strictAddr,
 		Token:      *token,
+		ConfigPath: *configPath,
+		ExportDir:  *exportDir,
 	})
 	if err != nil {
 		log.Fatalf("init local helper: %v", err)
 	}
+	defer srv.Close()
 
 	ln, actualAddr, err := srv.Listen()
 	if err != nil {

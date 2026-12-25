@@ -1,0 +1,63 @@
+package helper
+
+import (
+	"errors"
+	"net/http"
+	"os"
+)
+
+var (
+	errInvalidScope    = errors.New("invalid directory scope")
+	errScopeUnset      = errors.New("directory scope is not configured")
+	errScopeReadOnly   = errors.New("directory scope is read-only")
+	errInvalidDir      = errors.New("path is not a valid directory")
+	errInvalidName     = errors.New("invalid file name")
+	errPathEscape      = errors.New("path escapes configured directory")
+	errNotRegular      = errors.New("not a regular file")
+	errLocked          = errors.New("file is locked by another process")
+	errWriteNotFound   = errors.New("write session not found")
+	errWriteClosed     = errors.New("write session already closed")
+	errPickerCancelled = errors.New("directory picker cancelled")
+)
+
+type apiError struct {
+	OK    bool   `json:"ok"`
+	Code  string `json:"code"`
+	Error string `json:"error"`
+}
+
+// writeMappedError translates internal/OS errors into sanitized HTTP responses
+// that never expose local absolute filesystem paths.
+func writeMappedError(w http.ResponseWriter, err error) {
+	status, code, msg := mapError(err)
+	writeJSON(w, status, apiError{OK: false, Code: code, Error: msg})
+}
+
+func mapError(err error) (int, string, string) {
+	switch {
+	case err == nil:
+		return http.StatusOK, "", ""
+	case errors.Is(err, errInvalidScope):
+		return http.StatusBadRequest, "invalid_scope", "unsupported directory scope"
+	case errors.Is(err, errInvalidDir):
+		return http.StatusBadRequest, "invalid_directory", "selected path is not a valid directory"
+	case errors.Is(err, errScopeUnset):
+		return http.StatusConflict, "scope_not_configured", "directory scope is not configured"
+	case errors.Is(err, errScopeReadOnly):
+		return http.StatusForbidden, "scope_read_only", "this directory scope is read-only"
+	case errors.Is(err, errInvalidName), errors.Is(err, errPathEscape), errors.Is(err, errNotRegular):
+		return http.StatusForbidden, "invalid_file_name", "file name or path is not allowed"
+	case errors.Is(err, errWriteNotFound):
+		return http.StatusNotFound, "write_not_found", "write session not found"
+	case errors.Is(err, errWriteClosed):
+		return http.StatusConflict, "write_closed", "write session is already closed"
+	case errors.Is(err, errLocked), isLockErrno(err):
+		return http.StatusLocked, "file_locked", "target file is currently locked by another process"
+	case errors.Is(err, os.ErrPermission), isAccessDeniedErrno(err):
+		return http.StatusForbidden, "dir_not_writable", "directory or file cannot be accessed or written"
+	case errors.Is(err, os.ErrNotExist):
+		return http.StatusNotFound, "not_found", "file or directory not found"
+	default:
+		return http.StatusInternalServerError, "io_error", "local file operation failed"
+	}
+}
