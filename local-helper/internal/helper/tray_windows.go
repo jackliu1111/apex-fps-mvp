@@ -50,11 +50,11 @@ const (
 	trayWindowName = "ApexLocalDiskHelperTray"
 	trayMutexName  = `Local\ApexLocalDiskHelper-v1`
 
-	cmdOpenPanel     = 1001
-	cmdOpenRoom      = 1002
-	cmdOpenWorkspace = 1003
-	cmdCopyToken     = 1004
-	cmdQuit          = 1005
+	cmdOpenHome  = 1001
+	cmdOpenRoom  = 1002
+	cmdCopyToken = 1003
+	cmdOpenPanel = 1004
+	cmdQuit      = 1005
 )
 
 var (
@@ -295,10 +295,10 @@ func showTrayContextMenu(tr *trayRuntime) {
 	}
 	defer procDestroyMenu.Call(menu)
 
-	appendMenuItem(menu, mfString, cmdOpenPanel, "打开控制面板")
-	appendMenuItem(menu, mfString, cmdOpenRoom, "进入复盘大厅（高速节点）")
-	appendMenuItem(menu, mfString, cmdOpenWorkspace, "打开本地选片（高速节点）")
+	appendMenuItem(menu, mfString, cmdOpenHome, "打开主页（高速节点）")
+	appendMenuItem(menu, mfString, cmdOpenRoom, "直接进入复盘大厅")
 	appendMenuItem(menu, mfString, cmdCopyToken, "复制本机配对码")
+	appendMenuItem(menu, mfString, cmdOpenPanel, "离线应急面板")
 	appendMenuItem(menu, mfSeparator, 0, "")
 	appendMenuItem(menu, mfString, cmdQuit, "退出本机磁盘助手")
 
@@ -315,21 +315,21 @@ func showTrayContextMenu(tr *trayRuntime) {
 		0,
 	)
 	switch cmd {
-	case cmdOpenPanel:
-		if tr.opts.OnOpenPanel != nil {
-			go tr.opts.OnOpenPanel()
+	case cmdOpenHome:
+		if tr.opts.OnOpenHome != nil {
+			go tr.opts.OnOpenHome()
 		}
 	case cmdOpenRoom:
 		if tr.opts.OnOpenRoom != nil {
 			go tr.opts.OnOpenRoom()
 		}
-	case cmdOpenWorkspace:
-		if tr.opts.OnOpenWorkspace != nil {
-			go tr.opts.OnOpenWorkspace()
+	case cmdOpenPanel:
+		if tr.opts.OnOpenPanel != nil {
+			go tr.opts.OnOpenPanel()
 		}
 	case cmdCopyToken:
 		if tr.opts.Token != "" && setWindowsClipboardText(tr.hwnd, tr.opts.Token) {
-			addOrUpdateTrayIcon(tr, nimModify, "Apex 本机磁盘助手", "已复制本机配对码，可直接到网页「本机助手」中粘贴。")
+			addOrUpdateTrayIcon(tr, nimModify, "Apex 本机磁盘助手", "已复制本机配对码，可直接到网页中粘贴。")
 		}
 	case cmdQuit:
 		if tr.opts.OnQuit != nil {
@@ -355,7 +355,9 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 		switch uint32(lParam) {
 		case wmLButtonUp, wmLButtonDblClk:
-			if tr.opts.OnOpenPanel != nil {
+			if tr.opts.OnOpenHome != nil {
+				go tr.opts.OnOpenHome()
+			} else if tr.opts.OnOpenPanel != nil {
 				go tr.opts.OnOpenPanel()
 			}
 		case wmRButtonUp, wmContextMenu:
@@ -363,8 +365,12 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		}
 		return 0
 	case wmWakePanel:
-		if tr != nil && tr.opts.OnOpenPanel != nil {
-			go tr.opts.OnOpenPanel()
+		if tr != nil {
+			if tr.opts.OnOpenHome != nil {
+				go tr.opts.OnOpenHome()
+			} else if tr.opts.OnOpenPanel != nil {
+				go tr.opts.OnOpenPanel()
+			}
 		}
 		return 0
 	case wmClose:

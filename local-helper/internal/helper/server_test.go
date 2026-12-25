@@ -201,6 +201,8 @@ func TestListenFallbackWhenPortBusy(t *testing.T) {
 
 func TestPairingURLPreservesFragmentAndRejectsEvilOrigin(t *testing.T) {
 	for _, target := range []string{
+		DefaultLandingURL,
+		AltLandingURL,
 		DefaultWorkspaceURL,
 		DefaultReviewRoomURL,
 		AltWorkspaceURL,
