@@ -14,14 +14,13 @@ import (
 const (
 	wmDestroy       = 0x0002
 	wmClose         = 0x0010
-	wmCommand       = 0x0111
 	wmLButtonUp     = 0x0202
 	wmLButtonDblClk = 0x0203
 	wmRButtonUp     = 0x0205
 	wmContextMenu   = 0x007B
 	wmApp           = 0x8000
 	wmTrayIcon      = wmApp + 1
-	wmWakePanel     = wmApp + 2
+	wmWakeNotify    = wmApp + 2
 
 	nimAdd    = 0x00000000
 	nimModify = 0x00000001
@@ -41,20 +40,16 @@ const (
 
 	idiApplication = 32512
 
-	cfUnicodeText = 13
-	gmemMoveable  = 0x0002
-
 	errorAlreadyExists = 183
 
-	trayClassName  = "ApexLocalDiskHelperTrayClass"
-	trayWindowName = "ApexLocalDiskHelperTray"
-	trayMutexName  = `Local\ApexLocalDiskHelper-v1`
+	trayClassName  = "ApexLocalDiskHelperTrayClassV2"
+	trayWindowName = "ApexLocalDiskHelperTrayV2"
+	trayMutexName  = `Local\ApexLocalDiskHelper-v2`
 
-	cmdOpenHome  = 1001
-	cmdOpenRoom  = 1002
-	cmdCopyToken = 1003
-	cmdOpenPanel = 1004
-	cmdQuit      = 1005
+	cmdPickCache     = 1001
+	cmdOpenRoom      = 1002
+	cmdOpenWorkspace = 1003
+	cmdQuit          = 1004
 )
 
 var (
@@ -62,39 +57,30 @@ var (
 	user32Tray   = syscall.NewLazyDLL("user32.dll")
 	shell32Tray  = syscall.NewLazyDLL("shell32.dll")
 
-	procGetModuleHandleW        = kernel32Tray.NewProc("GetModuleHandleW")
-	procCreateMutexW            = kernel32Tray.NewProc("CreateMutexW")
-	procCloseHandleTray         = kernel32Tray.NewProc("CloseHandle")
-	procGlobalAlloc             = kernel32Tray.NewProc("GlobalAlloc")
-	procGlobalLock              = kernel32Tray.NewProc("GlobalLock")
-	procGlobalUnlock            = kernel32Tray.NewProc("GlobalUnlock")
-	procGlobalFree              = kernel32Tray.NewProc("GlobalFree")
-	procRtlMoveMemory           = kernel32Tray.NewProc("RtlMoveMemory")
-	procRegisterClassExW        = user32Tray.NewProc("RegisterClassExW")
-	procCreateWindowExW         = user32Tray.NewProc("CreateWindowExW")
-	procDestroyWindow           = user32Tray.NewProc("DestroyWindow")
-	procFindWindowW             = user32Tray.NewProc("FindWindowW")
-	procDefWindowProcW          = user32Tray.NewProc("DefWindowProcW")
-	procGetMessageW             = user32Tray.NewProc("GetMessageW")
-	procTranslateMessage        = user32Tray.NewProc("TranslateMessage")
-	procDispatchMessageW        = user32Tray.NewProc("DispatchMessageW")
-	procPostMessageW            = user32Tray.NewProc("PostMessageW")
-	procPostQuitMessage         = user32Tray.NewProc("PostQuitMessage")
-	procRegisterWindowMessageW  = user32Tray.NewProc("RegisterWindowMessageW")
-	procLoadIconW               = user32Tray.NewProc("LoadIconW")
-	procCreateIconFromResEx     = user32Tray.NewProc("CreateIconFromResourceEx")
-	procDestroyIcon             = user32Tray.NewProc("DestroyIcon")
-	procCreatePopupMenu         = user32Tray.NewProc("CreatePopupMenu")
-	procAppendMenuW             = user32Tray.NewProc("AppendMenuW")
-	procTrackPopupMenu          = user32Tray.NewProc("TrackPopupMenu")
-	procDestroyMenu             = user32Tray.NewProc("DestroyMenu")
-	procSetForegroundWindow     = user32Tray.NewProc("SetForegroundWindow")
-	procGetCursorPos            = user32Tray.NewProc("GetCursorPos")
-	procOpenClipboard           = user32Tray.NewProc("OpenClipboard")
-	procEmptyClipboard          = user32Tray.NewProc("EmptyClipboard")
-	procSetClipboardData        = user32Tray.NewProc("SetClipboardData")
-	procCloseClipboard          = user32Tray.NewProc("CloseClipboard")
-	procShellNotifyIconW        = shell32Tray.NewProc("Shell_NotifyIconW")
+	procGetModuleHandleW       = kernel32Tray.NewProc("GetModuleHandleW")
+	procCreateMutexW           = kernel32Tray.NewProc("CreateMutexW")
+	procCloseHandleTray        = kernel32Tray.NewProc("CloseHandle")
+	procRegisterClassExW       = user32Tray.NewProc("RegisterClassExW")
+	procCreateWindowExW        = user32Tray.NewProc("CreateWindowExW")
+	procDestroyWindow          = user32Tray.NewProc("DestroyWindow")
+	procFindWindowW            = user32Tray.NewProc("FindWindowW")
+	procDefWindowProcW         = user32Tray.NewProc("DefWindowProcW")
+	procGetMessageW            = user32Tray.NewProc("GetMessageW")
+	procTranslateMessage       = user32Tray.NewProc("TranslateMessage")
+	procDispatchMessageW       = user32Tray.NewProc("DispatchMessageW")
+	procPostMessageW           = user32Tray.NewProc("PostMessageW")
+	procPostQuitMessage        = user32Tray.NewProc("PostQuitMessage")
+	procRegisterWindowMessageW = user32Tray.NewProc("RegisterWindowMessageW")
+	procLoadIconW              = user32Tray.NewProc("LoadIconW")
+	procCreateIconFromResEx    = user32Tray.NewProc("CreateIconFromResourceEx")
+	procDestroyIcon            = user32Tray.NewProc("DestroyIcon")
+	procCreatePopupMenu        = user32Tray.NewProc("CreatePopupMenu")
+	procAppendMenuW            = user32Tray.NewProc("AppendMenuW")
+	procTrackPopupMenu         = user32Tray.NewProc("TrackPopupMenu")
+	procDestroyMenu            = user32Tray.NewProc("DestroyMenu")
+	procSetForegroundWindow    = user32Tray.NewProc("SetForegroundWindow")
+	procGetCursorPos           = user32Tray.NewProc("GetCursorPos")
+	procShellNotifyIconW       = shell32Tray.NewProc("Shell_NotifyIconW")
 )
 
 type wndClassExW struct {
@@ -157,9 +143,8 @@ var (
 	activeTray *trayRuntime
 )
 
-// TryActivateExistingInstance acquires the single-instance Windows mutex.
-// If another tray instance is already running, it signals that instance to open
-// its control panel and returns activated=true.
+// TryActivateExistingInstance acquires the v2 single-instance mutex.
+// If already running, it notifies the existing tray icon to show a status balloon.
 func TryActivateExistingInstance() (bool, func()) {
 	namePtr, err := syscall.UTF16PtrFromString(trayMutexName)
 	if err != nil {
@@ -174,7 +159,7 @@ func TryActivateExistingInstance() (bool, func()) {
 		classPtr, _ := syscall.UTF16PtrFromString(trayClassName)
 		titlePtr, _ := syscall.UTF16PtrFromString(trayWindowName)
 		if hwnd, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(classPtr)), uintptr(unsafe.Pointer(titlePtr))); hwnd != 0 {
-			_, _, _ = procPostMessageW.Call(hwnd, wmWakePanel, 0, 0)
+			_, _, _ = procPostMessageW.Call(hwnd, wmWakeNotify, 0, 0)
 		}
 		return true, func() {}
 	}
@@ -204,8 +189,8 @@ func loadTrayIcon() (uintptr, bool) {
 		h, _, _ := procCreateIconFromResEx.Call(
 			uintptr(unsafe.Pointer(&pngData[0])),
 			uintptr(len(pngData)),
-			1,          // TRUE = icon
-			0x00030000, // dwVer
+			1,
+			0x00030000,
 			32,
 			32,
 			0,
@@ -228,7 +213,7 @@ func addOrUpdateTrayIcon(tr *trayRuntime, msg uint32, balloonTitle, balloonBody 
 	nid.hIcon = tr.icon
 	tip := tr.opts.Tooltip
 	if tip == "" {
-		tip = "Apex 本机磁盘助手（点击打开控制面板）"
+		tip = "Apex 本机磁盘助手（运行中）"
 	}
 	copyUTF16Fixed(nid.szTip[:], tip)
 	if balloonBody != "" {
@@ -245,37 +230,6 @@ func removeTrayIcon(hwnd uintptr) {
 	nid.hWnd = hwnd
 	nid.uID = 1
 	_, _, _ = procShellNotifyIconW.Call(nimDelete, uintptr(unsafe.Pointer(&nid)))
-}
-
-func setWindowsClipboardText(hwnd uintptr, text string) bool {
-	u16, err := syscall.UTF16FromString(text)
-	if err != nil {
-		return false
-	}
-	byteLen := uintptr(len(u16) * 2)
-	hMem, _, _ := procGlobalAlloc.Call(gmemMoveable, byteLen)
-	if hMem == 0 {
-		return false
-	}
-	ptr, _, _ := procGlobalLock.Call(hMem)
-	if ptr == 0 {
-		_, _, _ = procGlobalFree.Call(hMem)
-		return false
-	}
-	_, _, _ = procRtlMoveMemory.Call(ptr, uintptr(unsafe.Pointer(&u16[0])), byteLen)
-	_, _, _ = procGlobalUnlock.Call(hMem)
-
-	if ok, _, _ := procOpenClipboard.Call(hwnd); ok == 0 {
-		_, _, _ = procGlobalFree.Call(hMem)
-		return false
-	}
-	defer procCloseClipboard.Call()
-	_, _, _ = procEmptyClipboard.Call()
-	if res, _, _ := procSetClipboardData.Call(cfUnicodeText, hMem); res == 0 {
-		_, _, _ = procGlobalFree.Call(hMem)
-		return false
-	}
-	return true
 }
 
 func appendMenuItem(menu uintptr, flags uint32, id uintptr, label string) {
@@ -295,10 +249,9 @@ func showTrayContextMenu(tr *trayRuntime) {
 	}
 	defer procDestroyMenu.Call(menu)
 
-	appendMenuItem(menu, mfString, cmdOpenHome, "打开主页（高速节点）")
-	appendMenuItem(menu, mfString, cmdOpenRoom, "直接进入复盘大厅")
-	appendMenuItem(menu, mfString, cmdCopyToken, "复制本机配对码")
-	appendMenuItem(menu, mfString, cmdOpenPanel, "离线应急面板")
+	appendMenuItem(menu, mfString, cmdPickCache, "选择复盘缓存目录（非 C 盘）")
+	appendMenuItem(menu, mfString, cmdOpenRoom, "打开联机复盘房（高速节点）")
+	appendMenuItem(menu, mfString, cmdOpenWorkspace, "打开本地选片（高速节点）")
 	appendMenuItem(menu, mfSeparator, 0, "")
 	appendMenuItem(menu, mfString, cmdQuit, "退出本机磁盘助手")
 
@@ -315,21 +268,22 @@ func showTrayContextMenu(tr *trayRuntime) {
 		0,
 	)
 	switch cmd {
-	case cmdOpenHome:
-		if tr.opts.OnOpenHome != nil {
-			go tr.opts.OnOpenHome()
+	case cmdPickCache:
+		if tr.opts.OnPickCacheDir != nil {
+			go func() {
+				name, err := tr.opts.OnPickCacheDir()
+				if err == nil && name != "" {
+					addOrUpdateTrayIcon(tr, nimModify, "Apex 本机磁盘助手", "复盘缓存目录已设置为："+name)
+				}
+			}()
 		}
 	case cmdOpenRoom:
 		if tr.opts.OnOpenRoom != nil {
 			go tr.opts.OnOpenRoom()
 		}
-	case cmdOpenPanel:
-		if tr.opts.OnOpenPanel != nil {
-			go tr.opts.OnOpenPanel()
-		}
-	case cmdCopyToken:
-		if tr.opts.Token != "" && setWindowsClipboardText(tr.hwnd, tr.opts.Token) {
-			addOrUpdateTrayIcon(tr, nimModify, "Apex 本机磁盘助手", "已复制本机配对码，可直接到网页中粘贴。")
+	case cmdOpenWorkspace:
+		if tr.opts.OnOpenWorkspace != nil {
+			go tr.opts.OnOpenWorkspace()
 		}
 	case cmdQuit:
 		if tr.opts.OnQuit != nil {
@@ -354,23 +308,13 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 			return 0
 		}
 		switch uint32(lParam) {
-		case wmLButtonUp, wmLButtonDblClk:
-			if tr.opts.OnOpenHome != nil {
-				go tr.opts.OnOpenHome()
-			} else if tr.opts.OnOpenPanel != nil {
-				go tr.opts.OnOpenPanel()
-			}
-		case wmRButtonUp, wmContextMenu:
+		case wmLButtonUp, wmLButtonDblClk, wmRButtonUp, wmContextMenu:
 			showTrayContextMenu(tr)
 		}
 		return 0
-	case wmWakePanel:
+	case wmWakeNotify:
 		if tr != nil {
-			if tr.opts.OnOpenHome != nil {
-				go tr.opts.OnOpenHome()
-			} else if tr.opts.OnOpenPanel != nil {
-				go tr.opts.OnOpenPanel()
-			}
+			addOrUpdateTrayIcon(tr, nimModify, "Apex 本机磁盘助手运行中", "已在后台自动就绪，回到网页点击「自动剪辑」即可直接使用。")
 		}
 		return 0
 	case wmClose:
@@ -451,7 +395,7 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 		}
 	}()
 
-	addOrUpdateTrayIcon(tr, nimAdd, "", "")
+	addOrUpdateTrayIcon(tr, nimAdd, "Apex 本机磁盘助手已就绪", "已在后台静默运行。回到网页点击「自动剪辑」或导出即可自动连接。")
 
 	go func() {
 		<-ctx.Done()

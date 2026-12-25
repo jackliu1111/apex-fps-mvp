@@ -149,9 +149,11 @@ export function mountLocalHelperUI({
   }
 
   toggleBtn.addEventListener('click', () => {
-    client.syncStoredPairing?.();
     render();
     if (!dialog.open) dialog.showModal();
+    if (!client.isConnected()) {
+      void client.autoConnect();
+    }
   });
 
   if (closeBtn) {
@@ -170,10 +172,7 @@ export function mountLocalHelperUI({
   if (form) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
-      await client.connect({
-        addr: addrInput?.value,
-        token: tokenInput?.value,
-      });
+      await client.autoConnect();
     });
   }
 

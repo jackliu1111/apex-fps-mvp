@@ -27,7 +27,7 @@ func main() {
 	roomAutoCutDir := flag.String("room-auto-cut-dir", "", "Optional preconfigured room auto-cut root directory")
 	roomCacheDir := flag.String("room-cache-dir", "", "Optional preconfigured review-room media cache directory")
 	roomCacheMaxMB := flag.Int64("room-cache-max-mb", 0, "Optional review-room media cache capacity limit in MiB (default 8192)")
-	openTarget := flag.String("open", "", "Optional page to launch: none, panel, workspace, room, alt-workspace, alt-room, or an allowlisted URL")
+	openTarget := flag.String("open", "none", "Optional page to launch: none, room, workspace, landing, alt-room, alt-workspace, or an allowlisted URL")
 	noTray := flag.Bool("no-tray", false, "Disable native system tray and single-instance wake-up")
 	printJSON := flag.Bool("print-json", false, "Emit a single JSON startup summary line to stdout")
 	flag.Parse()
@@ -74,55 +74,18 @@ func main() {
 		log.Fatalf("listen failed: %v", err)
 	}
 
-	panelURL, err := helper.PanelURL(actualAddr, srv.Token())
-	if err != nil {
-		log.Fatalf("build panel url: %v", err)
-	}
-	landingPairURL, err := helper.PairingURL(helper.DefaultLandingURL, actualAddr, srv.Token(), nil)
-	if err != nil {
-		log.Fatalf("build landing pairing url: %v", err)
-	}
-	altLandingPairURL, err := helper.PairingURL(helper.AltLandingURL, actualAddr, srv.Token(), nil)
-	if err != nil {
-		log.Fatalf("build alternate landing pairing url: %v", err)
-	}
-	workspacePairURL, err := helper.PairingURL(helper.DefaultWorkspaceURL, actualAddr, srv.Token(), nil)
-	if err != nil {
-		log.Fatalf("build workspace pairing url: %v", err)
-	}
-	roomPairURL, err := helper.PairingURL(helper.DefaultReviewRoomURL, actualAddr, srv.Token(), nil)
-	if err != nil {
-		log.Fatalf("build review room pairing url: %v", err)
-	}
-	altWorkspacePairURL, err := helper.PairingURL(helper.AltWorkspaceURL, actualAddr, srv.Token(), nil)
-	if err != nil {
-		log.Fatalf("build alternate workspace pairing url: %v", err)
-	}
-	altRoomPairURL, err := helper.PairingURL(helper.AltReviewRoomURL, actualAddr, srv.Token(), nil)
-	if err != nil {
-		log.Fatalf("build alternate review room pairing url: %v", err)
-	}
-
 	if *printJSON {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
-			"ok":              true,
-			"addr":            actualAddr,
-			"token":           srv.Token(),
-			"version":         helper.Version,
-			"panelUrl":        panelURL,
-			"landingUrl":      landingPairURL,
-			"altLandingUrl":   altLandingPairURL,
-			"workspaceUrl":    workspacePairURL,
-			"roomUrl":         roomPairURL,
-			"altWorkspaceUrl": altWorkspacePairURL,
-			"altRoomUrl":      altRoomPairURL,
+			"ok":           true,
+			"addr":         actualAddr,
+			"token":        srv.Token(),
+			"version":      helper.Version,
+			"roomUrl":      helper.DefaultReviewRoomURL,
+			"workspaceUrl": helper.DefaultWorkspaceURL,
 		})
 	} else {
 		fmt.Printf("Apex Local Disk Helper v%s (Scheme %s)\n", helper.Version, helper.Scheme)
-		fmt.Println("本机磁盘助手已启动（保持在后台运行，不会自动创建房间）")
-		fmt.Printf("统一主页: %s\n", landingPairURL)
-		fmt.Printf("离线面板: %s\n", panelURL)
-		fmt.Printf("本机配对码: %s\n", srv.Token())
+		fmt.Printf("已在后台运行 (%s)。直接回到网页点击「自动剪辑」或导出即可自动连接，无需配对码。\n", actualAddr)
 	}
 
 	httpServer := &http.Server{
@@ -139,35 +102,24 @@ func main() {
 		close(serverErrCh)
 	}()
 
-	target := strings.TrimSpace(*openTarget)
-	if target == "" {
-		if *printJSON || *noTray || envNoTray || *addr != helper.DefaultAddr {
-			target = "none"
-		} else {
-			target = "landing"
-		}
-	}
-	if target != "" && !strings.EqualFold(target, "none") {
+	if target := strings.TrimSpace(*openTarget); target != "" && !strings.EqualFold(target, "none") {
 		var launchURL string
 		switch strings.ToLower(target) {
 		case "landing", "home":
-			launchURL = landingPairURL
+			launchURL = helper.DefaultLandingURL
 		case "alt-landing", "domain-landing":
-			launchURL = altLandingPairURL
-		case "panel":
-			launchURL = panelURL
+			launchURL = helper.AltLandingURL
 		case "workspace":
-			launchURL = workspacePairURL
+			launchURL = helper.DefaultWorkspaceURL
 		case "room":
-			launchURL = roomPairURL
+			launchURL = helper.DefaultReviewRoomURL
 		case "alt-workspace", "domain-workspace":
-			launchURL = altWorkspacePairURL
+			launchURL = helper.AltWorkspaceURL
 		case "alt-room", "domain-room":
-			launchURL = altRoomPairURL
+			launchURL = helper.AltReviewRoomURL
 		default:
-			launchURL, err = helper.PairingURL(target, actualAddr, srv.Token(), nil)
-			if err != nil {
-				log.Printf("skip --open %q: %v", target, err)
+			if helper.AllowedOrigin(target, nil) {
+				launchURL = target
 			}
 		}
 		if launchURL != "" {
@@ -179,16 +131,19 @@ func main() {
 
 	if useTray {
 		_ = helper.RunTray(ctx, helper.TrayOptions{
-			Tooltip: "Apex 本机磁盘助手（左键打开主页）",
-			Token:   srv.Token(),
-			OnOpenHome: func() {
-				_ = helper.OpenBrowser(landingPairURL)
+			Tooltip: "Apex 本机磁盘助手（运行中）",
+			OnPickCacheDir: func() (string, error) {
+				name, cancelled, err := srv.PickDirectory(ctx, helper.ScopeRoomCache, "")
+				if cancelled || err != nil {
+					return "", err
+				}
+				return name, nil
 			},
 			OnOpenRoom: func() {
-				_ = helper.OpenBrowser(roomPairURL)
+				_ = helper.OpenBrowser(helper.DefaultReviewRoomURL)
 			},
-			OnOpenPanel: func() {
-				_ = helper.OpenBrowser(panelURL)
+			OnOpenWorkspace: func() {
+				_ = helper.OpenBrowser(helper.DefaultWorkspaceURL)
 			},
 			OnQuit: cancel,
 		})

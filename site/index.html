@@ -553,7 +553,7 @@
         <h2 id="local-helper-dialog-title" data-i18n="helper_dialog_title">Local Disk Helper</h2>
         <button id="local-helper-close" type="button" class="quiet icon-only" aria-label="Close" title="Close">×</button>
       </div>
-      <p class="helper-intro" data-i18n="helper_dialog_intro">Runs quietly on your own computer to help the browser read and write local disks safely—not an account login, and no need to share with teammates. Browser mode still works without it.</p>
+      <p class="helper-intro" data-i18n="helper_dialog_intro">Runs silently in the system tray to prevent Windows write-lock errors and watch recording subfolders. Connects automatically without any pairing code.</p>
       <div class="helper-status-row">
         <span id="local-helper-state-badge" class="helper-state-badge" data-state="disconnected" role="status" aria-live="polite"></span>
         <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer" data-i18n="helper_download_link">Download Windows Helper</a>
@@ -574,32 +574,18 @@
           <span id="local-helper-cap-watch" class="helper-cap-tag"></span>
         </li>
       </ul>
-      <div class="room-upload-fields">
-        <label class="room-upload-field">
-          <span data-i18n="helper_token_label">Local Pairing Code</span>
-          <input id="local-helper-token" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="helper_token_placeholder" placeholder="Start the helper on this computer, then paste the pairing code">
-          <small class="helper-field-hint" data-i18n="helper_token_hint">Used only on this computer so other sites cannot connect—separate from review room keys or passwords.</small>
-        </label>
-        <details id="local-helper-advanced" class="helper-advanced">
-          <summary data-i18n="helper_advanced_summary">Advanced (custom local port)</summary>
-          <label class="room-upload-field">
-            <span data-i18n="helper_addr_label">Local Address</span>
-            <input id="local-helper-addr" type="text" value="127.0.0.1:18794" autocomplete="off" spellcheck="false" required>
-          </label>
-        </details>
-      </div>
       <p id="local-helper-feedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
       <details id="local-helper-lna-guide" class="helper-lna-guide">
         <summary data-i18n="helper_lna_summary">First-time browser local permission prompt?</summary>
         <ol class="helper-lna-steps">
-          <li data-i18n="helper_lna_step1">Double-click the helper on this computer (keep the console window open), then click “Connect Local Helper” below.</li>
+          <li data-i18n="helper_lna_step1">Double-click the helper on this computer (it stays silently in the system tray), then click “Auto-Connect” below.</li>
           <li data-i18n="helper_lna_step2">When Chrome or Edge asks to allow access to other apps and services on this device, click Allow once.</li>
           <li data-i18n="helper_lna_step3">If previously blocked, click the site settings icon in the address bar, set Local network access to Allow, and retry.</li>
         </ol>
       </details>
       <div class="room-upload-dialog-actions">
         <button id="local-helper-disconnect" type="button" class="quiet" hidden data-i18n="helper_action_disconnect">Disconnect</button>
-        <button id="local-helper-connect" type="submit" class="primary" data-i18n="helper_action_connect">Connect Local Helper</button>
+        <button id="local-helper-connect" type="submit" class="primary" data-i18n="helper_action_connect">Auto-Connect</button>
       </div>
     </form>
   </dialog>

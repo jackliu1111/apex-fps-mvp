@@ -2,10 +2,9 @@ package helper
 
 // TrayOptions defines callbacks invoked from the native system tray menu.
 type TrayOptions struct {
-	Tooltip     string
-	Token       string
-	OnOpenHome  func()
-	OnOpenRoom  func()
-	OnOpenPanel func()
-	OnQuit      func()
+	Tooltip         string
+	OnPickCacheDir  func() (string, error)
+	OnOpenRoom      func()
+	OnOpenWorkspace func()
+	OnQuit          func()
 }

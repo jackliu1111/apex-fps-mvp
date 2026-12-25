@@ -598,3 +598,53 @@ test('cross-tab pairing reuses shared storage passively and syncs already-open t
   tabC.disconnect();
   assert.equal(sharedStorage.getItem('apex-local-cut.local-helper.v1'), null);
 });
+
+test('autoConnect pairs automatically via POST /local-api/pair/auto without manual token entry', async () => {
+  const server = http.createServer((req, res) => {
+    res.setHeader('Content-Type', 'application/json');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    if (req.method === 'POST' && req.url === '/local-api/pair/auto') {
+      if (req.headers['x-apex-helper-pair'] !== '1') {
+        res.statusCode = 403;
+        return res.end(JSON.stringify({ error: 'pair header required' }));
+      }
+      return res.end(JSON.stringify({
+        ok: true,
+        scheme: 'A',
+        version: '0.2.0',
+        platform: process.platform,
+        authenticated: true,
+        token: 'auto-issued-token-99',
+        capabilities: ['pair-health', 'auto-pair', 'room-auto-cut', 'room-cache'],
+        scopes: { roomAutoCut: { configured: false }, roomCache: { configured: false } },
+      }));
+    }
+    res.statusCode = 404;
+    res.end();
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const { port } = server.address();
+  try {
+    const storage = createMemoryStorage();
+    const client = createLocalHelperClient({
+      storage,
+      locationObj: { protocol: 'http:', hash: '' },
+      historyObj: { replaceState() {} },
+    });
+    assert.equal(client.hasPreviousConnection(), false);
+    const connected = await client.autoConnect({ candidates: [`127.0.0.1:${port}`] });
+    assert.equal(connected.status, 'connected');
+    assert.equal(connected.token, 'auto-issued-token-99');
+    assert.equal(client.hasPreviousConnection(), true);
+
+    // Next session remembers everConnected without issuing any network call on init
+    const nextTab = createLocalHelperClient({
+      storage,
+      locationObj: { protocol: 'http:', hash: '' },
+      historyObj: { replaceState() {} },
+    });
+    assert.equal(nextTab.hasPreviousConnection(), true);
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+  }
+});
