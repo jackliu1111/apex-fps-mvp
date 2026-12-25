@@ -156,7 +156,7 @@ func EncodeFileToken(name string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(name))
 }
 
-// DecodeFileToken decodes and validates a file token.
+// DecodeFileToken decodes and validates a single-segment file token.
 func DecodeFileToken(token string) (string, error) {
 	if token == "" {
 		return "", errInvalidName
@@ -170,6 +170,95 @@ func DecodeFileToken(token string) (string, error) {
 		return "", errInvalidName
 	}
 	return name, nil
+}
+
+// ValidateRelPath validates a forward-slash relative path inside a watch directory,
+// checking every segment for traversal, hidden names, and Windows reserved names.
+func ValidateRelPath(rel string) (string, error) {
+	if rel == "" {
+		return "", errInvalidName
+	}
+	norm := strings.ReplaceAll(rel, `\`, "/")
+	if strings.HasPrefix(norm, "/") || strings.HasSuffix(norm, "/") {
+		return "", errInvalidName
+	}
+	parts := strings.Split(norm, "/")
+	if len(parts) == 0 || len(parts) > 8 {
+		return "", errInvalidName
+	}
+	for _, seg := range parts {
+		if seg == "" || strings.HasPrefix(seg, ".") {
+			return "", errInvalidName
+		}
+		if err := ValidateFileName(seg); err != nil {
+			return "", errInvalidName
+		}
+	}
+	return strings.Join(parts, "/"), nil
+}
+
+// EncodeRelPathToken encodes a validated relative path as a URL-safe token.
+func EncodeRelPathToken(rel string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(rel))
+}
+
+// DecodeRelPathToken decodes and validates a relative-path file token.
+func DecodeRelPathToken(token string) (string, error) {
+	if token == "" {
+		return "", errInvalidName
+	}
+	raw, err := base64.RawURLEncoding.DecodeString(token)
+	if err != nil {
+		return "", errInvalidName
+	}
+	return ValidateRelPath(string(raw))
+}
+
+// ResolveScopedRelFile validates a relative-path token and verifies that no intermediate
+// directory or leaf file is a symlink/junction escaping canonical scopeDir.
+func ResolveScopedRelFile(scopeDir, token string) (string, string, os.FileInfo, error) {
+	if scopeDir == "" {
+		return "", "", nil, errScopeUnset
+	}
+	rel, err := DecodeRelPathToken(token)
+	if err != nil {
+		return "", "", nil, err
+	}
+	parts := strings.Split(rel, "/")
+	leaf := parts[len(parts)-1]
+	if IsInternalTempName(leaf) {
+		return "", "", nil, errInvalidName
+	}
+	canonicalDir, err := ResolveDirectory(scopeDir)
+	if err != nil {
+		return "", "", nil, err
+	}
+	cur := canonicalDir
+	for _, seg := range parts {
+		cur = filepath.Join(cur, seg)
+		linfo, err := os.Lstat(cur)
+		if err != nil {
+			return "", "", nil, err
+		}
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			return "", "", nil, errPathEscape
+		}
+	}
+	resolved, err := filepath.EvalSymlinks(cur)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if !isWithinDir(canonicalDir, resolved) {
+		return "", "", nil, errPathEscape
+	}
+	info, err := os.Stat(resolved)
+	if err != nil {
+		return "", "", nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return "", "", nil, errNotRegular
+	}
+	return resolved, leaf, info, nil
 }
 
 func isWithinDir(root, candidate string) bool {

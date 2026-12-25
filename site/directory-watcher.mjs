@@ -119,35 +119,41 @@ export function createDirectoryWatcher({
             file,
           };
           tracked.set(name, entry);
-          emit();
-          continue;
-        }
+          if (!(handle.readyVerified === true && file.size > 0)) {
+            emit();
+            continue;
+          }
+        } else {
+          const changed = file.size !== entry.size || file.lastModified !== entry.lastModified;
+          if ((entry.state === 'ignored' || entry.state === 'ready') && !changed) continue;
+          entry.size = file.size;
+          entry.lastModified = file.lastModified;
+          entry.file = file;
 
-        const changed = file.size !== entry.size || file.lastModified !== entry.lastModified;
-        if ((entry.state === 'ignored' || entry.state === 'ready') && !changed) continue;
-        entry.size = file.size;
-        entry.lastModified = file.lastModified;
-        entry.file = file;
+          if (changed || file.size === 0) {
+            entry.attempts = 0;
+            entry.state = 'growing';
+            entry.stableCount = 0;
+            entry.stableSince = scanNow;
+            if (!(handle.readyVerified === true && file.size > 0)) {
+              emit();
+              continue;
+            }
+          }
 
-        if (changed || file.size === 0) {
-          entry.attempts = 0;
-          entry.state = 'growing';
-          entry.stableCount = 0;
-          entry.stableSince = scanNow;
-          emit();
-          continue;
-        }
-
-        entry.stableCount++;
-        const stableElapsedMs = Math.max(0, scanNow - (Number.isFinite(entry.stableSince) ? entry.stableSince : scanNow));
-        const stabilizedByPolls = entry.stableCount >= stablePollsRequired;
-        const stabilizedByWallClock = Number.isFinite(stableDurationMs)
-          && stableDurationMs > 0
-          && stableElapsedMs >= stableDurationMs;
-        if (!stabilizedByPolls && !stabilizedByWallClock) {
-          entry.state = 'stabilizing';
-          emit();
-          continue;
+          if (!(handle.readyVerified === true && file.size > 0)) {
+            entry.stableCount++;
+            const stableElapsedMs = Math.max(0, scanNow - (Number.isFinite(entry.stableSince) ? entry.stableSince : scanNow));
+            const stabilizedByPolls = entry.stableCount >= stablePollsRequired;
+            const stabilizedByWallClock = Number.isFinite(stableDurationMs)
+              && stableDurationMs > 0
+              && stableElapsedMs >= stableDurationMs;
+            if (!stabilizedByPolls && !stabilizedByWallClock) {
+              entry.state = 'stabilizing';
+              emit();
+              continue;
+            }
+          }
         }
 
         // Transition to Probing: verify readable container metadata & duration, then double-check size.
