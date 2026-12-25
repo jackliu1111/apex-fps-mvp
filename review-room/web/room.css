@@ -216,3 +216,23 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
   background: rgba(245, 158, 11, 0.16);
   color: #b45309;
 }
+.helper-toggle {gap:6px}
+.helper-dot {width:7px;height:7px;border-radius:50%;background:var(--border);flex:none}
+.helper-toggle[data-helper-state="connected"] .helper-dot {background:var(--green)}
+.helper-toggle[data-helper-state="paired_pending"] .helper-dot {background:var(--accent)}
+.helper-toggle[data-helper-state="auth_required"] .helper-dot,
+.helper-toggle[data-helper-state="error"] .helper-dot {background:var(--warning)}
+#localHelperDialog {max-width:min(480px,94vw)}
+.helper-status-line {margin:12px 0 4px}
+.helper-badge {display:inline-flex;align-items:center;padding:3px 10px;border-radius:999px;border:1px solid var(--line);background:var(--control);color:var(--muted);font-size:12px;font-weight:600}
+.helper-badge[data-state="connected"] {border-color:color-mix(in srgb,var(--green),transparent 70%);background:color-mix(in srgb,var(--green),transparent 90%);color:var(--green)}
+.helper-badge[data-state="paired_pending"] {border-color:color-mix(in srgb,var(--accent),transparent 65%);background:var(--wash);color:var(--accent)}
+.helper-badge[data-state="auth_required"],
+.helper-badge[data-state="error"] {border-color:color-mix(in srgb,var(--warning),transparent 65%);background:color-mix(in srgb,var(--warning),transparent 90%);color:var(--warning)}
+.helper-feedback {margin:10px 0;padding:10px 12px;border-radius:10px;border:1px solid var(--line);background:var(--control);color:var(--text);font-size:13px;line-height:1.5}
+.helper-feedback[data-tone="ok"] {border-color:color-mix(in srgb,var(--green),transparent 70%);background:color-mix(in srgb,var(--green),transparent 92%);color:var(--green)}
+.helper-feedback[data-tone="error"] {border-color:color-mix(in srgb,var(--error),transparent 70%);background:color-mix(in srgb,var(--error),transparent 92%);color:var(--error)}
+.helper-lna-guide {margin:12px 0 16px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;background:var(--control);font-size:13px;color:var(--muted)}
+.helper-lna-guide summary {cursor:pointer;color:var(--text);font-weight:550}
+.helper-lna-guide ol {margin:8px 0 0;padding-left:18px;display:grid;gap:6px}
+.helper-actions {display:flex;justify-content:flex-end;gap:10px;margin-top:16px}

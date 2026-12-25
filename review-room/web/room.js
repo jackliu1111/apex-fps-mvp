@@ -6,6 +6,7 @@ import {mountLaser} from "./laser.mjs";
 import {mountPreview} from "./preview.mjs";
 import {motionEnabled} from "./flow.js";
 import {mountRasterTheme} from "./raster-theme.mjs";
+import {mountRoomLocalHelperUI} from "./local-helper-ui.mjs";
 
 const byId = id => document.getElementById(id);
 const entry = byId("entry"), room = byId("room"), status = byId("status"), notice = byId("notice");
@@ -576,6 +577,8 @@ for (const tab of [byId("createTab"), byId("joinTab")]) {
     }
   };
 }
+
+const roomLocalHelper = mountRoomLocalHelperUI({onNotice: showNotice});
 
 const hashParams = new URLSearchParams(location.hash.replace(/^#/, ""));
 const handoffCode = hashParams.get("handoff") || "";
