@@ -380,6 +380,26 @@
       <button type="submit" id="localHelperConnect" class="primary">连接本地助手</button>
     </div>
   </form>
+  <section id="localHelperCacheSection" class="helper-cache-section" hidden>
+    <h3>复盘缓存目录（脱离 C 盘 OPFS）</h3>
+    <p class="hint">优先选择非 C 盘目录。配置后下载的复盘片段将直写所选磁盘并按本地流播放，退房自动回收，不再占用浏览器 OPFS。</p>
+    <div class="helper-cache-row">
+      <span id="localHelperCacheDir" class="helper-cache-dir">未配置（当前使用浏览器 OPFS）</span>
+      <button type="button" id="localHelperPickCache">选择缓存目录</button>
+    </div>
+    <div class="helper-cache-row">
+      <label class="helper-cache-limit">缓存上限
+        <select id="localHelperCacheLimit" aria-label="复盘缓存容量上限">
+          <option value="2147483648">2 GB</option>
+          <option value="4294967296">4 GB</option>
+          <option value="8589934592" selected>8 GB</option>
+          <option value="17179869184">16 GB</option>
+          <option value="34359738368">32 GB</option>
+        </select>
+      </label>
+      <span id="localHelperCacheStats" class="helper-cache-stats"></span>
+    </div>
+  </section>
 </dialog>
 <dialog id="shortcutDialog" aria-labelledby="keysTitle">
   <div class="dialog-head"><h2 id="keysTitle">快捷键</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>

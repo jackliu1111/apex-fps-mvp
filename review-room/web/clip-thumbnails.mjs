@@ -10,7 +10,9 @@ export function createThumbnails() {
     const [canvas, file] = queue.entries().next().value;
     queue.delete(canvas);
     const video = document.createElement("video");
-    const url = URL.createObjectURL(file.slice(0, file.size, mediaType(file.name)));
+    const isHelperUrl = Boolean(file.__isLocalHelperCache && file.url);
+    if (isHelperUrl) video.crossOrigin = "anonymous";
+    const url = isHelperUrl ? file.url : URL.createObjectURL(file.slice(0, file.size, mediaType(file.name)));
     const timer = setTimeout(release, 8000);
     current = {canvas, release};
 
@@ -20,7 +22,7 @@ export function createThumbnails() {
       video.onloadedmetadata = video.onseeked = video.onerror = null;
       video.removeAttribute("src");
       video.load();
-      URL.revokeObjectURL(url);
+      if (!isHelperUrl) URL.revokeObjectURL(url);
       current = null;
       next();
     }

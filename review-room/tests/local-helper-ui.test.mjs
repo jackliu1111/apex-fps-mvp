@@ -38,3 +38,23 @@ test('auto-cut wires localHelper, sanitized failure reasons, and serializable ha
   assert.match(clientJs, /createRoomAutoCutDirectoryHandle/);
   assert.match(clientJs, /readFileFromDescriptor/);
 });
+
+test('room-cache wires disk cache UI, Range playback, worker backend, and cloud restore', () => {
+  const roomHtml = fs.readFileSync(path.join(root, 'review-room/web/index.html'), 'utf8');
+  assert.match(roomHtml, /id="localHelperCacheSection"/);
+  assert.match(roomHtml, /id="localHelperPickCache"/);
+  assert.match(roomHtml, /id="localHelperCacheLimit"/);
+
+  const workerJs = fs.readFileSync(path.join(root, 'review-room/web/opfs-worker.mjs'), 'utf8');
+  assert.match(workerJs, /openHelperCacheStore/);
+  assert.match(workerJs, /\/local-api\/cache\/clips\/open/);
+
+  const clipsJs = fs.readFileSync(path.join(root, 'review-room/web/clips.mjs'), 'utf8');
+  assert.match(clipsJs, /getRoomCacheConfig/);
+  assert.match(clipsJs, /createCachedClipMedia/);
+  assert.match(clipsJs, /readCachedClipFile/);
+  assert.match(clipsJs, /clearRoomCache/);
+
+  const filmstripJs = fs.readFileSync(path.join(root, 'review-room/web/filmstrip.mjs'), 'utf8');
+  assert.match(filmstripJs, /local-api\\\/cache\\\//);
+});

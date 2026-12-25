@@ -17,9 +17,13 @@ var (
 	errPathEscape      = errors.New("path escapes configured directory")
 	errNotRegular      = errors.New("not a regular file")
 	errLocked          = errors.New("file is locked by another process")
-	errWriteNotFound   = errors.New("write session not found")
-	errWriteClosed     = errors.New("write session already closed")
-	errPickerCancelled = errors.New("directory picker cancelled")
+	errWriteNotFound    = errors.New("write session not found")
+	errWriteClosed      = errors.New("write session already closed")
+	errPickerCancelled  = errors.New("directory picker cancelled")
+	errInvalidCacheID   = errors.New("invalid room or clip identifier")
+	errInvalidChunk     = errors.New("invalid cache chunk index or payload size")
+	errCacheQuota       = errors.New("room cache capacity exceeded")
+	errCacheNotComplete = errors.New("cached clip is not yet complete")
 )
 
 type apiError struct {
@@ -57,6 +61,14 @@ func mapError(err error) (int, string, string) {
 		return http.StatusNotFound, "write_not_found", "write session not found"
 	case errors.Is(err, errWriteClosed):
 		return http.StatusConflict, "write_closed", "write session is already closed"
+	case errors.Is(err, errInvalidCacheID):
+		return http.StatusBadRequest, "invalid_cache_id", "invalid room or clip identifier"
+	case errors.Is(err, errInvalidChunk):
+		return http.StatusBadRequest, "invalid_chunk", "invalid cache chunk index or size"
+	case errors.Is(err, errCacheQuota):
+		return http.StatusInsufficientStorage, "cache_quota_exceeded", "room cache capacity limit exceeded"
+	case errors.Is(err, errCacheNotComplete):
+		return http.StatusConflict, "cache_not_complete", "cached clip is not yet complete"
 	case errors.Is(err, errLocked), isLockErrno(err):
 		return http.StatusLocked, "file_locked", "target file is currently locked by another process"
 	case errors.Is(err, os.ErrPermission), isAccessDeniedErrno(err):

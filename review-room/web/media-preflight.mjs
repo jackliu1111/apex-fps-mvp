@@ -158,7 +158,9 @@ export async function inspectVideo(file) {
 
   const player = document.createElement("video");
   player.preload = "auto";
-  const url = URL.createObjectURL(file.slice(0, file.size, type));
+  const isHelperUrl = Boolean(file.__isLocalHelperCache && file.url);
+  if (isHelperUrl) player.crossOrigin = "anonymous";
+  const url = isHelperUrl ? file.url : URL.createObjectURL(file.slice(0, file.size, type));
   try {
     const metadata = await new Promise((resolve, reject) => {
       const timer = setTimeout(() => reject(new Error("读取视频信息超时")), 12000);
@@ -185,6 +187,6 @@ export async function inspectVideo(file) {
     player.onloadeddata = player.onerror = null;
     player.removeAttribute("src");
     player.load();
-    URL.revokeObjectURL(url);
+    if (!isHelperUrl) URL.revokeObjectURL(url);
   }
 }

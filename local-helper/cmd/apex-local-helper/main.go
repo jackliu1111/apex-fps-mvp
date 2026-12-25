@@ -25,18 +25,27 @@ func main() {
 	exportDir := flag.String("export-dir", "", "Optional preconfigured export output directory")
 	watchDir := flag.String("watch-dir", "", "Optional preconfigured read-only watch directory")
 	roomAutoCutDir := flag.String("room-auto-cut-dir", "", "Optional preconfigured room auto-cut root directory")
+	roomCacheDir := flag.String("room-cache-dir", "", "Optional preconfigured review-room media cache directory")
+	roomCacheMaxMB := flag.Int64("room-cache-max-mb", 0, "Optional review-room media cache capacity limit in MiB (default 8192)")
 	openTarget := flag.String("open", "none", "Optional page to launch with pairing fragment: none, workspace, room, or an allowlisted URL")
 	printJSON := flag.Bool("print-json", false, "Emit a single JSON startup summary line to stdout")
 	flag.Parse()
 
+	var cacheMaxBytes int64
+	if *roomCacheMaxMB > 0 {
+		cacheMaxBytes = *roomCacheMaxMB * 1024 * 1024
+	}
+
 	srv, err := helper.NewServer(helper.Config{
-		Addr:           *addr,
-		StrictAddr:     *strictAddr,
-		Token:          *token,
-		ConfigPath:     *configPath,
-		ExportDir:      *exportDir,
-		WatchDir:       *watchDir,
-		RoomAutoCutDir: *roomAutoCutDir,
+		Addr:              *addr,
+		StrictAddr:        *strictAddr,
+		Token:             *token,
+		ConfigPath:        *configPath,
+		ExportDir:         *exportDir,
+		WatchDir:          *watchDir,
+		RoomAutoCutDir:    *roomAutoCutDir,
+		RoomCacheDir:      *roomCacheDir,
+		RoomCacheMaxBytes: cacheMaxBytes,
 	})
 	if err != nil {
 		log.Fatalf("init local helper: %v", err)

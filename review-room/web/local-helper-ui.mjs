@@ -16,6 +16,63 @@ export function mountRoomLocalHelperUI({client = createLocalHelperClient(), onNo
   const badge = byId("localHelperBadge");
   const feedback = byId("localHelperFeedback");
   const lnaGuide = byId("localHelperLnaGuide");
+  const cacheSection = byId("localHelperCacheSection");
+  const cacheDirText = byId("localHelperCacheDir");
+  const pickCacheBtn = byId("localHelperPickCache");
+  const cacheLimitSelect = byId("localHelperCacheLimit");
+  const cacheStatsText = byId("localHelperCacheStats");
+  let lastStats = null;
+
+  function formatSize(bytes) {
+    const n = Number(bytes) || 0;
+    if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`;
+    if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`;
+    if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
+    return `${n} B`;
+  }
+
+  async function refreshCacheStats() {
+    if (!client.isConnected() || !client.getState().capabilities.includes("room-cache")) {
+      lastStats = null;
+      return;
+    }
+    try {
+      lastStats = await client.getRoomCacheStats();
+      renderCache(client.getState());
+    } catch {
+      // Ignore transient errors while dialog is closed.
+    }
+  }
+
+  function renderCache(state) {
+    if (!cacheSection) return;
+    const supported = state.status === "connected" && state.capabilities.includes("room-cache");
+    cacheSection.hidden = !supported;
+    if (!supported) return;
+    const scope = state.scopes?.roomCache;
+    if (cacheDirText) {
+      cacheDirText.textContent = scope?.configured
+        ? `当前缓存目录：${scope.name}（已启用本地磁盘缓存）`
+        : "未配置（当前使用浏览器 OPFS）";
+    }
+    if (pickCacheBtn) {
+      pickCacheBtn.textContent = scope?.configured ? "更换缓存目录" : "选择缓存目录";
+    }
+    if (cacheLimitSelect && lastStats?.maxBytes) {
+      const valueStr = String(lastStats.maxBytes);
+      if ([...cacheLimitSelect.options].some(opt => opt.value === valueStr)) {
+        cacheLimitSelect.value = valueStr;
+      }
+    }
+    if (cacheStatsText) {
+      if (lastStats?.configured) {
+        const pending = lastStats.pendingDeletes > 0 ? ` · 待回收 ${lastStats.pendingDeletes}` : "";
+        cacheStatsText.textContent = `已用 ${formatSize(lastStats.usedBytes)} / ${formatSize(lastStats.maxBytes)} · ${lastStats.clipCount} 段${pending}`;
+      } else {
+        cacheStatsText.textContent = "";
+      }
+    }
+  }
 
   function errorMessage(state) {
     switch (state.errorCode) {
@@ -95,12 +152,45 @@ export function mountRoomLocalHelperUI({client = createLocalHelperClient(), onNo
     if (disconnectBtn) {
       disconnectBtn.hidden = state.status !== "connected" && !state.token;
     }
+    renderCache(state);
   }
 
   toggleBtn.onclick = () => {
     render();
+    void refreshCacheStats();
     if (!dialog.open) dialog.showModal();
   };
+
+  if (pickCacheBtn) {
+    pickCacheBtn.onclick = async () => {
+      pickCacheBtn.disabled = true;
+      try {
+        const picked = await client.pickDirectory("room-cache");
+        onNotice?.(`已启用本地复盘缓存目录：${picked.name}`);
+        await refreshCacheStats();
+      } catch (error) {
+        if (error?.name !== "AbortError") {
+          onNotice?.(error?.message || "无法设置复盘缓存目录");
+        }
+      } finally {
+        pickCacheBtn.disabled = false;
+      }
+    };
+  }
+
+  if (cacheLimitSelect) {
+    cacheLimitSelect.onchange = async () => {
+      const maxBytes = Number(cacheLimitSelect.value);
+      if (!Number.isFinite(maxBytes) || maxBytes <= 0) return;
+      try {
+        lastStats = await client.setRoomCacheMaxBytes(maxBytes);
+        renderCache(client.getState());
+        onNotice?.(`复盘缓存上限已调整为 ${formatSize(maxBytes)}`);
+      } catch (error) {
+        onNotice?.(error?.message || "无法更新缓存上限");
+      }
+    };
+  }
 
   if (form) {
     form.onsubmit = async event => {
@@ -111,12 +201,14 @@ export function mountRoomLocalHelperUI({client = createLocalHelperClient(), onNo
       });
       if (next.status === "connected") {
         onNotice?.("已连接本地伴生助手");
+        void refreshCacheStats();
       }
     };
   }
 
   if (disconnectBtn) {
     disconnectBtn.onclick = () => {
+      lastStats = null;
       client.disconnect();
       onNotice?.("已断开本地伴生助手，继续使用纯浏览器模式");
     };

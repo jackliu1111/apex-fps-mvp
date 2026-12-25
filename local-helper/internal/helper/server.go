@@ -31,11 +31,14 @@ type Config struct {
 	Version       string
 	ConfigPath    string
 	DisableConfig bool
-	ExportDir      string
-	WatchDir       string
-	RoomAutoCutDir string
-	PickDirFunc    func(ctx context.Context, prompt string) (string, error)
-	ReplaceFunc    func(src, dst string) error
+	ExportDir         string
+	WatchDir          string
+	RoomAutoCutDir    string
+	RoomCacheDir      string
+	RoomCacheMaxBytes int64
+	PickDirFunc       func(ctx context.Context, prompt string) (string, error)
+	ReplaceFunc       func(src, dst string) error
+	RemoveFunc        func(path string) error
 }
 
 // ScopeStatus reports whether a directory scope is configured without exposing raw paths.
@@ -63,6 +66,7 @@ type Server struct {
 	listenAddr string
 	scopes     *ScopeStore
 	writes     *writeManager
+	cache      *RoomCache
 	watchers   map[string]*watchBroker
 	pickDir    func(ctx context.Context, prompt string) (string, error)
 }
@@ -105,8 +109,23 @@ func NewServer(cfg Config) (*Server, error) {
 			return nil, fmt.Errorf("configure room-auto-cut dir: %w", err)
 		}
 	}
+	if cfg.RoomCacheDir != "" {
+		if _, err := scopes.Set(ScopeRoomCache, cfg.RoomCacheDir); err != nil {
+			return nil, fmt.Errorf("configure room-cache dir: %w", err)
+		}
+	}
+	if cfg.RoomCacheMaxBytes > 0 {
+		if _, err := scopes.SetRoomCacheMaxBytes(cfg.RoomCacheMaxBytes); err != nil {
+			return nil, fmt.Errorf("configure room-cache max bytes: %w", err)
+		}
+	}
 	if exportDir, err := scopes.Get(ScopeExport); err == nil {
 		SweepStaleTemps(exportDir)
+	}
+
+	roomCache := newRoomCache(scopes.RoomCacheMaxBytes(), cfg.RemoveFunc, cfg.ReplaceFunc)
+	if cacheDir, err := scopes.Get(ScopeRoomCache); err == nil {
+		_ = roomCache.SetRoot(cacheDir)
 	}
 
 	watchers := map[string]*watchBroker{
@@ -129,6 +148,7 @@ func NewServer(cfg Config) (*Server, error) {
 		listenAddr: cfg.Addr,
 		scopes:     scopes,
 		writes:     newWriteManager(cfg.ReplaceFunc),
+		cache:      roomCache,
 		watchers:   watchers,
 		pickDir:    pickFn,
 	}, nil
@@ -140,6 +160,9 @@ func (s *Server) Close() {
 		b.Close()
 	}
 	s.writes.CloseAll()
+	if s.cache != nil {
+		s.cache.Close()
+	}
 }
 
 // Token returns the active session token.
@@ -189,6 +212,14 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("DELETE /local-api/writes/{id}", s.requireAuth(s.handleAbortWrite))
 	mux.HandleFunc("GET /local-api/files/{token}", s.requireAuth(s.handleReadFile))
 	mux.HandleFunc("DELETE /local-api/files/{token}", s.requireAuth(s.handleDeleteFile))
+	mux.HandleFunc("GET /local-api/cache/stats", s.requireAuth(s.handleCacheStats))
+	mux.HandleFunc("POST /local-api/cache/config", s.requireAuth(s.handleCacheConfig))
+	mux.HandleFunc("POST /local-api/cache/clips/open", s.requireAuth(s.handleCacheOpenClip))
+	mux.HandleFunc("PUT /local-api/cache/rooms/{room}/clips/{clip}/chunks/{index}", s.requireAuth(s.handleCacheWriteChunk))
+	mux.HandleFunc("POST /local-api/cache/rooms/{room}/clips/{clip}/finalize", s.requireAuth(s.handleCacheFinalizeClip))
+	mux.HandleFunc("GET /local-api/cache/rooms/{room}/clips/{clip}", s.requireAuth(s.handleCacheReadClip))
+	mux.HandleFunc("DELETE /local-api/cache/rooms/{room}/clips/{clip}", s.requireAuth(s.handleCacheDeleteClip))
+	mux.HandleFunc("DELETE /local-api/cache/rooms/{room}", s.requireAuth(s.handleCacheDeleteRoom))
 	mux.HandleFunc("/local-api/", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "endpoint not found"})
 	}))
@@ -250,7 +281,7 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) capabilities() []string {
-	return []string{"pair-health", "pick-dir", "export-write", "watch-sse", "range-read", "room-auto-cut"}
+	return []string{"pair-health", "pick-dir", "export-write", "watch-sse", "range-read", "room-auto-cut", "room-cache"}
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -308,6 +339,8 @@ func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
 			prompt = "选择导出输出目录"
 		case ScopeRoomAutoCut:
 			prompt = "选择房间自动剪辑原片目录（仅写入 ApexLocalCut 子目录）"
+		case ScopeRoomCache:
+			prompt = "选择复盘房媒体缓存目录（推荐非 C 盘，可随时清理）"
 		}
 	}
 	selected, err := s.pickDir(r.Context(), prompt)
@@ -318,6 +351,12 @@ func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
 		}
 		writeMappedError(w, err)
 		return
+	}
+	if scope == ScopeRoomCache {
+		if err := s.cache.SetRoot(selected); err != nil {
+			writeMappedError(w, err)
+			return
+		}
 	}
 	resolved, err := s.scopes.Set(scope, selected)
 	if err != nil {
@@ -349,6 +388,12 @@ func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
 		writeJSON(w, http.StatusBadRequest, apiError{OK: false, Code: "invalid_json", Error: "invalid request body"})
 		return
+	}
+	if scope == ScopeRoomCache {
+		if err := s.cache.SetRoot(body.Path); err != nil {
+			writeMappedError(w, err)
+			return
+		}
 	}
 	resolved, err := s.scopes.Set(scope, body.Path)
 	if err != nil {
@@ -710,7 +755,7 @@ func (s *Server) handleReadFile(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
-	f, err := os.Open(fullPath)
+	f, err := openReadShared(fullPath)
 	if err != nil {
 		writeMappedError(w, err)
 		return
@@ -718,6 +763,131 @@ func (s *Server) handleReadFile(w http.ResponseWriter, r *http.Request) {
 	defer f.Close()
 	w.Header().Set("Accept-Ranges", "bytes")
 	http.ServeContent(w, r, name, info.ModTime(), f)
+}
+
+func cacheContentType(name string) string {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".webm":
+		return "video/webm"
+	case ".mkv":
+		return "video/x-matroska"
+	case ".mov":
+		return "video/quicktime"
+	default:
+		return "video/mp4"
+	}
+}
+
+func (s *Server) handleCacheStats(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, s.cache.Stats())
+}
+
+func (s *Server) handleCacheConfig(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		MaxBytes int64 `json:"maxBytes"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{OK: false, Code: "invalid_json", Error: "invalid request body"})
+		return
+	}
+	limit, err := s.scopes.SetRoomCacheMaxBytes(body.MaxBytes)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	stats := s.cache.SetMaxBytes(limit)
+	writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) handleCacheOpenClip(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		RoomID    string `json:"roomId"`
+		ClipID    string `json:"clipId"`
+		Name      string `json:"name"`
+		Size      int64  `json:"size"`
+		ChunkSize int64  `json:"chunkSize"`
+		Chunks    int    `json:"chunks"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
+		writeJSON(w, http.StatusBadRequest, apiError{OK: false, Code: "invalid_json", Error: "invalid request body"})
+		return
+	}
+	res, err := s.cache.Open(body.RoomID, body.ClipID, body.Name, body.Size, body.ChunkSize, body.Chunks)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCacheWriteChunk(w http.ResponseWriter, r *http.Request) {
+	roomID := r.PathValue("room")
+	clipID := r.PathValue("clip")
+	index, err := strconv.Atoi(r.PathValue("index"))
+	if err != nil || index < 0 {
+		writeMappedError(w, errInvalidChunk)
+		return
+	}
+	res, err := s.cache.WriteChunk(roomID, clipID, index, r.Body)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCacheFinalizeClip(w http.ResponseWriter, r *http.Request) {
+	roomID := r.PathValue("room")
+	clipID := r.PathValue("clip")
+	res, err := s.cache.Finalize(roomID, clipID)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, res)
+}
+
+func (s *Server) handleCacheReadClip(w http.ResponseWriter, r *http.Request) {
+	roomID := r.PathValue("room")
+	clipID := r.PathValue("clip")
+	f, meta, release, err := s.cache.OpenForRead(roomID, clipID)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	defer release()
+	w.Header().Set("Accept-Ranges", "bytes")
+	w.Header().Set("Content-Type", cacheContentType(meta.Name))
+	http.ServeContent(w, r, meta.Name, meta.ModTime, f)
+}
+
+func (s *Server) handleCacheDeleteClip(w http.ResponseWriter, r *http.Request) {
+	roomID := r.PathValue("room")
+	clipID := r.PathValue("clip")
+	deferred, inFlight, err := s.cache.DeleteClip(roomID, clipID)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":            true,
+		"deferred":      deferred,
+		"inFlightReads": inFlight,
+	})
+}
+
+func (s *Server) handleCacheDeleteRoom(w http.ResponseWriter, r *http.Request) {
+	roomID := r.PathValue("room")
+	removed, deferred, err := s.cache.DeleteRoom(roomID)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok":       true,
+		"removed":  removed,
+		"deferred": deferred,
+	})
 }
 
 func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
