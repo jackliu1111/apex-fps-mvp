@@ -12,6 +12,7 @@ import (
 
 func TestAllowedOrigin(t *testing.T) {
 	allowed := []string{
+		"https://112.126.89.38",
 		"https://www.fpslocalcut.top",
 		"https://review.fpslocalcut.top",
 		"https://www.fpslocalcut.top:8443",
@@ -199,17 +200,32 @@ func TestListenFallbackWhenPortBusy(t *testing.T) {
 }
 
 func TestPairingURLPreservesFragmentAndRejectsEvilOrigin(t *testing.T) {
-	got, err := PairingURL("https://review.fpslocalcut.top/?room=abc#handoff=xyz", "127.0.0.1:18794", "tok123", nil)
-	if err != nil {
-		t.Fatalf("PairingURL: %v", err)
-	}
-	parsed, err := url.Parse(got)
-	if err != nil {
-		t.Fatalf("parse result: %v", err)
-	}
-	frag, _ := url.ParseQuery(parsed.Fragment)
-	if frag.Get("handoff") != "xyz" || frag.Get("helper_addr") != "127.0.0.1:18794" || frag.Get("helper_token") != "tok123" {
-		t.Fatalf("unexpected fragment: %v", frag)
+	for _, target := range []string{
+		DefaultWorkspaceURL,
+		DefaultReviewRoomURL,
+		AltWorkspaceURL,
+		AltReviewRoomURL,
+		"https://112.126.89.38/?room=abc#handoff=xyz",
+		"https://review.fpslocalcut.top/?room=abc#handoff=xyz",
+	} {
+		got, err := PairingURL(target, "127.0.0.1:18794", "tok123", nil)
+		if err != nil {
+			t.Fatalf("PairingURL(%q): %v", target, err)
+		}
+		if strings.Contains(got, "%25") {
+			t.Fatalf("double-encoded fragment in %q", got)
+		}
+		parsed, err := url.Parse(got)
+		if err != nil {
+			t.Fatalf("parse result for %q: %v", target, err)
+		}
+		frag, _ := url.ParseQuery(parsed.Fragment)
+		if frag.Get("helper_addr") != "127.0.0.1:18794" || frag.Get("helper_token") != "tok123" {
+			t.Fatalf("unexpected fragment for %q: %v", target, frag)
+		}
+		if strings.Contains(target, "handoff=xyz") && frag.Get("handoff") != "xyz" {
+			t.Fatalf("handoff fragment lost for %q: %v", target, frag)
+		}
 	}
 
 	if _, err := PairingURL("https://evil.example/", "127.0.0.1:18794", "tok123", nil); err == nil {

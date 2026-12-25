@@ -27,7 +27,7 @@ func main() {
 	roomAutoCutDir := flag.String("room-auto-cut-dir", "", "Optional preconfigured room auto-cut root directory")
 	roomCacheDir := flag.String("room-cache-dir", "", "Optional preconfigured review-room media cache directory")
 	roomCacheMaxMB := flag.Int64("room-cache-max-mb", 0, "Optional review-room media cache capacity limit in MiB (default 8192)")
-	openTarget := flag.String("open", "none", "Optional page to launch with pairing fragment: none, workspace, room, or an allowlisted URL")
+	openTarget := flag.String("open", "none", "Optional page to launch with pairing fragment: none, workspace, room, alt-workspace, alt-room, or an allowlisted URL")
 	printJSON := flag.Bool("print-json", false, "Emit a single JSON startup summary line to stdout")
 	flag.Parse()
 
@@ -65,23 +65,37 @@ func main() {
 	if err != nil {
 		log.Fatalf("build review room pairing url: %v", err)
 	}
+	altWorkspacePairURL, err := helper.PairingURL(helper.AltWorkspaceURL, actualAddr, srv.Token(), nil)
+	if err != nil {
+		log.Fatalf("build alternate workspace pairing url: %v", err)
+	}
+	altRoomPairURL, err := helper.PairingURL(helper.AltReviewRoomURL, actualAddr, srv.Token(), nil)
+	if err != nil {
+		log.Fatalf("build alternate review room pairing url: %v", err)
+	}
 
 	if *printJSON {
 		_ = json.NewEncoder(os.Stdout).Encode(map[string]any{
-			"ok":           true,
-			"addr":         actualAddr,
-			"token":        srv.Token(),
-			"version":      helper.Version,
-			"workspaceUrl": workspacePairURL,
-			"roomUrl":      roomPairURL,
+			"ok":              true,
+			"addr":            actualAddr,
+			"token":           srv.Token(),
+			"version":         helper.Version,
+			"workspaceUrl":    workspacePairURL,
+			"roomUrl":         roomPairURL,
+			"altWorkspaceUrl": altWorkspacePairURL,
+			"altRoomUrl":      altRoomPairURL,
 		})
 	} else {
 		fmt.Printf("Apex Local Helper v%s (Scheme %s)\n", helper.Version, helper.Scheme)
-		fmt.Printf("Listening:     http://%s\n", actualAddr)
-		fmt.Printf("Session Token: %s\n", srv.Token())
-		fmt.Printf("Workspace URL: %s\n", workspacePairURL)
-		fmt.Printf("Review Room:   %s\n", roomPairURL)
-		fmt.Println("Press Ctrl+C to stop.")
+		fmt.Printf("Listening:        http://%s\n", actualAddr)
+		fmt.Printf("Session Token:    %s\n", srv.Token())
+		fmt.Println("\n[Primary Node (Default)]")
+		fmt.Printf("Workspace URL:    %s\n", workspacePairURL)
+		fmt.Printf("Review Room URL:  %s\n", roomPairURL)
+		fmt.Println("\n[Domain Node]")
+		fmt.Printf("Workspace URL:    %s\n", altWorkspacePairURL)
+		fmt.Printf("Review Room URL:  %s\n", altRoomPairURL)
+		fmt.Println("\nKeep this window open while using the browser. Press Ctrl+C to stop.")
 	}
 
 	if target := strings.TrimSpace(*openTarget); target != "" && !strings.EqualFold(target, "none") {
@@ -91,6 +105,10 @@ func main() {
 			launchURL = workspacePairURL
 		case "room":
 			launchURL = roomPairURL
+		case "alt-workspace", "domain-workspace":
+			launchURL = altWorkspacePairURL
+		case "alt-room", "domain-room":
+			launchURL = altRoomPairURL
 		default:
 			launchURL, err = helper.PairingURL(target, actualAddr, srv.Token(), nil)
 			if err != nil {
