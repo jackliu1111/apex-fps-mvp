@@ -10,7 +10,7 @@ test('review-room embeds shared local-helper-client.mjs and mounts before handof
   const cutAssets = fs.readFileSync(path.join(root, 'site/cut_assets.go'), 'utf8');
   assert.match(cutAssets, /local-helper-client\.mjs/);
 
-  const roomUI = fs.readFileSync(path.join(root, 'review-room/web/local-helper-ui.mjs'), 'utf8');
+  const roomUI = fs.readFileSync(path.join(root, 'review-room/web/room-local-helper-ui.mjs'), 'utf8');
   assert.match(roomUI, /from "\/cut\/local-helper-client\.mjs"/);
 
   const roomHtml = fs.readFileSync(path.join(root, 'review-room/web/index.html'), 'utf8');
@@ -76,4 +76,11 @@ test('helper UX separates local disk helper from room login and links auto-cut c
   assert.match(siteHtml, /id="local-helper-cap-export"/);
   assert.match(siteHtml, /id="local-helper-cap-watch"/);
   assert.match(siteHtml, /class="helper-download-link"/);
+});
+
+test('review-room/web top-level filenames do not collide with site/ on single-origin deployments', () => {
+  const siteEntries = new Set(fs.readdirSync(path.join(root, 'site')));
+  const roomEntries = fs.readdirSync(path.join(root, 'review-room/web'));
+  const collisions = roomEntries.filter((name) => name !== 'index.html' && siteEntries.has(name));
+  assert.deepEqual(collisions, [], `single-origin filename collisions: ${collisions.join(', ')}`);
 });

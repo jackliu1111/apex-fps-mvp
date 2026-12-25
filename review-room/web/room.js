@@ -6,7 +6,7 @@ import {mountLaser} from "./laser.mjs";
 import {mountPreview} from "./preview.mjs";
 import {motionEnabled} from "./flow.js";
 import {mountRasterTheme} from "./raster-theme.mjs";
-import {mountRoomLocalHelperUI} from "./local-helper-ui.mjs";
+import {mountRoomLocalHelperUI} from "./room-local-helper-ui.mjs";
 
 const byId = id => document.getElementById(id);
 const entry = byId("entry"), room = byId("room"), status = byId("status"), notice = byId("notice");
