@@ -86,16 +86,22 @@ func main() {
 			"altRoomUrl":      altRoomPairURL,
 		})
 	} else {
-		fmt.Printf("Apex Local Helper v%s (Scheme %s)\n", helper.Version, helper.Scheme)
-		fmt.Printf("Listening:        http://%s\n", actualAddr)
-		fmt.Printf("Session Token:    %s\n", srv.Token())
-		fmt.Println("\n[Primary Node (Default)]")
-		fmt.Printf("Workspace URL:    %s\n", workspacePairURL)
-		fmt.Printf("Review Room URL:  %s\n", roomPairURL)
-		fmt.Println("\n[Domain Node]")
-		fmt.Printf("Workspace URL:    %s\n", altWorkspacePairURL)
-		fmt.Printf("Review Room URL:  %s\n", altRoomPairURL)
-		fmt.Println("\nKeep this window open while using the browser. Press Ctrl+C to stop.")
+		fmt.Printf("Apex Local Disk Helper v%s (Scheme %s)\n", helper.Version, helper.Scheme)
+		fmt.Println("本机磁盘助手已启动（保持此窗口在后台运行，不会自动创建房间）")
+		fmt.Println()
+		fmt.Println("本机配对码 (Pairing Code):")
+		fmt.Printf("  %s\n", srv.Token())
+		fmt.Println()
+		fmt.Println("如何使用:")
+		fmt.Println("  1. 房主建房 / 自己本地选片: 打开下方快捷链接，进页后点右上角「本机助手 -> 连接本机助手」。")
+		fmt.Println("  2. 队友加入别人的房间: 直接点队友发给你的房间邀请链接，进页后点右上角「本机助手」粘贴上方配对码即可。")
+		fmt.Println("\n[高速节点 · 默认 / Primary Node]")
+		fmt.Printf("  本地选片:  %s\n", workspacePairURL)
+		fmt.Printf("  复盘大厅:  %s\n", roomPairURL)
+		fmt.Println("\n[域名节点 / Domain Node]")
+		fmt.Printf("  本地选片:  %s\n", altWorkspacePairURL)
+		fmt.Printf("  复盘大厅:  %s\n", altRoomPairURL)
+		fmt.Printf("\n本机端口: http://%s  |  关闭本窗口即停止助手 (Ctrl+C)\n", actualAddr)
 	}
 
 	if target := strings.TrimSpace(*openTarget); target != "" && !strings.EqualFold(target, "none") {

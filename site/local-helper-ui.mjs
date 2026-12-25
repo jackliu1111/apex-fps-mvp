@@ -15,11 +15,21 @@ export function mountLocalHelperUI({
   const form = document.getElementById('local-helper-form');
   const addrInput = document.getElementById('local-helper-addr');
   const tokenInput = document.getElementById('local-helper-token');
+  const advancedDetails = document.getElementById('local-helper-advanced');
   const connectBtn = document.getElementById('local-helper-connect');
   const disconnectBtn = document.getElementById('local-helper-disconnect');
   const stateBadge = document.getElementById('local-helper-state-badge');
   const feedback = document.getElementById('local-helper-feedback');
   const lnaGuide = document.getElementById('local-helper-lna-guide');
+  const capExport = document.getElementById('local-helper-cap-export');
+  const capWatch = document.getElementById('local-helper-cap-watch');
+
+  function setCap(el, text, active) {
+    if (!el) return;
+    el.textContent = text;
+    const row = el.closest('.helper-cap-item');
+    if (row) row.dataset.active = active ? 'true' : 'false';
+  }
 
   function formatError(state) {
     switch (state.errorCode) {
@@ -58,18 +68,44 @@ export function mountLocalHelperUI({
     if (tokenInput && document.activeElement !== tokenInput) {
       tokenInput.value = state.token || '';
     }
+    if (advancedDetails) {
+      const nonDefaultAddr = Boolean(state.addr && state.addr !== '127.0.0.1:18794');
+      if (nonDefaultAddr || state.errorCode === 'invalid_origin' || state.errorCode === 'unreachable') {
+        advancedDetails.open = true;
+      }
+    }
+
+    const connected = state.status === 'connected';
+    const exportScope = state.scopes?.export;
+    const watchScope = state.scopes?.watch;
+    setCap(
+      capExport,
+      connected
+        ? (exportScope?.configured ? t('helper_cap_active_dir', { name: exportScope.name }) : t('helper_cap_active'))
+        : t('helper_cap_browser'),
+      connected,
+    );
+    setCap(
+      capWatch,
+      connected
+        ? (watchScope?.configured ? t('helper_cap_active_dir', { name: watchScope.name }) : t('helper_cap_ready'))
+        : t('helper_cap_foreground'),
+      connected,
+    );
 
     if (stateBadge) {
       stateBadge.dataset.state = state.status;
       if (state.status === 'connected') {
         stateBadge.textContent = t('helper_status_connected', {
-          version: state.version || '0.1',
+          version: state.version || '0.2',
           platform: state.platform || 'local',
         });
       } else if (state.status === 'connecting') {
         stateBadge.textContent = t('helper_status_connecting');
       } else if (state.status === 'paired_pending') {
-        stateBadge.textContent = t('helper_status_paired_pending');
+        stateBadge.textContent = state.fromFragment
+          ? t('helper_status_paired_pending')
+          : t('helper_status_remembered');
       } else if (state.status === 'auth_required') {
         stateBadge.textContent = t('helper_status_auth_required');
       } else if (state.status === 'error') {
@@ -83,7 +119,7 @@ export function mountLocalHelperUI({
       const msg = state.status === 'connected'
         ? t('helper_connected_note')
         : state.status === 'paired_pending'
-          ? t('helper_paired_pending_note')
+          ? (state.fromFragment ? t('helper_paired_pending_note') : t('helper_remembered_note'))
           : formatError(state);
       feedback.textContent = msg;
       feedback.hidden = !msg;
@@ -113,6 +149,7 @@ export function mountLocalHelperUI({
   }
 
   toggleBtn.addEventListener('click', () => {
+    client.syncStoredPairing?.();
     render();
     if (!dialog.open) dialog.showModal();
   });

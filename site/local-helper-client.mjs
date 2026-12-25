@@ -1,7 +1,27 @@
 export const DEFAULT_HELPER_ADDR = '127.0.0.1:18794';
 export const DEFAULT_STORAGE_KEY = 'apex-local-cut.local-helper.v1';
+export const HELPER_RELEASES_URL = 'https://github.com/jackliu1111/apex-fps-mvp/releases';
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
+
+function getDefaultStorage() {
+  try {
+    if (globalThis.localStorage) return globalThis.localStorage;
+  } catch {}
+  try {
+    if (globalThis.sessionStorage) return globalThis.sessionStorage;
+  } catch {}
+  return null;
+}
+
+function getLegacySessionStorage(primary) {
+  try {
+    if (globalThis.sessionStorage && globalThis.sessionStorage !== primary) {
+      return globalThis.sessionStorage;
+    }
+  } catch {}
+  return null;
+}
 
 /**
  * Normalize a user-provided loopback address or origin into `http://<host>:<port>`.
@@ -105,7 +125,7 @@ function writeStoredPairing(storage, storageKey, value) {
  * `connect()` is invoked from an explicit user gesture.
  */
 export function createLocalHelperClient({
-  storage = globalThis.sessionStorage,
+  storage = getDefaultStorage(),
   storageKey = DEFAULT_STORAGE_KEY,
   fetchImpl = globalThis.fetch?.bind(globalThis),
   locationObj = globalThis.location,
@@ -113,9 +133,17 @@ export function createLocalHelperClient({
   timeoutMs = 3500,
 } = {}) {
   const listeners = new Set();
-  const stored = readStoredPairing(storage, storageKey);
+  const legacyStorage = storage === getDefaultStorage() ? getLegacySessionStorage(storage) : null;
+  let stored = readStoredPairing(storage, storageKey);
+  if (!stored && legacyStorage) {
+    stored = readStoredPairing(legacyStorage, storageKey);
+    if (stored) {
+      writeStoredPairing(storage, storageKey, stored);
+      writeStoredPairing(legacyStorage, storageKey, null);
+    }
+  }
   let state = {
-    status: 'disconnected', // 'disconnected' | 'paired_pending' | 'connecting' | 'connected' | 'auth_required' | 'error'
+    status: stored?.token ? 'paired_pending' : 'disconnected', // 'disconnected' | 'paired_pending' | 'connecting' | 'connected' | 'auth_required' | 'error'
     origin: stored?.origin || `http://${DEFAULT_HELPER_ADDR}`,
     addr: stored?.addr || DEFAULT_HELPER_ADDR,
     token: stored?.token || '',
@@ -281,8 +309,28 @@ export function createLocalHelperClient({
     }
   }
 
+  function syncStoredPairing() {
+    if (state.status === 'connected' || state.status === 'connecting') return false;
+    const next = readStoredPairing(storage, storageKey);
+    if (!next?.token) return false;
+    if (next.origin === state.origin && next.token === state.token && state.status === 'paired_pending') {
+      return false;
+    }
+    setState({
+      status: 'paired_pending',
+      origin: next.origin,
+      addr: next.addr,
+      token: next.token,
+      errorCode: '',
+      errorDetail: '',
+      fromFragment: false,
+    });
+    return true;
+  }
+
   function disconnect() {
     writeStoredPairing(storage, storageKey, null);
+    if (legacyStorage) writeStoredPairing(legacyStorage, storageKey, null);
     setState({
       status: 'disconnected',
       token: '',
@@ -1078,6 +1126,7 @@ export function createLocalHelperClient({
     subscribe,
     connect,
     disconnect,
+    syncStoredPairing,
     consumeLocationFragment,
     pickDirectory,
     listFiles,
