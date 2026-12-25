@@ -24,3 +24,17 @@ test('review-room embeds shared local-helper-client.mjs and mounts before handof
   assert.ok(mountIdx > 0 && handoffIdx > 0, 'both mountRoomLocalHelperUI and handoff parsing must exist');
   assert.ok(mountIdx < handoffIdx, 'local helper fragment extraction must run before handoff hash cleanup');
 });
+
+test('auto-cut wires localHelper, sanitized failure reasons, and serializable handle descriptors', async () => {
+  const autoCutJs = fs.readFileSync(path.join(root, 'review-room/web/auto-cut.mjs'), 'utf8');
+  assert.match(autoCutJs, /localHelper\.pickDirectory\("room-auto-cut"\)/);
+  assert.match(autoCutJs, /task\.reason/);
+
+  const clipsJs = fs.readFileSync(path.join(root, 'review-room/web/clips.mjs'), 'utf8');
+  assert.match(clipsJs, /toSerializableDescriptor/);
+  assert.match(clipsJs, /readFileFromDescriptor/);
+
+  const clientJs = fs.readFileSync(path.join(root, 'site/local-helper-client.mjs'), 'utf8');
+  assert.match(clientJs, /createRoomAutoCutDirectoryHandle/);
+  assert.match(clientJs, /readFileFromDescriptor/);
+});

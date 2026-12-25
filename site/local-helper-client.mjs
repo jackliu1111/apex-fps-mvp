@@ -605,6 +605,284 @@ export function createLocalHelperClient({
     };
   }
 
+  function createRoomAutoCutDirectoryHandle() {
+    const scope = 'room-auto-cut';
+    const committedTokens = new Map();
+
+    function makeOutputFileHandle(relPath, fileName, initialMeta = null) {
+      let meta = initialMeta;
+      const isMarker = fileName === '.apex-local-cut-v1';
+      return {
+        kind: 'file',
+        name: fileName,
+        relPath,
+        __isLocalHelper: true,
+        toSerializableDescriptor() {
+          const cur = meta || committedTokens.get(relPath);
+          if (!cur?.token) return null;
+          return {
+            kind: 'local-helper',
+            scope,
+            token: cur.token,
+            relPath,
+            name: fileName,
+            size: cur.size,
+            lastModified: cur.modTimeMs,
+          };
+        },
+        async getFile() {
+          if (isMarker) {
+            return new File([''], fileName, { type: 'text/plain', lastModified: Date.now() });
+          }
+          const cur = meta || committedTokens.get(relPath);
+          if (!cur?.token) {
+            throw new DOMException('File not found', 'NotFoundError');
+          }
+          return readFileFromDescriptor({
+            kind: 'local-helper',
+            scope,
+            token: cur.token,
+            name: fileName,
+            lastModified: cur.modTimeMs,
+          });
+        },
+        async createWritable() {
+          if (isMarker) {
+            return { async write() {}, async close() {}, async abort() {} };
+          }
+          if (state.status !== 'connected') {
+            throw makeApiError(409, { code: 'scope_not_configured', error: 'Local helper is not connected.' });
+          }
+          const cr = await fetchImpl(`${state.origin}/local-api/writes`, {
+            method: 'POST',
+            mode: 'cors',
+            cache: 'no-store',
+            headers: authHeaders({ 'Content-Type': 'application/json' }),
+            body: JSON.stringify({ scope, relPath, name: fileName }),
+          });
+          let created = null;
+          try { created = await cr.json(); } catch {}
+          if (!cr.ok || !created?.id) {
+            throw makeApiError(cr.status, created, 'Failed to create room auto-cut write session.');
+          }
+          const writeId = created.id;
+          let closed = false;
+          let cursor = 0;
+          return {
+            async write(chunk) {
+              if (closed) throw new Error('Write session already closed.');
+              let offset = cursor;
+              let payload = chunk;
+              if (chunk && typeof chunk === 'object' && chunk.type === 'write') {
+                offset = chunk.position ?? cursor;
+                payload = chunk.data;
+              }
+              if (typeof payload === 'string') {
+                payload = new TextEncoder().encode(payload);
+              }
+              const wr = await fetchImpl(`${state.origin}/local-api/writes/${encodeURIComponent(writeId)}?offset=${offset}`, {
+                method: 'PUT',
+                mode: 'cors',
+                cache: 'no-store',
+                headers: authHeaders(),
+                body: payload,
+              });
+              let wbody = null;
+              try { wbody = await wr.json(); } catch {}
+              if (!wr.ok || !wbody?.ok) {
+                throw makeApiError(wr.status, wbody, 'Failed to write chunk.');
+              }
+              const len = payload?.byteLength ?? payload?.size ?? 0;
+              cursor = offset + len;
+            },
+            async close() {
+              if (closed) return;
+              closed = true;
+              const cm = await fetchImpl(`${state.origin}/local-api/writes/${encodeURIComponent(writeId)}/commit`, {
+                method: 'POST',
+                mode: 'cors',
+                cache: 'no-store',
+                headers: authHeaders(),
+              });
+              let cbody = null;
+              try { cbody = await cm.json(); } catch {}
+              if (!cm.ok || !cbody?.ok) {
+                throw makeApiError(cm.status, cbody, 'Failed to commit file.');
+              }
+              meta = { token: cbody.token, size: cbody.size, modTimeMs: cbody.modTimeMs };
+              committedTokens.set(relPath, meta);
+            },
+            async abort() {
+              if (closed) return;
+              closed = true;
+              await fetchImpl(`${state.origin}/local-api/writes/${encodeURIComponent(writeId)}`, {
+                method: 'DELETE',
+                mode: 'cors',
+                cache: 'no-store',
+                headers: authHeaders(),
+              }).catch(() => {});
+            },
+          };
+        },
+      };
+    }
+
+    async function checkOutputExists(relPath) {
+      const res = await fetchImpl(
+        `${state.origin}/local-api/room-auto-cut/exists?path=${encodeURIComponent(relPath)}`,
+        {
+          method: 'GET',
+          mode: 'cors',
+          cache: 'no-store',
+          headers: authHeaders(),
+        },
+      );
+      let body = null;
+      try { body = await res.json(); } catch {}
+      if (!res.ok || !body?.ok) {
+        throw makeApiError(res.status, body, 'Failed to inspect output path.');
+      }
+      return body;
+    }
+
+    function makeOutputSubdir(prefix) {
+      const name = prefix.split('/').pop() || 'ApexLocalCut';
+      return {
+        kind: 'directory',
+        name,
+        __isLocalHelper: true,
+        async getDirectoryHandle(childName, { create = false } = {}) {
+          const childRel = `${prefix}/${childName}`;
+          if (!create) {
+            const info = await checkOutputExists(childRel);
+            if (!info.exists || info.kind !== 'directory') {
+              throw new DOMException('Directory not found', 'NotFoundError');
+            }
+          }
+          return makeOutputSubdir(childRel);
+        },
+        async getFileHandle(fileName, { create = false } = {}) {
+          const fileRel = `${prefix}/${fileName}`;
+          if (fileName === '.apex-local-cut-v1') {
+            return makeOutputFileHandle(fileRel, fileName, null);
+          }
+          if (!create) {
+            const info = await checkOutputExists(fileRel);
+            if (!info.exists || info.kind !== 'file') {
+              throw new DOMException('File not found', 'NotFoundError');
+            }
+            const existingMeta = { token: info.token, size: info.size, modTimeMs: info.modTimeMs };
+            committedTokens.set(fileRel, existingMeta);
+            return makeOutputFileHandle(fileRel, fileName, existingMeta);
+          }
+          return makeOutputFileHandle(fileRel, fileName, null);
+        },
+        async removeEntry(fileName) {
+          const fileRel = `${prefix}/${fileName}`;
+          const entry = committedTokens.get(fileRel);
+          if (!entry?.token) return;
+          committedTokens.delete(fileRel);
+          await fetchImpl(`${state.origin}/local-api/files/${encodeURIComponent(entry.token)}?scope=${scope}`, {
+            method: 'DELETE',
+            mode: 'cors',
+            cache: 'no-store',
+            headers: authHeaders(),
+          }).catch(() => {});
+        },
+      };
+    }
+
+    return {
+      kind: 'directory',
+      __isLocalHelper: true,
+      get name() {
+        return state.scopes?.roomAutoCut?.name || 'Local Helper';
+      },
+      async queryPermission() {
+        return state.status === 'connected' && state.scopes?.roomAutoCut?.configured ? 'granted' : 'prompt';
+      },
+      async requestPermission() {
+        return state.status === 'connected' && state.scopes?.roomAutoCut?.configured ? 'granted' : 'denied';
+      },
+      async getDirectoryHandle(dirName) {
+        if (dirName !== 'ApexLocalCut') {
+          throw new DOMException('Directory not found', 'NotFoundError');
+        }
+        const res = await fetchImpl(`${state.origin}/local-api/room-auto-cut/open`, {
+          method: 'POST',
+          mode: 'cors',
+          cache: 'no-store',
+          headers: authHeaders(),
+        });
+        let body = null;
+        try { body = await res.json(); } catch {}
+        if (!res.ok || !body?.ok) {
+          if (body?.code === 'foreign_output_dir') {
+            throw new Error('已有同名 ApexLocalCut 目录，未写入。请更换录像目录。');
+          }
+          throw makeApiError(res.status, body, 'Failed to initialize ApexLocalCut directory.');
+        }
+        return makeOutputSubdir('ApexLocalCut');
+      },
+      async *entries() {
+        const items = await listFiles(scope);
+        for (const item of items) {
+          if (!item.ready) continue;
+          const key = item.relPath || item.name;
+          const fileObj = makeRangeFile(item, scope);
+          yield [key, {
+            kind: 'file',
+            name: item.name,
+            relPath: key,
+            readyVerified: true,
+            __isLocalHelper: true,
+            async getFile() {
+              return fileObj;
+            },
+          }];
+        }
+      },
+    };
+  }
+
+  async function readFileFromDescriptor(descriptor) {
+    if (!descriptor || descriptor.kind !== 'local-helper' || !descriptor.token) {
+      throw new Error('Invalid local helper file descriptor.');
+    }
+    if (state.status !== 'connected') {
+      throw makeApiError(409, { code: 'scope_not_configured', error: 'Local helper is not connected.' });
+    }
+    const scope = descriptor.scope || 'room-auto-cut';
+    const res = await fetchImpl(
+      `${state.origin}/local-api/files/${encodeURIComponent(descriptor.token)}?scope=${encodeURIComponent(scope)}`,
+      {
+        method: 'GET',
+        mode: 'cors',
+        cache: 'no-store',
+        headers: authHeaders(),
+      },
+    );
+    if (res.status === 404) {
+      throw new DOMException('File not found', 'NotFoundError');
+    }
+    if (!res.ok) {
+      let body = null;
+      try { body = await res.json(); } catch {}
+      throw makeApiError(res.status, body, 'Failed to read file from local helper.');
+    }
+    const blob = await res.blob();
+    const fileName = descriptor.name || 'clip.mp4';
+    const mime = fileName.toLowerCase().endsWith('.webm')
+      ? 'video/webm'
+      : fileName.toLowerCase().endsWith('.json')
+        ? 'application/json'
+        : 'video/mp4';
+    return new File([blob], fileName, {
+      type: mime,
+      lastModified: Number(descriptor.lastModified) || Date.now(),
+    });
+  }
+
   function subscribeWatch(onEvent, { scope = 'watch', EventSourceImpl = globalThis.EventSource } = {}) {
     if (state.status !== 'connected' || typeof EventSourceImpl !== 'function') {
       return () => {};
@@ -646,6 +924,8 @@ export function createLocalHelperClient({
     listFiles,
     createExportDirectoryHandle,
     createWatchDirectoryHandle,
+    createRoomAutoCutDirectoryHandle,
+    readFileFromDescriptor,
     subscribeWatch,
     isConnected: () => state.status === 'connected',
   };

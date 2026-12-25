@@ -165,19 +165,24 @@ func sortFileEntries(m map[string]FileEntry) []FileEntry {
 	return list
 }
 
-// watchBroker coordinates one active dirWatcher for the read-only watch scope
+// watchBroker coordinates one active dirWatcher for a watched scope
 // and fans out snapshot/file events to SSE clients.
 type watchBroker struct {
 	mu      sync.Mutex
+	scope   string
 	dir     string
 	watcher dirWatcher
 	subs    map[chan watchNotification]struct{}
 	closed  bool
 }
 
-func newWatchBroker() *watchBroker {
+func newWatchBroker(scope string) *watchBroker {
+	if scope == "" {
+		scope = ScopeWatch
+	}
 	return &watchBroker{
-		subs: make(map[chan watchNotification]struct{}),
+		scope: scope,
+		subs:  make(map[chan watchNotification]struct{}),
 	}
 }
 
@@ -220,14 +225,14 @@ func (b *watchBroker) SetDir(dir string) {
 
 func (b *watchBroker) snapshotLocked() WatchSnapshot {
 	if b.dir == "" || b.watcher == nil {
-		return WatchSnapshot{Scope: ScopeWatch, Files: []FileEntry{}}
+		return WatchSnapshot{Scope: b.scope, Files: []FileEntry{}}
 	}
 	files := b.watcher.Snapshot()
 	if files == nil {
 		files = []FileEntry{}
 	}
 	return WatchSnapshot{
-		Scope: ScopeWatch,
+		Scope: b.scope,
 		Name:  filepath.Base(b.dir),
 		Files: files,
 	}

@@ -14,13 +14,15 @@ function showActivity({members, cutTasks = []}) {
     const owner = members.find(m => m.id === task.member);
     const stage = active(task) && !owner?.online ? "连接中断" : stages[task.stage];
     const percent = active(task) && task.percent ? " " + task.percent + "%" : "";
-    return "第 " + task.match + " 局 · " + (owner?.name || "已离开") + "　" + stage + percent;
+    const reason = (task.stage === "failed" || task.stage === "retry") && task.reason
+      ? "（" + task.reason + "）" : "";
+    return "第 " + task.match + " 局 · " + (owner?.name || "已离开") + "　" + stage + percent + reason;
   });
   const text = labels.join("\n");
   if (box.textContent !== text) box.textContent = text;
 }
 
-export function mountAutoCut(send, share) {
+export function mountAutoCut(send, share, {localHelper = null} = {}) {
   const reports = new Map();
   const busy = () => Array.from(reports.values()).some(active);
   function warn(event) {
@@ -29,7 +31,7 @@ export function mountAutoCut(send, share) {
   }
   function report(task) {
     const prev = reports.get(task.id);
-    if (prev?.stage === task.stage && prev.percent === task.percent) return;
+    if (prev?.stage === task.stage && prev.percent === task.percent && (prev.reason || "") === (task.reason || "")) return;
     reports.set(task.id, task);
     if (task.stage === "analyzing" && prev?.stage !== "analyzing") started = performance.now();
     if (prev && active(prev) && !active(task)) {
@@ -47,7 +49,7 @@ export function mountAutoCut(send, share) {
   const drop = byId("cutDrop");
   const canDrop = typeof window.DataTransferItem?.prototype.getAsFileSystemHandle === "function";
   const store = createWatchDirStore({dbName: "room-cut-preferences"});
-  let saved, controller, disposed = false;
+  let saved, controller, stopHelperSSE = null, unsubHelper = null, disposed = false;
   const timers = new Map();
   let started, tick, initializing;
   function elapsed() {
@@ -79,16 +81,28 @@ export function mountAutoCut(send, share) {
     refresh();
   }
   function render() {
-    drop.hidden = !!controller || !canDrop;
+    const helperConnected = Boolean(localHelper?.isConnected());
+    const helperRoomName = helperConnected && localHelper.getState().scopes?.roomAutoCut?.configured
+      ? localHelper.getState().scopes.roomAutoCut.name
+      : "";
+    drop.hidden = !!controller || !canDrop || helperConnected;
     end.hidden = !controller;
     pick.hidden = !!controller;
-    resume.hidden = !!controller || !saved;
-    resume.textContent = "开启 · " + (saved?.name || "");
+    pick.disabled = !helperConnected && !window.showDirectoryPicker;
+    const canResume = !controller && (Boolean(saved) || Boolean(helperRoomName));
+    resume.hidden = !canResume;
+    resume.textContent = helperRoomName && (!saved || saved.__isLocalHelper)
+      ? "开启 · " + helperRoomName + "（本地助手）"
+      : "开启 · " + (saved?.name || "");
     refresh();
     open.classList.toggle("watching", !!controller);
   }
   function stop(message = "已停止监听和新增投递，已登记的片段继续传输") {
     for (const task of reports.values()) if (active(task)) report({...task, stage: "stopped"});
+    if (stopHelperSSE) {
+      stopHelperSSE();
+      stopHelperSSE = null;
+    }
     controller?.abort();
     controller = null;
     for (const info of list.querySelectorAll("li span")) {
@@ -119,6 +133,15 @@ export function mountAutoCut(send, share) {
     };
   }
   async function authorize(previous) {
+    if (localHelper?.isConnected()) {
+      if (previous?.__isLocalHelper && localHelper.getState().scopes?.roomAutoCut?.configured) {
+        return localHelper.createRoomAutoCutDirectoryHandle();
+      }
+      if (!previous) {
+        await localHelper.pickDirectory("room-auto-cut");
+        return localHelper.createRoomAutoCutDirectoryHandle();
+      }
+    }
     const mode = "readwrite";
     if (!previous) return window.showDirectoryPicker({mode, id: "room-recordings"});
     if (await previous.requestPermission({mode}) !== "granted") throw Error("未获得读写权限");
@@ -138,12 +161,19 @@ export function mountAutoCut(send, share) {
       status("正在检查已有录像", "检查中");
       list.replaceChildren();
       const {startEngine} = await import("./auto-cut-engine.mjs");
-      await startEngine({root, signal: run.signal, status, job, stop, report,
+      const engine = await startEngine({root, signal: run.signal, status, job, stop, report,
         share: (artifact, details, signal) => share(artifact, {...details, task: reports.get(details.autoCut.taskId)}, signal),
       });
       run.signal.throwIfAborted();
+      if (root.__isLocalHelper && localHelper?.isConnected()) {
+        stopHelperSSE = localHelper.subscribeWatch(({event, data}) => {
+          if (event === "file" && data?.type === "ready") {
+            void engine?.pollNow?.().catch(() => {});
+          }
+        }, {scope: "room-auto-cut"});
+      }
       saved = root;
-      void store.save(root);
+      if (!root.__isLocalHelper) void store.save(root);
     } catch (error) {
       if (controller === run) {
         const cancelled = canDrop ? "未开启。若选择框未出现，请直接拖入录像目录" : "未开启";
@@ -155,11 +185,24 @@ export function mountAutoCut(send, share) {
   status("未开启");
   render();
   void store.load().then(handle => { if (!disposed && !saved) { saved = handle; render(); } });
+  if (localHelper?.subscribe) {
+    unsubHelper = localHelper.subscribe(state => {
+      if (disposed) return;
+      if (state.status !== "connected" && controller && saved?.__isLocalHelper) {
+        stop("本地伴生助手已断开，自动剪辑已停止");
+      }
+      render();
+    });
+  }
   open.onclick = () => {
-    if (!window.showDirectoryPicker) {
+    const helperConnected = Boolean(localHelper?.isConnected());
+    if (!helperConnected && !window.showDirectoryPicker) {
       if (!controller) status(canDrop ? "请拖入录像目录" : "请使用桌面 Chrome 或 Edge，通过 HTTPS 或 localhost 打开");
       pick.disabled = true;
+    } else {
+      pick.disabled = false;
     }
+    render();
     dialog.showModal();
   };
   drop.ondragover = event => {
@@ -187,7 +230,13 @@ export function mountAutoCut(send, share) {
     }
   };
   pick.onclick = () => start(null);
-  resume.onclick = () => start(saved);
+  resume.onclick = () => {
+    if (localHelper?.isConnected() && localHelper.getState().scopes?.roomAutoCut?.configured && (!saved || saved.__isLocalHelper)) {
+      start(localHelper.createRoomAutoCutDirectoryHandle());
+      return;
+    }
+    start(saved);
+  };
   end.onclick = () => stop();
   return {
     sync(snapshot, restart) {
@@ -199,6 +248,8 @@ export function mountAutoCut(send, share) {
     stop,
     dispose() {
       disposed = true;
+      unsubHelper?.();
+      unsubHelper = null;
       stop();
       dialog.close();
       saved = null;

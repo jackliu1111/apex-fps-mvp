@@ -366,7 +366,7 @@ function connect() {
     if (!leaving) status.textContent = "";
     renderMembers(state);
     if (!clips) setQueue(true);
-    clips ??= mountClips({session, memberRows, player: byId("player"), request, send, showNotice, setMode, saveSession});
+    clips ??= mountClips({session, memberRows, player: byId("player"), request, send, showNotice, setMode, saveSession, localHelper: roomLocalHelper.client});
     playback.updateSnapshot(state);
     clips.update(state);
     brush.updateSnapshot(state);

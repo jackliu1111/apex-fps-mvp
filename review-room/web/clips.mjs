@@ -13,7 +13,7 @@ import {chunkRange} from "./transfer.mjs";
 
 const byId = id => document.getElementById(id);
 
-export function mountClips({session, memberRows, player, request, send, showNotice, setMode: changeMode, saveSession}) {
+export function mountClips({session, memberRows, player, request, send, showNotice, setMode: changeMode, saveSession, localHelper = null}) {
   const base = `/api/rooms/${session.room}/clips`;
   const headers = {Authorization: "Bearer " + session.token};
   const localFiles = new Map();
@@ -466,11 +466,18 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       const handle = await loadFileHandle(session.room, id);
       if (handle) {
         try {
-          let perm = await handle.queryPermission?.({mode: "read"});
-          if (perm !== "granted") perm = await handle.requestPermission?.({mode: "read"});
-          if (perm === "granted") {
-            const candidate = await handle.getFile();
-            if (candidate && candidate.size === clip.size) file = candidate;
+          if (handle.kind === "local-helper") {
+            if (localHelper?.isConnected()) {
+              const candidate = await localHelper.readFileFromDescriptor(handle);
+              if (candidate && candidate.size === clip.size) file = candidate;
+            }
+          } else {
+            let perm = await handle.queryPermission?.({mode: "read"});
+            if (perm !== "granted") perm = await handle.requestPermission?.({mode: "read"});
+            if (perm === "granted") {
+              const candidate = await handle.getFile();
+              if (candidate && candidate.size === clip.size) file = candidate;
+            }
           }
         } catch {
           // Handle moved/deleted or permission denied -> fall back to file picker.
@@ -519,7 +526,10 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       body: JSON.stringify({...metadata, ...details, fingerprint, preferDirect: !!session.p2p}),
     });
     check();
-    if (handle) void saveFileHandle(session.room, clip.id, handle);
+    const persistable = typeof handle?.toSerializableDescriptor === "function"
+      ? handle.toSerializableDescriptor()
+      : handle;
+    if (persistable) void saveFileHandle(session.room, clip.id, persistable);
     attachSource(clip.id, file);
     return {clip, warning: warning ? file.name + " · 此视频可能需要软件解码，部分设备播放会卡顿" : ""};
   }
@@ -529,7 +539,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     if (file.size !== artifact.size || file.lastModified !== artifact.lastModified) throw Error("本地成片已更改");
     const {warning} = await registerFile(file, {handle: artifact.fileHandle, signal, details});
     if (warning) showNotice(warning);
-  });
+  }, {localHelper});
 
   // Manual selections share one serial preflight queue.
   async function addFiles(files, isExample = false) {

@@ -1,5 +1,11 @@
 package main
 
+import (
+	"regexp"
+	"strings"
+	"unicode/utf8"
+)
+
 // One report per source recording. Routes, local paths and filenames never
 // enter this channel. The server owns the seat and match number.
 type cutTask struct {
@@ -10,6 +16,31 @@ type cutTask struct {
 	Duration    int64  `json:"durationMs"`
 	Stage       string `json:"stage"`
 	Percent     int    `json:"percent"`
+	Reason      string `json:"reason,omitempty"`
+}
+
+var (
+	winPathPattern  = regexp.MustCompile(`(?i)[a-z]:\\[^\s"'<>|]*|\\\\[^\s"'<>|]+`)
+	unixPathPattern = regexp.MustCompile(`/(?:Users|home|var|tmp|private|mnt|Volumes|opt|etc|root)/[^\s"'<>|]*`)
+)
+
+func sanitizeCutReason(stage, raw string) string {
+	if stage != "failed" && stage != "retry" {
+		return ""
+	}
+	cleaned := strings.TrimSpace(raw)
+	if cleaned == "" {
+		return ""
+	}
+	cleaned = strings.NewReplacer("\r", " ", "\n", " ", "\t", " ").Replace(cleaned)
+	cleaned = winPathPattern.ReplaceAllString(cleaned, "[path]")
+	cleaned = unixPathPattern.ReplaceAllString(cleaned, "[path]")
+	cleaned = strings.Join(strings.Fields(cleaned), " ")
+	if utf8.RuneCountInString(cleaned) > 80 {
+		runes := []rune(cleaned)
+		cleaned = string(runes[:80])
+	}
+	return cleaned
 }
 
 func (r *room) cutTask(member, id string) *cutTask {
@@ -32,11 +63,12 @@ func (r *room) reportCut(m *member, t cutTask) bool {
 	default:
 		return false
 	}
+	t.Reason = sanitizeCutReason(t.Stage, t.Reason)
 	if old := r.cutTask(m.ID, t.ID); old != nil {
-		if old.Stage == t.Stage && old.Percent == t.Percent {
+		if old.Stage == t.Stage && old.Percent == t.Percent && old.Reason == t.Reason {
 			return false
 		}
-		old.Stage, old.Percent = t.Stage, t.Percent
+		old.Stage, old.Percent, old.Reason = t.Stage, t.Percent, t.Reason
 		return true
 	}
 	if len(r.cutTasks) >= maxRoomClips*maxMembers {

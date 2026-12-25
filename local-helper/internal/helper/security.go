@@ -197,6 +197,139 @@ func ValidateRelPath(rel string) (string, error) {
 	return strings.Join(parts, "/"), nil
 }
 
+const (
+	RoomAutoCutOutputDirName = "ApexLocalCut"
+	RoomAutoCutMarkerName    = ".apex-local-cut-v1"
+)
+
+// ValidateRoomAutoCutOutputPath requires a relative path strictly inside ApexLocalCut/
+// with at least 2 path segments (e.g. ApexLocalCut/2026-12-25/match/clip.mp4).
+func ValidateRoomAutoCutOutputPath(rel string) (string, error) {
+	if rel == "" {
+		return "", errInvalidName
+	}
+	norm := strings.ReplaceAll(rel, `\`, "/")
+	if strings.HasPrefix(norm, "/") || strings.HasSuffix(norm, "/") {
+		return "", errInvalidName
+	}
+	parts := strings.Split(norm, "/")
+	if len(parts) < 2 || len(parts) > 8 {
+		return "", errOutsideOutputSubdir
+	}
+	if parts[0] != RoomAutoCutOutputDirName {
+		return "", errOutsideOutputSubdir
+	}
+	for i := 1; i < len(parts); i++ {
+		seg := parts[i]
+		if seg == "" || strings.HasPrefix(seg, ".") {
+			return "", errInvalidName
+		}
+		if err := ValidateFileName(seg); err != nil {
+			return "", errInvalidName
+		}
+	}
+	if IsInternalTempName(parts[len(parts)-1]) {
+		return "", errInvalidName
+	}
+	return strings.Join(parts, "/"), nil
+}
+
+// EnsureRoomAutoCutOutputDir validates the recording root and ensures ApexLocalCut/.apex-local-cut-v1 exists.
+func EnsureRoomAutoCutOutputDir(scopeDir string) (string, error) {
+	canonicalDir, err := ResolveDirectory(scopeDir)
+	if err != nil {
+		return "", err
+	}
+	base := strings.ToLower(filepath.Base(canonicalDir))
+	switch base {
+	case "_recording", "_recording_obs", "apexlocalcut", "highlights":
+		return "", errInvalidDir
+	}
+	outDir := filepath.Join(canonicalDir, RoomAutoCutOutputDirName)
+	markerPath := filepath.Join(outDir, RoomAutoCutMarkerName)
+	if linfo, err := os.Lstat(outDir); err == nil {
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			return "", errPathEscape
+		}
+		if !linfo.IsDir() {
+			return "", errForeignOutputDir
+		}
+		if _, merr := os.Lstat(markerPath); merr != nil {
+			return "", errForeignOutputDir
+		}
+		return outDir, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if err := os.Mkdir(outDir, 0o755); err != nil {
+		return "", err
+	}
+	f, err := os.OpenFile(markerPath, os.O_CREATE|os.O_WRONLY, 0o644)
+	if err != nil {
+		return "", err
+	}
+	_ = f.Close()
+	return outDir, nil
+}
+
+// ValidateTargetRelForWrite validates a nested write target inside scopeDir.
+// For room-auto-cut, writes are strictly restricted inside ApexLocalCut/ and missing
+// subdirectories inside ApexLocalCut/ are created safely without following symlinks.
+func ValidateTargetRelForWrite(scope, scopeDir, rel string) (string, string, error) {
+	if scope == ScopeExport {
+		dst, err := ValidateTargetForWrite(scopeDir, rel)
+		return dst, rel, err
+	}
+	if scope != ScopeRoomAutoCut {
+		return "", "", errScopeReadOnly
+	}
+	cleanRel, err := ValidateRoomAutoCutOutputPath(rel)
+	if err != nil {
+		return "", "", err
+	}
+	canonicalDir, err := ResolveDirectory(scopeDir)
+	if err != nil {
+		return "", "", err
+	}
+	if _, err := EnsureRoomAutoCutOutputDir(canonicalDir); err != nil {
+		return "", "", err
+	}
+	parts := strings.Split(cleanRel, "/")
+	cur := canonicalDir
+	for i := 0; i < len(parts)-1; i++ {
+		cur = filepath.Join(cur, parts[i])
+		if linfo, err := os.Lstat(cur); err == nil {
+			if linfo.Mode()&os.ModeSymlink != 0 {
+				return "", "", errPathEscape
+			}
+			if !linfo.IsDir() {
+				return "", "", errNotRegular
+			}
+		} else if errors.Is(err, os.ErrNotExist) {
+			if err := os.Mkdir(cur, 0o755); err != nil {
+				return "", "", err
+			}
+		} else {
+			return "", "", err
+		}
+	}
+	dst := filepath.Join(cur, parts[len(parts)-1])
+	if !isWithinDir(canonicalDir, dst) {
+		return "", "", errPathEscape
+	}
+	if linfo, err := os.Lstat(dst); err == nil {
+		if linfo.Mode()&os.ModeSymlink != 0 {
+			return "", "", errPathEscape
+		}
+		if linfo.IsDir() {
+			return "", "", errNotRegular
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", "", err
+	}
+	return dst, cleanRel, nil
+}
+
 // EncodeRelPathToken encodes a validated relative path as a URL-safe token.
 func EncodeRelPathToken(rel string) string {
 	return base64.RawURLEncoding.EncodeToString([]byte(rel))

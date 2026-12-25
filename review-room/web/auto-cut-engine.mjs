@@ -5,6 +5,28 @@ import {createDirectoryWatcher} from "/cut/directory-watcher.mjs";
 import {probeRecordingFile} from "/cut/recording-probe.mjs";
 import {clipName, clipProblem, cutMetadata, newRecordingDirectory, openOutput, recordings, saveManifest} from "./auto-cut-files.mjs";
 
+export function sanitizeCutFailureReason(error) {
+  const code = error?.code || "";
+  if (code === "dir_not_writable") return "输出目录不可写";
+  if (code === "file_locked") return "目标文件被其他程序占用";
+  if (code === "foreign_output_dir") return "ApexLocalCut 目录冲突";
+  if (code === "outside_output_subdir") return "输出路径越界";
+  if (code === "scope_not_configured") return "本地助手目录未就绪";
+  if (error?.name === "QuotaExceededError") return "浏览器缓存空间不足";
+  if (error?.name === "NoModificationAllowedError" || error?.name === "InvalidModificationError") {
+    return "写盘被系统或安全软件占用";
+  }
+  const raw = String(error?.message || error || "").trim();
+  if (!raw) return "处理异常";
+  const cleaned = raw
+    .replace(/[a-zA-Z]:\\[^\s"'<>|]*/g, "[路径]")
+    .replace(/\\\\[^\s"'<>|]+/g, "[路径]")
+    .replace(/\/(?:Users|home|var|tmp|private|mnt|Volumes|opt|etc|root)\/[^\s"'<>|]*/g, "[路径]")
+    .replace(/\s+/g, " ")
+    .trim();
+  return cleaned.slice(0, 60) || "处理异常";
+}
+
 export async function startEngine({root, signal, status, job, share, stop, report}) {
   const check = () => signal.throwIfAborted();
   check();
@@ -50,9 +72,12 @@ export async function startEngine({root, signal, status, job, share, stop, repor
       durationMs: Math.round(duration * 1000), time, outputAudioTrackIndex, strategy: "local-cut-v2", clips: []};
     const convert = createBrowserConverter({MB, preferPacketCopy: true, outputName: ({index, clip}) => clipName(file.name, index, clip)});
     const rejected = new Set();
-    let finished = false, failed = 0;
+    let finished = false, failed = 0, lastFailReason = "";
     function publishResult() {
-      if (finished) send(rejected.size ? "retry" : failed ? "failed" : "done", 100);
+      if (finished) {
+        const nextStage = rejected.size ? "retry" : failed ? "failed" : "done";
+        send(nextStage, 100, nextStage === "done" ? "" : lastFailReason);
+      }
     }
     async function exportClip(index, clip) {
       const count = (index + 1) + "/" + candidates.length;
@@ -74,6 +99,7 @@ export async function startEngine({root, signal, status, job, share, stop, repor
       check();
       if (problem) {
         failed++;
+        lastFailReason = sanitizeCutFailureReason(problem);
         return job(result.name)(mode + (result.saved ? " · 已保存 · " : " · ") + problem);
       }
       await verify();
@@ -88,6 +114,7 @@ export async function startEngine({root, signal, status, job, share, stop, repor
           row(mode + " · 已交给复盘清单");
         } catch (error) {
           rejected.add(index);
+          lastFailReason = sanitizeCutFailureReason(error);
           if (!signal.aborted) row(mode + " · 已保存 · " + error.message, submit);
         }
         publishResult();
@@ -102,6 +129,7 @@ export async function startEngine({root, signal, status, job, share, stop, repor
         check();
         await verify();
         failed++;
+        lastFailReason = sanitizeCutFailureReason(error);
         job("片段 " + (index + 1))("处理失败 · " + error.message);
       }
     }
@@ -118,15 +146,24 @@ export async function startEngine({root, signal, status, job, share, stop, repor
     const id = crypto.randomUUID();
     const update = job(item.file.name, id);
     const time = {id, completedAt, start: completedAt - durationMs, source: "live_start"};
-    function send(stage, percent = 0) {
-      if (!signal.aborted) report({id, completedAt, durationMs, stage, percent: Math.min(100, Math.floor(percent / 10) * 10)});
+    function send(stage, percent = 0, reason = "") {
+      if (!signal.aborted) {
+        report({
+          id,
+          completedAt,
+          durationMs,
+          stage,
+          percent: Math.min(100, Math.floor(percent / 10) * 10),
+          ...(reason ? {reason} : {}),
+        });
+      }
     }
     send("queued");
     update("等待分析");
     tail = tail.then(() => process(item, {update, send, time})).catch(error => {
       if (signal.aborted) return;
       for (const record of [...analysis.records]) analysis.remove(record.id);
-      send("failed");
+      send("failed", 0, sanitizeCutFailureReason(error));
       update(error.message);
     });
   }
@@ -146,4 +183,5 @@ export async function startEngine({root, signal, status, job, share, stop, repor
   signal.addEventListener("abort", () => { watcher.stop(); void analysis.dispose(); }, {once: true});
   await watcher.start({name: root.name, entries: () => recordings(root, signal),
     queryPermission: () => root.queryPermission({mode: "readwrite"})});
+  return {pollNow: () => watcher.pollNow()};
 }
