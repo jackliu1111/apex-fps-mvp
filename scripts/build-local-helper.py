@@ -20,8 +20,9 @@ def build(output_dir: Path, platforms: list[str]) -> list[Path]:
         goos, goarch, filename = TARGETS[key]
         dest = output_dir / filename
         env = dict(os.environ, GOOS=goos, GOARCH=goarch, CGO_ENABLED="0", GOTOOLCHAIN="local")
+        ldflags = "-s -w -H=windowsgui" if goos == "windows" else "-s -w"
         subprocess.run(
-            ["go", "build", "-trimpath", "-ldflags=-s -w", "-o", str(dest), "./cmd/apex-local-helper"],
+            ["go", "build", "-trimpath", f"-ldflags={ldflags}", "-o", str(dest), "./cmd/apex-local-helper"],
             cwd=HELPER_DIR,
             env=env,
             check=True,

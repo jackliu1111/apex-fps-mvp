@@ -129,6 +129,8 @@ export function mountRoomLocalHelperUI({client = createLocalHelperClient(), onNo
 
   function render(state = client.getState()) {
     toggleBtn.dataset.helperState = state.status;
+    // Keep topbar clean for casual viewers; surface the pill once a helper pairing is loaded or connected.
+    toggleBtn.hidden = state.status === "disconnected" && !state.token;
     if (toggleText) {
       toggleText.textContent = state.status === "connected"
         ? "本机助手 · 已启用"

@@ -68,6 +68,9 @@ test('helper UX separates local disk helper from room login and links auto-cut c
   assert.match(roomHtml, /id="localHelperCapCache"/);
   assert.match(roomHtml, /id="cutHelperNotice"/);
   assert.match(roomHtml, /id="cutOpenHelper"/);
+  assert.match(roomHtml, /id="cutHelperGate"/);
+  assert.match(roomHtml, /id="cutHelperForm"/);
+  assert.match(roomHtml, /id="localHelperToggle"[^>]*hidden/);
   assert.match(roomHtml, /class="helper-download-link"/);
 
   const siteHtml = fs.readFileSync(path.join(root, 'site/index.html'), 'utf8');

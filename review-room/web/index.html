@@ -40,7 +40,7 @@
     <button id="leave" class="subtle" aria-label="离开房间" title="离开房间"><i data-icon="leave"></i><span>离开</span></button>
   </div>
   <div class="ui-controls" role="group" aria-label="界面与动效设置">
-    <button type="button" id="localHelperToggle" class="subtle helper-toggle" data-helper-state="disconnected" aria-haspopup="dialog" title="本机磁盘助手：帮浏览器防锁写盘、后台监听录像目录与脱离 C 盘缓存（仅自己电脑使用，不装也能纯浏览器使用）"><span class="helper-dot" aria-hidden="true"></span><span id="localHelperToggleText">本机助手</span></button>
+    <button type="button" id="localHelperToggle" class="subtle helper-toggle" data-helper-state="disconnected" aria-haspopup="dialog" hidden title="本机磁盘助手状态与缓存目录设置"><span class="helper-dot" aria-hidden="true"></span><span id="localHelperToggleText">本机助手</span></button>
     <button type="button" id="rasterMotionToggle" class="subtle raster-only" aria-pressed="true" hidden>动效: 开</button>
     <button type="button" id="uiModeToggle" class="subtle" aria-pressed="false" title="切换到新版 RASTER 界面"><span>新版界面</span></button>
   </div>
@@ -331,9 +331,32 @@
   <div class="dialog-head"><h2 id="cutTitle">自动剪辑</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
   <p>选择专用的 Apex 原片目录。开启后，新增或继续写入的录像（含子目录）会在本机分析，战斗片段自动分享给当前房间。队友会看到录像完成时间、时长和剪辑进度。</p>
   <p>兼容的 H.264 + AAC MP4 优先保留原画，可能多保留几帧或提前到上一关键帧。需要重编码时会显示原因。跳过历史录像和 highlights 目录。成片长期保存在所选目录下的 ApexLocalCut，原片保持不变。</p>
+  <section id="cutHelperGate" class="cut-helper-gate" hidden>
+    <h3>Windows 开启自动剪辑需先启用本机磁盘助手</h3>
+    <p class="hint">Windows 浏览器直接写盘容易因文件锁导致剪辑报错或无法上传。只需下载并双击运行一次（无黑框，常驻右下角托盘）。</p>
+    <div class="cut-gate-steps">
+      <div class="cut-gate-step">
+        <span>1. 还没安装？先下载并双击运行</span>
+        <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer">下载 Windows 本机助手</a>
+      </div>
+      <form id="cutHelperForm" class="cut-gate-form">
+        <label>2. 粘贴助手里的本机配对码
+          <div class="cut-gate-input-row">
+            <input id="cutHelperToken" type="text" autocomplete="off" spellcheck="false" placeholder="在托盘右键「复制本机配对码」或从助手控制面板复制">
+            <button type="submit" id="cutHelperConnectBtn" class="primary">连接并继续</button>
+          </div>
+        </label>
+        <p id="cutHelperFeedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
+      </form>
+    </div>
+    <details id="cutBrowserFallback" class="cut-browser-fallback">
+      <summary>不使用助手，仅尝试纯浏览器模式（可能遇到 Windows 写盘报错）</summary>
+      <button type="button" id="cutAllowBrowser" class="subtle">继续使用纯浏览器模式</button>
+    </details>
+  </section>
   <div id="cutHelperNotice" class="cut-helper-notice" data-mode="browser">
-    <span id="cutHelperNoticeText">当前为纯浏览器模式；Windows 若遇到写盘报错或无法上传，建议先启用本机磁盘助手。</span>
-    <button type="button" id="cutOpenHelper" class="subtle">配置本机助手</button>
+    <span id="cutHelperNoticeText">当前为纯浏览器模式。</span>
+    <button type="button" id="cutOpenHelper" class="subtle">管理本机助手</button>
   </div>
   <div class="cut-state"><span id="cutStatus" role="status"></span><strong id="cutTimer" role="timer"></strong></div>
   <div id="cutDrop" hidden>也可以将一个录像目录拖入这里，再点击开启</div>
