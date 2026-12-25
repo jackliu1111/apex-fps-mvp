@@ -212,6 +212,9 @@ func TestPairingURLPreservesFragmentAndRejectsEvilOrigin(t *testing.T) {
 		if err != nil {
 			t.Fatalf("PairingURL(%q): %v", target, err)
 		}
+		if strings.Contains(got, "%25") {
+			t.Fatalf("double-encoded fragment in %q", got)
+		}
 		parsed, err := url.Parse(got)
 		if err != nil {
 			t.Fatalf("parse result for %q: %v", target, err)

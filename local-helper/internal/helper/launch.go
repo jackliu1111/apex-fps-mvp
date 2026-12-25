@@ -39,7 +39,13 @@ func PairingURL(targetURL, listenAddr, token string, extraAllowedOrigins []strin
 	}
 	fragParams.Set("helper_addr", listenAddr)
 	fragParams.Set("helper_token", token)
-	parsed.Fragment = fragParams.Encode()
+	encodedFrag := fragParams.Encode()
+	parsed.RawFragment = encodedFrag
+	if decodedFrag, err := url.PathUnescape(encodedFrag); err == nil {
+		parsed.Fragment = decodedFrag
+	} else {
+		parsed.Fragment = encodedFrag
+	}
 	return parsed.String(), nil
 }
 
