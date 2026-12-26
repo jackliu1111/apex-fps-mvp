@@ -39,8 +39,8 @@
     <button id="inviteButton" aria-label="邀请队友" class="invite" aria-haspopup="dialog"><i data-icon="invite"></i><span>邀请队友</span></button>
     <button id="leave" class="subtle" aria-label="离开房间" title="离开房间"><i data-icon="leave"></i><span>离开</span></button>
   </div>
-  <div class="ui-controls" role="group" aria-label="界面与动效设置">
-    <button type="button" id="localHelperToggle" class="subtle helper-toggle" data-helper-state="disconnected" aria-haspopup="dialog" hidden title="本机磁盘助手状态与缓存目录设置"><span class="helper-dot" aria-hidden="true"></span><span id="localHelperToggleText">本机助手</span></button>
+  <div class="ui-controls" role="group" aria-label="缓存与界面设置">
+    <button type="button" id="localHelperToggle" class="subtle helper-toggle" data-helper-state="disconnected" aria-haspopup="dialog" hidden title="查看和清理本机复盘缓存"><span class="helper-dot" aria-hidden="true"></span><span id="localHelperToggleText">复盘缓存</span></button>
     <button type="button" id="rasterMotionToggle" class="subtle raster-only" aria-pressed="true" hidden>动效: 开</button>
     <button type="button" id="uiModeToggle" class="subtle" aria-pressed="false" title="切换到新版 RASTER 界面"><span>新版界面</span></button>
   </div>
@@ -379,45 +379,57 @@
   <div class="confirm-row"><button data-close autofocus>取消</button><button id="confirmClear" class="primary">清空全部</button></div>
 </dialog>
 <dialog id="localHelperDialog" aria-labelledby="localHelperTitle">
-  <div class="dialog-head"><h2 id="localHelperTitle">本机磁盘助手</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
-  <p class="hint">本机磁盘助手在后台自动连接，帮浏览器防锁写盘、后台监听录像目录并将复盘缓存存到非 C 盘。</p>
-  <div class="helper-status-line">
-    <span id="localHelperBadge" class="helper-badge" data-state="disconnected" role="status" aria-live="polite">未连接 · 纯浏览器模式</span>
-    <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer">下载 Windows 助手</a>
-  </div>
-  <p id="localHelperFeedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
-  <details id="localHelperLnaGuide" class="helper-lna-guide">
-    <summary>首次连接弹出浏览器权限提示？</summary>
-    <ol>
-      <li>先在本机双击启动磁盘助手（右下角托盘出现蓝色图标），再点下方「重新检测」。</li>
-      <li>首次连接时浏览器左上角会询问「允许访问此设备上的其他应用和服务」，点一次「允许」即可长期记住。</li>
-      <li>若之前误点了「阻止」，点击地址栏左侧的站点设置图标，将「本地网络访问」改为「允许」后重试。</li>
-    </ol>
-  </details>
-  <section id="localHelperCacheSection" class="helper-cache-section" hidden>
-    <h3>复盘缓存存放位置（不占 C 盘）</h3>
-    <p class="hint">建议选择非 C 盘目录。配置后下载的复盘片段将直写所选磁盘并按本地流播放，退房自动回收。</p>
+  <div class="dialog-head"><h2 id="localHelperTitle">复盘缓存</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <p class="hint">只清理本机闲置副本，保留原录像、成片和房间清单。</p>
+  <section class="helper-cache-section">
+    <h3>浏览器缓存</h3>
     <div class="helper-cache-row">
-      <span id="localHelperCacheDir" class="helper-cache-dir">未配置（当前使用浏览器 C 盘）</span>
-      <button type="button" id="localHelperPickCache">选择缓存目录</button>
+      <span id="browserCacheStats" class="helper-cache-stats" role="status">正在检查当前站点…</span>
+      <button type="button" id="browserCacheClear" disabled>清空浏览器缓存</button>
     </div>
-    <div class="helper-cache-row">
-      <label class="helper-cache-limit">缓存上限
-        <select id="localHelperCacheLimit" aria-label="复盘缓存容量上限">
-          <option value="2147483648">2 GB</option>
-          <option value="4294967296">4 GB</option>
-          <option value="8589934592" selected>8 GB</option>
-          <option value="17179869184">16 GB</option>
-          <option value="34359738368">32 GB</option>
-        </select>
-      </label>
-      <span id="localHelperCacheStats" class="helper-cache-stats"></span>
+    <p id="browserCacheResult" class="helper-cache-result" role="status" hidden></p>
+  </section>
+  <section class="helper-cache-section">
+    <h3>本机磁盘助手</h3>
+    <div class="helper-status-line">
+      <span id="localHelperBadge" class="helper-badge" data-state="disconnected" role="status" aria-live="polite">未连接</span>
+      <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer">下载 Windows 助手</a>
+    </div>
+    <p id="localHelperFeedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
+    <details id="localHelperLnaGuide" class="helper-lna-guide">
+      <summary>首次连接弹出浏览器权限提示？</summary>
+      <ol>
+        <li>启动电脑上的磁盘助手，等托盘出现图标后，在下方检测助手。</li>
+        <li>首次连接时浏览器左上角会询问「允许访问此设备上的其他应用和服务」，点一次「允许」即可长期记住。</li>
+        <li>若之前误点了「阻止」，点击地址栏左侧的站点设置图标，将「本地网络访问」改为「允许」后重试。</li>
+      </ol>
+    </details>
+    <div id="localHelperCacheSection" hidden>
+      <p id="localHelperCacheHint" class="hint"></p>
+      <div class="helper-cache-row">
+        <span id="localHelperCacheDir" class="helper-cache-dir">未选择目录，默认使用浏览器缓存</span>
+        <button type="button" id="localHelperPickCache">选择缓存目录</button>
+      </div>
+      <div class="helper-cache-row">
+        <label class="helper-cache-limit">缓存上限
+          <select id="localHelperCacheLimit" aria-label="复盘缓存容量上限">
+            <option value="2147483648">2 GB</option>
+            <option value="4294967296">4 GB</option>
+            <option value="8589934592" selected>8 GB</option>
+            <option value="17179869184">16 GB</option>
+            <option value="34359738368">32 GB</option>
+          </select>
+        </label>
+        <button type="button" id="localHelperClearCache" hidden disabled>清空磁盘缓存</button>
+      </div>
+      <span id="localHelperCacheStats" class="helper-cache-stats" role="status"></span>
+      <p id="localHelperCacheResult" class="helper-cache-result" role="status" hidden></p>
+    </div>
+    <div class="helper-actions">
+      <button type="button" id="localHelperDisconnect" hidden>断开连接</button>
+      <button type="button" id="localHelperConnect" class="primary">重新检测</button>
     </div>
   </section>
-  <div class="helper-actions">
-    <button type="button" id="localHelperDisconnect" hidden>断开连接</button>
-    <button type="button" id="localHelperConnect" class="primary">重新检测</button>
-  </div>
 </dialog>
 <dialog id="shortcutDialog" aria-labelledby="keysTitle">
   <div class="dialog-head"><h2 id="keysTitle">快捷键</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>

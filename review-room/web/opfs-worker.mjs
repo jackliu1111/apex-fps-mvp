@@ -1,7 +1,5 @@
 import {chunkRange, createDownloadPipeline} from "./transfer.mjs";
-
-const roomLock = room => "apex-review-room/" + room;
-const memberLock = (room, member) => roomLock(room) + "/" + member;
+import {cacheRootName, memberLock, roomLock} from "./browser-room-cache.mjs";
 
 function holdLock(name, mode) {
   let release;
@@ -16,7 +14,7 @@ function holdLock(name, mode) {
 
 async function openStore(room, member) {
   const root = await (await navigator.storage.getDirectory())
-    .getDirectoryHandle("apex-review-room", {create: true});
+    .getDirectoryHandle(cacheRootName, {create: true});
   const unlockRoom = await holdLock(roomLock(room), "shared");
   let unlockMember;
   try {
@@ -293,13 +291,8 @@ async function openHelperCacheStore(helperCache, room) {
         {method: "DELETE", mode: "cors", cache: "no-store", headers},
       ).catch(() => {});
     },
-    async close(remove) {
-      if (!remove) return;
-      await fetch(
-        `${origin}/local-api/cache/rooms/${encodeURIComponent(room)}`,
-        {method: "DELETE", mode: "cors", cache: "no-store", headers},
-      ).catch(() => {});
-    },
+    // The tab owns the viewer ID and releases the room once the worker stops.
+    async close() {},
   };
 }
 

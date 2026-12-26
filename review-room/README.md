@@ -52,6 +52,15 @@ go build -o review-room .
 
 原 `https://www.fpslocalcut.top:8443/` 和新域名共用服务时可以互相粘贴邀请信息，浏览器在各域名分别保存密钥和会话。
 
+## 清理本机复盘缓存
+
+打开复盘首页的「复盘缓存」，不必进房。按存放位置分别确认「清空浏览器缓存」或「清空磁盘缓存」。用过两种方式时，两处都可以检查。清理只针对本机接收的复盘副本，保留原片、导出成片、上传暂存、房间清单和其他成员的文件。再次查看已清理的片段可能需要队友重新提供视频。
+
+- **浏览器**默认把副本存在当前浏览器、当前用户配置和当前站点的私有存储（OPFS）下，专用目录为 `apex-review-room`。没有通用的盘符或下载路径。清理时跳过仍有标签页持有使用锁的房间。进入新房间也会清理已关闭的旧房间。
+- **Windows 磁盘助手**只有选择缓存目录后才把新副本存入所选目录下的 `ApexRoomCache`。右键托盘图标，选择「查看并清理复盘缓存…」可以查看完整路径，确认后清理。网页需要连接支持 `room-cache-lifetime` 的助手。清理前先关闭仍在使用旧版网页的标签页。
+- **自动回收**时，新版网页和助手会跟踪同一房间的各个标签页。最后一个标签页主动「离开」会请求立即清理。直接关闭浏览器后保留 10 分钟，期间重进可继续使用。没有断联记录的旧副本按最后访问时间保留 24 小时。助手启动时检查一次，运行时每 15 秒检查一次，退出期间到期的副本在下次启动时清理。清理跳过正在访问的房间，文件被占用时重试。容量上限仍会触发原有的缓存淘汰。
+- **旧版页面或助手**没有清理入口时，可以在原房间点「离开」。原房间失效后，纯浏览器用户可先关闭旧页，在同一浏览器配置和同一站点建一个空房间，再点「离开」。Windows 用户可先关闭复盘页，从托盘退出助手，按 Win + R 输入 `notepad "%LOCALAPPDATA%\ApexLocalCut\helper.json"`，在 `scopes` 内找到 `room-cache` 记录的上级目录。也可在「此电脑」中搜索 `ApexRoomCache`。确认目录含标记文件 `.apex-room-cache-v1` 且没有自行存放的文件后，仅将该缓存目录移到回收站。不要删除上级目录、配置文件或存放成片的 `ApexLocalCut`。确认无误后清理相应回收站项目以释放空间。
+
 ## 优先直连与自动中转
 
 - 房间通过 WebSocket 做准入、WebRTC 信令交换和播放同步。视频默认优先通过 WebRTC DataChannel 在浏览器间传输。队友之间独立协商，同一房间可同时使用直连和中转。直连会让已入房的队友和配置的 STUN 服务获知网络地址，可在进房前关闭。
@@ -126,6 +135,8 @@ node review-room/tests/storage-recovery-e2e.mjs
 INTERRUPT_RESTORE=1 node review-room/tests/storage-recovery-e2e.mjs
 node review-room/tests/smoke.mjs http://localhost:8080
 node review-room/tests/presence-smoke.mjs http://localhost:8080
+# 测试会编译并启动独立磁盘助手，使用临时目录和随机端口
+node review-room/tests/cache-smoke.mjs http://127.0.0.1:8080
 node review-room/tests/p2p-smoke.mjs http://localhost:8080
 ```
 

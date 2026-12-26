@@ -145,7 +145,7 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
     }
     if (openHelperBtn) {
       openHelperBtn.hidden = !helperConnected;
-      openHelperBtn.textContent = "非 C 盘缓存设置";
+      openHelperBtn.textContent = "复盘缓存设置";
     }
     drop.hidden = gateActive || !!controller || !canDrop || helperConnected;
     end.hidden = !controller;

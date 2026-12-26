@@ -1,0 +1,130 @@
+// Run against a local room server. The helper, its config, browser profiles
+// and media all belong to this test. Never use an installed helper.
+import assert from "node:assert/strict";
+import {execFileSync, spawn} from "node:child_process";
+import {once} from "node:events";
+import {mkdtemp, readFile, readdir, rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {createInterface} from "node:readline";
+import {chromium} from "playwright-core";
+import {DEFAULT_STORAGE_KEY} from "../../site/local-helper-client.mjs";
+
+const base = new URL(process.argv[2]);
+assert.equal(base.hostname, "127.0.0.1");
+const dir = await mkdtemp(join(tmpdir(), "apex-cache-test-"));
+const bin = join(dir, process.platform === "win32" ? "helper.exe" : "helper");
+const errors = [];
+let helper, browser;
+try {
+  execFileSync("go", ["build", "-o", bin, "./cmd/apex-local-helper"], {
+    cwd: new URL("../../local-helper/", import.meta.url),
+  });
+  helper = spawn(bin, ["-addr", "127.0.0.1:0", "-strict-addr", "-print-json", "-no-tray",
+    "-config", join(dir, "test.json"), "-room-cache-dir", dir], {stdio: ["ignore", "pipe", "inherit"]});
+  const lines = createInterface({input: helper.stdout});
+  const [line] = await once(lines, "line", {signal: AbortSignal.timeout(10000)});
+  const {addr, token} = JSON.parse(line);
+  const origin = "http://" + addr;
+  const readStats = async () => {
+    const result = await fetch(origin + "/local-api/cache/stats", {headers: {"X-Helper-Token": token}});
+    assert.ok(result.ok);
+    return result.json();
+  };
+  const files = async () => (await readdir(join(dir, "ApexRoomCache"))).filter(path => /\.(media|meta\.json)$/.test(path));
+  browser = await chromium.launch({channel: "chrome"});
+  async function enter(name, invite, disk = false) {
+    const context = await browser.newContext();
+    await context.route("**/local-api/**", route =>
+      new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    if (disk) await context.addInitScript(({key, origin}) => {
+      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({origin, everConnected: true}));
+    }, {key: DEFAULT_STORAGE_KEY, origin});
+    const page = await context.newPage();
+    page.on("pageerror", error => errors.push(error.message));
+    await page.goto(invite?.url ?? base.href);
+    await page.uncheck("#directEnabled");
+    await page.fill("#name", name);
+    if (invite) await page.fill("#pass", invite.pass);
+    await page.click("#submit");
+    await page.waitForSelector("#room");
+    if (disk) await page.waitForSelector('#localHelperToggle[data-helper-state="connected"]');
+    return page;
+  }
+  async function manager(context) {
+    const page = await context.newPage();
+    await page.goto(base.href);
+    await page.click("#localHelperToggle");
+    await page.waitForSelector("#localHelperDialog");
+    return page;
+  }
+  async function confirmClear(page, button, result, accept = true) {
+    page.once("dialog", d => accept ? d.accept() : d.dismiss());
+    await page.click(button);
+    if (accept) await page.waitForFunction(id => document.querySelector(id).textContent.includes("1 段"), result);
+  }
+
+  const host = await enter("房主");
+  await host.click("#inviteButton");
+  const invite = {url: await host.inputValue("#invite"), pass: await host.inputValue("#sharePass")};
+  await host.click("#inviteDialog [data-close]");
+  const receiver = await enter("磁盘甲", invite, true);
+  const video = await readFile(new URL("../../site/demo-apex-clip.mp4", import.meta.url));
+  await host.setInputFiles("#clipPicker", {name: "测试.mp4", mimeType: "video/mp4", buffer: video});
+  await receiver.waitForSelector(".clip-info.is-ready");
+  const other = await enter("磁盘乙", invite, true);
+  await other.waitForSelector(".clip-info.is-ready");
+  await other.click("#leave");
+  await other.waitForSelector("#entry");
+  assert.equal((await files()).length, 2);
+  const requests = [];
+  receiver.context().on("request", request => {
+    if (new URL(request.url()).pathname.includes("/chunks/")) requests.push(request.method());
+  });
+  await receiver.reload();
+  await receiver.waitForSelector(".clip-info.is-ready");
+  await receiver.waitForSelector('#localHelperToggle[data-helper-state="connected"]');
+  assert.deepEqual(requests, [], "reload must reuse the cached copy");
+  const disk = await manager(receiver.context());
+  await disk.waitForFunction(() => document.querySelector("#localHelperCacheStats").textContent.includes("使用中"));
+  assert.ok(await disk.isDisabled("#localHelperClearCache"));
+  await receiver.close();
+  for (let i = 0; i < 100 && (await readStats()).activeClips; i++) {
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+  assert.equal((await readStats()).activeClips, 0);
+  await disk.click("#localHelperDialog [data-close]");
+  await disk.click("#localHelperToggle");
+  await disk.waitForSelector("#localHelperClearCache:enabled");
+  await confirmClear(disk, "#localHelperClearCache", null, false);
+  assert.equal((await files()).length, 2);
+  await confirmClear(disk, "#localHelperClearCache", "#localHelperCacheResult");
+  assert.deepEqual(await files(), []);
+  console.log("PASS shared cache, one viewer leaving, reload without downloads, idle cleanup and cancellation");
+
+  const guest = await enter("浏览器", invite);
+  await guest.waitForSelector(".clip-info.is-ready");
+  const opfs = await manager(guest.context());
+  await opfs.waitForFunction(() => document.querySelector("#browserCacheStats").textContent.includes("已跳过"));
+  assert.ok(await opfs.isDisabled("#browserCacheClear"));
+  await guest.close();
+  await opfs.click("#localHelperDialog [data-close]");
+  await opfs.click("#localHelperToggle");
+  await opfs.waitForSelector("#browserCacheClear:enabled");
+  await confirmClear(opfs, "#browserCacheClear", "#browserCacheResult");
+  assert.equal(await opfs.evaluate(async () => {
+    const {inspectBrowserCache} = await import("/browser-room-cache.mjs");
+    return (await inspectBrowserCache()).clips;
+  }), 0);
+  assert.equal(await host.innerText("#queueCount"), "1");
+  assert.deepEqual(errors, []);
+  console.log("PASS active browser room protected, stale browser files cleared, playlist preserved");
+} finally {
+  await browser?.close();
+  if (helper?.pid && helper.exitCode == null && helper.signalCode == null) {
+    const stopped = once(helper, "exit");
+    helper.kill();
+    await stopped;
+  }
+  await rm(dir, {recursive: true, force: true});
+}

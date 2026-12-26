@@ -19,7 +19,7 @@ import (
 const (
 	DefaultAddr = "127.0.0.1:18794"
 	Scheme      = "A"
-	Version     = "0.2.0"
+	Version     = "0.2.1"
 )
 
 // Config controls how a local helper HTTP server listens and authenticates requests.
@@ -233,6 +233,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /local-api/files/{token}", s.requireAuth(s.handleReadFile))
 	mux.HandleFunc("DELETE /local-api/files/{token}", s.requireAuth(s.handleDeleteFile))
 	mux.HandleFunc("GET /local-api/cache/stats", s.requireAuth(s.handleCacheStats))
+	mux.HandleFunc("GET /local-api/cache/rooms/{room}/presence/{viewer}", s.requireAuth(s.handleCachePresence))
+	mux.HandleFunc("DELETE /local-api/cache/idle", s.requireAuth(s.handleClearIdleCache))
 	mux.HandleFunc("POST /local-api/cache/config", s.requireAuth(s.handleCacheConfig))
 	mux.HandleFunc("POST /local-api/cache/clips/open", s.requireAuth(s.handleCacheOpenClip))
 	mux.HandleFunc("PUT /local-api/cache/rooms/{room}/clips/{clip}/chunks/{index}", s.requireAuth(s.handleCacheWriteChunk))
@@ -302,7 +304,7 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) capabilities() []string {
-	return []string{"pair-health", "auto-pair", "pick-dir", "export-write", "watch-sse", "range-read", "room-auto-cut", "room-cache"}
+	return []string{"pair-health", "auto-pair", "pick-dir", "export-write", "watch-sse", "range-read", "room-auto-cut", "room-cache", "room-cache-lifetime"}
 }
 
 // handleAutoPair issues the active session token automatically to strictly
@@ -971,7 +973,7 @@ func (s *Server) handleCacheDeleteClip(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleCacheDeleteRoom(w http.ResponseWriter, r *http.Request) {
 	roomID := r.PathValue("room")
-	removed, deferred, err := s.cache.DeleteRoom(roomID)
+	removed, deferred, err := s.cache.leaveRoom(roomID, r.URL.Query().Get("viewer"))
 	if err != nil {
 		writeMappedError(w, err)
 		return
