@@ -19,7 +19,7 @@
 #queueEmpty h3 {color:var(--text);font-size:14px;font-weight:550;margin-bottom:5px}
 .arr-empty {border:1px dashed var(--border);border-radius:8px;padding:12px;margin:3px 0 6px}
 .arr-group+.arr-group {border-top:1px solid var(--line);margin-top:7px}
-.arr-group-head,.arr-group-head button,.group-clips,.arr-candidate,#arrangeBatch,.queue-foot summary,#queueSummary {
+.arr-group-head,.arr-group-head button,.group-clips,#arrangeBatch,.queue-foot summary,#queueSummary {
   display:flex;align-items:center;min-width:0
 }
 .arr-group-head {gap:2px;min-height:38px;padding:3px 1px}
@@ -59,6 +59,12 @@
 #arrangeClear .icon {width:15px;height:15px}
 #arrangeTarget {flex:1;min-width:0}
 #arrangeMove {color:var(--on-ink);background:var(--ink);border-color:transparent}
+#arrangeDelete {margin-left:auto;color:var(--error);border-color:var(--line);background:var(--control)}
+#arrangeDelete:enabled:hover {border-color:currentColor}
+@container (width < 350px) {
+  #arrangeBatch {padding-inline:6px;gap:4px}
+  #arrangeBatch :is(button,select) {padding-inline:6px}
+}
 #arrangeEdit {padding:12px 15px;max-height:68%;overflow:auto}
 #arrangeEdit h3,#arrangeEdit p {overflow-wrap:anywhere}
 #arrangeEdit h3 {font-size:14px;margin-bottom:4px}
@@ -68,16 +74,6 @@
 #arrangeEditNotice:not(:empty) {color:var(--error);margin-top:8px}
 #clipPanel:has(#arrangeEdit:not([hidden])) :is(#clipFilters,.queue-foot) {display:none}
 #queueBody[inert] {opacity:.55}
-#arrangeSuggestions {background:#f6f8ff;border:1px solid #d8e0ff;border-radius:9px;margin:6px 0 3px;padding:0 11px;font-size:12px}
-#arrangeSuggestions summary {padding:9px 0;cursor:pointer;color:var(--accent);font-weight:550}
-#arrangeSuggestions p,.arr-reason span {color:var(--muted);overflow-wrap:anywhere}
-#arrangeSuggestions p {padding-bottom:9px}
-.arr-candidate {gap:5px;flex-wrap:wrap;justify-content:flex-end;border-top:1px solid var(--line);padding:8px 0}
-.arr-reason {display:grid;width:100%;gap:2px}
-.arr-reason span {white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.arr-reason span:first-of-type {white-space:normal}
-.arr-candidate button.subtle {padding:4px 8px;min-height:28px;font-size:12px}
-.arr-candidate button[data-action=accept] {background:var(--wash);color:var(--accent)}
 .queue-foot {flex:none;background:#f9fafc;border-top:1px solid var(--line);font-size:12px}
 #queueSummary,.readiness-heading {padding:0 15px;gap:7px;min-height:33px;color:var(--muted)}
 #queueSummary {justify-content:space-between;min-height:34px;font-variant-numeric:tabular-nums}

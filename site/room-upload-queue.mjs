@@ -177,9 +177,10 @@ export function createRoomUploadQueue({
     if (disposed) throw new Error('上传队列已关闭');
     if (!target) throw new Error('请先配置目标复盘房');
     const added = [];
+    const uploadBatch = crypto.randomUUID();
     for (const [index, clip] of clips.entries()) {
       const task = {
-        session: target, operationId: crypto.randomUUID(),
+        session: target, uploadBatch, operationId: crypto.randomUUID(),
         id: `room-upload-${++seq}`,
         sourceId: batch.sourceId,
         sourceName: source?.file?.name || 'recording.mp4',
@@ -291,7 +292,9 @@ export function createRoomUploadQueue({
           await conn.ensureConnected(signal);
           const remoteClip = task.restoreExistingId
             ? await conn.restoreClip(task.restoreExistingId, task.staged.fingerprint, signal)
-            : await conn.registerClip({ ...task.staged.metadata, operationId: task.operationId }, task.staged.fingerprint, signal);
+            : await conn.registerClip({
+                ...task.staged.metadata, uploadBatch: task.uploadBatch, operationId: task.operationId,
+              }, task.staged.fingerprint, signal);
           task.remoteClipId = remoteClip.id;
           emit();
           await conn.uploadClipFile({

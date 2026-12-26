@@ -85,6 +85,7 @@ try {
   await b.waitForFunction(() => document.querySelector("#cutActivity")?.innerText.includes("Jack") &&
     document.querySelector("#cutActivity")?.innerText.includes("分析"),null,{timeout:13000});
   assert.equal(clients[1].state.clips.length,0);
+  assert.doesNotMatch(await b.innerText("#cutActivity"), /第 \d+ 局/, "analysis must not show provisional match numbers");
   assert(await a.evaluate(() => !window.dispatchEvent(new Event("beforeunload", {cancelable:true}))), "pending export must warn on navigation");
   await a.waitForFunction(() => /分析中 0:0[1-9]/.test(document.querySelector("#autoCut").textContent));
   pending.resolve();
@@ -92,6 +93,7 @@ try {
   await b.waitForFunction(() => /Jack.*待重试/.test(document.querySelector("#cutActivity").innerText),null,{timeout:3000});
   await a.click("#cutTasks button");
   await b.waitForFunction(() => /Jack.*剪辑完成/.test(document.querySelector("#cutActivity").innerText));
+  assert.doesNotMatch(await b.innerText("#cutActivity"), /第 \d+ 局/);
   for (const page of [a,b]) await page.click("#cutDialog [data-close]");
   await b.waitForFunction(() => document.querySelector("#player").readyState >= 2);
   const from = await b.locator("#player").evaluate(player => player.currentTime);
@@ -106,13 +108,15 @@ try {
   assert(await a.evaluate(() => window.dispatchEvent(new Event("beforeunload", {cancelable:true}))));
   assert.equal(await a.innerText("#autoCut"),"自动剪辑");
   await a.waitForTimeout(4000);
-  for (const {state} of clients) {
+  for (const {state,page} of clients) {
     assert.equal(state.clips.length,2);
-    assert.equal(state.groups.length,1);
-    assert.match(state.groups[0].name, /^第 1 局 · 战斗 01 · /);
-    assert(state.clips.every(c => c.groupId === state.groups[0].id && c.autoCut && c.name.includes("__F01__")));
+    assert.equal(state.groups.length,0);
+    assert.equal(new Set(state.clips.map(c => c.uploadWindow)).size, 1);
+    assert(state.clips.every(c => !c.groupId && c.autoCut && c.name.includes("__F01__") && c.uploadedAt >= c.uploadWindow));
+    assert.match(await page.innerText(".arr-group .group-name"), /上传$/);
+    assert(!JSON.stringify(state).includes("matchHint"));
     assert(state.clips.every(c => state.members.every(member => c.progress[member.id] === 1)));
-    console.log(state.groups[0].name, state.clips.map(c => [c.displayName,c.size]));
+    console.log("one upload window", state.clips.map(c => [c.displayName,c.size]));
   }
 } catch (e) {
   for (const {page} of clients) console.log(await page.locator("#cutDialog").textContent());

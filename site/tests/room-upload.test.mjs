@@ -279,12 +279,16 @@ test('OPFS staging pins readers and removes a failed fingerprint artifact', asyn
 test('one already-staged task survives cancel and immediate repeated retry exactly once', async () => {
   const gate=Promise.withResolvers();
   const uploads=[];
+  const registrations=[];
   const queue=createRoomUploadQueue({
     stager:{stage:async({clip})=>({metadata:{name:clip.id}})},
     joinIngest:async()=>({invite:'/',room:'A'}),
     connectIngest:()=>({
       ensureConnected:async()=>{},
-      registerClip:async({name})=>({id:name}),
+      registerClip:async metadata=>{
+        registrations.push(metadata);
+        return {id:metadata.name};
+      },
       uploadClipFile:async({clip})=>{uploads.push(clip.id);if(clip.id==='one')await gate.promise;},
       close:async()=>{},
     }),
@@ -299,6 +303,13 @@ test('one already-staged task survives cancel and immediate repeated retry exact
   gate.resolve();
   await new Promise(resolve=>setImmediate(resolve));
   assert.deepEqual(uploads,['one','two']);
+  queue.enqueue({batch:{},clips:[{id:'three',start:0,end:2}]});
+  await new Promise(resolve=>setImmediate(resolve));
+  const [first,secondFile,anotherSelection] = registrations;
+  assert.ok(first.uploadBatch);
+  assert.equal(first.uploadBatch,secondFile.uploadBatch);
+  assert.notEqual(first.operationId,secondFile.operationId);
+  assert.notEqual(first.uploadBatch,anotherSelection.uploadBatch);
   await queue.dispose();
 });
 

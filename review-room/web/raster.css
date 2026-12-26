@@ -1284,22 +1284,6 @@ html[data-ui="raster"] #queueBody {
   scrollbar-color: rgba(243, 172, 240, 0.35) transparent;
 }
 
-html[data-ui="raster"] #arrangeSuggestions {
-  background: var(--r-ink-panel);
-  border: 1px solid var(--r-lavender);
-  margin: 6px 0 10px;
-}
-
-html[data-ui="raster"] #arrangeSuggestions summary {
-  color: var(--r-lavender);
-}
-
-html[data-ui="raster"] .arr-candidate button[data-action="accept"] {
-  background: var(--r-lavender);
-  color: var(--r-ink);
-  border-color: var(--r-lavender);
-}
-
 html[data-ui="raster"] .arr-group {
   border: 1px solid var(--rule-subtle);
   background: var(--r-ink);

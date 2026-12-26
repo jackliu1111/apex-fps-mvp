@@ -114,7 +114,6 @@ type snapshot struct {
 	CutTasks           []cutTask   `json:"cutTasks,omitempty"`
 	Groups             []clipGroup `json:"groups"`
 	ArrangementVersion uint64      `json:"arrangementVersion"`
-	RejectedPairs      [][2]string `json:"rejectedPairs"`
 	NextClip           string      `json:"nextClip"`
 	PreloadOrder       []string    `json:"preloadOrder"`
 
@@ -146,7 +145,6 @@ type publicMember struct {
 }
 
 type room struct {
-	fightCounts                map[int]int
 	cutTasks                   []cutTask
 	stunURLs                   []string
 	id, pass, host             string
@@ -157,7 +155,6 @@ type room struct {
 	clips                      []*clip
 	groups                     []clipGroup
 	arrangementVersion         uint64
-	rejectedPairs              [][2]string
 	nextClip                   string
 	usesArrangement            bool
 	storageBytes               int64
@@ -294,7 +291,7 @@ func (r *room) snapshot() snapshot {
 	state := snapshot{
 		CutTasks: slices.Clone(r.cutTasks),
 		Groups:   append([]clipGroup{}, r.groups...), ArrangementVersion: r.arrangementVersion,
-		RejectedPairs: append([][2]string{}, r.rejectedPairs...), NextClip: r.nextClip, PreloadOrder: r.preloadOrder(),
+		NextClip: r.nextClip, PreloadOrder: r.preloadOrder(),
 		StunURLs: append([]string{}, r.stunURLs...),
 		Host:     r.host, Members: make([]publicMember, 0, len(r.members)),
 		Clips: r.snapshotClips(), ActiveClip: r.activeClip, Playback: r.playback,

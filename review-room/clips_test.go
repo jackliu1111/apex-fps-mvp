@@ -151,6 +151,97 @@ func TestOriginalChunkCanBeRelayedBeforeClipIsComplete(t *testing.T) {
 	clipRequest(t, f, "GET", path+"0", otherRoom.Token, nil, 401)
 }
 
+func TestBatchDeleteChecksTheEntireSelectionBeforeRemovingAnything(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	hws := f.connect(t, host)
+	guest := f.join(t, host, "Uploader")
+	gws := f.connect(t, guest)
+	readState(t, hws, host.Member, 2, 2)
+	a := addClip(t, f, guest, 20, "first.mp4")
+	b := addClip(t, f, host, 20, "second.mp4")
+	c := addClip(t, f, guest, 20, "third.mp4")
+	d := addClip(t, f, host, 20, "fourth.mp4")
+	before := readArrangement(t, hws, func(s snapshot) bool { return len(s.Clips) == 4 })
+	checkFiles := func(want int) {
+		t.Helper()
+		files, err := os.ReadDir(filepath.Join(f.root, host.Room))
+		if err != nil || len(files) != want {
+			t.Fatalf("storage has %d files, want %d: %v", len(files), want, err)
+		}
+	}
+	for _, ids := range [][]string{{}, {a.ID, a.ID}, {a.ID, "unknown"}, {a.ID, b.ID}} {
+		sendClipCommand(t, gws, map[string]any{"type": "delete_clips", "clipIds": ids})
+		readClips(t, gws, func(s receivedClips) bool { return s.Type == "error" })
+		checkFiles(4)
+	}
+	pinned := sendArrangementEdit(t, hws, before.ArrangementVersion, "next", map[string]any{"clipId": d.ID})
+	sendClipCommand(t, gws, map[string]any{"type": "delete_clips", "clipIds": []string{c.ID, a.ID}, "arrangementVersion": before.ArrangementVersion})
+	readClips(t, gws, func(s receivedClips) bool { return s.Type == "error" })
+	checkFiles(4)
+	sendClipCommand(t, gws, map[string]any{"type": "delete_clips", "clipIds": []string{c.ID, a.ID}, "editId": 1})
+	after := readArrangement(t, hws, func(s snapshot) bool { return len(s.Clips) < 4 })
+	if len(after.Clips) != 2 || after.ArrangementVersion != pinned.ArrangementVersion+1 ||
+		after.ActiveClip != d.ID || after.NextClip != "" || after.Playback.ClipID != d.ID {
+		t.Fatalf("expected one edit and one switch to pinned clip: %+v", after)
+	}
+	checkFiles(2)
+	sendClipCommand(t, hws, map[string]any{"type": "delete_clips", "clipIds": []string{b.ID, d.ID}})
+	empty := readArrangement(t, hws, func(s snapshot) bool { return len(s.Clips) < 2 })
+	if len(empty.Clips) != 0 || empty.ActiveClip != "" || empty.Playback.ClipID != "" {
+		t.Fatal("dangling playback after removing all clips")
+	}
+	checkFiles(0)
+}
+
+func TestHostBatchDeleteSkipsRemovedSuccessors(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	ws := f.connect(t, host)
+	guest := f.join(t, host, "guest")
+	f.connect(t, guest)
+	readState(t, ws, host.Member, 2, 2)
+	a := addClip(t, f, host, 20, "a.mp4")
+	b := addClip(t, f, guest, 20, "b.mp4")
+	c := addClip(t, f, host, 20, "c.mp4")
+	d := addClip(t, f, guest, 20, "d.mp4")
+	s := readArrangement(t, ws, func(s snapshot) bool { return len(s.Clips) == 4 })
+	sendArrangementEdit(t, ws, s.ArrangementVersion, "next", map[string]any{"clipId": b.ID})
+	sendClipCommand(t, ws, map[string]any{"type": "delete_clips", "clipIds": []string{b.ID, a.ID, d.ID}})
+	s = readArrangement(t, ws, func(s snapshot) bool { return len(s.Clips) < 4 })
+	if len(s.Clips) != 1 || s.ActiveClip != c.ID || s.NextClip != "" {
+		t.Fatal(s.Clips, s.ActiveClip, s.NextClip)
+	}
+}
+
+func TestBatchDeleteKeepsOnlyFailedFilesAndAllowsRetry(t *testing.T) {
+	s, r, owner, _, first := lifecycleRoom(t)
+	// A nonempty directory simulates an unlink failure without relying on
+	// file permissions or the platform's open-file deletion behaviour.
+	oldPath := first.file.path
+	first.file.path = filepath.Dir(oldPath)
+	direct := &clip{room: r, publicClip: publicClip{ID: "direct", Uploader: owner.ID, clipMetadata: clipMetadata{PreferDirect: true}}}
+	r.clips = append(r.clips, direct)
+	s.deleteClips(r, owner, owner.peer, roomCommand{Type: "delete_clips", EditID: 12, ClipIDs: []string{direct.ID, first.ID}})
+	if len(r.clips) != 1 || r.clips[0] != first || first.removing || r.activeClip != first.ID || s.storageBytes != first.Size {
+		t.Fatal("failed deletion lost the active clip or its storage reservation")
+	}
+	var result arrangementResult
+	for len(owner.peer.updates) > 0 {
+		if ack, ok := (<-owner.peer.updates).(arrangementResult); ok {
+			result = ack
+		}
+	}
+	if result.EditID != 12 || result.Error == "" {
+		t.Fatal("missing partial failure", result)
+	}
+	first.file.path = oldPath
+	s.deleteClips(r, owner, owner.peer, roomCommand{Type: "delete_clips", ClipIDs: []string{first.ID}})
+	if len(r.clips) != 0 || s.storageBytes != 0 {
+		t.Fatal("retry failed")
+	}
+}
+
 func TestAnyoneCanReorderAndSelectButOnlyOwnerOrHostCanDelete(t *testing.T) {
 	f := setup(t, "")
 	host := f.create(t, "")
