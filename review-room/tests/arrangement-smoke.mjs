@@ -1,5 +1,5 @@
-// Three independent Chrome sessions. Only fixture names change to exercise
-// filename hints; matching times here are not evidence of a shared game.
+// Three independent Chrome sessions. Recording names span three different
+// times, but the uploads arrive together and only people can create groups.
 import assert from "node:assert/strict";
 import {readFile, mkdir} from "node:fs/promises";
 import {setTimeout as delay} from "node:timers/promises";
@@ -15,7 +15,7 @@ const browser = await chromium.launch({channel: "chrome"});
 const clients = [], errors = [], transfers = [];
 const resumeUploads = Promise.withResolvers(), resumeBackground = Promise.withResolvers();
 const pendingChunks = new Set(), uploadPaths = new Set();
-let holdRename = false, sendDelayedRename;
+let holdRename = false, sendDelayedRename, reportProgress;
 const row = (page, id) => page.locator('.clip-row[data-clip-id="' + id + '"]');
 const group = (page, id) => page.locator('.arr-group[data-group-id="' + id + '"]');
 const button = (item, key) => item.locator('[data-action="' + key + '"]');
@@ -60,6 +60,10 @@ async function join(name, url = base.href, pass = "") {
     // Forward authentication, incoming snapshots and media signaling intact.
     await page.routeWebSocket("**/socket", route => {
       const server = route.connectToServer();
+      const completedAt = Date.now();
+      reportProgress = (id, percent) => server.send(JSON.stringify({
+        type: "cut_status", task: {id, completedAt, durationMs: 60000, stage: "analyzing", percent},
+      }));
       route.onMessage(message => {
         const cmd = JSON.parse(message.toString());
         if (holdRename && cmd.type === "edit_arrangement" && cmd.op === "rename") {
@@ -213,18 +217,30 @@ try {
     assert.equal(await third.locator(".clip-row:visible").count(), 12);
     await record(third, "queue-pending");
   }
-  await host.click("#arrangeSuggestions summary");
-  await until("three suggestions", async () => await host.locator(".arr-candidate").count() === 3);
-  await record(host, "suggestions");
-  await host.locator("[data-action=accept]").first().click();
-  await synchronized("confirmed group", s => s.groups.length === 1 && s.clips.filter(c=>c.groupId).length === 3);
-  const first = current().groups[0].id;
-  await host.locator("[data-action=reject]").first().click();
-  await synchronized("kept separate", s => s.rejectedPairs.length === 3);
-  await host.locator("[data-action=accept]").click();
-  await synchronized("last suggestion", s => s.groups.length === 2);
-  const second = current().groups[1].id;
-  await until("suggestions dismissed", async () => !(await guest.locator("#arrangeSuggestions").isVisible()));
+  for (const {page, state} of clients) {
+    assert.equal(state.groups.length, 0);
+    assert(state.clips.every(c => !c.groupId && c.uploadWindow === state.clips[0].uploadWindow && c.uploadedAt >= c.uploadWindow));
+    assert.equal(await page.locator("#arrangeSuggestions").count(), 0);
+    await page.locator(".arr-group .group-name").filter({hasText: /上传/}).waitFor();
+  }
+  await record(host, "upload-window");
+  const windowToggle = host.locator(".arr-group-head [data-action=collapse]");
+  await windowToggle.click();
+  assert.equal(await host.locator(".clip-row:visible").count(), 0);
+  assert.equal(await guest.locator(".clip-row:visible").count(), 12, "folding is local");
+  await windowToggle.click();
+  const createGroup = async (name, minute) => {
+    const chosen = current().clips.filter(c => c.name.includes("20-" + minute + "-"));
+    assert.equal(chosen.length, 3);
+    for (const c of chosen) await row(host, c.id).locator(".arr-check").check();
+    await host.click("#arrangeCreate");
+    await edit(host, name);
+    await synchronized(name, s => s.groups.some(g => g.name === name &&
+      chosen.every(item => s.clips.find(c => c.id === item.id).groupId === g.id)));
+    return current().groups.find(g => g.name === name).id;
+  };
+  const first = await createGroup("开场", 18);
+  const second = await createGroup("收尾", 47);
   resumeUploads.resolve();
   if (!direct) {
     // Hold the second clip's real requests at the browser, leaving the
@@ -263,7 +279,7 @@ try {
     await third.click("#queueToggle");
     console.log("PASS local pending filter cleared as media arrived, grouping while transfers were queued");
   }
-  console.log("PASS 12 uploads across 3 users, 2 accepted groups, 1 rejected, all media ready after", Date.now() - start, "ms");
+  console.log("PASS 12 uploads across 3 users, 1 upload window, 2 manual groups, all media ready after", Date.now() - start, "ms");
   const puts = transfers.filter(method => method === "PUT").length;
   const gets = transfers.filter(method => method === "GET").length;
   console.log("Initial transfers:", puts, "relay PUTs for", uploadPaths.size, "distinct chunks,", gets, "relay GETs");
@@ -454,8 +470,8 @@ try {
   await synchronized("merge",s=>s.groups.length===2 && s.clips.find(c=>c.id===pinned).groupId===second);
   await manage(guest, second, "dissolve");
   await edit(guest);
-  await synchronized("dissolve",s=>s.groups.length===1 && s.clips.filter(c=>c.groupingLocked).length===4);
-  assert.equal(await guest.locator("#arrangeSuggestions").isVisible(), false);
+  await synchronized("dissolve",s=>s.groups.length===1 && s.clips.filter(c=>!c.groupId).length===8);
+  assert.equal(await guest.locator('.arr-group[data-group-id=""] .clip-row').count(), 8);
   for (const {state,page} of clients) {
     assert.equal(state.activeClip, active);
     assert.deepEqual(state.playback, paused);
@@ -491,16 +507,72 @@ try {
   await host.click("#playToggle");
   await synchronized("explicit pause",s=>s.playback.state==="paused");
   console.log("PASS explicit next clip consumed, shared playback continued during another member's edits");
-  // Rejoin the same seat, including all confirmed groups and dismissals.
+  // Rejoin the same seat, including manual groups and the upload window.
   clients[1].state = null;
   await guest.reload();
-  await synchronized("reload",s=>s.groups.length===1 && s.rejectedPairs.length===3 && s.members.every(m=>m.online));
+  await synchronized("reload",s=>s.groups.length===1 && s.clips.length===13 && s.members.every(m=>m.online));
   assert(await guest.locator("#queue").isVisible());
   await guest.locator(".clip-row").first().waitFor();
   assert.equal(await guest.locator(".clip-row").count(),13);
-  assert.equal(await guest.locator("#arrangeSuggestions").isVisible(),false);
+  assert.match(await guest.locator('.arr-group[data-group-id=""] .group-name').innerText(), /上传/);
   assert.deepEqual(errors,[]);
-  console.log("PASS rejoined with 13 clips, decisions and groups intact; no uncaught page errors");
+  console.log("PASS rejoined with 13 clips, manual order and groups intact; no uncaught page errors");
+
+  // A teammate can insert a whole section above the ungrouped clips while
+  // someone is reading them. Keep the same partially visible row in place.
+  await host.setViewportSize({width: 1440, height: 680});
+  if (!await host.locator("#queue").isVisible()) await host.click("#queueToggle");
+  const reading = current().clips.filter(c => !c.groupId)[1].id;
+  const offset = () => row(host, reading).evaluate(el =>
+    el.getBoundingClientRect().top - el.closest("#queueBody").getBoundingClientRect().top);
+  await row(host, reading).evaluate(el => {
+    const body = el.closest("#queueBody");
+    body.scrollTop += el.getBoundingClientRect().top - body.getBoundingClientRect().top + 12;
+  });
+  const top = await offset();
+  assert(Math.abs(top + 12) <= 1);
+  await guest.click("#arrangeCreate");
+  await edit(guest, "稍后看");
+  await host.locator(".group-name", {hasText: "稍后看"}).waitFor();
+  assert(Math.abs(await offset() - top) <= 1, "remote edit moved the playlist");
+  const lastClip = current().clips.at(-1).id;
+  await row(guest, lastClip).locator(".clip-select").click();
+  await synchronized("select offscreen clip", s => s.activeClip === lastClip);
+  await row(host, lastClip).locator(".clip-select[aria-pressed=true]").waitFor();
+  assert(Math.abs(await offset() - top) <= 1, "followed another member's selection");
+  for (const [id, percent] of [["first", 10], ["second", 20], ["first", 80]]) {
+    reportProgress(id, percent);
+    await host.locator("#cutActivity", {hasText: percent + "%"}).waitFor();
+    assert(Math.abs(await offset() - top) <= 1, "progress update moved the playlist");
+  }
+
+  const chosen = [...new Map(current().clips.filter(c => c.id !== lastClip).map(c => [c.uploader, c.id])).values()].slice(0, 2);
+  assert.equal(chosen.length, 2);
+  for (const page of [guest, host]) {
+    for (const id of chosen) await row(page, id).locator(".arr-check").check();
+    assert.equal(await page.locator("#arrangeDelete").isDisabled(), page === guest);
+    if (page === guest) await page.click("#arrangeClear");
+  }
+  await host.click("#arrangeDelete");
+  await host.click("#arrangeCancel");
+  assert.equal(await host.locator(".arr-check:checked").count(), 2);
+  await host.click("#arrangeDelete");
+  await add(third, [named(fixtures[2], "确认期间加入")]);
+  await synchronized("unrelated upload", s => s.clips.length === 14);
+  await edit(host);
+  await synchronized("remove only the original selection", s => s.clips.length === 12 &&
+    !s.clips.some(c => chosen.includes(c.id)) && s.activeClip === lastClip);
+  await host.locator("#arrangeEdit").waitFor({state: "hidden"});
+  assert.equal(await host.locator(".arr-check:checked").count(), 0);
+  await guest.click('#clipFilters [data-filter="mine"]');
+  const mine = guest.locator(".clip-row:visible .arr-check");
+  await mine.first().check();
+  await guest.click("#arrangeAll");
+  assert.equal(await guest.locator(".arr-check:checked").count(), await mine.count());
+  assert(await guest.locator("#arrangeDelete").isEnabled());
+  await guest.click("#arrangeClear");
+  assert.deepEqual(errors, []);
+  console.log("PASS steady reading position, bulk delete permissions, cancellation and concurrent upload");
 } catch (err) {
   for (const [i,{page}] of clients.entries()) await record(page,"failure-"+i).catch(()=>{});
   console.error("Latest room:", current()?.clips?.length, "clips;", current()?.groups?.length, "groups;", errors);

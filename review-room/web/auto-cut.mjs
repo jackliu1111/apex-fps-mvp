@@ -7,8 +7,9 @@ const active = task => ["queued", "analyzing", "cutting"].includes(task.stage);
 
 function showActivity({members, cutTasks = []}) {
   const box = byId("cutActivity");
-  const latest = cutTasks.at(-1)?.match;
-  const rows = cutTasks.filter(t => active(t) || t.match === latest);
+  // Keep progress independent of queue order and of any game numbering.
+  const latest = new Map(cutTasks.map(t => [t.member, t]));
+  const rows = cutTasks.filter(t => active(t) || t === latest.get(t.member));
   box.hidden = !rows.length;
   const labels = rows.map(task => {
     const owner = members.find(m => m.id === task.member);
@@ -16,7 +17,7 @@ function showActivity({members, cutTasks = []}) {
     const percent = active(task) && task.percent ? " " + task.percent + "%" : "";
     const reason = (task.stage === "failed" || task.stage === "retry") && task.reason
       ? "（" + task.reason + "）" : "";
-    return "第 " + task.match + " 局 · " + (owner?.name || "已离开") + "　" + stage + percent + reason;
+    return (owner?.name || "已离开") + "　" + stage + percent + reason;
   });
   const text = labels.join("\n");
   if (box.textContent !== text) box.textContent = text;
@@ -144,7 +145,7 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
     }
     if (openHelperBtn) {
       openHelperBtn.hidden = !helperConnected;
-      openHelperBtn.textContent = "非 C 盘缓存设置";
+      openHelperBtn.textContent = "复盘缓存设置";
     }
     drop.hidden = gateActive || !!controller || !canDrop || helperConnected;
     end.hidden = !controller;

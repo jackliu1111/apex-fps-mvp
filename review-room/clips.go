@@ -36,11 +36,11 @@ type clipMetadata struct {
 
 type publicClip struct {
 	clipMetadata
-	AutoCut        *cutRange      `json:"autoCut,omitempty"`
-	GroupID        string         `json:"groupId,omitempty"`
-	DisplayName    string         `json:"displayName,omitempty"`
-	GroupingLocked bool           `json:"groupingLocked,omitempty"`
-	RecordingTime  *recordingTime `json:"recordingTime,omitempty"`
+	AutoCut      *cutRange `json:"autoCut,omitempty"`
+	GroupID      string    `json:"groupId,omitempty"`
+	DisplayName  string    `json:"displayName,omitempty"`
+	UploadedAt   int64     `json:"uploadedAt"`
+	UploadWindow int64     `json:"uploadWindow"`
 
 	ID           string             `json:"id"`
 	Sender       string             `json:"sender"`
@@ -66,6 +66,7 @@ type clip struct {
 	room           *room
 	source         netip.Addr
 	fingerprint    string
+	uploadBatch    string
 	ingestOwner    string
 	committed      bool
 	activeRestorer string
@@ -155,11 +156,11 @@ func (s *server) lockMediaSession(w http.ResponseWriter, req *http.Request) (*ro
 func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	var input struct {
 		clipMetadata
-		OperationID   string
-		Fingerprint   string
-		RecordingTime json.RawMessage
-		AutoCut       *cutRange
-		Task          cutTask
+		OperationID string
+		Fingerprint string
+		UploadBatch string
+		AutoCut     *cutRange
+		Task        cutTask
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&input) != nil ||
 		(input.Fingerprint != "" && !validFingerprint(input.Fingerprint)) {
@@ -186,7 +187,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	if m.ingest {
 		metadata.PreferDirect = false
 	}
-	// A lost POST response must not duplicate an automatic cut or its group.
+	// A lost POST response must not duplicate a file or give it a new upload time.
 	retryable := input.OperationID != "" && (m.ingest || (input.AutoCut != nil && input.Fingerprint != ""))
 	if retryable {
 		if len(input.OperationID) > 80 {
@@ -236,7 +237,6 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		clipMetadata: metadata, ID: id, Uploader: uploaderID, UploaderName: m.Name, ChunkSize: chunkBytes,
 		Ready: make([]bool, count), Progress: map[string]float64{}, HasSource: input.Fingerprint == "",
 		RelayNeeded: make([]bool, count), Routes: map[string]string{},
-		RecordingTime: parseRecordingTime(input.RecordingTime),
 	}
 	c := &clip{room: r, source: source, ingestOwner: ingestOwner,
 		publicClip: view, writing: make([]bool, count), deferred: make(map[string]bool),
@@ -256,16 +256,16 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	if retryable {
 		m.operations[input.OperationID] = id
 	}
-	r.clips = append(r.clips, c)
 	if !m.ingest {
-		// HTTP can overtake the first WebSocket update, especially on reconnect.
+		// HTTP can overtake the first WebSocket update after a reconnect.
 		if cut := input.AutoCut; cut != nil && cut.TaskID != "" && cut.TaskID == input.Task.ID && r.cutTask(m.ID, cut.TaskID) == nil {
 			r.reportCut(m, input.Task)
 		}
-		r.groupCut(c, input.AutoCut)
+		c.describeCut(input.AutoCut)
 	}
-	r.arrangementVersion++
 	r.active = s.now()
+	r.addUpload(c, m.ID, input.UploadBatch, r.active)
+	r.arrangementVersion++
 	if m.ingest {
 		r.extendHandoff(r.active)
 	}
@@ -572,8 +572,8 @@ type commandError struct {
 
 // Commands from each socket share the room lock with HTTP actions.
 func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
-	if cmd.Type == "delete_clip" {
-		s.deleteClip(r, m, p, cmd.ClipID)
+	if cmd.Type == "delete_clip" || cmd.Type == "delete_clips" {
+		s.deleteClips(r, m, p, cmd)
 		return
 	}
 	s.mu.Lock()

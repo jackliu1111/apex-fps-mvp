@@ -81,6 +81,18 @@ test("new groups can be named during uploads, but structural edits require delib
   assert.equal(editStillApplies(before, appended, {op: "dissolve", groupId: "one"}), false);
 });
 
+test("batch confirmation targets fixed clips across uploads, but expires if a target changes", () => {
+  const before = {...state, arrangementVersion: 3};
+  const change = {op: "delete_batch", clipIds: ["a", "d"]};
+  const applies = clips => editStillApplies(before, {clips, arrangementVersion: 4}, change);
+  assert.equal(applies([{id: "new"}, ...clips]), true);
+  assert.equal(applies([...clips].reverse()), true);
+  assert.equal(applies(clips.filter(c => c.id !== "a")), false);
+  for (const patch of [{displayName: "其他名称"}, {groupId: "two"}, {uploader: "other"}]) {
+    assert.equal(applies(clips.map(c => c.id === "d" ? {...c, ...patch} : c)), false);
+  }
+});
+
 test("local filters retain hidden clips and playback without treating an offline seat as waiting", () => {
   const room = {
     members: [{id:"self",online:true},{id:"other",online:true},{id:"gone",online:false}],
@@ -98,4 +110,26 @@ test("local filters retain hidden clips and playback without treating an offline
   assert.deepEqual([...filterQueue(room, "self", "pending").visible], ["b","c","d"]);
   assert.deepEqual([...filterQueue(room, "self", "all").visible], ["a","b","c","d","e"]);
   assert.deepEqual(room, before);
+});
+
+test("upload headings keep each member's clips in queue order and never create groups", () => {
+  const first = new Date(2026, 11, 26, 11, 59, 55).getTime(), second = first + 310000;
+  const items = [
+    {id: "a", uploader: "me", uploadWindow: first, name: "2026-01-01 00-01-00.mp4"},
+    {id: "b", uploader: "me", uploadWindow: first, autoCut: {startMs: 500000}},
+    {id: "c", uploader: "peer", uploadWindow: first, autoCut: {startMs: 0}},
+    {id: "d", uploader: "peer", uploadWindow: second, autoCut: {startMs: 0}},
+  ];
+  const sections = arrangementSections({clips: items, groups: []});
+  assert.deepEqual(sections.map(s => s.name), ["12/26 11:59 上传", "12/26 12:05 上传"]);
+  assert.deepEqual(sections.map(s => s.clips.map(c => c.id)), [["a", "b", "c"], ["d"]]);
+  assert.equal(sections[0].id, "");
+  assert.notEqual(sections[0].key, sections[1].key);
+  assert(items.every(c => !c.groupId));
+  assert.equal(moveClips({clips: items}, ["b"], sections[1].key), null);
+  const manual = [{...items[2], groupId:"one"}, items[1], items[3], items[0]];
+  const rearranged = arrangementSections({clips: manual, groups: [groups[0]]});
+  assert.equal(rearranged[0].name, "首战");
+  assert.deepEqual(rearranged.flatMap(s => s.clips), manual);
+  assert.equal(new Set(rearranged.map(s => s.key ?? s.id)).size, 4);
 });

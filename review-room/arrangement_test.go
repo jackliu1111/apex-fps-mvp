@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -135,13 +134,13 @@ func TestCollaborativeArrangementPreservesPlaybackAndGroups(t *testing.T) {
 	}
 	edit(hws, "move", map[string]any{"groupId": "", "clipIds": []string{c.ID}})
 	check(1, b.ID, a.ID, c.ID)
-	if !state.Clips[2].GroupingLocked {
-		t.Fatal("manual removal should exclude this clip from future suggestions")
+	if state.Clips[2].GroupID != "" {
+		t.Fatal("manual removal did not clear the group")
 	}
 	edit(gws, "dissolve", map[string]any{"groupId": first})
 	check(0, b.ID, a.ID, c.ID)
 	for _, item := range state.Clips {
-		if item.GroupID != "" || !item.GroupingLocked {
+		if item.GroupID != "" {
 			t.Fatalf("dissolving must preserve clips and manual intent: %+v", item)
 		}
 	}
@@ -206,64 +205,26 @@ func TestConcurrentArrangementRejectsStaleAndInvalidEdits(t *testing.T) {
 	}
 }
 
-func TestRejectedPairsAndNextSurviveReconnectAndExpireOnDelete(t *testing.T) {
+func TestNextAndUploadWindowSurviveReconnectAndExpireOnDelete(t *testing.T) {
 	f := setup(t, "")
 	host := f.create(t, "")
 	hws := f.connect(t, host)
 	readState(t, hws, host.Member, 1, 1)
-	a := addClip(t, f, host, 1, "first.mp4")
+	addClip(t, f, host, 1, "first.mp4")
 	guest := f.join(t, host, "Guest")
 	gws := f.connect(t, guest)
 	readState(t, gws, host.Member, 2, 2)
 	b := addClip(t, f, guest, 1, "second.mp4")
-	state := sendArrangementEdit(t, hws, 2, "reject", map[string]any{"clipIds": []string{a.ID, b.ID}})
-	if len(state.RejectedPairs) != 1 {
-		t.Fatalf("missing rejection: %+v", state)
-	}
-	state = sendArrangementEdit(t, hws, state.ArrangementVersion, "next", map[string]any{"clipId": b.ID})
+	state := sendArrangementEdit(t, hws, 2, "next", map[string]any{"clipId": b.ID})
 	rejoined := f.connect(t, guest)
 	seen := readState(t, rejoined, host.Member, 2, 2)
-	if len(seen.RejectedPairs) != 1 || seen.NextClip != b.ID {
+	if len(seen.Groups) != 0 || seen.Clips[1].UploadWindow != state.Clips[1].UploadWindow || seen.NextClip != b.ID {
 		t.Fatalf("reconnect lost arrangement: %+v", seen)
 	}
 	sendClipCommand(t, rejoined, map[string]any{"type": "delete_clip", "clipId": b.ID})
 	final := readArrangement(t, hws, func(s snapshot) bool { return len(s.Clips) == 1 })
-	if final.NextClip != "" || len(final.RejectedPairs) != 0 || final.ArrangementVersion != state.ArrangementVersion+1 || final.Playback != state.Playback {
+	if final.NextClip != "" || final.ArrangementVersion != state.ArrangementVersion+1 || final.Playback != state.Playback {
 		t.Fatalf("deleting next left a stale reference or changed current playback: %+v", final)
-	}
-}
-
-func TestRegistrationDropsInvalidTimeWithoutBlockingReview(t *testing.T) {
-	f := setup(t, "")
-	host := f.create(t, "")
-	ws := f.connect(t, host)
-	readState(t, ws, host.Member, 1, 1)
-	for _, test := range []struct {
-		value string
-		valid bool
-	}{
-		{`{"at":1734000000000,"source":"filename_start"}`, true},
-		{`{"at":4102444799999,"source":"filename_end"}`, true},
-		{`{"at":4102444800000,"source":"filename_end"}`, false},
-		{`{"at":946684799999,"source":"filename_start"}`, false},
-		{`{"at":1734000000000,"source":"modified"}`, false},
-		{`{"at":1734000000000,"source":"container"}`, false},
-		{`{"at":"not-a-time","source":"filename_start"}`, false},
-		{`"bad"`, false},
-	} {
-		fields := []byte(`{"name":"sample.mp4","width":1920,"height":1080,"duration":10,"size":60,"recordingTime":` + test.value + `}`)
-		data := clipRequest(t, f, "POST", "/api/rooms/"+host.Room+"/clips", host.Token, fields, 201)
-		var c publicClip
-		if err := json.Unmarshal(data, &c); err != nil {
-			t.Fatal(err)
-		}
-		if (c.RecordingTime != nil) != test.valid {
-			t.Fatalf("registration of %s returned %s", test.value, data)
-		}
-		current := readArrangement(t, ws, func(s snapshot) bool { return len(s.Clips) > 0 && s.Clips[len(s.Clips)-1].ID == c.ID })
-		if (current.Clips[len(current.Clips)-1].RecordingTime != nil) != test.valid {
-			t.Fatalf("snapshot recording time differs for %s", test.value)
-		}
 	}
 }
 

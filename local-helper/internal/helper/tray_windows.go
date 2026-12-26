@@ -50,6 +50,7 @@ const (
 	cmdOpenRoom      = 1002
 	cmdOpenWorkspace = 1003
 	cmdQuit          = 1004
+	cmdClearCache    = 1005
 )
 
 var (
@@ -65,6 +66,7 @@ var (
 	procDestroyWindow          = user32Tray.NewProc("DestroyWindow")
 	procFindWindowW            = user32Tray.NewProc("FindWindowW")
 	procDefWindowProcW         = user32Tray.NewProc("DefWindowProcW")
+	procCacheMessageBox        = user32Tray.NewProc("MessageBoxW")
 	procGetMessageW            = user32Tray.NewProc("GetMessageW")
 	procTranslateMessage       = user32Tray.NewProc("TranslateMessage")
 	procDispatchMessageW       = user32Tray.NewProc("DispatchMessageW")
@@ -242,6 +244,45 @@ func appendMenuItem(menu uintptr, flags uint32, id uintptr, label string) {
 	_, _, _ = procAppendMenuW.Call(menu, uintptr(flags), id, ptr)
 }
 
+func showCacheDialog(hwnd uintptr, rc *RoomCache) {
+	const (
+		info    = 0x40
+		confirm = 0x04 | 0x30 | 0x100 // Yes/No, warning, default to No.
+		yes     = 6
+	)
+	message := func(text string, flags uintptr) uintptr {
+		title, _ := syscall.UTF16PtrFromString("Apex · 复盘缓存")
+		body, _ := syscall.UTF16PtrFromString(text)
+		result, _, _ := procCacheMessageBox.Call(hwnd, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), flags)
+		return result
+	}
+	rc.mu.Lock()
+	path, stats := rc.root, rc.statsLocked()
+	rc.mu.Unlock()
+	if !stats.Configured {
+		message("尚未启用磁盘缓存，或目录不可用。浏览器缓存请在复盘首页的「复盘缓存」中清理。", info)
+		return
+	}
+	text := fmt.Sprintf("%s\n\n共 %d 段（%.1f MB），其中 %d 段正在使用。\n", path, stats.ClipCount, float64(stats.UsedBytes)/(1<<20), stats.ActiveClips)
+	if stats.ClipCount == stats.ActiveClips && stats.PendingDeletes == 0 {
+		message(text+"没有可清理的闲置缓存。", info)
+		return
+	}
+	if message(text+"\n如仍在使用旧版复盘网页，请先关闭这些页面。\n清空闲置复盘缓存？原录像和导出成片都会保留。", confirm) != yes {
+		return
+	}
+	removed, err := rc.clearIdleAt(path)
+	if err != nil {
+		message("缓存目录已更改，请重新打开缓存管理。", info)
+		return
+	}
+	if rc.Stats().PendingDeletes > 0 {
+		message("部分文件仍被占用，助手会自动重试。", info)
+		return
+	}
+	message(fmt.Sprintf("已清理 %d 段闲置复盘缓存。", removed), info)
+}
+
 func showTrayContextMenu(tr *trayRuntime) {
 	menu, _, _ := procCreatePopupMenu.Call()
 	if menu == 0 {
@@ -249,7 +290,8 @@ func showTrayContextMenu(tr *trayRuntime) {
 	}
 	defer procDestroyMenu.Call(menu)
 
-	appendMenuItem(menu, mfString, cmdPickCache, "选择复盘缓存目录（非 C 盘）")
+	appendMenuItem(menu, mfString, cmdPickCache, "选择复盘缓存目录…")
+	appendMenuItem(menu, mfString, cmdClearCache, "查看并清理复盘缓存…")
 	appendMenuItem(menu, mfString, cmdOpenRoom, "打开联机复盘房（高速节点）")
 	appendMenuItem(menu, mfString, cmdOpenWorkspace, "打开本地选片（高速节点）")
 	appendMenuItem(menu, mfSeparator, 0, "")
@@ -276,6 +318,10 @@ func showTrayContextMenu(tr *trayRuntime) {
 					addOrUpdateTrayIcon(tr, nimModify, "Apex 本机磁盘助手", "复盘缓存目录已设置为："+name)
 				}
 			}()
+		}
+	case cmdClearCache:
+		if tr.opts.Cache != nil {
+			showCacheDialog(tr.hwnd, tr.opts.Cache)
 		}
 	case cmdOpenRoom:
 		if tr.opts.OnOpenRoom != nil {

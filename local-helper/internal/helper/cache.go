@@ -13,10 +13,10 @@ import (
 )
 
 const (
-	RoomCacheSubdirName      = "ApexRoomCache"
-	RoomCacheMarkerName      = ".apex-room-cache-v1"
-	maxCachedClipSize  int64 = 2 * 1024 * 1024 * 1024 // 2 GiB
-	maxCachedChunks          = 16384
+	RoomCacheSubdirName       = "ApexRoomCache"
+	RoomCacheMarkerName       = ".apex-room-cache-v1"
+	maxCachedClipSize   int64 = 2 * 1024 * 1024 * 1024 // 2 GiB
+	maxCachedChunks           = 16384
 )
 
 type cacheMeta struct {
@@ -29,6 +29,7 @@ type cacheMeta struct {
 	Complete     bool   `json:"complete"`
 	CachedAtMs   int64  `json:"cachedAtMs"`
 	LastAccessMs int64  `json:"lastAccessMs"`
+	Disconnected bool   `json:"disconnected,omitempty"`
 }
 
 type cacheEntry struct {
@@ -43,6 +44,8 @@ type cacheEntry struct {
 	complete        bool
 	cachedAt        time.Time
 	lastAccess      time.Time
+	persistedAccess time.Time
+	disconnected    bool
 	mediaPath       string
 	partPath        string
 	bitmapPath      string
@@ -82,6 +85,8 @@ type CacheStats struct {
 	MaxBytes       int64  `json:"maxBytes"`
 	UsedBytes      int64  `json:"usedBytes"`
 	ClipCount      int    `json:"clipCount"`
+	ActiveClips    int    `json:"activeClips"`
+	Drive          string `json:"drive,omitempty"`
 	InFlightReads  int    `json:"inFlightReads"`
 	PendingDeletes int    `json:"pendingDeletes"`
 }
@@ -102,6 +107,7 @@ type RoomCache struct {
 	dirName        string
 	maxBytes       int64
 	entries        map[string]*cacheEntry
+	viewers        map[string]map[string]int
 	retired        map[*cacheEntry]struct{}
 	pendingDeletes map[string]struct{}
 	removeFn       func(string) error
@@ -124,6 +130,7 @@ func newRoomCache(maxBytes int64, removeFn func(string) error, replaceFn func(sr
 	rc := &RoomCache{
 		maxBytes:       maxBytes,
 		entries:        make(map[string]*cacheEntry),
+		viewers:        make(map[string]map[string]int),
 		retired:        make(map[*cacheEntry]struct{}),
 		pendingDeletes: make(map[string]struct{}),
 		removeFn:       removeFn,
@@ -169,12 +176,16 @@ func (rc *RoomCache) sweepLoop() {
 	defer close(rc.doneCh)
 	ticker := time.NewTicker(200 * time.Millisecond)
 	defer ticker.Stop()
+	expiry := time.NewTicker(15 * time.Second)
+	defer expiry.Stop()
 	for {
 		select {
 		case <-rc.stopCh:
 			return
 		case <-ticker.C:
 			rc.FlushPendingDeletes()
+		case now := <-expiry.C:
+			rc.expire(now)
 		}
 	}
 }
@@ -189,9 +200,17 @@ func (rc *RoomCache) Close() {
 	}
 	rc.closed = true
 	close(rc.stopCh)
+	for room, tabs := range rc.viewers {
+		clear(tabs)
+		rc.setDisconnectedLocked(room, true)
+	}
+	clear(rc.viewers)
 
 	var toRemove []string
 	for key, e := range rc.entries {
+		if e.complete && e.lastAccess.After(e.persistedAccess) {
+			_ = rc.writeMetaFile(e)
+		}
 		if !e.complete && e.inFlightReads == 0 && e.activeWrites == 0 {
 			toRemove = append(toRemove, e.partPath, e.bitmapPath, e.metaPath)
 			delete(rc.entries, key)
@@ -218,11 +237,24 @@ func (rc *RoomCache) SetRoot(dir string) error {
 	if err := os.MkdirAll(sub, 0o755); err != nil {
 		return err
 	}
+	// A user may already have a directory with this name. Never adopt a
+	// populated, unmarked folder or follow a link for cache cleanup.
+	if info, err := os.Lstat(sub); err != nil || !info.IsDir() {
+		return errInvalidDir
+	}
+	const marker = "apex-room-cache-v1\n"
 	markerPath := filepath.Join(sub, RoomCacheMarkerName)
-	if _, err := os.Stat(markerPath); errors.Is(err, os.ErrNotExist) {
-		if err := os.WriteFile(markerPath, []byte("apex-room-cache-v1\n"), 0o600); err != nil {
+	if info, err := os.Lstat(markerPath); errors.Is(err, os.ErrNotExist) {
+		if files, err := os.ReadDir(sub); err != nil || len(files) != 0 {
+			return errInvalidDir
+		}
+		if err := os.WriteFile(markerPath, []byte(marker), 0o600); err != nil {
 			return err
 		}
+	} else if err != nil || !info.Mode().IsRegular() || info.Size() != int64(len(marker)) {
+		return errInvalidDir
+	} else if raw, err := os.ReadFile(markerPath); err != nil || string(raw) != marker {
+		return errInvalidDir
 	}
 
 	// Scan and recover valid completed entries while sweeping crash orphans.
@@ -246,6 +278,7 @@ func (rc *RoomCache) SetRoot(dir string) error {
 	rc.root = sub
 	rc.dirName = filepath.Base(canonical)
 	rc.entries = recovered
+	rc.clearIdleLocked(time.Now(), false)
 	for _, p := range orphans {
 		rc.queueDeleteLocked(p)
 	}
@@ -297,7 +330,7 @@ func scanCacheSubdir(sub string) (map[string]*cacheEntry, []string, error) {
 		}
 		mediaName := expectedPrefix + ".media"
 		mediaPath := filepath.Join(sub, mediaName)
-		info, err := os.Stat(mediaPath)
+		info, err := os.Lstat(mediaPath)
 		if err != nil || !info.Mode().IsRegular() || info.Size() != m.Size {
 			continue
 		}
@@ -305,7 +338,7 @@ func scanCacheSubdir(sub string) (map[string]*cacheEntry, []string, error) {
 		for i := range ready {
 			ready[i] = true
 		}
-		cachedAt := now
+		cachedAt := info.ModTime()
 		if m.CachedAtMs > 0 {
 			cachedAt = time.UnixMilli(m.CachedAtMs)
 		}
@@ -313,23 +346,28 @@ func scanCacheSubdir(sub string) (map[string]*cacheEntry, []string, error) {
 		if m.LastAccessMs > 0 {
 			lastAccess = time.UnixMilli(m.LastAccessMs)
 		}
+		if lastAccess.After(now) {
+			lastAccess = now
+		}
 		key := cacheKey(m.RoomID, m.ClipID)
 		recovered[key] = &cacheEntry{
-			key:        key,
-			roomID:     m.RoomID,
-			clipID:     m.ClipID,
-			name:       sanitizeCacheClipName(m.Name),
-			size:       m.Size,
-			chunkSize:  m.ChunkSize,
-			chunks:     m.Chunks,
-			ready:      ready,
-			complete:   true,
-			cachedAt:   cachedAt,
-			lastAccess: lastAccess,
-			mediaPath:  mediaPath,
-			partPath:   filepath.Join(sub, expectedPrefix+".part"),
-			bitmapPath: filepath.Join(sub, expectedPrefix+".bitmap"),
-			metaPath:   metaPath,
+			key:             key,
+			roomID:          m.RoomID,
+			clipID:          m.ClipID,
+			name:            sanitizeCacheClipName(m.Name),
+			size:            m.Size,
+			chunkSize:       m.ChunkSize,
+			chunks:          m.Chunks,
+			ready:           ready,
+			complete:        true,
+			cachedAt:        cachedAt,
+			lastAccess:      lastAccess,
+			persistedAccess: lastAccess,
+			disconnected:    m.Disconnected,
+			mediaPath:       mediaPath,
+			partPath:        filepath.Join(sub, expectedPrefix+".part"),
+			bitmapPath:      filepath.Join(sub, expectedPrefix+".bitmap"),
+			metaPath:        metaPath,
 		}
 		keepFiles[name] = struct{}{}
 		keepFiles[mediaName] = struct{}{}
@@ -380,7 +418,12 @@ func (rc *RoomCache) Stats() CacheStats {
 func (rc *RoomCache) statsLocked() CacheStats {
 	var used int64
 	inFlight := 0
+	busy := rc.busyRoomsLocked()
+	active := 0
 	for _, e := range rc.entries {
+		if busy[e.roomID] {
+			active++
+		}
 		used += e.size
 		inFlight += e.inFlightReads
 	}
@@ -394,6 +437,8 @@ func (rc *RoomCache) statsLocked() CacheStats {
 		MaxBytes:       rc.maxBytes,
 		UsedBytes:      used,
 		ClipCount:      len(rc.entries),
+		ActiveClips:    active,
+		Drive:          cacheDrive(rc.root),
 		InFlightReads:  inFlight,
 		PendingDeletes: len(rc.pendingDeletes),
 	}
@@ -407,6 +452,11 @@ func (rc *RoomCache) queueDeleteLocked(path string) {
 }
 
 func (rc *RoomCache) scheduleEntryFilesDeleteLocked(e *cacheEntry) {
+	// A retired reader can release its handle after a rejoin has already
+	// recreated the same clip at the same path.
+	if current := rc.entries[e.key]; current != nil && current != e && current.mediaPath == e.mediaPath {
+		return
+	}
 	rc.queueDeleteLocked(e.mediaPath)
 	rc.queueDeleteLocked(e.partPath)
 	rc.queueDeleteLocked(e.bitmapPath)
@@ -417,31 +467,15 @@ func (rc *RoomCache) scheduleEntryFilesDeleteLocked(e *cacheEntry) {
 // Any file still locked (e.g. WinError 32 on Windows) remains queued for retry.
 func (rc *RoomCache) FlushPendingDeletes() int {
 	rc.mu.Lock()
-	if len(rc.pendingDeletes) == 0 {
-		rc.mu.Unlock()
-		return 0
-	}
-	paths := make([]string, 0, len(rc.pendingDeletes))
-	for p := range rc.pendingDeletes {
-		paths = append(paths, p)
-	}
-	rc.mu.Unlock()
-
-	removed := make([]string, 0, len(paths))
-	for _, p := range paths {
-		err := rc.removeFn(p)
-		if err == nil || errors.Is(err, os.ErrNotExist) {
-			removed = append(removed, p)
+	defer rc.mu.Unlock()
+	// Open cancels pending paths under the same lock. Do not unlink a file
+	// from a stale snapshot after it has been reopened by a new download.
+	for path := range rc.pendingDeletes {
+		if err := rc.removeFn(path); err == nil || errors.Is(err, os.ErrNotExist) {
+			delete(rc.pendingDeletes, path)
 		}
 	}
-
-	rc.mu.Lock()
-	for _, p := range removed {
-		delete(rc.pendingDeletes, p)
-	}
-	remaining := len(rc.pendingDeletes)
-	rc.mu.Unlock()
-	return remaining
+	return len(rc.pendingDeletes)
 }
 
 func (rc *RoomCache) evictForBudgetLocked(targetKey, targetRoomID string, incomingBytes int64) bool {
@@ -501,6 +535,7 @@ func (rc *RoomCache) writeMetaFile(e *cacheEntry) error {
 		Complete:     e.complete,
 		CachedAtMs:   e.cachedAt.UnixMilli(),
 		LastAccessMs: e.lastAccess.UnixMilli(),
+		Disconnected: e.disconnected,
 	}
 	raw, err := json.Marshal(meta)
 	if err != nil {
@@ -514,6 +549,7 @@ func (rc *RoomCache) writeMetaFile(e *cacheEntry) error {
 		_ = rc.removeFn(tmpPath)
 		return err
 	}
+	e.persistedAccess = e.lastAccess
 	return nil
 }
 
@@ -537,6 +573,27 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 		rc.mu.Unlock()
 		return CacheOpenResult{}, errScopeUnset
 	}
+	// A fast rejoin can arrive before the old player's final Range read
+	// releases its handle. Reuse the same immutable clip in that case. A
+	// second writer to that path would either race or fail on Windows.
+	for old := range rc.retired {
+		if old.key != key || !old.markedForDelete || filepath.Dir(old.mediaPath) != rc.root {
+			continue
+		}
+		if !old.complete || old.activeWrites != 0 || old.size != size || old.chunkSize != chunkSize || old.chunks != chunks {
+			rc.mu.Unlock()
+			return CacheOpenResult{}, errLocked
+		}
+		if size > rc.maxBytes || !rc.evictForBudgetLocked(key, roomID, size) {
+			rc.mu.Unlock()
+			return CacheOpenResult{}, errCacheQuota
+		}
+		delete(rc.retired, old)
+		old.markedForDelete = false
+		old.disconnected = false
+		rc.entries[key] = old
+		break
+	}
 	if existing, ok := rc.entries[key]; ok && !existing.markedForDelete {
 		if existing.size == size && existing.chunkSize == chunkSize && existing.chunks == chunks {
 			existing.lastAccess = time.Now()
@@ -555,14 +612,13 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 			rc.mu.Unlock()
 			return res, nil
 		}
-		// Mismatched metadata for same key: retire old entry cleanly.
+		if existing.inFlightReads != 0 || existing.activeWrites != 0 {
+			rc.mu.Unlock()
+			return CacheOpenResult{}, errLocked
+		}
 		delete(rc.entries, key)
 		existing.markedForDelete = true
-		if existing.inFlightReads == 0 && existing.activeWrites == 0 {
-			rc.scheduleEntryFilesDeleteLocked(existing)
-		} else {
-			rc.retired[existing] = struct{}{}
-		}
+		rc.scheduleEntryFilesDeleteLocked(existing)
 	}
 
 	if size > rc.maxBytes || !rc.evictForBudgetLocked(key, roomID, size) {
@@ -627,11 +683,17 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 		if err := bf.Close(); err != nil {
 			return err
 		}
-		return rc.writeMetaFile(entry)
+		return nil
 	}()
 
 	rc.mu.Lock()
 	entry.activeWrites--
+	if entry.markedForDelete {
+		delete(rc.retired, entry)
+		initErr = os.ErrNotExist
+	} else if initErr == nil {
+		initErr = rc.writeMetaFile(entry)
+	}
 	if initErr != nil {
 		if rc.entries[key] == entry {
 			delete(rc.entries, key)
@@ -749,12 +811,13 @@ func (rc *RoomCache) WriteChunk(roomID, clipID string, index int, r io.Reader) (
 	rc.mu.Lock()
 	entry.activeWrites--
 	if writeErr != nil {
-		if entry.markedForDelete && entry.inFlightReads == 0 && entry.activeWrites == 0 {
+		marked := entry.markedForDelete
+		if marked && entry.inFlightReads == 0 && entry.activeWrites == 0 {
 			delete(rc.retired, entry)
 			rc.scheduleEntryFilesDeleteLocked(entry)
 		}
 		rc.mu.Unlock()
-		if entry.markedForDelete {
+		if marked {
 			rc.FlushPendingDeletes()
 		}
 		return CacheChunkResult{}, writeErr
@@ -979,11 +1042,21 @@ func (rc *RoomCache) DeleteClip(roomID, clipID string) (deferred bool, inFlight 
 
 // DeleteRoom removes or defers deletion for every cached clip belonging to roomID.
 func (rc *RoomCache) DeleteRoom(roomID string) (removedCount, deferredCount int, err error) {
-	if !validateCacheID(roomID) {
+	return rc.leaveRoom(roomID, "")
+}
+
+func (rc *RoomCache) leaveRoom(roomID, viewer string) (removedCount, deferredCount int, err error) {
+	if !validateCacheID(roomID) || (viewer != "" && !validateCacheID(viewer)) {
 		return 0, 0, errInvalidCacheID
 	}
-
 	rc.mu.Lock()
+	tabs := rc.viewers[roomID]
+	delete(tabs, viewer)
+	if len(tabs) != 0 {
+		rc.mu.Unlock()
+		return 0, 0, nil
+	}
+	delete(rc.viewers, roomID)
 	for key, entry := range rc.entries {
 		if entry.roomID != roomID {
 			continue

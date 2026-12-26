@@ -7,6 +7,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -90,6 +91,7 @@ func main() {
 
 	httpServer := &http.Server{
 		Handler:           srv.Handler(),
+		BaseContext:       func(net.Listener) context.Context { return ctx },
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
@@ -132,6 +134,7 @@ func main() {
 	if useTray {
 		_ = helper.RunTray(ctx, helper.TrayOptions{
 			Tooltip: "Apex 本机磁盘助手（运行中）",
+			Cache:   srv.RoomCache(),
 			OnPickCacheDir: func() (string, error) {
 				name, cancelled, err := srv.PickDirectory(ctx, helper.ScopeRoomCache, "")
 				if cancelled || err != nil {

@@ -1,11 +1,35 @@
-// The room owns a flat order. Group headings never duplicate a clip, and
-// rearranging one entry must not send a stale copy of the entire list.
+export function formatUploadTime(at, precise = false) {
+  if (!Number.isFinite(at)) return "";
+  const date = new Date(at);
+  const pad = n => String(n).padStart(2, "0");
+  return pad(date.getMonth() + 1) + "/" + pad(date.getDate()) + " " +
+    pad(date.getHours()) + ":" + pad(date.getMinutes()) + (precise ? ":" + pad(date.getSeconds()) : "") + " 上传";
+}
+
+// Only manual groups have a groupId. Time headings partition the rest in
+// playback order. A manual move can split a window into non-contiguous runs.
 export function arrangementSections({groups, clips}) {
-  const loose = {id: "", name: "未分组", clips: []};
   const sections = (groups || []).map(group => ({...group, clips: []}));
   const byId = new Map(sections.map(section => [section.id, section]));
-  for (const clip of clips) (byId.get(clip.groupId) || loose).clips.push(clip);
-  return [...sections, loose];
+  const seen = new Set();
+  let loose;
+  for (const clip of clips) {
+    const group = byId.get(clip.groupId);
+    if (group) {
+      group.clips.push(clip);
+      continue;
+    }
+    const at = clip.uploadWindow;
+    if (!loose || loose.at !== at) {
+      const key = "upload:" + at + (seen.has(at) ? ":" + clip.id : "");
+      loose = {id: "", key, at, name: formatUploadTime(at) || "未分组", clips: []};
+      seen.add(at);
+      sections.push(loose);
+    }
+    loose.clips.push(clip);
+  }
+  if (!loose) sections.push({id: "", name: "未分组", clips: []});
+  return sections;
 }
 
 export function nextInQueue({clips, activeClip, nextClip}) {
@@ -18,6 +42,14 @@ export function nextInQueue({clips, activeClip, nextClip}) {
 // uploading another clip need not interrupt the person writing a title.
 export function editStillApplies(before, after, change) {
   if (before.arrangementVersion === after.arrangementVersion) return true;
+  if (change.op === "delete_batch") {
+    // A new upload must neither cancel the confirmation nor join the batch.
+    return change.clipIds.every(id => {
+      const clip = before.clips.find(c => c.id === id);
+      return !!clip && after.clips.some(c => c.id === id && c.uploader === clip.uploader &&
+        c.displayName === clip.displayName && c.groupId === clip.groupId);
+    });
+  }
   if (change.op === "rename") {
     const group = before.groups.find(g => g.id === change.groupId);
     return !!group && after.groups.some(g => g.id === group.id && g.name === group.name);

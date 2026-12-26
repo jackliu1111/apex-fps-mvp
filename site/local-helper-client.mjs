@@ -1187,10 +1187,33 @@ export function createLocalHelperClient({
     try { return await res.json(); } catch { return { ok: true }; }
   }
 
-  async function clearRoomCache(roomId) {
+  // One stream per viewing tab. Keeping it open also protects paused rooms
+  // when a background browser throttles JavaScript timers.
+  function watchRoomCache(roomId, EventSourceImpl = globalThis.EventSource) {
+    if (!getRoomCacheConfig() || !state.capabilities.includes('room-cache-lifetime') ||
+        typeof EventSourceImpl !== 'function') return null;
+    const viewer = globalThis.crypto.randomUUID();
+    const url = `${state.origin}/local-api/cache/rooms/${encodeURIComponent(roomId)}/presence/${viewer}`;
+    const stream = new EventSourceImpl(`${url}?token=${encodeURIComponent(state.token)}`);
+    return { viewer, close: () => stream.close() };
+  }
+
+  async function clearIdleCache() {
+    if (!getRoomCacheConfig() || !state.capabilities.includes('room-cache-lifetime')) {
+      throw new Error('请连接支持清理缓存的新版磁盘助手。');
+    }
+    const res = await fetchImpl(`${state.origin}/local-api/cache/idle`, {
+      method: 'DELETE', mode: 'cors', cache: 'no-store', headers: authHeaders(),
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body?.ok) throw makeApiError(res.status, body, '无法清理缓存，请重新检测磁盘助手。');
+    return body;
+  }
+
+  async function clearRoomCache(roomId, viewer = '') {
     if (state.status !== 'connected') return null;
     const res = await fetchImpl(
-      `${state.origin}/local-api/cache/rooms/${encodeURIComponent(roomId)}`,
+      `${state.origin}/local-api/cache/rooms/${encodeURIComponent(roomId)}` + (viewer ? `?viewer=${encodeURIComponent(viewer)}` : ''),
       {
         method: 'DELETE',
         mode: 'cors',
@@ -1255,6 +1278,8 @@ export function createLocalHelperClient({
     createCachedClipMedia,
     readCachedClipFile,
     removeCachedClip,
+    watchRoomCache,
+    clearIdleCache,
     clearRoomCache,
     subscribeWatch,
     isConnected: () => state.status === 'connected',

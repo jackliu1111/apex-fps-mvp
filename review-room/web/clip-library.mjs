@@ -1,8 +1,7 @@
 import {percent, clipDuration, displayClipName, formatBytes, measureRate, memberTransfer, rateLifetime, recipientProgress, transferEstimate, uploadedBytes} from "./clip-status.mjs";
 import {createThumbnails} from "./clip-thumbnails.mjs";
 import {mountArrangement, clipActions} from "./arrangement.mjs";
-import {filterQueue, nextInQueue} from "./arrangement-model.mjs";
-import {formatClipTime} from "./recording-time.mjs";
+import {filterQueue, formatUploadTime, nextInQueue} from "./arrangement-model.mjs";
 
 const byId = id => document.getElementById(id);
 
@@ -24,7 +23,7 @@ function createRow(clip, send, resumeUpload, restoreCloud) {
   const {check, more, menu, next, remove, up, down} = clipActions(clip);
   const select = node("button", "clip-select");
   select.type = "button";
-  const details = [clip.name, formatBytes(clip.size), formatClipTime(clip)].filter(Boolean).join(" · ");
+  const details = [clip.name, formatBytes(clip.size), formatUploadTime(clip.uploadedAt, true)].filter(Boolean).join(" · ");
   select.onclick = () => {
     if (select.getAttribute("aria-pressed") !== "true") send({type: "select_clip", clipId: id});
   };
@@ -119,12 +118,14 @@ function meter(parts, bytes, size, label) {
 
 export function createClipLibrary({session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, showNotice, resumeUpload, restoreCloud, removeClip}) {
   const list = byId("clipList");
+  const body = byId("queueBody");
   const members = byId("readinessMembers");
   const rows = new Map(), people = new Map();
-  const arrangement = mountArrangement({send, rows, showNotice});
+  let snapshot, expiry, available, filter = "all";
+  const canRemove = clip => session.member === snapshot.host || session.member === clip.uploader;
+  const arrangement = mountArrangement({send, rows, showNotice, canRemove});
   const thumbnails = createThumbnails();
   const filters = byId("clipFilters");
-  let snapshot, expiry, available, filter = "all";
 
   filters.onclick = event => {
     const tab = event.target.closest("[data-filter]");
@@ -132,15 +133,33 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
     arrangement.clearSelection();
     filter = tab.dataset.filter;
     render(snapshot, available);
-    byId("queueBody").scrollTop = 0;
+    body.scrollTop = 0;
   };
   let rates = new Map();
 
+  // A layout rebuild detaches every row, defeating native scroll anchoring.
+  // Hold the first surviving visible row still, including its partial offset.
+  function readingPosition(visible) {
+    if (!body.scrollTop) return;
+    const bounds = body.getBoundingClientRect();
+    for (const row of list.querySelectorAll(".clip-row")) {
+      if (!visible.has(row.dataset.clipId)) continue;
+      const rect = row.getBoundingClientRect();
+      if (rect.top >= bounds.bottom) break;
+      if (rect.bottom > bounds.top) return () => {
+        const next = row.getBoundingClientRect();
+        if (next.height) body.scrollTop += next.top - rect.top;
+      };
+    }
+  }
+
   function render(state, connected) {
+    const relayout = snapshot?.arrangementVersion !== state.arrangementVersion;
     snapshot = state;
     available = connected;
     if (!state.clips.length) filter = "all";
     const {visible, mine, pending} = filterQueue(state, session.member, filter);
+    const restorePosition = relayout && readingPosition(visible);
     const canSort = connected && filter === "all";
     filters.hidden = !state.clips.length;
     text(byId("mineCount"), String(mine));
@@ -231,13 +250,13 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       if (select.getAttribute("aria-pressed") !== String(active)) select.setAttribute("aria-pressed", String(active));
       const canResume = clip.interrupted && owner && !clip.recoverable;
       const canRestore = (purged || (clip.recoverable && clip.interrupted)) && count < online.length;
-      const canRemove = session.member === state.host || owner;
       if (resume.hidden !== !canResume) resume.hidden = !canResume;
       if (resume.disabled !== (!connected || parts.checking)) resume.disabled = !connected || parts.checking;
       if (restore.hidden !== !canRestore) restore.hidden = !canRestore;
       if (restore.disabled !== (!connected || parts.restoring)) restore.disabled = !connected || parts.restoring;
       if (select.disabled !== !connected) select.disabled = !connected;
-      if (remove.hidden !== !canRemove) remove.hidden = !canRemove;
+      const allowed = canRemove(clip);
+      if (remove.hidden === allowed) remove.hidden = !allowed;
       if (row.draggable !== canSort) row.draggable = canSort;
     });
     arrangement.render(state, connected, filter, visible);
@@ -290,6 +309,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       }
     }
     rates = nextRates;
+    if (restorePosition) restorePosition();
     clearTimeout(expiry);
     if (deadline !== Infinity) expiry = setTimeout(() => render(state, connected), deadline - now + 1);
   }

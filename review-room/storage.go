@@ -401,83 +401,136 @@ func (s *server) runDueAutoPurges() {
 	}
 }
 
-// The reservation and commit are separate critical sections. No caller
-// holds the room lock across filesystem I/O or assumes the room survives it.
 func (s *server) deleteClip(r *room, m *member, p *peer, id string) {
+	s.deleteClips(r, m, p, roomCommand{Type: "delete_clip", ClipID: id})
+}
+
+// Validate and reserve the entire selection under the room lock. The files
+// can then be unlinked without blocking other rooms or switching playback
+// through intermediate clips that are also about to disappear.
+func (s *server) deleteClips(r *room, m *member, p *peer, cmd roomCommand) {
 	s.mu.Lock()
 	if s.rooms[r.id] != r || m.peer != p || r.session(m.token) != m {
 		s.mu.Unlock()
 		return
 	}
-	c := r.clip(id)
-	if c == nil || c.removing || c.file != nil && c.file.deleting {
-		p.send(commandError{Type: "error", Error: "复盘片段已删除"})
+	reply := func(message string) {
+		if p == nil {
+			return // HTTP cancellation of a workspace upload without a socket
+		}
+		if cmd.EditID != 0 {
+			p.send(arrangementResult{Type: "arrangement_result", EditID: cmd.EditID, Error: message})
+		} else if message != "" {
+			p.send(commandError{Type: "error", Error: message})
+		}
+	}
+	ids := cmd.ClipIDs
+	if cmd.Type == "delete_clip" {
+		ids = []string{cmd.ClipID}
+	} else if m.ingest {
+		reply("投递会话不支持批量删除")
+		s.mu.Unlock()
+		return
+	} else if cmd.ArrangementVersion != nil && *cmd.ArrangementVersion != r.arrangementVersion {
+		reply(staleArrangement)
 		s.mu.Unlock()
 		return
 	}
-	if m.ingest {
-		if c.ingestOwner != m.ID {
-			p.send(commandError{Type: "error", Error: "仅上传者或房主可以删除该片段"})
-			s.mu.Unlock()
-			return
-		}
-		if c.committed || c.fullyUploaded() {
-			p.send(commandError{Type: "error", Error: "已上传完成的片段不能由工作区取消"})
-			s.mu.Unlock()
-			return
-		}
-	} else if c.Uploader != m.ID && r.host != m.ID {
-		p.send(commandError{Type: "error", Error: "仅上传者或房主可以删除该片段"})
+	selected, ok := r.selectedClips(ids)
+	if !ok || len(selected) == 0 {
+		reply("复盘片段已删除或选择已失效，请重新选择")
 		s.mu.Unlock()
 		return
 	}
-	c.removing = true
-	cf := c.file
+	files := make([]*clipFile, len(selected))
+	for i, c := range selected {
+		if c.file != nil && c.file.deleting {
+			reply("正在清理临时片段文件，请稍后重试")
+			s.mu.Unlock()
+			return
+		}
+		if (m.ingest && c.ingestOwner != m.ID) || (!m.ingest && c.Uploader != m.ID && r.host != m.ID) {
+			reply("仅上传者或房主可以删除该片段")
+			s.mu.Unlock()
+			return
+		}
+		if m.ingest && (c.committed || c.fullyUploaded()) {
+			reply("已上传完成的片段不能由工作区取消")
+			s.mu.Unlock()
+			return
+		}
+		files[i] = c.file
+	}
+	for _, c := range selected {
+		c.removing = true
+	}
 	s.publishLocked(nil, false)
 	s.mu.Unlock()
 
-	var err error
-	if cf != nil && cf.path != "" {
-		err = os.Remove(cf.path)
+	removed := make(map[string]bool, len(selected))
+	for i, cf := range files {
+		if cf != nil && cf.path != "" {
+			if err := os.Remove(cf.path); err != nil && !errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+		}
+		removed[ids[i]] = true
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		c.removing = false
-		if s.rooms[r.id] == r {
-			s.publishLocked(r, false)
-			p.send(commandError{Type: "error", Error: "无法删除临时片段文件"})
+	for i, c := range selected {
+		if !removed[c.ID] {
+			c.removing = false
+			continue
 		}
-		return
-	}
-	if cf != nil {
-		s.markFileUnlinkedLocked(cf)
-		if c.file == cf {
+		s.markFileUnlinkedLocked(files[i])
+		if c.file == files[i] {
 			c.file = nil
 		}
 	}
-	if s.rooms[r.id] != r || r.clip(id) != c {
+	if s.rooms[r.id] != r {
 		return
 	}
-	index := slices.Index(r.clips, c)
-	r.clips = slices.Delete(r.clips, index, index+1)
+	if len(removed) > 0 {
+		r.removeClips(removed, m, s.now())
+	}
+	s.publishLocked(r, false)
+	switch {
+	case len(removed) == 0:
+		reply("无法删除临时片段文件")
+	case len(removed) < len(selected):
+		reply(fmt.Sprintf("已删除 %d 段，还有 %d 段无法删除，请重新确认。", len(removed), len(selected)-len(removed)))
+	default:
+		reply("")
+	}
+}
+
+func (r *room) removeClips(removed map[string]bool, m *member, now time.Time) {
+	// Count surviving predecessors in the latest order, even if a teammate
+	// reordered other clips while the files were being removed.
+	index := 0
+	for _, c := range r.clips {
+		if c.ID == r.activeClip {
+			break
+		}
+		if !removed[c.ID] {
+			index++
+		}
+	}
+	r.clips = slices.DeleteFunc(r.clips, func(c *clip) bool { return removed[c.ID] })
 	r.arrangementVersion++
-	r.active = s.now()
-	r.rejectedPairs = slices.DeleteFunc(r.rejectedPairs, func(pair [2]string) bool {
-		return pair[0] == id || pair[1] == id
-	})
-	if r.nextClip == id {
+	r.active = now
+	if removed[r.nextClip] {
 		r.nextClip = ""
 	}
-	if r.activeClip == c.ID {
+	if removed[r.activeClip] {
 		r.clearAllLasers()
 		r.activeClip, r.nextClip = r.nextClip, ""
 		if r.activeClip == "" && len(r.clips) > 0 {
 			r.activeClip = r.clips[min(index, len(r.clips)-1)].ID
 		}
-		r.syncPlaybackForSelection(r.active)
+		r.syncPlaybackForSelection(now)
 		r.noteAction(m, "delete_clip")
 	}
-	s.publishLocked(r, false)
 }

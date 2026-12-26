@@ -2,34 +2,16 @@ package main
 
 import (
 	"cmp"
-	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 )
 
 type clipGroup struct {
-	automatic bool
-	match     int
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-}
-
-// A filename-derived clue for suggestions, never an authoritative clock.
-type recordingTime struct {
-	At     int64  `json:"at"`
-	Source string `json:"source"`
-}
-
-func parseRecordingTime(raw json.RawMessage) *recordingTime {
-	var hint recordingTime
-	if len(raw) == 0 || json.Unmarshal(raw, &hint) != nil ||
-		(hint.Source != "filename_start" && hint.Source != "filename_end") ||
-		hint.At < 946684800000 || hint.At >= 4102444800000 {
-		return nil
-	}
-	return &hint
+	ID   string `json:"id"`
+	Name string `json:"name"`
 }
 
 func (r *room) groupIndex(id string) int {
@@ -63,13 +45,9 @@ func (r *room) selectedClips(ids []string) ([]*clip, bool) {
 	return result, true
 }
 
-// Move in the order specified by the editor. A blank anchor appends to
-// the destination group. A manual removal must not immediately be suggested again.
+// Move in the order specified by the editor. A blank anchor appends to the group.
 func (r *room) placeClips(selected []*clip, groupID, beforeID string) {
 	for _, c := range selected {
-		if c.GroupID != "" && groupID == "" {
-			c.GroupingLocked = true
-		}
 		c.GroupID = groupID
 	}
 	r.clips = slices.DeleteFunc(r.clips, func(c *clip) bool { return slices.Contains(selected, c) })
@@ -165,7 +143,6 @@ func (r *room) editArrangement(cmd roomCommand) string {
 			}
 			if cmd.Op == "dissolve" {
 				c.GroupID = ""
-				c.GroupingLocked = true
 			} else {
 				merging = append(merging, c)
 			}
@@ -195,21 +172,54 @@ func (r *room) editArrangement(cmd roomCommand) string {
 			}
 		}
 		r.nextClip = cmd.ClipID
-	case "reject":
-		if len(selected) < 2 || len(selected) > maxMembers {
-			return "分组建议中的片段数量无效"
-		}
-		for i, c := range selected {
-			for _, other := range selected[:i] {
-				pair := [2]string{min(c.ID, other.ID), max(c.ID, other.ID)}
-				if !slices.Contains(r.rejectedPairs, pair) {
-					r.rejectedPairs = append(r.rejectedPairs, pair)
-				}
-			}
-		}
 	default:
 		return "未知编排操作"
 	}
 	r.usesArrangement = true
 	return ""
+}
+
+const uploadWindow = 5 * time.Minute
+
+// Time headings are a view of the ungrouped queue, never editable group IDs.
+// Use the room clock at registration. All files from one picker selection or
+// one recording task keep their first window, even after a long export.
+func (r *room) addUpload(c *clip, memberID, selection string, now time.Time) {
+	c.UploadedAt = now.UnixMilli()
+	if c.AutoCut != nil && c.AutoCut.TaskID != "" {
+		c.uploadBatch = memberID + "/cut/" + c.AutoCut.TaskID
+	} else if selection != "" && len(selection) <= 64 {
+		c.uploadBatch = memberID + "/files/" + selection
+	}
+	var latest, batch *clip
+	for _, old := range r.clips {
+		if old.removing {
+			continue
+		}
+		if latest == nil || old.UploadWindow > latest.UploadWindow {
+			latest = old
+		}
+		if c.uploadBatch != "" && old.uploadBatch == c.uploadBatch {
+			batch = old
+		}
+	}
+	c.UploadWindow = c.UploadedAt
+	if batch != nil {
+		c.UploadWindow = batch.UploadWindow
+	} else if latest != nil && c.UploadedAt >= latest.UploadWindow && c.UploadedAt-latest.UploadWindow < uploadWindow.Milliseconds() {
+		c.UploadWindow = latest.UploadWindow
+	}
+
+	// A delayed file may arrive after another window has started. Insert
+	// beside its batch without reordering existing rows or joining a hand-
+	// edited group. Ordinary registrations always append.
+	if batch != nil && c.UploadWindow != latest.UploadWindow {
+		for i := len(r.clips) - 1; i >= 0; i-- {
+			if old := r.clips[i]; old.GroupID == "" && old.UploadWindow == c.UploadWindow {
+				r.clips = slices.Insert(r.clips, i+1, c)
+				return
+			}
+		}
+	}
+	r.clips = append(r.clips, c)
 }

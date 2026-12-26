@@ -648,3 +648,50 @@ test('autoConnect pairs automatically via POST /local-api/pair/auto without manu
     await new Promise((resolve) => server.close(resolve));
   }
 });
+
+test('cache lifetime uses distinct viewers, authenticated cleanup and preserves legacy helpers', async () => {
+  const paths = [];
+  const streams = [];
+  class Connection {
+    constructor(url) { this.url = new URL(url); streams.push(this); }
+    close() { this.closed = true; }
+  }
+  const caps = ['room-cache'];
+  const client = createLocalHelperClient({
+    storage: createMemoryStorage(),
+    locationObj: { protocol: 'http:', hash: '' },
+    historyObj: { replaceState() {} },
+    fetchImpl: async (url, init) => {
+      const path = new URL(url);
+      if (path.pathname === '/local-api/health') {
+        return Response.json({
+          ok: true, authenticated: true, capabilities: [...caps],
+          scopes: { roomCache: { configured: true, name: 'folder' } },
+        });
+      }
+      assert.equal(init.method, 'DELETE');
+      assert.equal(new Headers(init.headers).get('X-Helper-Token'), 'test-token');
+      paths.push(path.pathname + path.search);
+      return Response.json({ ok: true, removed: 2, activeClips: 1 });
+    },
+  });
+  const connect = () => client.connect({ addr: '127.0.0.1:18794', token: 'test-token' });
+  await connect();
+  assert.equal(client.watchRoomCache('r', Connection), null);
+  await assert.rejects(client.clearIdleCache(), /新版/);
+  assert.equal(paths.length, 0);
+  caps.push('room-cache-lifetime');
+  await connect();
+  const first = client.watchRoomCache('room', Connection);
+  const second = client.watchRoomCache('room', Connection);
+  assert.notEqual(first.viewer, second.viewer);
+  assert.equal(streams[0].url.pathname, '/local-api/cache/rooms/room/presence/' + first.viewer);
+  assert.equal(streams[0].url.searchParams.get('token'), 'test-token');
+  first.close();
+  assert.equal(streams[0].closed, true);
+  assert.equal(streams[1].closed, undefined);
+  await client.clearRoomCache('room', first.viewer);
+  assert.equal((await client.clearIdleCache()).removed, 2);
+  assert.deepEqual(paths, ['/local-api/cache/rooms/room?viewer=' + first.viewer, '/local-api/cache/idle']);
+  second.close();
+});

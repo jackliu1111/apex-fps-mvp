@@ -32,6 +32,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   const drop = byId("room");
   let state, worker, workerPlan, source, sourceUrl, readyClip, resolveClose;
   let workerBackendKey = "";
+  let cacheWatch;
   let switchingWorker = false;
   let receiving = "";
   let connected = false;
@@ -339,6 +340,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   async function stopWorker(remove = false) {
     const activeWorker = worker;
+    cacheWatch?.close();
+    cacheWatch = null;
     if (!activeWorker) return;
     worker = null;
     workerPlan = undefined;
@@ -354,11 +357,18 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   function startWorker() {
-    if (worker || disposed) return;
+    if (worker || disposed || localHelper?.getState?.().status === "connecting") return;
     const helperCache = activeHelperCacheConfig();
     if (!helperCache && (!navigator.storage?.getDirectory || !navigator.locks)) return;
     workerBackendKey = desiredWorkerBackendKey();
+    if (session.cacheOrigin !== helperCache?.origin) {
+      // Only remember which already-paired helper this tab used. No tokens
+      // or local paths in the room session.
+      session.cacheOrigin = helperCache?.origin;
+      saveSession();
+    }
     if (helperCache) {
+      cacheWatch = localHelper.watchRoomCache?.(session.room);
       byId("clipMessages").hidden = true;
     }
     const activeWorker = new Worker(new URL("./opfs-worker.mjs", import.meta.url), {type: "module"});
@@ -434,7 +444,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   async function syncCacheBackend() {
-    if (disposed || !connected || switchingWorker) return;
+    if (disposed || !connected || switchingWorker || localHelper?.getState?.().status === "connecting") return;
     const nextKey = desiredWorkerBackendKey();
     if (worker && nextKey === workerBackendKey) return;
     if (!worker && nextKey === "opfs" && (!navigator.storage?.getDirectory || !navigator.locks)) return;
@@ -469,6 +479,14 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         void syncCacheBackend();
       }
     }
+  }
+
+  // This runs after the server restores the same authenticated room seat.
+  // Resume its known helper only. Never discover ports or pair on page load.
+  const savedHelper = localHelper?.getState?.();
+  if (session.cacheOrigin && savedHelper?.origin === session.cacheOrigin &&
+      savedHelper.status === "paired_pending" && !savedHelper.fromFragment && localHelper.hasPreviousConnection()) {
+    void localHelper.connect();
   }
 
   const unsubscribeHelper = localHelper?.subscribe?.(() => {
@@ -510,9 +528,10 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       limit: hasActiveRelayUpload() && relayDownloadActive ? 3 : 4,
     };
     const signature = JSON.stringify(update);
-    if (signature === workerPlan) return;
+    // Do not mark plans delivered while the paired helper is reconnecting.
+    if (!worker || signature === workerPlan) return;
+    worker.postMessage(update);
     workerPlan = signature;
-    worker?.postMessage(update);
   }
 
   function attachSource(id, file) {
@@ -655,7 +674,10 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   // Manual selections share one serial preflight queue.
   async function addFiles(files, isExample = false) {
     if (!connected || disposed || !files.length) return;
-    pendingFiles.push(...files);
+    // A picker action remains a single batch while the serial preflight
+    // checks each file. A second selection has an independent start time.
+    const uploadBatch = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
+    for (const file of files) pendingFiles.push({file, uploadBatch});
     if (checking) {
       showCheck(checking.file, checking.index, checking.percent);
       return;
@@ -669,13 +691,13 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     drop.classList.add("checking");
     try {
       while (pendingFiles.length && connected && !disposed) {
-        const file = pendingFiles.shift();
+        const {file, uploadBatch} = pendingFiles.shift();
         showCheck(file, ++index);
         feedback.hidden = false;
         try {
           let lastPercent = -1;
           const {clip, warning} = await registerFile(file, {
-            handle: pendingHandles.get(file),
+            handle: pendingHandles.get(file), details: {uploadBatch},
             progress(bytes) {
               const percent = Math.floor(bytes * 100 / file.size);
               if (lastPercent === percent) return;
@@ -893,6 +915,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     },
     async dispose(remove = true) {
       const usedHelperCache = Boolean((workerBackendKey && workerBackendKey !== "opfs") || activeHelperCacheConfig());
+      const viewer = cacheWatch?.viewer;
       unsubscribeHelper?.();
       autoCut.dispose();
       disposed = true;
@@ -917,8 +940,9 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       await Promise.all([
         upload.close(),
         remove ? clearRoomHandles(session.room) : Promise.resolve(),
-        stopWorker(remove),
-        remove && usedHelperCache ? localHelper?.clearRoomCache?.(session.room) : Promise.resolve(),
+        stopWorker(remove).then(() => {
+          if (remove && usedHelperCache) return localHelper?.clearRoomCache?.(session.room, viewer);
+        }),
       ]);
     },
   };
