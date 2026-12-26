@@ -19,7 +19,7 @@ import (
 const (
 	DefaultAddr = "127.0.0.1:18794"
 	Scheme      = "A"
-	Version     = "0.2.1"
+	Version     = "0.5.0"
 )
 
 // Config controls how a local helper HTTP server listens and authenticates requests.
