@@ -74,6 +74,7 @@ type Server struct {
 	cutMu       sync.Mutex
 	roomWatches int
 	cutRevision uint64
+	cutRootID   string
 	watchers    map[string]*watchBroker
 	pickDir     func(ctx context.Context, prompt string) (string, error)
 }
@@ -142,7 +143,9 @@ func NewServer(cfg Config) (*Server, error) {
 	if watchDir, err := scopes.Get(ScopeWatch); err == nil {
 		watchers[ScopeWatch].SetDir(watchDir)
 	}
+	var cutRootID string
 	if cutDir, err := scopes.Get(ScopeRoomAutoCut); err == nil {
+		cutRootID = recordingDirectoryID(cutDir)
 		watchers[ScopeRoomAutoCut].SetDir(cutDir)
 	}
 
@@ -158,6 +161,7 @@ func NewServer(cfg Config) (*Server, error) {
 		cache:      roomCache,
 		uploads:    newUploadQueue(scopes, cfg.ReplaceFunc),
 		watchers:   watchers,
+		cutRootID:  cutRootID,
 		pickDir:    pickFn,
 	}
 	if cfgPath != "" {
@@ -447,6 +451,7 @@ func (s *Server) setScope(scope, path string) (scopeChoice, error) {
 	choice := scopeChoice{OK: true, Scope: scope, Name: filepath.Base(resolved)}
 	if scope == ScopeRoomAutoCut {
 		s.cutRevision++
+		s.cutRootID = recordingDirectoryID(resolved)
 		choice.Scopes = s.scopeSnapshotLocked()
 	} else {
 		choice.Scopes = s.scopeSnapshot()
@@ -635,6 +640,9 @@ func (s *Server) handleWatchSSE(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 
 	writeEvent := func(event string, payload any) bool {
+		if scope == ScopeRoomAutoCut && !s.sameRoomFolder() {
+			return false
+		}
 		raw, err := json.Marshal(payload)
 		if err != nil {
 			return false
@@ -716,7 +724,13 @@ func (s *Server) handleExportExists(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRoomAutoCutOpen(w http.ResponseWriter, r *http.Request) {
-	scopeDir, err := s.requestScope(r, ScopeRoomAutoCut)
+	release, err := s.useRoomFolder(r, true)
+	if err != nil {
+		writeMappedError(w, err)
+		return
+	}
+	defer release()
+	scopeDir, err := s.scopes.Get(ScopeRoomAutoCut)
 	if err != nil {
 		writeMappedError(w, err)
 		return

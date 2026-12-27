@@ -35,15 +35,22 @@ func (s *Server) endRoomWatch() {
 	s.roomWatches--
 }
 
-// A watch lasts through SSE disconnect. Other requests release the same
-// directory barrier as soon as they have copied the path or file listing.
-func (s *Server) useRoomFolder(r *http.Request, watch bool) (func(), error) {
+// Called with cutMu held or with a reservation that prevents setScope.
+func (s *Server) sameRoomFolder() bool {
+	root, err := s.scopes.Get(ScopeRoomAutoCut)
+	return err == nil && s.cutRootID != "" && recordingDirectoryID(root) == s.cutRootID
+}
+
+// Legacy pages can keep watching the initial folder. After any selection,
+// only a client that confirmed the current revision may open or list it.
+// Already saved clip descriptors remain readable through their own checks.
+func (s *Server) useRoomFolder(r *http.Request, forWatch bool) (func(), error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return nil, errRoomFolderChanged
 	}
 	revisions, versioned := values["cutRevision"]
-	if !watch && !versioned {
+	if !forWatch && !versioned {
 		return nil, nil
 	}
 	if !s.beginRoomWatch() {
@@ -52,13 +59,14 @@ func (s *Server) useRoomFolder(r *http.Request, watch bool) (func(), error) {
 		}
 		return nil, errOfflineWatching
 	}
-	// No new folder can be selected while roomWatches is non-zero.
+	// The initial selection has revision zero, including for older clients.
+	var revision uint64
 	if versioned {
-		revision, err := strconv.ParseUint(revisions[0], 10, 64)
-		if len(revisions) != 1 || err != nil || revision != s.cutRevision {
-			s.endRoomWatch()
-			return nil, errRoomFolderChanged
-		}
+		revision, err = strconv.ParseUint(revisions[0], 10, 64)
+	}
+	if err != nil || len(revisions) > 1 || revision != s.cutRevision || !s.sameRoomFolder() {
+		s.endRoomWatch()
+		return nil, errRoomFolderChanged
 	}
 	return s.endRoomWatch, nil
 }
@@ -96,7 +104,7 @@ func (s *Server) startOffline(origin string, revision uint64) error {
 	if s.roomWatches > 0 {
 		return errRoomWatching
 	}
-	if s.cutRevision != revision {
+	if s.cutRevision != revision || !s.sameRoomFolder() {
 		return errors.New("录像监听目录刚刚变更，请确认目录后再开启")
 	}
 	return s.offline.Start(origin)

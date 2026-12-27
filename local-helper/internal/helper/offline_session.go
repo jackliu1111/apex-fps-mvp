@@ -79,7 +79,7 @@ func newOfflineSession(ctx context.Context, input offlineInput, report func(stri
 		return nil, err
 	}
 	session := &offlineSession{
-		ctx: ctx, input: input, local: &Server{scopes: scopes}, report: report, original: original,
+		ctx: ctx, input: input, local: &Server{scopes: scopes, cutRootID: recordingDirectoryID(root)}, report: report, original: original,
 		key: key, token: token, started: make(chan struct{}), done: make(chan offlineResult, 1),
 		activity: make(chan struct{}, 1), outputs: make(map[string]os.FileInfo),
 	}

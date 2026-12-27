@@ -24,16 +24,20 @@ func (q *offlineQueue) directory() (string, string, error) {
 	if !bound || err != nil || canonical != root {
 		return "", "", errOfflineDirectory
 	}
-	dir, err := os.Open(root)
-	if err != nil {
-		return "", "", errOfflineDirectory
-	}
-	defer dir.Close()
-	id := offlineFileID(dir)
+	id := recordingDirectoryID(root)
 	if id == "" {
 		return "", "", errOfflineDirectory
 	}
 	return root, id, nil
+}
+
+func recordingDirectoryID(root string) string {
+	dir, err := os.Open(root)
+	if err != nil {
+		return ""
+	}
+	defer dir.Close()
+	return offlineFileID(dir)
 }
 
 func (q *offlineQueue) currentRoot() bool {

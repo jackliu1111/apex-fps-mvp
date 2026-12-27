@@ -8,7 +8,7 @@ import (
 
 var (
 	errInvalidScope        = errors.New("invalid directory scope")
-	errRoomFolderChanged   = errors.New("录像监听目录已变更，请重新确认目录")
+	errRoomFolderChanged   = errors.New("录像目录已更改，请刷新复盘页并重新确认目录")
 	errRoomFolderPrivate   = errors.New("该目录正在用于本机剪辑，请先在桌面助手中停止")
 	errScopeUnset          = errors.New("directory scope is not configured")
 	errScopeReadOnly       = errors.New("directory scope is read-only")
