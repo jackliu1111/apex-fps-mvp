@@ -80,10 +80,12 @@ try {
   await enter(first, "小北", invite, host.pass);
   await enter(second, "小陈", invite, host.pass);
   await roster(first, 3);
+  const refreshStart = Date.now();
   await returning.page.reload();
   await roster(returning, 3);
-  assert.equal(returning.state.host, host.member);
+  console.log("Trio host refresh took", Date.now() - refreshStart, "ms");
   assert.equal((await identity(returning)).member, host.member);
+  assert.equal(returning.state.host, host.member);
   const background = await context.newPage();
   await background.bringToFront();
   await second.page.setInputFiles("#clipPicker", fixture);
@@ -135,7 +137,7 @@ try {
     await returning.page.waitForFunction(() => document.querySelector("#readyButton").textContent.includes("3/3") &&
       document.querySelector("#player").videoWidth > 0);
     context.off("request", watch);
-    assert.deepEqual(downloads, [], "Closing Chrome must not force a second download");
+    assert.deepEqual(downloads, [], "Closing the browser must not force a second download");
     if (attempt === 1) {
       for (const state of playing) {
         const result = await state.evaluate(({player, time, row, reloads}) => ({
@@ -187,8 +189,7 @@ try {
   assert.equal(returning.state.host, promoted.member);
   console.log("PASS host succession, full-room refresh waits for a real seat and restores the same identity");
 
-  // Opening from an existing tab copies its sessionStorage. Only the latest
-  // authenticated transport can act, even when the displaced tab closes late.
+  // Opening from an existing tab copies its sessionStorage.
   const stale = returning;
   const popup = stale.page.waitForEvent("popup");
   await stale.page.evaluate(url => { window.open(url, "_blank"); }, invite);
