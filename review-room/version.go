@@ -145,6 +145,10 @@ func (s *server) serveBuild(mux *http.ServeMux) {
 		w.Header().Set("Cache-Control", "no-cache")
 		if tag := b.tags[path.Clean(r.URL.Path)]; tag != "" && r.URL.Path != "/index.html" {
 			w.Header().Set("ETag", tag)
+			switch path.Ext(r.URL.Path) {
+			case ".js", ".mjs":
+				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
+			}
 		}
 		switch {
 		case strings.HasPrefix(r.URL.Path, "/cut/"):
