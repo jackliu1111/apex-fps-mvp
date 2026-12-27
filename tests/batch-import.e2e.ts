@@ -1,7 +1,7 @@
 import { test } from '@e2e-dev/web';
 import { expect } from 'e2e';
 import assert from 'node:assert/strict';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { copyFile, mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -177,15 +177,46 @@ test('batch import shows each stage and the player navigates from the middle of 
     });
     assert.equal(result.clip, 'auto:one');
     assert.ok(Math.abs(result.position - 2) < 0.12);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
 
+test('mixed batch isolates a corrupt file while the remaining recordings reach Ready', async ({ app, browser }) => {
+  await app.open('/');
+  await expect(browser.locator('#import-files')).toBeEnabled();
+  const fixtures = join(process.cwd(), 'tests/fixtures/recordings-v1');
+  const names = ['A.mp4', 'B.mp4', 'C.mp4'];
+  const paths = names.map(name => join(fixtures, name));
+  const files = browser.locator('#files');
+  const badge = (name: string) => browser.locator(`#queue .file[title="${name}"] .library-status-badge`);
+  const directory = await mkdtemp(join(tmpdir(), 'apex-mixed-batch-'));
+  try {
     const invalid = join(directory, 'invalid.webm');
-    await writeFile(invalid, 'invalid video');
-    await browser.locator('#files').setInputFiles([paths[0], invalid]);
+    await copyFile(join(fixtures, 'SHA256SUMS'), invalid);
+    await files.setInputFiles([paths[0]]);
+    await expect(badge(names[0])).toHaveAttribute('data-status', 'ready', { timeout: 60_000 });
+    await files.setInputFiles([paths[0], paths[1], invalid, paths[2]]);
     await expect(badge('invalid.webm')).toHaveAttribute('data-phase', 'failed');
+    await expect(badge('invalid.webm')).toHaveAttribute('title', /\S/);
+    await expect(browser.locator('#queue .library-status-badge[data-status="ready"]')).toHaveCount(3, { timeout: 60_000 });
     for (const name of names) await expect(badge(name)).toHaveAttribute('data-status', 'ready');
     await expect(browser.locator('#queue [data-phase="identifying"]')).toHaveCount(0);
     await expect(browser.locator('#queue .file')).toHaveCount(4);
-    await expect(browser.locator('#queue .library-status-badge[data-status="ready"]')).toHaveCount(3);
+    await expect(browser.locator('#review-source-title')).toHaveText('A.mp4');
+    const failed = browser.locator('#queue .file[title="invalid.webm"]');
+    const remove = browser.locator('#queue .file[title="invalid.webm"] [data-action="remove"]');
+    const reason = await badge('invalid.webm').getAttribute('title');
+    assert.ok(reason && (await failed.getAttribute('aria-label'))?.includes(reason));
+    await expect(badge('invalid.webm')).toHaveText('Failed');
+    await expect(remove).toHaveText('Remove');
+    await browser.locator('#lang-toggle').tap();
+    await expect(badge('invalid.webm')).toHaveText('失败');
+    await expect(remove).toHaveText('移除');
+    await app.screenshot('mixed-batch-after-analysis');
+    await remove.tap();
+    await expect(browser.locator('#queue .file')).toHaveCount(3);
+    await expect(browser.locator('#review-source-title')).toHaveText('A.mp4');
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
