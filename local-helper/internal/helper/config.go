@@ -171,10 +171,13 @@ func (s *ScopeStore) Set(scope, rawPath string) (string, error) {
 	previous, configured := s.dirs[scope]
 	s.dirs[scope] = resolved
 	if err := s.persistLocked(); err != nil {
-		if configured {
-			s.dirs[scope] = previous
-		} else {
-			delete(s.dirs, scope)
+		// A failed pick cannot change the folder under an existing room revision.
+		if scope == ScopeRoomAutoCut {
+			if configured {
+				s.dirs[scope] = previous
+			} else {
+				delete(s.dirs, scope)
+			}
 		}
 		return "", err
 	}
