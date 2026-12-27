@@ -64,7 +64,7 @@ func (r uploadRecord) valid() bool {
 }
 
 func (r uploadRecord) view() uploadView {
-	return uploadView{uploadMeta: r.uploadMeta, ID: r.ID, Sent: r.Sent, State: r.State, Error: r.Problem}
+	return uploadView{uploadMeta: r.uploadMeta, ID: r.ID, Sent: r.Sent, State: r.State, Error: r.Problem, ExpiresAt: r.ExpiresAt}
 }
 
 type uploadTask struct {

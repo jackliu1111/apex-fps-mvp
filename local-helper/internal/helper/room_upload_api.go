@@ -43,10 +43,11 @@ type uploadRequest struct {
 
 type uploadView struct {
 	uploadMeta
-	ID    string      `json:"id"`
-	Sent  int64       `json:"sent"`
-	State uploadState `json:"state"`
-	Error string      `json:"error,omitempty"`
+	ExpiresAt int64       `json:"expiresAt"`
+	ID        string      `json:"id"`
+	Sent      int64       `json:"sent"`
+	State     uploadState `json:"state"`
+	Error     string      `json:"error,omitempty"`
 }
 
 func validUploadOrigin(origin string) bool {
