@@ -7,6 +7,7 @@ import {mountPreview} from "./preview.mjs";
 import {motionEnabled} from "./flow.js";
 import {mountRasterTheme} from "./raster-theme.mjs";
 import {mountRoomLocalHelperUI} from "./room-local-helper-ui.mjs";
+import {mountRoomUpdates} from "./room-updates.mjs";
 
 const byId = id => document.getElementById(id);
 const entry = byId("entry"), room = byId("room"), status = byId("status"), notice = byId("notice");
@@ -358,6 +359,7 @@ function connect() {
   const url = new URL(`/api/rooms/${encodeURIComponent(roomId)}/socket`, location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(url);
+  let firstSnapshot = true;
   socket = ws;
   ws.onopen = () => {
     if (socket !== ws) return;
@@ -389,6 +391,10 @@ function connect() {
     clips ??= mountClips({session, memberRows, player: byId("player"), request, send, showNotice, setMode, saveSession, localHelper: roomLocalHelper.client});
     playback.updateSnapshot(state);
     clips.update(state);
+    if (firstSnapshot) {
+      firstSnapshot = false;
+      updates.connected();
+    }
     brush.updateSnapshot(state);
     laser.updateSnapshot(state);
   };
@@ -527,7 +533,7 @@ byId("copy").onclick = async () => {
 };
 
 byId("leave").onclick = async () => {
-  if (clips?.autoCut.busy && !confirm("离开将停止自动剪辑和未完成的上传，已保存的成片留在本地。确定离开？")) return;
+  if (clips?.autoCut.busy && !confirm("离开会取消未分享的选片，停止剪辑和上传。已保存成片会留在本地。确定离开？")) return;
   clips?.autoCut.stop();
   const button = byId("leave");
   button.disabled = true;
@@ -599,6 +605,11 @@ for (const tab of [byId("createTab"), byId("joinTab")]) {
 }
 
 const roomLocalHelper = mountRoomLocalHelperUI({onNotice: showNotice});
+const updates = mountRoomUpdates({
+  getSession: () => leaving ? null : session,
+  getClips: () => clips,
+  loadSession, playback, request, setQueue, showNotice, helper: roomLocalHelper.client,
+});
 
 if (location.hostname === "112.126.89.38") {
   for (const el of [document.querySelector(".brand"), byId("portal")]) {

@@ -226,6 +226,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   player.addEventListener("timeupdate", updateTime);
 
   return {
+    get current() { return sync.state; },
     get pausePending() { return sync.pausePending; },
     startClock() {
       sync.resetClockSamples();

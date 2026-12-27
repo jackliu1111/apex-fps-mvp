@@ -988,6 +988,30 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     signal(message) { peers?.signal(message); },
     get readyClip() { return readyClip; },
     get sourceClipIds() { return sourceIds(); },
+    get updateBlock() {
+      if (!connected) return "正在重新连接，请稍后更新。";
+      if (autoCut.busy) return "剪辑或选片还没完成，请先分享、保存或取消。";
+      if (checking || pendingFiles.length || loadingExample || checkingHandles.size ||
+          [...validating.values()].some(check => !check.failed)) return "正在准备或校验片段，请稍后更新。";
+      if (reads.size || state.clips.some(clip => {
+        if (clip.cloudPurged || clip.interrupted) return false;
+        if (!localFiles.has(clip.id) && !cachedFiles.has(clip.id)) return true;
+        if (clip.sender !== session.member || !clip.hasSource) return false;
+        if (!clip.preferDirect) return !clip.ready.every(Boolean);
+        return state.members.some(member => member.online && clip.progress[member.id] !== 1);
+      })) return "正在传片，请等传输完成后再更新。";
+      if (state.activeClip && readyClip !== state.activeClip) return "当前片段尚未找回，请在本房结束后更新。";
+      return "";
+    },
+    async canRecoverSources() {
+      const handles = await loadRoomHandles(session.room);
+      for (const [id, file] of localFiles) {
+        if (cachedFiles.has(id) || id === session.exampleClip) continue;
+        const saved = await readHandle(handles.get(id));
+        if (!saved || saved.size !== file.size || saved.lastModified !== file.lastModified) return false;
+      }
+      return true;
+    },
     update(snapshot) {
       state = snapshot;
       const restart = !connected;

@@ -42,7 +42,7 @@
   <div class="ui-controls" role="group" aria-label="缓存与界面设置">
     <button type="button" id="localHelperToggle" class="subtle helper-toggle" data-helper-state="disconnected" aria-haspopup="dialog" hidden title="查看和清理本机复盘缓存"><span class="helper-dot" aria-hidden="true"></span><span id="localHelperToggleText">复盘缓存</span></button>
     <button type="button" id="rasterMotionToggle" class="subtle raster-only" aria-pressed="true" hidden>动效: 开</button>
-    <button type="button" id="uiModeToggle" class="subtle" aria-pressed="false" title="切换到新版 RASTER 界面"><span>新版界面</span></button>
+    <button type="button" id="uiModeToggle" class="subtle" aria-pressed="false" title="切换界面风格"><span>像素界面</span></button>
   </div>
 </header>
 <main>
@@ -269,6 +269,7 @@
   <footer><span class="connection"><b></b><span id="connection">连接中</span></span>
     <span id="syncSummary"></span>
     <span role="status" id="presenceEvent"></span>
+    <button type="button" id="roomVersion" class="subtle" aria-haspopup="dialog" aria-label="复盘版本与更新">版本</button>
     <button type="button" class="subtle" id="network" aria-haspopup="dialog" title="查看传输路径、速度与限速设置">
       <i data-icon="signal"></i><span id="networkMode">等待队友</span>
       <span id="rateControlBadge" class="rate-badge" hidden></span>
@@ -281,6 +282,24 @@
 <a href="/" id="home" hidden>返回建房页</a>
 <p role="status" id="notice" hidden></p>
 </main>
+<dialog id="versionDialog" aria-labelledby="versionTitle">
+  <div class="dialog-head"><h2 id="versionTitle">复盘版本与更新</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <p id="updateStatus" role="status">正在检查版本…</p>
+  <dl class="room-versions">
+    <dt>当前网页</dt><dd id="loadedVersion"></dd>
+    <dt>最新网页</dt><dd id="latestWebVersion"></dd>
+    <dt>本房服务</dt><dd id="roomServiceVersion"></dd>
+    <dt>新房服务</dt><dd id="latestServiceVersion"></dd>
+    <dt>本地助手</dt><dd id="helperVersion"></dd>
+  </dl>
+  <p class="hint">原标签页直接刷新即可接回仍在线的房间。关闭页面会释放席位。助手需要单独更新。</p>
+  <p id="updateWatch" hidden>更新会暂停目录监听。回房后请点「恢复监听」。</p>
+  <p id="updateOutcome" role="status"></p>
+  <div class="version-actions">
+    <button id="checkVersion" type="button" class="subtle">检查更新</button>
+    <button id="applyUpdate" type="button" class="primary" hidden>更新并返回原房</button>
+  </div>
+</dialog>
 <dialog id="recoverDialog" aria-labelledby="recoverTitle" aria-describedby="recoverHint">
   <div class="dialog-head"><h2 id="recoverTitle"></h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
   <p id="recoverHint"></p>
