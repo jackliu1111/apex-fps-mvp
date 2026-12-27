@@ -3,6 +3,7 @@ import {createRecordingCutter} from "/cut/recording-cut.mjs";
 import {clipProblem, recordings} from "/cut/auto-cut-files.mjs";
 import {createDirectoryWatcher} from "/cut/directory-watcher.mjs";
 import {probeRecordingFile} from "/cut/recording-probe.mjs";
+import {formatBytes, percent} from "./clip-status.mjs";
 
 export function sanitizeCutFailureReason(error) {
   const code = error?.code || "";
@@ -33,8 +34,13 @@ export async function startEngine({root, signal, status, job, share, stop, repor
   let current, tail = Promise.resolve();
   const cutter = await createRecordingCutter({MB, root, signal, checkClip: clipProblem,
     onProgress({stage, percent, index, total, clipPercent}) {
-      current.update(stage === "analyzing" ? "分析中 · " + percent + "%"
-        : "剪辑 " + index + "/" + total + (clipPercent == null ? "" : " · " + clipPercent + "%"));
+      if (stage === "analyzing") {
+        current.update("分析中 · " + percent + "%", {busy: true});
+      } else {
+        current.total = total;
+        current.update(clipPercent >= 100 ? "正在保存第 " + index + "/" + total + " 段"
+          : "剪辑 " + index + "/" + total + (clipPercent == null ? "" : " · " + clipPercent + "%"), {busy: true});
+      }
       current.send(stage, percent);
     }});
   check();
@@ -48,7 +54,7 @@ export async function startEngine({root, signal, status, job, share, stop, repor
     current = task;
     const {update, send, time} = task;
     send("analyzing");
-    update("读取音视频");
+    update("读取音视频", {busy: true});
     const rejected = new Set();
     let finished = false, failed = 0, lastFailReason = "";
     function publishResult() {
@@ -71,13 +77,19 @@ export async function startEngine({root, signal, status, job, share, stop, repor
     }
     async function onSaved({entry, artifact, metadata}) {
       const {index} = entry;
+      update("第 " + index + "/" + task.total + " 段已保存");
+      send("cutting", 100 * index / task.total);
       const row = job(entry.name);
       const operationId = crypto.randomUUID();
       const submit = async () => {
         check();
-        row("校验成片");
+        row("正在读取成片 · " + formatBytes(artifact.size), {busy: true});
         try {
-          await share(artifact, {...metadata, operationId}, signal);
+          await share(artifact, {...metadata, operationId}, signal, bytes => {
+            if (signal.aborted) return;
+            row(bytes >= artifact.size ? "正在加入复盘清单" : "校验成片 · " + percent(bytes, artifact.size), {busy: true});
+          });
+          check();
           rejected.delete(index);
           row(mode(entry) + " · 已交给复盘清单");
         } catch (error) {
@@ -90,7 +102,7 @@ export async function startEngine({root, signal, status, job, share, stop, repor
             row("成片已更改，已停止发送。检查文件后可点「上传整段」。");
           } else {
             rejected.add(index);
-            row(mode(entry) + " · 已保存 · " + error.message, submit);
+            row(mode(entry) + " · 已保存 · " + error.message, {retry: submit});
           }
         }
         publishResult();
@@ -129,7 +141,7 @@ export async function startEngine({root, signal, status, job, share, stop, repor
       }
     }
     send("queued");
-    update("等待分析");
+    update("等待分析", {busy: true});
     tail = tail.then(() => process(item, {update, send, time})).catch(error => {
       if (signal.aborted) return;
       send("failed", 0, sanitizeCutFailureReason(error));

@@ -864,7 +864,7 @@ export function createLocalHelperClient({
             lastModified: cur.modTimeMs,
           };
         },
-        async getFile() {
+        async getFile(signal) {
           if (isMarker) {
             return new File([''], fileName, { type: 'text/plain', lastModified: Date.now() });
           }
@@ -872,8 +872,8 @@ export function createLocalHelperClient({
           if (!cur?.token) {
             throw new DOMException('File not found', 'NotFoundError');
           }
-          if (!committed || !/\.(mp4|webm)$/i.test(fileName)) return readWhole(cur);
-          return readCommittedVideo(saved => checkedCopy || readWhole(saved));
+          if (!committed || !/\.(mp4|webm)$/i.test(fileName)) return readWhole(cur, signal);
+          return readCommittedVideo(saved => checkedCopy || readWhole(saved, signal), signal);
         },
         async verifySavedVideo(measure, signal) {
           return readCommittedVideo(async saved => {

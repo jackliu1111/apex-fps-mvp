@@ -334,9 +334,9 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     updateFlow(connected && !blocked && !pausedAuto && !check?.failed ? id : "", received, cached, size);
     byId("receivePercent").textContent = percent(received, size);
     byId("receiveBytes").textContent = "已接收 " + formatBytes(received) + " / " + formatBytes(size);
-    byId("receiveCache").textContent = workerBackendKey && workerBackendKey !== "opfs"
-      ? "已缓存 " + formatBytes(cached) + " · 本机磁盘缓存（不占浏览器 OPFS）"
-      : "已缓存 " + formatBytes(cached) + " · 断线后保留完整分片";
+    const cacheLabel = !workerBackendKey ? "已缓存" :
+      workerBackendKey === "opfs" ? "浏览器缓存" : "助手缓存";
+    byId("receiveCache").textContent = cacheLabel + " · " + formatBytes(cached);
     byId("receiveETA").textContent = blocked || pausedAuto || complete || !connected ? "" :
       "剩余 " + (recent && stable ? rateLabel(sample.rate, size - received).split(" · ")[1] : "正在计算");
     clearTimeout(etaTimer);
@@ -872,12 +872,15 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     if (result?.completed !== false) throw Error("未确认撤回");
   }
 
-  const autoCut = mountAutoCut(send, async (artifact, details, signal) => {
-    const file = await artifact.fileHandle.getFile();
+  const autoCut = mountAutoCut(send, async (artifact, details, signal, progress) => {
+    const handle = artifact.fileHandle;
+    const file = await (handle.__isLocalHelper ? handle.getFile(signal) : handle.getFile());
+    signal.throwIfAborted();
     if (file.size !== artifact.size || file.lastModified !== artifact.lastModified) {
       throw Object.assign(Error("成片已更改，请先检查文件。"), {code: "saved_clip_changed"});
     }
-    const {clip, warning} = await registerFile(file, {handle: artifact.fileHandle, signal, details});
+    progress?.(0);
+    const {clip, warning} = await registerFile(file, {handle, signal, details, progress});
     if (warning) showNotice(warning);
     return clip.id;
   }, {localHelper, session, shareWhole: addFiles, cancelShare});
