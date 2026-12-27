@@ -80,6 +80,11 @@ async function main() {
     const context = await browser.newContext();
     const sitePage = await context.newPage();
     const errors = [];
+    const sourceUpdates = [];
+    sitePage.on('websocket', socket => socket.on('framesent', ({payload}) => {
+      const update = JSON.parse(payload.toString());
+      if (update.type === 'upload_sources') sourceUpdates.push(update);
+    }));
     sitePage.on('pageerror', (err) => errors.push(`site pageerror: ${err.message}`));
 
     // Load site with cross-origin reviewRoomOrigin override
@@ -219,6 +224,13 @@ async function main() {
     await roomPage.evaluate(()=>document.querySelector('#player').play());
     await roomPage.waitForFunction(()=>{const v=document.querySelector('#player');return v.currentTime>0.15 && v.webkitAudioDecodedByteCount>0 && v.webkitDecodedFrameCount>0;});
     console.log('PASS distinct WebM selections', registrations.map(m=>m.duration));
+    const announced = new Set(), finished = new Set();
+    for (const {clipId, clipIds} of sourceUpdates) {
+      assert.ok(clipId && Array.isArray(clipIds), 'each update must identify its clip and keep the legacy list');
+      (clipIds.includes(clipId) ? announced : finished).add(clipId);
+    }
+    assert.equal(announced.size, 4);
+    assert.deepEqual(finished, announced);
 
     // Commit registration but withhold the response until the user cancels.
     const releaseResponse=Promise.withResolvers();

@@ -19,6 +19,54 @@ func TestMissingFingerprintCannotProveCachedBytesWrong(t *testing.T) {
 	clipRequest(t, f, http.MethodPost, path, owner.Token, source, http.StatusConflict)
 }
 
+func TestDelayedSourceUpdatePreservesNextRestore(t *testing.T) {
+	f := setup(t, "")
+	owner := f.create(t, "")
+	host := f.connect(t, owner)
+	peer := f.join(t, owner, "Bravo")
+	ws := f.connect(t, peer)
+	viewer := f.join(t, owner, "Charlie")
+	f.connect(t, viewer)
+	readState(t, ws, owner.Member, 3, 3)
+	const fingerprint = "6455fdbbfa26ebe6055c3d8d388d3118da0533ed8847db78ec310a2c88b8fdef"
+	source, _ := json.Marshal(map[string]string{"fingerprint": fingerprint})
+	path := "/api/rooms/" + owner.Room + "/clips"
+	var ids []string
+	for _, name := range []string{"first.mp4", "second.mp4"} {
+		fields, _ := json.Marshal(map[string]any{
+			"name": name, "size": 7, "duration": 1, "width": 640, "height": 360, "fingerprint": fingerprint,
+		})
+		var c receivedClip
+		if err := json.Unmarshal(clipRequest(t, f, http.MethodPost, path, owner.Token, fields, 201), &c); err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, c.ID)
+	}
+	sendClipCommand(t, host, map[string]any{"type": "upload_sources", "clipIds": ids})
+	readClips(t, ws, func(s receivedClips) bool { return len(s.Clips) == 2 && s.Clips[0].HasSource && s.Clips[1].HasSource })
+	host.CloseNow()
+	readClips(t, ws, func(s receivedClips) bool {
+		return len(s.Clips) == 2 && s.Clips[0].Interrupted && s.Clips[1].Interrupted
+	})
+
+	// The second HTTP claim can reach the server before the first WebSocket announcement.
+	for _, id := range ids {
+		clipRequest(t, f, http.MethodPost, path+"/"+id+"/restore", peer.Token, source, 200)
+	}
+	for i, id := range ids {
+		sendClipCommand(t, ws, map[string]any{"type": "upload_sources", "clipId": id, "clipIds": ids[:i+1]})
+	}
+	sendClipCommand(t, ws, map[string]any{"type": "ping"})
+	readPlayback(t, ws, func(msg playbackMessage) bool { return msg.Type == "pong" })
+	for _, id := range ids {
+		chunk := path + "/" + id + "/chunks/0"
+		clipRequest(t, f, http.MethodPut, chunk, peer.Token, []byte("last123"), 204)
+		if got := clipRequest(t, f, http.MethodGet, chunk, viewer.Token, nil, 200); string(got) != "last123" {
+			t.Fatal("viewer could not read both restored clips")
+		}
+	}
+}
+
 func TestAnotherMemberCanVerifyAndRestoreInterruptedClip(t *testing.T) {
 	for _, direct := range []bool{true, false} {
 		t.Run(map[bool]string{true: "direct", false: "relay"}[direct], func(t *testing.T) {
