@@ -382,7 +382,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       player.removeAttribute("crossorigin");
       player.removeAttribute("src");
       player.load();
-      player.src = "/silence.wav";
+      player.src = new URL("./silence.wav", import.meta.url);
       player.hidden = true;
     }
     player.dispatchEvent(new Event("clipchange"));
@@ -688,7 +688,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     }
   }
 
-  async function restoreSource(id, file) {
+  async function restoreSource(id, file, {automatic = false} = {}) {
     if (disposed || !connected) return;
     const clip = state.clips.find(item => item.id === id);
     if (!clip || clip.size !== file.size) throw new Error("所选文件与原文件不一致，请重新选择");
@@ -703,7 +703,21 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       return;
     }
     await verifyCopy(id, fingerprint);
-    if (!disposed) await useOriginal(clip, file, fingerprint);
+    if (disposed) return;
+    if (automatic) await playOriginal(id, file);
+    else await useOriginal(clip, file, fingerprint);
+  }
+
+  async function playOriginal(id, file) {
+    await inspectVideo(file);
+    if (disposed || !state.clips.some(item => item.id === id)) return;
+    restoredOriginals.add(id);
+    cachedFiles.set(id, file);
+    validating.delete(id);
+    postProgress(id, 1);
+    setPlayer();
+    planDownloads();
+    library.render(state, connected);
   }
 
   async function useOriginal(clip, file, fingerprint, add = false) {
@@ -717,19 +731,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       if (action !== "recover") return action;
       if (!connected || disposed) throw Error("请在房间重连后重试");
     }
-    if (relay) {
-      await relayCopy(id, file, fingerprint);
-    } else {
-      await inspectVideo(file);
-      if (disposed || !state.clips.some(item => item.id === id)) return;
-      restoredOriginals.add(id);
-      cachedFiles.set(id, file);
-      validating.delete(id);
-      postProgress(id, 1);
-      setPlayer();
-      planDownloads();
-      library.render(state, connected);
-    }
+    if (relay) await relayCopy(id, file, fingerprint);
+    else await playOriginal(id, file);
     return "recover";
   }
 
@@ -946,19 +949,20 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     }
     picker.click();
   };
-  // Restore only an explicitly added example from this seat. A direct-only
-  // sender loses its File on reload. The server verifies the original digest
-  // on resume, even if the clip has been renamed or the example has changed.
+  async function exampleFile(url = new URL("./replay.mp4", import.meta.url)) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error();
+    return new File([await response.blob()], "复盘示例.mp4", {type: "video/mp4"});
+  }
+
   async function loadExample(id) {
     if (!connected || disposed || loadingExample || (!id && checking)) return;
     loadingExample = true;
     example.disabled = true;
     try {
-      const response = await fetch("/replay.mp4");
-      if (!response.ok) throw new Error();
-      const file = new File([await response.blob()], "复盘示例.mp4", {type: "video/mp4"});
+      const file = await exampleFile();
       if (disposed || !connected) return;
-      if (id) await restoreSource(id, file);
+      if (id) await restoreSource(id, file, {automatic: true});
       else if (!state.activeClip && !checking) await addFiles([file], true);
     } catch {
       if (!disposed) showNotice("示例加载失败，请重试或选择本机录像");
@@ -1084,15 +1088,27 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       if (state.activeClip && readyClip !== state.activeClip) return "当前片段尚未找回，请在本房结束后更新。";
       return "";
     },
-    async canRecoverSources() {
+    async sourceUpdateBlock({slot, web}) {
       const handles = await loadRoomHandles(session.room);
       for (const id of new Set([...localFiles.keys(), ...restoredOriginals])) {
-        if (id === session.exampleClip || (cachedFiles.has(id) && !restoredOriginals.has(id))) continue;
+        if (cachedFiles.has(id) && !restoredOriginals.has(id)) continue;
+        if (id === session.exampleClip) {
+          const prefix = slot ? `/_web/${slot}/${web}` : "";
+          try {
+            const candidate = await exampleFile(prefix + "/replay.mp4");
+            await verifyCopy(id, await fingerprintVideo(candidate));
+          } catch {
+            return "无法确认新版示例与本房片段相同，请在本房结束后更新。";
+          }
+          continue;
+        }
         const file = localFiles.get(id) || cachedFiles.get(id);
         const saved = await readHandle(handles.get(id));
-        if (!file || !saved || saved.size !== file.size || saved.lastModified !== file.lastModified) return false;
+        if (!file || !saved || saved.size !== file.size || saved.lastModified !== file.lastModified) {
+          return "本机有片段需要重新选择原文件。请在本房结束后更新。";
+        }
       }
-      return true;
+      return "";
     },
     update(snapshot) {
       state = snapshot;
@@ -1104,7 +1120,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         reportedProgress.clear();
         startWorker();
         const sample = state.clips.find(clip => clip.id === session.exampleClip);
-        if (sample?.uploader === session.member && !sample.cloudPurged && !localFiles.has(sample.id) && !sample.ready.every(Boolean)) {
+        if (sample?.uploader === session.member && !localFiles.has(sample.id) && !cachedFiles.has(sample.id) &&
+            (sample.cloudPurged || !sample.ready.every(Boolean))) {
           loadExample(sample.id);
         }
       }

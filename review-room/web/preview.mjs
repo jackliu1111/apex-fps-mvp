@@ -74,7 +74,7 @@ export function mountPreview() {
     }
     if (!video.src) {
       video.preload = "auto";
-      video.src = "/replay.mp4";
+      video.src = new URL("./replay.mp4", import.meta.url);
       start("draw");
       return;
     }

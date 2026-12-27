@@ -170,11 +170,11 @@ export function mountRoomUpdates({getSession, loadSession, getClips, playback, h
       await refresh();
       if (clips !== getClips() || !dialog.open || target !== latest?.web ||
           updatePlan(page, latest, current, blocker()).kind !== "available") return;
-      const recoverable = await clips.canRecoverSources().catch(() => false);
+      const sourceBlock = await clips.sourceUpdateBlock(latest).catch(() => "暂时无法校验本机片段，请稍后重试。");
       if (clips !== getClips() || !dialog.open || blocker() || target !== latest?.web) return;
-      if (!recoverable) {
+      if (sourceBlock) {
         unsafe = true;
-        outcome = "本机有片段需要重新选择原文件。请在本房结束后更新。";
+        outcome = sourceBlock;
         return;
       }
       if (!saveView(target)) {

@@ -77,6 +77,102 @@ async function showVersions(page, expected) {
     !document.querySelector("#checkVersion").disabled, expected);
 }
 
+async function checkExample() {
+  const sharer = await open("示例分享者");
+  const {page} = sharer;
+  await page.click("#inviteButton");
+  const invite = await page.inputValue("#invite"), pass = await page.inputValue("#sharePass");
+  await page.click("#inviteDialog [data-close]");
+  const reader = await open("队友甲", invite, pass);
+  const other = await open("队友乙", invite, pass);
+  control("activate", "b");
+  const assets = await page.evaluate(() => [
+    document.querySelector("#preview").src, document.querySelector("#preview").poster,
+    document.querySelector("#player").src, getComputedStyle(document.querySelector(".tour-track")).backgroundImage,
+    document.querySelector(".brand img").src,
+  ]);
+  const [example] = await Promise.all([
+    page.waitForRequest(r => r.url().endsWith("/replay.mp4") && r.resourceType() === "fetch"),
+    page.click("#addExample"),
+  ]);
+  console.log("Example assets", ...assets, example.url());
+  const ready = () => reader.state.members.length === 3 &&
+    reader.state.members.every(m => reader.state.clips[0]?.progress[m.id] === 1);
+  await until("example relayed and purged", () => ready() && reader.state.clips[0].purgeReason === "all_downloaded");
+  await page.click("#stepForward");
+  await until("sample position", () => reader.state.playback.mediaTime > 0);
+  const {activeClip, playback} = reader.state;
+  const transfers = [];
+  page.context().on("request", request => {
+    const path = new URL(request.url()).pathname;
+    if (path.includes("/chunks/") || path.endsWith("/restore")) transfers.push(request.method());
+  });
+  const restored = async () => {
+    await page.waitForSelector("#player:visible, #recoverPrompt:visible");
+    assert(await page.isVisible("#player"), await page.innerText("#receiveStage"));
+    await page.waitForFunction(time => {
+      const v = document.querySelector("#player");
+      return v.readyState >= 2 && !v.seeking && Math.abs(v.currentTime - time) < .002;
+    }, playback.mediaTime);
+    assert.equal(sharer.state.activeClip, activeClip);
+    assert.equal(sharer.admissions, 1);
+    assert.deepEqual(transfers, []);
+  };
+  control("activate", "a");
+  await page.reload();
+  await restored();
+  await until("three ready after refresh", ready);
+  console.log("PASS example sharer resumed after three ready and relay purge");
+  for (const url of [...assets, example.url()]) assert(url.includes("/_web/a/web-A/"), url);
+  control("activate", "b");
+  const changed = "**/_web/b/web-B/replay.mp4";
+  const differentExample = route => route.fulfill({path: recording("B"), contentType: "video/mp4"});
+  await page.route(changed, differentExample);
+  await showVersions(page, "web-B");
+  await page.click("#applyUpdate");
+  await page.locator("#updateOutcome").filter({hasText: "示例"}).waitFor();
+  assert(await page.isDisabled("#applyUpdate"));
+  assert.equal(await page.innerText("#loadedVersion"), "web-A");
+  await page.unroute(changed);
+  await page.click("#checkVersion");
+  await Promise.all([page.waitForEvent("load"), page.click("#applyUpdate")]);
+  await restored();
+  await until("three ready after update", ready);
+  await showVersions(page, "web-B");
+  assert.equal(await page.innerText("#loadedVersion"), "web-B");
+  assert.match(await page.innerText("#updateOutcome"), /进度已保留/);
+  await page.click("#versionDialog [data-close]");
+  console.log("PASS web-A keeps its assets, rejects a changed example on B and resumes the original on update");
+  await page.route(changed, differentExample);
+  await page.reload();
+  await page.waitForSelector("#recoverPrompt");
+  assert(await page.isHidden("#player"));
+  await page.unroute(changed);
+  console.log("PASS forced refresh with different example bytes asks to recover the original");
+  await other.page.click("#leave");
+  await other.page.waitForSelector("#entry");
+  await other.page.close();
+  const late = await open("新队友", invite, pass);
+  await late.page.waitForSelector("#recoverPrompt");
+  await page.reload();
+  await restored();
+  assert(await page.isHidden("#recoverDialog"));
+  await page.click("#recoverCopies");
+  await page.waitForSelector("#recoverConfirm");
+  assert.deepEqual(transfers, []);
+  await page.click("#recoverConfirm");
+  await until("new teammate received the sample", ready);
+  assert.equal(transfers[0], "POST");
+  assert(transfers.includes("PUT"));
+  console.log("PASS local example resumed with a missing teammate and relayed only after confirmation");
+  for (const client of [late, reader, sharer]) {
+    await client.page.click("#leave");
+    await client.page.waitForSelector("#entry");
+    await client.page.close();
+  }
+  control("activate", "a");
+}
+
 async function shot(page, name) {
   if (screenshots) await page.screenshot({path: join(screenshots, name + ".jpg"), quality: 86});
 }
@@ -115,6 +211,7 @@ try {
   control("activate", "a");
   await start("gateway", gateway);
   browser = await chromium.launch({channel: "chrome"});
+  await checkExample();
   const host = await open("房主");
   const {page} = host;
   await page.click("#inviteButton");
