@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
+	"hash"
 	"io"
 	"math"
 	"net/http"
@@ -36,10 +38,11 @@ type clipMetadata struct {
 
 type publicClip struct {
 	clipMetadata
-	AutoCut     *cutRange `json:"autoCut,omitempty"`
-	GroupID     string    `json:"groupId,omitempty"`
-	DisplayName string    `json:"displayName,omitempty"`
-	UploadedAt  int64     `json:"uploadedAt"`
+	AssistantUploading bool      `json:"assistantUploading,omitempty"`
+	AutoCut            *cutRange `json:"autoCut,omitempty"`
+	GroupID            string    `json:"groupId,omitempty"`
+	DisplayName        string    `json:"displayName,omitempty"`
+	UploadedAt         int64     `json:"uploadedAt"`
 
 	ID           string             `json:"id"`
 	Sender       string             `json:"sender"`
@@ -65,6 +68,8 @@ type clip struct {
 	room                 *room
 	source               netip.Addr
 	fingerprint          string
+	handoff              *uploadHandoff
+	handoffOperations    map[string]bool
 	discoveredAt         int64
 	ingestOwner          string
 	awaitingManualSource bool
@@ -108,6 +113,7 @@ func (r *room) onlineProgress(c *clip) map[string]float64 {
 func (r *room) clipView(clip *clip) publicClip {
 	view := clip.publicClip
 	view.Sender = clip.laneOwner()
+	view.AssistantUploading = clip.assisted()
 	view.Interrupted = r.interrupted(clip)
 	view.Ready = slices.Clone(clip.Ready)
 	view.RelayNeeded = slices.Clone(clip.RelayNeeded)
@@ -312,13 +318,18 @@ func (s *server) lockChunk(w http.ResponseWriter, req *http.Request) (*room, *me
 		return nil, nil, nil, 0
 	}
 	c := r.clip(req.PathValue("clip"))
-	index, err := strconv.Atoi(req.PathValue("index"))
-	if c == nil || c.removing || err != nil || index < 0 || index >= len(c.Ready) {
+	index, ok := c.chunkIndex(req.PathValue("index"))
+	if !ok {
 		s.mu.Unlock()
 		reject(w, http.StatusNotFound, "分片不存在")
 		return nil, nil, nil, 0
 	}
 	return r, m, c, index
+}
+
+func (c *clip) chunkIndex(raw string) (int, bool) {
+	index, err := strconv.Atoi(raw)
+	return index, c != nil && !c.removing && err == nil && index >= 0 && index < len(c.Ready)
 }
 
 func (c *clip) chunkRange(index int) (offset, size int64) {
@@ -341,11 +352,41 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusForbidden, "仅上传者可以传输分片")
 		return
 	}
+	s.acceptChunkLocked(w, req, c, index, chunkSender{member: m})
+}
+
+type chunkSender struct {
+	member *member
+	ticket *uploadHandoff
+}
+
+func (sender chunkSender) current(c *clip, now time.Time) bool {
+	if h := sender.ticket; h != nil {
+		return c.handoff == h && h.state == uploadActive && h.generation == c.CloudGen && !h.expired(now)
+	}
+	return c.isSourceOwner(sender.member)
+}
+
+func (s *server) acceptChunkLocked(w http.ResponseWriter, req *http.Request, c *clip, index int, sender chunkSender) {
+	r := c.room
+	m := sender.member
 	offset, size := c.chunkRange(index)
-	if req.ContentLength >= 0 && req.ContentLength != size {
+	if (sender.ticket != nil || req.ContentLength >= 0) && req.ContentLength != size {
 		s.mu.Unlock()
 		reject(w, http.StatusBadRequest, "分片大小不匹配")
 		return
+	}
+	if h := sender.ticket; h != nil {
+		if h.state == uploadComplete {
+			s.mu.Unlock()
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		if h.state != uploadActive {
+			s.mu.Unlock()
+			reject(w, 409, "助手未接管或已暂停上传")
+			return
+		}
 	}
 	if c.CloudPurged || c.file != nil && c.file.deleting {
 		s.mu.Unlock()
@@ -357,7 +398,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	if r.uploadFocus.lane(c.ID) == nil || (c.PreferDirect && !c.RelayNeeded[index]) {
+	if lane := r.uploadFocus.lane(c.ID); lane == nil || sender.ticket != nil && lane.draining || (c.PreferDirect && !c.RelayNeeded[index]) {
 		s.mu.Unlock()
 		reject(w, http.StatusConflict, "此片段正在等待上传许可")
 		return
@@ -415,6 +456,14 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 	c.awaitingManualSource = false
 	cf.openFiles++
 	lease := r.uploadFocus.lane(c.ID).begin()
+	var writer io.Writer = io.NewOffsetWriter(file, offset)
+	var digest hash.Hash
+	var expected [sha256.Size]byte
+	if sender.ticket != nil {
+		digest = sha256.New()
+		expected = sender.ticket.hashes[index]
+		writer = io.MultiWriter(writer, digest)
+	}
 	s.mu.Unlock()
 
 	// Give an authenticated transfer longer than the metadata request timeout.
@@ -422,26 +471,30 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 	response.SetReadDeadline(time.Now().Add(2 * time.Minute))
 	stop := interruptOnFocusChange(lease, response.SetReadDeadline)
 	body := http.MaxBytesReader(w, req.Body, size)
-	n, writeErr := io.CopyBuffer(io.NewOffsetWriter(file, offset), leasedReader{lease, newRateLimitedReader(lease, body, parseRateLimit(req), time.Now)}, make([]byte, copyBufferSize))
+	n, writeErr := io.CopyBuffer(writer, leasedReader{lease, newRateLimitedReader(lease, body, parseRateLimit(req), time.Now)}, make([]byte, copyBufferSize))
 	stop()
 	closeErr := file.Close()
+	mismatch := digest != nil && writeErr == nil && n == size && !slices.Equal(digest.Sum(nil), expected[:])
 
 	s.mu.Lock()
 	c.writing[index] = false
 	s.closeBackingFileLocked(cf)
 	deleted := s.rooms[r.id] != r || c.removing || r.clip(c.ID) != c || c.file != cf
-	preempted := !c.isSourceOwner(m) || lease.Err() != nil || (c.PreferDirect && !c.RelayNeeded[index])
-	success := !deleted && !preempted && writeErr == nil && closeErr == nil && n == size
+	preempted := !sender.current(c, s.now()) || lease.Err() != nil || (c.PreferDirect && !c.RelayNeeded[index])
+	success := !deleted && !preempted && !mismatch && writeErr == nil && closeErr == nil && n == size
 	if lane := r.uploadFocus.lane(c.ID); lane != nil {
 		lane.finish(lease, success)
 	}
 	if success {
 		c.Ready[index] = true
 		r.active = s.now()
-		if m.ingest {
+		if m != nil && m.ingest {
 			r.extendHandoff(r.active)
 		}
 		if c.fullyUploaded() {
+			if c.handoff != nil {
+				c.finishHandoff(r.active)
+			}
 			if c.activeRestorer != "" {
 				c.HasSource = false
 			}
@@ -469,6 +522,8 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusConflict, "上传焦点已切换")
 	case errors.As(writeErr, &large) || errors.Is(writeErr, io.ErrUnexpectedEOF) || (writeErr == nil && n != size):
 		reject(w, http.StatusBadRequest, "分片大小不匹配")
+	case mismatch:
+		reject(w, http.StatusUnprocessableEntity, "上传分片与已确认的成片不一致")
 	case !success:
 		reject(w, http.StatusInternalServerError, "分片写入中断，请重试")
 	default:

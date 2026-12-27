@@ -120,6 +120,7 @@ func (r *room) publishProgress(c *clip) {
 }
 
 type snapshot struct {
+	AssistantUpload    bool             `json:"assistantUpload"`
 	GroupByDiscovery   bool             `json:"groupByDiscovery"`
 	DiscoveryGroups    []discoveryGroup `json:"discoveryGroups,omitempty"`
 	CutTasks           []cutTask        `json:"cutTasks,omitempty"`
@@ -288,6 +289,11 @@ func (r *room) session(token string) *member {
 }
 
 func (r *room) remove(m *member) {
+	for _, c := range r.clips {
+		if c.Uploader == m.ID && c.handoff != nil && c.handoff.state == uploadPending {
+			c.handoff = nil
+		}
+	}
 	r.cutTasks = slices.DeleteFunc(r.cutTasks, func(task cutTask) bool { return task.Member == m.ID })
 	r.clearLaser(m.ID)
 	r.resetTransfers(m)
@@ -322,6 +328,7 @@ func (r *room) publish() {
 
 func (r *room) snapshot() snapshot {
 	state := snapshot{
+		AssistantUpload:  true,
 		GroupByDiscovery: r.groupByDiscovery, DiscoveryGroups: r.discoveryGroups(),
 		Groups: append([]clipGroup{}, r.groups...), ArrangementVersion: r.arrangementVersion,
 		NextClip: r.nextClip, PreloadOrder: r.preloadOrder(),
@@ -402,6 +409,9 @@ func (s *server) expireLocked(r *room, now time.Time) bool {
 		changed = true
 	}
 	for _, c := range r.clips {
+		if c.handoff != nil && c.handoff.expired(now) {
+			changed = c.revokeHandoff() || changed
+		}
 		if !c.announceUntil.IsZero() && !now.Before(c.announceUntil) {
 			if c.activeRestorer != "" {
 				c.activeRestorer = ""

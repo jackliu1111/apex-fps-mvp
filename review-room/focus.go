@@ -58,6 +58,13 @@ func (f *transferFocus) drainExpired(now time.Time) bool {
 	return f.draining && now.Sub(f.drainSince) >= maxFirstChunkWait
 }
 
+func (f *transferFocus) replaceWriter() {
+	f.cancel()
+	f.ctx, f.cancel = context.WithCancel(context.Background())
+	f.inFlight = 0
+	f.draining = false
+}
+
 func (f *transferFocus) begin() context.Context {
 	f.inFlight++
 	return f.ctx
@@ -101,7 +108,7 @@ func (r *room) interrupted(c *clip) bool {
 }
 
 func (r *room) canUpload(c *clip) bool {
-	if c.removing || c.CloudPurged || !c.HasSource {
+	if c.removing || c.CloudPurged || !c.HasSource || c.handoff != nil && c.handoff.state == uploadPaused {
 		return false
 	}
 	for index, ready := range c.Ready {
