@@ -192,6 +192,117 @@ function trackedFixture({quantize = v => v, onPlayError = assert.fail} = {}) {
   };
 }
 
+function afterSlowSeek(playbackRate = 1) {
+  const clock = trackedFixture();
+  const {sync, player, playing, seeks, fastForward, setCurrentTimeRaw} = clock;
+  player.duration = 40;
+  Object.assign(playing, {serverTime: 1100, mediaTime: 0.5627, playbackRate});
+  sync.calibrate({clientTime: 1100, serverTime: 1100});
+  sync.update(playing);
+  sync.sourceReady("a");
+  seeks.length = 0;
+  function heartbeat(lag, ms = 3000) {
+    fastForward(ms);
+    setCurrentTimeRaw(sync.targetTime(player.duration) - lag);
+    sync.update(playing, {heartbeat: true});
+  }
+  heartbeat(2.218 * playbackRate);
+  assert.deepEqual(seeks, [0.5627 + 3 * playbackRate]);
+  seeks.length = 0;
+  return {...clock, heartbeat};
+}
+
+test("after a slow 4K jump the decoder can catch up without seeking again on each heartbeat", () => {
+  const {heartbeat, sync, player, seeks} = afterSlowSeek();
+  let lag = 0.622;
+  for (let i = 0; i < 4; i++) {
+    heartbeat(lag);
+    assert.deepEqual(seeks, []);
+    assert.equal(player.playbackRate, 1.05);
+    lag -= 3 * (player.playbackRate - 1);
+  }
+  heartbeat(lag);
+  assert.ok(Math.abs(sync.targetTime(player.duration) - player.currentTime) < 0.023);
+  assert.deepEqual(seeks, []);
+  assert.equal(player.playbackRate, 1);
+});
+
+test("time spent decoding does not use up the three opportunities to play faster", () => {
+  for (const [rate, cost] of [[1, 0.761], [1, 0.78], [2, 0.622]]) {
+    const {heartbeat, player, seeks} = afterSlowSeek(rate);
+    let lag = cost * rate;
+    while (lag > 0.12) {
+      heartbeat(lag);
+      assert.deepEqual(seeks, []);
+      assert.equal(player.playbackRate, rate * 1.05);
+      lag -= 3 * (player.playbackRate - rate);
+    }
+    heartbeat(lag);
+    assert.deepEqual(seeks, []);
+    assert.equal(player.playbackRate, rate);
+  }
+});
+
+test("a clock sample and a heartbeat can observe the same frame after a slow jump", () => {
+  const {sync, player, fastForward, setCurrentTimeRaw, seeks, heartbeat} = afterSlowSeek();
+  fastForward(3000);
+  setCurrentTimeRaw(sync.targetTime(player.duration) - 0.622);
+  sync.resetClockSamples();
+  sync.calibrate({clientTime: 7100, serverTime: 7100});
+  assert.equal(player.playbackRate, 1.05);
+  heartbeat(0.622, 0);
+  assert.deepEqual(seeks, []);
+  assert.equal(player.playbackRate, 1.05);
+  heartbeat(0.622);
+  assert.deepEqual(seeks, [sync.targetTime(player.duration)]);
+});
+
+test("a stalled, leading or still drifting player returns to precise correction", () => {
+  for (const lags of [[3], [-0.6], [0.9], [0.622, 0.622], [0.761, 0.71], [0.622, 0.472, 0.41, 0.405]]) {
+    const {heartbeat, sync, player, seeks} = afterSlowSeek();
+    for (const lag of lags) heartbeat(lag);
+    assert.deepEqual(seeks, [sync.targetTime(player.duration)]);
+    assert.equal(player.playbackRate, 1);
+  }
+  const slow = afterSlowSeek(0.5);
+  slow.heartbeat(0.65);
+  assert.deepEqual(slow.seeks, [slow.sync.targetTime(slow.player.duration)]);
+});
+
+test("heartbeats can wait up to nine seconds for an in-flight correction but a new seek cannot wait", () => {
+  for (const interrupt of [true, false]) {
+    const {player, sync, playing, seeks, fastForward} = afterSlowSeek();
+    player.seeking = true;
+    for (let i = 0; i < 2; i++) {
+      fastForward(3000);
+      sync.update(playing, {heartbeat: true});
+      assert.deepEqual(seeks, []);
+    }
+    if (interrupt) {
+      sync.update({...playing, version: 2, action: "seek", serverTime: 10100, mediaTime: 1});
+      assert.deepEqual(seeks, [1]);
+    } else {
+      fastForward(3000);
+      sync.update(playing, {heartbeat: true});
+      assert.deepEqual(seeks, [sync.targetTime(player.duration)]);
+    }
+  }
+});
+
+test("a new seek, pause or rate change overrides recovery from a slow jump", () => {
+  for (const action of ["seek", "pause", "set_rate"]) {
+    const {sync, player, playing, heartbeat, seeks} = afterSlowSeek();
+    heartbeat(0.622);
+    const mediaTime = player.currentTime + (action === "set_rate" ? 0.5 : 0.01);
+    const paused = action === "pause";
+    sync.update({...playing, version: 2, action, mediaTime, serverTime: 7100,
+      state: paused ? "paused" : "playing", playbackRate: action === "set_rate" ? 1.5 : 1});
+    assert.deepEqual(seeks, [paused ? mediaTime + 0.000002 : mediaTime]);
+    assert.equal(player.paused, paused);
+    assert.equal(player.playbackRate, action === "set_rate" ? 1.5 : 1);
+  }
+});
+
 test("initiator local pause freezes immediately, ignores in-flight heartbeats, and skips seek on matching echo", () => {
   const f = trackedFixture();
   f.sync.update(f.playing);

@@ -9,6 +9,7 @@ export function formatTime(value, precise = false) {
 const SOFT_DRIFT = 0.12;
 const HARD_DRIFT = 0.4;
 const RATE_ADJUSTMENT = 0.05;
+const SEEK_RECOVERY_MS = 9000;
 const MICROSECOND = 1e-6;
 const PAUSE_MATCH_TOLERANCE = 0.001;
 
@@ -24,6 +25,7 @@ export function createPlaybackSync({player, now, onPlayError}) {
   let playBlocked = false;
   let pendingPause = null;
   let appliedPaused = null;
+  let recovery = null;
 
   function targetTime(duration) {
     if (!state) return 0;
@@ -36,7 +38,7 @@ export function createPlaybackSync({player, now, onPlayError}) {
     return clampTime(state.mediaTime + elapsed * state.playbackRate, duration);
   }
 
-  function apply(resolvedPause = null) {
+  function apply(resolvedPause = null, heartbeat = false) {
     if (!sourceId || sourceId !== state?.clipId || !Number.isFinite(player.duration)) return;
     const playing = state.state === "playing";
     if (playing && pendingPause && pendingPause.clipId === state.clipId && state.version <= pendingPause.baseVersion) {
@@ -46,6 +48,9 @@ export function createPlaybackSync({player, now, onPlayError}) {
 
     const position = targetTime(player.duration);
     const newSeek = state.version !== lastAppliedVersion && state.action === "seek";
+    const continuing = playing && !needsInitialSeek && state.version === lastAppliedVersion &&
+      !player.paused && position < player.duration;
+    if (!continuing) recovery = null;
     if (!playing) {
       if (!player.paused) player.pause();
       if (player.playbackRate !== state.playbackRate) player.playbackRate = state.playbackRate;
@@ -79,13 +84,33 @@ export function createPlaybackSync({player, now, onPlayError}) {
     appliedPaused = null;
     const delta = position - player.currentTime;
     const drift = Math.abs(delta);
-    const precise = needsInitialSeek || newSeek || drift > HARD_DRIFT;
+    const time = now();
+    if (recovery && time >= recovery.until) recovery = null;
+    if (recovery && player.seeking) return;
+    if (recovery) {
+      if (recovery.lag === undefined) {
+        recovery.until = time + SEEK_RECOVERY_MS;
+        recovery.lag = Infinity;
+      }
+      const remaining = (recovery.until - time) / 1000;
+      const gaining = !heartbeat || delta < recovery.lag;
+      const correctable = delta - HARD_DRIFT <= remaining * state.playbackRate * RATE_ADJUSTMENT;
+      if (delta <= HARD_DRIFT || player.currentTime <= recovery.target || !gaining || !correctable) {
+        recovery = null;
+      } else if (heartbeat) {
+        recovery.lag = delta;
+      }
+    }
+    const precise = needsInitialSeek || newSeek || (drift > HARD_DRIFT && !recovery);
     const rate = !precise && drift >= SOFT_DRIFT
       ? state.playbackRate * (1 + Math.sign(delta) * RATE_ADJUSTMENT)
       : state.playbackRate;
 
     if (position >= player.duration) player.pause();
-    if (precise && drift > MICROSECOND) player.currentTime = position;
+    if (precise && drift > MICROSECOND) {
+      if (continuing && delta > HARD_DRIFT) recovery = {target: position, until: time + SEEK_RECOVERY_MS};
+      player.currentTime = position;
+    }
     if (player.playbackRate !== rate) player.playbackRate = rate;
     needsInitialSeek = false;
     lastAppliedVersion = state.version;
@@ -118,6 +143,7 @@ export function createPlaybackSync({player, now, onPlayError}) {
     clearRoom() {
       state = sourceId = undefined;
       lastAppliedVersion = -1;
+      recovery = null;
       playBlocked = false;
       pendingPause = null;
       appliedPaused = null;
@@ -139,7 +165,7 @@ export function createPlaybackSync({player, now, onPlayError}) {
         }
       }
       state = next;
-      apply(resolvedPause);
+      apply(resolvedPause, heartbeat);
     },
     resetClockSamples() {
       bestRTT = Infinity;
