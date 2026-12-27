@@ -2,6 +2,7 @@ import * as MB from "/assets/vendor/mediabunny.mjs";
 import {createBrowserAnalysis} from "/cut/browser-analysis.mjs";
 import {createBrowserConverter, UnsupportedOutputCodecError} from "/cut/browser-export.mjs";
 import {clipName} from "./auto-cut-files.mjs";
+import {roomCandidates} from "./room-candidates.mjs";
 
 export async function analyzeRecording(file, signal, progress) {
   signal.throwIfAborted();
@@ -17,8 +18,8 @@ export async function analyzeRecording(file, signal, progress) {
     await analysis.whenIdle();
     signal.throwIfAborted();
     if (record.status !== "complete") throw Error(record.error || "分析未完成");
-    const {origin, outputAudioTrackIndex, candidates} = record;
-    return {file, origin, outputAudioTrackIndex, candidates};
+    const {origin, duration, outputAudioTrackIndex} = record;
+    return {file, origin, duration, outputAudioTrackIndex, candidates: roomCandidates(record)};
   } finally {
     signal.removeEventListener("abort", cancel);
     await analysis.dispose();
@@ -27,8 +28,7 @@ export async function analyzeRecording(file, signal, progress) {
 
 const convert = createBrowserConverter({MB, outputName: ({index, clip, format}) => clipName("选片", index, clip, format)});
 
-export async function trimSelection(record, index, directoryHandle, signal, onProgress) {
-  const clip = record.candidates[index];
+export async function trimSelection(record, {index, clip}, directoryHandle, signal, onProgress) {
   const encode = format => convert({
     batch: {audio: {trackIndex: record.outputAudioTrackIndex}, output: {format}},
     source: {file: record.file, origin: record.origin, directoryHandle},

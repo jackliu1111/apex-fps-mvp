@@ -58,11 +58,13 @@ async function run(page, name) {
     return JSON.parse(await (await (await dir.getFileHandle("manifest.json")).getFile()).text());
   },name);
   assert.equal(manifest.clips.length, 1);
+  assert.equal(manifest.strategy, "room-cut-v3");
   assert.equal(manifest.source, name+".mp4");
   assert(manifest.clips[0].endMs < manifest.durationMs);
   const clip = manifest.clips[0];
   assert.equal(clip.exportMode, "copy");
   assert.equal(clip.fallbackReason, null);
+  assert.deepEqual([clip.requestedStartMs, clip.requestedEndMs], [11840, 33840]);
   assert(clip.startMs < clip.requestedStartMs && clip.endMs >= clip.requestedEndMs);
   assert.match(await page.innerText("#cutTasks"), /原画剪辑/);
   await page.locator("#cutTasks small").filter({hasText:/用时 \d+:\d{2}/}).waitFor();

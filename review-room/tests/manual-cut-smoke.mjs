@@ -90,6 +90,9 @@ try {
   await join("丙", invite, pass);
   await page.click("#autoCut");
   const choices = page.locator("#cutFileChoices input");
+  const preview = page.locator("#cutFileChoices button").first();
+  const earlier = page.locator("#cutFileEarlier"), later = page.locator("#cutFileLater");
+  const restore = page.locator("#cutFileRestore"), summary = page.locator("#cutFileSummary");
   const confirm = page.locator("#cutFileConfirm");
   const status = page.locator("#cutFileStatus");
   assert(await page.locator("#cutFilePick").isVisible(), "existing recordings need a file picker");
@@ -139,9 +142,26 @@ try {
     assert.match(await page.innerText("#cutFileChoices"), /11\.84.*33\.84/);
     assert(await warns(page), "a pending local selection needs a navigation warning");
     assert.equal(await choices.first().isChecked(), false);
-    await page.locator("#cutFileChoices button").first().click();
+    await preview.click();
     await page.waitForFunction(() => document.querySelector("#cutFilePreview").currentTime > 12);
-    if (method === "picker") await capture(page, "preview");
+    if (method === "picker") {
+      await capture(page, "preview");
+      assert(await restore.isDisabled());
+      await earlier.click();
+      await page.waitForFunction(() => {
+        const video = document.querySelector("#cutFilePreview");
+        return !video.seeking && video.currentTime >= 6.84 && video.currentTime < 11.84;
+      });
+      assert.match(await page.innerText("#cutFileFocus"), /新增开头.*06\.84.*11\.84/);
+      await later.click();
+      await page.waitForFunction(() => {
+        const video = document.querySelector("#cutFilePreview");
+        return !video.seeking && video.currentTime >= 33.84 && video.currentTime < 38.84;
+      });
+      assert.match(await page.innerText("#cutFileFocus"), /新增结尾.*33\.84.*38\.84/);
+      assert.match(await page.innerText("#cutFileChoices"), /06\.84.*38\.84.*32\.00/);
+      await capture(page, "adjusted");
+    }
     assert(await confirm.isDisabled());
     await choices.first().check();
     await page.click("#cutDialog [data-close]");
@@ -153,6 +173,7 @@ try {
     if (method === "picker") {
       const storage = await page.context().newCDPSession(page);
       const quota = quotaSize => storage.send("Storage.overrideQuotaForOrigin", {origin: url.origin, quotaSize});
+      assert.match(await summary.innerText(), /06\.84.*38\.84/);
       await quota(1);
       try {
         await confirm.click();
@@ -164,11 +185,17 @@ try {
         assert(await choices.first().isChecked());
         assert(await confirm.isEnabled());
         assert(await warns(page));
+        assert.match(await summary.innerText(), /06\.84.*38\.84/);
       } finally {
         await quota(undefined);
         await storage.detach();
       }
-      console.log("PASS staging quota kept the selection without sharing the original");
+      await preview.click();
+      await restore.click();
+      assert.match(await summary.innerText(), /11\.84.*33\.84/);
+      assert(await choices.first().isChecked());
+      assert.equal(registrations.length, before);
+      console.log("PASS staging quota kept the adjusted selection. Restore kept its checkbox.");
     }
     await confirm.click();
     await status.filter({hasText: /已加入复盘清单/}).waitFor({timeout: 45000});
@@ -336,9 +363,17 @@ try {
   }, {times: 1});
   await pick(page);
   await choices.first().check({timeout: 45000});
+  await preview.click();
+  await earlier.click();
+  await later.click();
+  assert.match(await summary.innerText(), /06\.84.*38\.84/);
   await confirm.click();
   await page.locator('#cutFileStatus[data-tone="error"]').waitFor({timeout: 45000});
   await host.locator("#clipCount").filter({hasText: "4"}).waitFor();
+  assert(await earlier.isHidden());
+  assert(await choices.first().isHidden());
+  assert.match(registrations.at(-1).name, /__F01__00-00-06_00-00-38\./);
+  assert.ok(Math.abs(registrations.at(-1).duration - 32) < 0.25);
   const pending = await stagedFiles(page, true);
   console.log("Dropped POST 201", published.id, "rows", clients[0].state.clips.length,
     "staged before/after", sizes.length, pending.length, "status", await status.innerText());
