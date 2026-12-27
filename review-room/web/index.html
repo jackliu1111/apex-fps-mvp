@@ -384,29 +384,20 @@
     </div>
   </section>
   <h3 class="cut-watch-title">监听后续录像</h3>
-  <p>开启后，本机会自动剪辑并分享目录及子目录里新增或继续写入的录像，跳过历史录像和 highlights 目录。成片保存在录像监听目录下的 ApexLocalCut，原录像不变。房主开启分局后，同一份原录像的片段按首次确认写完的时间归到同一局。</p>
+  <p>自动剪辑时请保持复盘页打开。开启后，本机会自动剪辑并分享目录及子目录里新增或继续写入的录像，跳过历史录像和 highlights 目录。成片保存在录像监听目录下的 ApexLocalCut，原录像不变。房主开启分局后，同一份原录像的片段按首次确认写完的时间归到同一局。</p>
   <p class="hint">原画剪辑可能从上一关键帧开始，选片前的画面也会分享给队友。队友可见录像完成时间、时长和剪辑进度。</p>
   <section id="cutHelperGate" class="cut-helper-gate" hidden>
-    <h3>Windows 监听目录建议使用本机磁盘助手</h3>
-    <p class="hint">助手可减少浏览器写盘时的文件占用错误。下载并双击运行后，点击下方按钮检测，无需配对码。</p>
-    <div class="cut-gate-steps">
-      <div class="cut-gate-step">
-        <span>请确认已下载并双击运行本机助手（右下角出现蓝色托盘图标）</span>
-        <div class="cut-gate-input-row">
-          <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer">下载 Windows 本机助手</a>
-          <button type="button" id="cutHelperRetryBtn" class="primary">已启动，重试检测</button>
-        </div>
-      </div>
-      <p id="cutHelperFeedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
+    <p class="hint">可以直接用浏览器监听。如果 Windows 提示文件被占用，试试桌面助手。</p>
+    <div class="helper-actions">
+      <button type="button" id="cutAllowBrowser" class="primary">用浏览器监听</button>
+      <button type="button" id="cutHelperRetryBtn">连接助手</button>
+      <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer">下载 Windows 版<i data-icon="external"></i></a>
     </div>
-    <details id="cutBrowserFallback" class="cut-browser-fallback">
-      <summary>不使用助手，仅尝试纯浏览器模式（可能遇到 Windows 写盘报错）</summary>
-      <button type="button" id="cutAllowBrowser" class="subtle">继续使用纯浏览器模式</button>
-    </details>
+    <p id="cutHelperFeedback" class="helper-feedback" role="status" hidden></p>
   </section>
-  <div id="cutHelperNotice" class="cut-helper-notice" data-mode="browser">
-    <span id="cutHelperNoticeText">当前为纯浏览器模式。</span>
-    <button type="button" id="cutOpenHelper" class="subtle">管理本机助手</button>
+  <div id="cutHelperNotice" class="cut-helper-notice">
+    <span id="cutHelperNoticeText"></span>
+    <button type="button" id="cutOpenHelper" class="subtle" aria-haspopup="dialog" aria-controls="localHelperDialog">桌面助手设置</button>
   </div>
   <div class="cut-state"><span id="cutStatus" role="status"></span><strong id="cutTimer" role="timer"></strong></div>
   <div id="cutDrop" hidden>将录像监听目录拖入这里，再点击开启</div>
@@ -439,7 +430,7 @@
 </dialog>
 <dialog id="localHelperDialog" aria-labelledby="localHelperTitle">
   <div class="dialog-head"><h2 id="localHelperTitle">桌面助手</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
-  <p id="localHelperIntro" class="hint">不装助手也能复盘。想自选缓存目录或在后台监听录像，先下载并运行助手。</p>
+  <p id="localHelperIntro" class="hint">复盘和剪辑都不用安装助手。用 Windows 版助手可以自选缓存目录，也能减少文件被占用导致的保存失败。</p>
   <div class="helper-row">
     <span id="localHelperStatus" role="status">未连接</span>
     <div class="helper-actions">
@@ -474,7 +465,7 @@
     <p id="localHelperCacheHint" class="hint" hidden></p>
     <details id="localHelperRetention" class="hint" hidden>
       <summary>什么时候自动清理？</summary>
-      <p>点「离开」后立即清理，其他标签页还在用的房间会保留。直接关页后保留 10 分钟。没有离房记录的旧缓存闲置 24 小时后清理。助手退出期间到期的缓存，下次启动时清理。超过容量上限也会触发清理。</p>
+      <p>点「离开」后立即清理，其他标签页还在用的房间会保留。直接关页后，助手会把缓存保留约 10 分钟。没有离房记录的旧缓存闲置 24 小时后清理。助手退出期间到期的缓存，下次启动时清理。超过容量上限也会触发清理。</p>
     </details>
     <p id="localHelperCacheResult" class="helper-cache-result" role="status" hidden></p>
   </section>

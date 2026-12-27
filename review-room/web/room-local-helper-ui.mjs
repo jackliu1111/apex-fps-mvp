@@ -8,7 +8,7 @@ const connectionErrors = {
   origin_rejected: "助手不支持这个网站，请更新助手后重试。",
   lna_blocked_or_not_running: "没连上。请确认助手已打开，并允许浏览器访问本地网络。",
   unreachable: "没找到桌面助手。请先在电脑上打开助手，再重试。",
-  timeout: "连接超时。请确认助手仍在运行，再重试。",
+  timeout: "连接超时，请重试。",
   unsupported: "这个浏览器无法连接助手，请用 Chrome 或 Edge。",
 };
 

@@ -1,4 +1,5 @@
 import {mountManualCut} from "./manual-cut.mjs";
+import {renderHelperConnection} from "./room-local-helper-ui.mjs";
 import {createWatchDirStore} from "/cut/watch-dir-store.mjs";
 
 const byId = id => document.getElementById(id);
@@ -77,7 +78,6 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
   const helperRetryBtn = byId("cutHelperRetryBtn");
   const helperFeedback = byId("cutHelperFeedback");
   const allowBrowserBtn = byId("cutAllowBrowser");
-  const browserFallback = byId("cutBrowserFallback");
   const helperNotice = byId("cutHelperNotice");
   const helperNoticeText = byId("cutHelperNoticeText");
   const openHelperBtn = byId("cutOpenHelper");
@@ -119,52 +119,18 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
   function render() {
     const helperState = localHelper?.getState?.();
     const helperConnected = Boolean(localHelper?.isConnected());
-    const helperConnecting = helperState?.status === "connecting";
     const helperRoomName = helperConnected && helperState?.scopes?.roomAutoCut?.configured
       ? helperState.scopes.roomAutoCut.name
       : "";
     const gateActive = Boolean(isWindows && localHelper && !helperConnected && !controller && !bypassHelperGate);
 
-    if (helperGate) {
-      helperGate.hidden = !gateActive;
-    }
-    if (helperRetryBtn) {
-      helperRetryBtn.disabled = helperConnecting;
-      helperRetryBtn.textContent = helperConnecting ? "自动检测中…" : "已启动，重试检测";
-    }
-    if (helperFeedback && gateActive) {
-      let msg = "";
-      let tone = "info";
-      if (helperConnecting) {
-        msg = "正在自动检测电脑后台的本机磁盘助手（首次请点浏览器左上角「允许」）…";
-      } else if (helperState?.errorCode === "upgrade_required") {
-        msg = "检测到旧版助手，请先右键托盘退出旧版，再下载最新版（无需配对码）。";
-        tone = "error";
-      } else if (helperState?.errorCode === "lna_blocked_or_not_running" || helperState?.errorCode === "unreachable" || helperState?.errorCode === "timeout") {
-        msg = "未检测到运行中的本机助手：请先下载并双击启动（右下角出现托盘图标），然后点「已启动，重试检测」。";
-        tone = "error";
-      } else if (helperState?.errorCode === "origin_rejected") {
-        msg = "当前助手版本不支持该页面地址，请点击上方按钮下载最新版。";
-        tone = "error";
-      }
-      helperFeedback.textContent = msg;
-      helperFeedback.hidden = !msg;
-      helperFeedback.dataset.tone = tone;
-    } else if (helperFeedback) {
-      helperFeedback.hidden = true;
-    }
-
-    if (helperNotice && helperNoticeText) {
-      helperNotice.hidden = gateActive;
-      helperNotice.dataset.mode = helperConnected ? "helper" : "browser";
-      helperNoticeText.textContent = helperConnected
-        ? "已自动连接本机磁盘助手：录像将由本机后台监听并防锁写入，切回游戏也不中断。"
-        : "当前为纯浏览器模式（需保持页面前台）。";
-    }
-    if (openHelperBtn) {
-      openHelperBtn.hidden = !helperConnected;
-      openHelperBtn.textContent = "复盘缓存设置";
-    }
+    helperGate.hidden = !gateActive;
+    if (gateActive) renderHelperConnection(helperState, helperRetryBtn, helperFeedback);
+    helperNotice.hidden = gateActive;
+    helperNoticeText.textContent = helperConnected
+      ? "桌面助手已连接。"
+      : "用浏览器监听时，请把复盘页留在前台。";
+    openHelperBtn.hidden = !helperConnected;
     drop.hidden = gateActive || !!controller || !canDrop || helperConnected;
     end.hidden = !controller;
     dismiss.hidden = !!controller || !needsResume;
@@ -173,7 +139,7 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
     const canResume = !gateActive && !controller && (Boolean(saved) || Boolean(helperRoomName));
     resume.hidden = !canResume;
     resume.textContent = helperRoomName && (!saved || saved.__isLocalHelper)
-      ? "开启 · " + helperRoomName + "（本机助手）"
+      ? "开启 · " + helperRoomName + "（桌面助手）"
       : "开启 · " + (saved?.name || "");
     refresh();
     open.classList.toggle("watching", !!controller);
@@ -276,14 +242,13 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
     unsubHelper = localHelper.subscribe(state => {
       if (disposed) return;
       if (state.status !== "connected" && controller && saved?.__isLocalHelper) {
-        stop("本地伴生助手已断开，自动剪辑已停止");
+        stop("桌面助手已断开，已停止监听");
       }
       render();
     });
   }
   open.onclick = () => {
     bypassHelperGate = false;
-    if (browserFallback) browserFallback.open = false;
     const helperConnected = Boolean(localHelper?.isConnected());
     if (!helperConnected && !window.showDirectoryPicker) {
       if (!controller) status(canDrop ? "请拖入录像目录" : "请使用桌面 Chrome 或 Edge，通过 HTTPS 或 localhost 打开");
@@ -327,28 +292,20 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
       if (!disposed && !controller) status("无法读取拖入的目录，请重新选择");
     }
   };
-  if (helperRetryBtn) {
-    helperRetryBtn.onclick = async () => {
-      if (!localHelper?.autoConnect) return;
-      const next = await localHelper.autoConnect();
-      if (next.status === "connected") {
-        bypassHelperGate = false;
-        render();
-      }
-    };
+  function showWatchOptions(useBrowser) {
+    bypassHelperGate = useBrowser;
+    render();
+    if (dialog.open) (resume.hidden ? pick : resume).focus();
   }
-  if (allowBrowserBtn) {
-    allowBrowserBtn.onclick = () => {
-      bypassHelperGate = true;
-      render();
-    };
-  }
-  if (openHelperBtn) {
-    openHelperBtn.onclick = () => {
-      if (dialog.open) dialog.close();
-      byId("localHelperToggle")?.click();
-    };
-  }
+  helperRetryBtn.onclick = async () => {
+    const next = await localHelper.autoConnect();
+    if (!disposed && next.status === "connected") showWatchOptions(false);
+  };
+  allowBrowserBtn.onclick = () => showWatchOptions(true);
+  openHelperBtn.onclick = () => {
+    dialog.close();
+    byId("localHelperToggle").click();
+  };
   pick.onclick = () => start(null);
   resume.onclick = () => {
     if (localHelper?.isConnected() && localHelper.getState().scopes?.roomAutoCut?.configured && (!saved || saved.__isLocalHelper)) {
@@ -379,9 +336,9 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
       list.replaceChildren();
       drop.ondragover = drop.ondragleave = drop.ondrop = null;
       open.onclick = pick.onclick = resume.onclick = end.onclick = dismiss.onclick = null;
-      if (openHelperBtn) openHelperBtn.onclick = null;
-      if (helperRetryBtn) helperRetryBtn.onclick = null;
-      if (allowBrowserBtn) allowBrowserBtn.onclick = null;
+      openHelperBtn.onclick = null;
+      helperRetryBtn.onclick = null;
+      allowBrowserBtn.onclick = null;
       return manual.dispose(remove);
     },
   };
