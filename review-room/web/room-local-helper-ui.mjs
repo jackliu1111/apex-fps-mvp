@@ -1,7 +1,8 @@
 import {inspectBrowserCache} from "./browser-room-cache.mjs";
-import {createLocalHelperClient} from "/cut/local-helper-client.mjs";
+import {createLocalHelperClient, HELPER_RELEASES_URL} from "/cut/local-helper-client.mjs";
 
 const byId = id => document.getElementById(id);
+const windowsVersion = "0.5.0";
 
 const connectionErrors = {
   upgrade_required: "请先从任务栏托盘退出旧版助手，再下载并运行新版。",
@@ -32,6 +33,10 @@ export function mountRoomLocalHelperUI({client = createLocalHelperClient(), onNo
   const connectBtn = byId("localHelperConnect");
   const disconnectBtn = byId("localHelperDisconnect");
   const download = byId("localHelperDownload");
+  for (const link of [download, byId("cutHelperDownload")]) {
+    link.href = `${HELPER_RELEASES_URL}/download/local-helper-v${windowsVersion}/Apex-Local-Helper-Windows-x64.exe`;
+    link.title = `下载桌面助手 v${windowsVersion}（Windows x64）`;
+  }
   const status = byId("localHelperStatus");
   const intro = byId("localHelperIntro");
   const feedback = byId("localHelperFeedback");
