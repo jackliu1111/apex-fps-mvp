@@ -1,6 +1,6 @@
 # 联机复盘房
 
-看片、手动剪辑和开着网页自动分享都可以直接用浏览器。三人试播、关页前的检查和找回片段见[三人复盘与自动剪辑指南](../docs/review/room-auto-cut-guide.md)。Windows 和 Mac 的启动及升级步骤见[桌面助手 0.6.0](../local-helper/README.md)。
+看片、手动剪辑和开着网页自动分享都可以直接用浏览器。三人试播、关页前的检查和找回片段见[三人复盘与自动剪辑指南](../docs/review/room-auto-cut-guide.md)。Windows 和 Mac 的启动及升级步骤见[桌面助手 0.6.1](../local-helper/README.md)。
 
 在 `review-room/` 运行以下命令，然后打开 <http://localhost:8080>。构建需要 Go 1.24.3 或更新版本。页面、Worker 与静音解锁采样均嵌入二进制。使用桌面 Chrome 或 Edge，浏览器在 localhost 和 HTTPS 上可以使用 OPFS。
 
