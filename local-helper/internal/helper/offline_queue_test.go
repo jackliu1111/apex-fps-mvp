@@ -215,7 +215,7 @@ func TestOfflineQueueOneWorkerAndStableTimeDuringLongJob(t *testing.T) {
 }
 
 func TestOfflineQueueRevocationAndScopeSwitchDoNotFollowNewRoot(t *testing.T) {
-	for _, change := range []string{"stop", "switch"} {
+	for _, change := range []string{"stop", "switch", "unbind"} {
 		t.Run(change, func(t *testing.T) {
 			h := newOfflineTest(t)
 			stopped := make(chan struct{}, 1)
@@ -241,6 +241,11 @@ func TestOfflineQueueRevocationAndScopeSwitchDoNotFollowNewRoot(t *testing.T) {
 					t.Fatal(err)
 				}
 				h.broker.SetDir(dir)
+				h.queue.ScopeChanged()
+			} else if change == "unbind" {
+				h.broker.SetDir("")
+				h.queue.ScopeChanged()
+				h.broker.SetDir(h.root)
 				h.queue.ScopeChanged()
 			} else if err := h.queue.Stop(offlineTestOrigin); err != nil {
 				t.Fatal(err)
@@ -423,6 +428,10 @@ func TestOfflineQueueRejectsBadCheckpoint(t *testing.T) {
 		}
 		e := scanWatchDirEntries(h.root)["old.mp4"]
 		job := &offlineRecord{offlineJob: offlineJob{ID: offlineID(e), Name: e.Name, CompletedAt: time.Now().UnixMilli(), Status: "queued"}, Path: e.RelPath, Size: e.Size, ModTimeMs: e.ModTimeMs}
+		job.SourceID = offlineReadableID(offlineInput{Root: h.root, FileEntry: e})
+		if job.SourceID == "" {
+			t.Fatal("could not identify test source")
+		}
 		state.Jobs = []*offlineRecord{job, job}
 		raw, err = json.Marshal(state)
 		if err != nil || os.WriteFile(path, raw, 0600) != nil {
@@ -520,5 +529,50 @@ func TestOfflineQueueUnfinishedVersionWaitsForNextWrite(t *testing.T) {
 	final := h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 1 && s.Jobs[0].Status == "empty" }).Jobs[0]
 	if calls.Load() != 2 || final.ID == pending.ID || final.CompletedAt <= pending.CompletedAt || final.Error != "" {
 		t.Fatal("a newer version was lost, duplicated or incorrectly timestamped", final)
+	}
+}
+
+func TestOfflineQueueRejectsSameMetadataReplacementAcrossRestart(t *testing.T) {
+	h := newOfflineTest(t)
+	h.launch(func(ctx context.Context, input offlineInput, report func(string, int)) (offlineResult, error) {
+		report("analyzing", 15)
+		<-ctx.Done()
+		return offlineResult{}, ctx.Err()
+	})
+	h.start()
+	h.add("busy.mp4")
+	h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 1 && s.Jobs[0].Percent == 15 })
+	source := h.add("queued.mp4")
+	h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 2 && s.Jobs[1].Status == "queued" })
+	h.close()
+	before, err := os.Stat(source)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(source, source+".part"); err != nil {
+		t.Fatal(err)
+	}
+	h.add("queued.mp4")
+	if err := os.Chtimes(source, before.ModTime(), before.ModTime()); err != nil {
+		t.Fatal(err)
+	}
+	saved, err := os.Stat(source + ".part")
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := os.Stat(source)
+	if err != nil || before.Size() != after.Size() || before.ModTime().UnixMilli() != after.ModTime().UnixMilli() || os.SameFile(saved, after) {
+		t.Fatal("test requires a replacement with matching size and timestamp", err)
+	}
+	var calls atomic.Int32
+	h.launch(func(ctx context.Context, input offlineInput, report func(string, int)) (offlineResult, error) {
+		calls.Add(1)
+		return offlineResult{Status: "empty"}, nil
+	})
+	s := h.wait(func(s offlineStatus) bool {
+		return len(s.Jobs) == 2 && s.Jobs[1].Status != "queued" && s.Jobs[1].Status != "analyzing"
+	})
+	if !s.Enabled || s.Jobs[0].Status != "failed" || s.Jobs[1].Status != "failed" || calls.Load() != 0 {
+		t.Fatal("interrupted analysis or a swapped input was processed", s)
 	}
 }

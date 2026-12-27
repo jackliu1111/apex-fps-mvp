@@ -44,7 +44,7 @@ type offlineJob struct {
 
 type offlineRecord struct {
 	offlineJob
-	Path            string
+	Path, SourceID  string
 	Size, ModTimeMs int64
 }
 
@@ -294,7 +294,7 @@ func (q *offlineQueue) work() {
 			if job == nil {
 				break
 			}
-			if !offlineReadable(input) {
+			if !job.readable(input) {
 				q.finish(ctx, job, offlineResult{}, errors.New("原录像已变化或无法读取"))
 				continue
 			}
@@ -313,7 +313,7 @@ func (q *offlineQueue) work() {
 						q.stopLocked(errOfflineDirectory.Error())
 						return
 					}
-					if !offlineReadable(input) {
+					if !job.readable(input) {
 						cancel()
 						return
 					}

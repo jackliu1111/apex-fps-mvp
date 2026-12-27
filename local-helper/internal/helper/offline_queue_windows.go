@@ -6,14 +6,9 @@ import (
 	"syscall"
 )
 
-func offlineRootID(path string) string {
-	dir, err := os.Open(path)
-	if err != nil {
-		return ""
-	}
-	defer dir.Close()
+func offlineFileID(f *os.File) string {
 	var info syscall.ByHandleFileInformation
-	if syscall.GetFileInformationByHandle(syscall.Handle(dir.Fd()), &info) != nil {
+	if syscall.GetFileInformationByHandle(syscall.Handle(f.Fd()), &info) != nil || info.FileIndexHigh == 0 && info.FileIndexLow == 0 {
 		return ""
 	}
 	return fmt.Sprintf("%x:%x:%x", info.VolumeSerialNumber, info.FileIndexHigh, info.FileIndexLow)

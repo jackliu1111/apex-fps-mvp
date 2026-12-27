@@ -41,7 +41,7 @@ func (q *offlineQueue) load() {
 	}
 	ids := make(map[string]bool)
 	for _, job := range state.Jobs {
-		if job == nil || !state.Seen[job.ID] || ids[job.ID] || job.CompletedAt <= 0 || job.Size <= 0 {
+		if job == nil || job.SourceID == "" || !state.Seen[job.ID] || ids[job.ID] || job.CompletedAt <= 0 || job.Size <= 0 {
 			return
 		}
 		ids[job.ID] = true

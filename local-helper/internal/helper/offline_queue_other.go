@@ -8,13 +8,13 @@ import (
 	"syscall"
 )
 
-func offlineRootID(path string) string {
-	dir, err := os.Stat(path)
+func offlineFileID(f *os.File) string {
+	stat, err := f.Stat()
 	if err != nil {
 		return ""
 	}
-	info, ok := dir.Sys().(*syscall.Stat_t)
-	if !ok {
+	info, ok := stat.Sys().(*syscall.Stat_t)
+	if !ok || info.Ino == 0 {
 		return ""
 	}
 	return fmt.Sprintf("%x:%x", info.Dev, info.Ino)

@@ -24,7 +24,12 @@ func (q *offlineQueue) directory() (string, string, error) {
 	if !bound || err != nil || canonical != root {
 		return "", "", errOfflineDirectory
 	}
-	id := offlineRootID(root)
+	dir, err := os.Open(root)
+	if err != nil {
+		return "", "", errOfflineDirectory
+	}
+	defer dir.Close()
+	id := offlineFileID(dir)
 	if id == "" {
 		return "", "", errOfflineDirectory
 	}
@@ -65,25 +70,32 @@ func offlineCandidate(e FileEntry) bool {
 	return true
 }
 
-func offlineReadable(input offlineInput) bool {
+func (job *offlineRecord) readable(input offlineInput) bool {
+	return job.SourceID != "" && job.SourceID == offlineReadableID(input)
+}
+
+func offlineReadableID(input offlineInput) string {
 	if canonical, err := ResolveDirectory(input.Root); err != nil || canonical != input.Root {
-		return false
+		return ""
 	}
 	_, _, before, err := ResolveScopedRelFile(input.Root, input.Token)
 	if err != nil || before.Size() != input.Size || before.ModTime().UnixMilli() != input.ModTimeMs {
-		return false
+		return ""
 	}
 	f, err := os.OpenInRoot(input.Root, filepath.FromSlash(input.RelPath))
 	if err != nil {
-		return false
+		return ""
 	}
 	defer f.Close()
 	var b [1]byte
 	if _, err = f.ReadAt(b[:], 0); err != nil {
-		return false
+		return ""
 	}
 	after, err := f.Stat()
-	return err == nil && os.SameFile(before, after) && after.Size() == input.Size && after.ModTime().UnixMilli() == input.ModTimeMs
+	if err != nil || !os.SameFile(before, after) || after.Size() != input.Size || after.ModTime().UnixMilli() != input.ModTimeMs {
+		return ""
+	}
+	return offlineFileID(f)
 }
 
 const offlineQuiet = time.Second
@@ -161,13 +173,14 @@ func (q *offlineQueue) discover(ctx context.Context, snap WatchSnapshot, pending
 		if ctx.Err() != nil {
 			return nil
 		}
-		if !offlineReadable(e) {
+		sourceID := offlineReadableID(e)
+		if sourceID == "" {
 			next[e.ID] = pending[e.ID]
 			continue
 		}
 		job := &offlineRecord{
 			offlineJob: offlineJob{ID: e.ID, Name: e.Name, CompletedAt: time.Now().UnixMilli(), Status: "queued"},
-			Path:       e.RelPath, Size: e.Size, ModTimeMs: e.ModTimeMs,
+			Path:       e.RelPath, SourceID: sourceID, Size: e.Size, ModTimeMs: e.ModTimeMs,
 		}
 		ready = append(ready, job)
 	}
