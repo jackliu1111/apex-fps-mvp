@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
+import {join as joinPath} from "node:path";
 import {fileURLToPath} from "node:url";
+import {setTimeout as delay} from "node:timers/promises";
 import {chromium} from "playwright-core";
 import {observeMedia} from "./observe-media.mjs";
 
@@ -149,6 +151,9 @@ try {
     await page.click("#cutDialog [data-close]");
     await page.click("#autoCut");
     assert(await choices.first().isChecked());
+    if (process.env.REVIEW_SMOKE_SCREENSHOTS) {
+      await page.screenshot({path: joinPath(process.env.REVIEW_SMOKE_SCREENSHOTS, method + ".jpg")});
+    }
     assert.equal(registrations.length, before);
     assert(clients.every(c => c.state.clips.length === before && !c.state.cutTasks?.length));
     await confirm.click();
@@ -219,7 +224,7 @@ try {
   assert(clients.every(c => c.state.clips.length === 3));
   console.log("PASS a rejected registration released only the rejected clip");
 
-  async function disconnectBeforeAcknowledgement(count, afterAuth = false) {
+  async function disconnectBeforeAcknowledgement(count, afterAuth = false, expire = false) {
     const requests = registrations.length;
     const staged = await stagedFiles(page);
     await page.route("**/api/rooms/*/clips", async route => {
@@ -244,16 +249,33 @@ try {
       after.length, "status", await status.innerText());
     assert.equal(after.length, staged.length + 1, "a successful registration must survive socket disconnect");
     assert.match(await status.innerText(), /已加入复盘清单/);
+    if (expire) {
+      await page.click("#cutDialog [data-close]");
+      await host.waitForFunction(() => document.querySelector("#roster").title.includes("共占用 2 个席位"));
+      await delay(31500);
+    }
     offline = false;
     if (held) {
       for (const message of held.messages) client.send(message);
       held = null;
     }
+    if (expire) {
+      await page.locator("#name").waitFor();
+      await page.fill("#name", "乙");
+      await page.fill("#pass", pass);
+      await page.click("#submit");
+      await page.locator("#addClips:enabled").waitFor();
+      assert.deepEqual(await stagedFiles(page), after, "credential expiry must not erase confirmed selections");
+      await page.locator("#recoverCopies:enabled").filter({hasText: "补传 1"}).waitFor();
+      await page.click("#recoverCopies");
+      await page.click("#recoverConfirm");
+    }
     await page.locator("#room:not(.disconnected)").waitFor();
     await ready(count);
     assert.equal(registrations.length, requests + 1);
-    assert.equal(admissions.length, 3);
-    console.log("PASS socket reconnect", afterAuth ? "after auth" : "before auth", "one registration, 3/3 ready");
+    assert.equal(admissions.length, expire ? 4 : 3);
+    console.log("PASS socket reconnect", expire ? "after credential expiry" : afterAuth ? "after auth" : "before auth",
+      "one registration, 3/3 ready");
   }
   let published;
   await page.route("**/api/rooms/*/clips", async route => {
@@ -321,7 +343,8 @@ try {
   assert.deepEqual(await readFile(file), original);
   console.log("PASS lost registration and cancellation responses, unsent row removed once");
   await disconnectBeforeAcknowledgement(6, true);
-  await page.click("#cutDialog [data-close]");
+  if (process.argv.includes("--expire-seat")) await disconnectBeforeAcknowledgement(7, false, true);
+  else await page.click("#cutDialog [data-close]");
   await page.click("#leave");
   await page.locator("#name").waitFor();
   assert.deepEqual(await stagedFiles(page), []);

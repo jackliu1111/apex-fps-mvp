@@ -404,7 +404,7 @@ function connect() {
     disconnect();
     if ([CLOSE_REPLACED, CLOSE_ENDED, CLOSE_EXPIRED].includes(code)) {
       removeStorage(sessionStorage, storageKey());
-      clips?.dispose(code !== CLOSE_REPLACED);
+      clips?.dispose(code === CLOSE_EXPIRED);
       clips = null;
       playback.clearRoom();
       session = null;

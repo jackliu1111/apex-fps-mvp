@@ -87,6 +87,7 @@ try {
   await first.page.keyboard.press("Escape");
   console.log("PASS lone host and trio reload preserve host identity; switching tabs keeps three seats");
 
+  const downloads = [];
   for (let attempt = 1; attempt <= 5; attempt++) {
     if (attempt === 1) await context.close();
     else await returning.page.close();
@@ -96,6 +97,10 @@ try {
       returning = await openProfile();
       await context.newPage();
     } else returning = observe(await context.newPage());
+    const watch = request => {
+      if (request.method() === "GET" && request.url().includes("/chunks/")) downloads.push(request.url());
+    };
+    context.on("request", watch);
     await enter(returning, "阿明", invite, host.pass);
     await roster(first, 3);
     await roster(second, 3);
@@ -103,7 +108,11 @@ try {
     assert.notEqual(me, host.member);
     assert.notEqual(returning.state.host, me);
     assert.equal(first.state.members.filter(m => m.name === "阿明").length, 1);
-    console.log("PASS same-profile close and rejoin", attempt, "occupied 2 then 3");
+    await returning.page.waitForFunction(() => document.querySelector("#readyButton").textContent.includes("3/3") &&
+      document.querySelector("#player").videoWidth > 0);
+    context.off("request", watch);
+    assert.deepEqual(downloads, [], "Closing Chrome must not force a second download");
+    console.log("PASS same-profile close and rejoin", attempt, "occupied 2 then 3, cached video ready without download");
   }
 
   const promoted = await identity(first);
