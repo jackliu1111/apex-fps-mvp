@@ -1,4 +1,4 @@
-import { createLocalHelperClient } from './local-helper-client.mjs';
+import { createLocalHelperClient, helperDownload } from './local-helper-client.mjs';
 
 export function mountLocalHelperUI({
   client = createLocalHelperClient(),
@@ -13,9 +13,18 @@ export function mountLocalHelperUI({
 
   const closeBtn = document.getElementById('local-helper-close');
   const form = document.getElementById('local-helper-form');
-  const addrInput = document.getElementById('local-helper-addr');
-  const tokenInput = document.getElementById('local-helper-token');
-  const advancedDetails = document.getElementById('local-helper-advanced');
+  const download = dialog.querySelector('.helper-download-link');
+  const release = helperDownload();
+  download.href = release.url;
+  if (release.mac) {
+    download.dataset.i18n = 'helper_download_mac';
+    download.textContent = t('helper_download_mac');
+    const intro = dialog.querySelector('.helper-intro');
+    if (intro) {
+      intro.dataset.i18n = 'helper_dialog_intro_mac';
+      intro.textContent = t('helper_dialog_intro_mac');
+    }
+  }
   const connectBtn = document.getElementById('local-helper-connect');
   const disconnectBtn = document.getElementById('local-helper-disconnect');
   const stateBadge = document.getElementById('local-helper-state-badge');
@@ -36,8 +45,8 @@ export function mountLocalHelperUI({
       case 'invalid_origin':
         return t('helper_err_invalid_addr');
       case 'token_required':
-        return t('helper_err_token_required');
       case 'invalid_token':
+      case 'upgrade_required':
         return t('helper_err_invalid_token');
       case 'lna_blocked_or_not_running':
         return t('helper_err_lna_or_not_running');
@@ -48,34 +57,20 @@ export function mountLocalHelperUI({
       case 'unreachable':
         return t('helper_err_unreachable');
       default:
-        return state.errorDetail ? t('helper_err_generic', { detail: state.errorDetail }) : '';
+        return state.status === 'error' ? t('helper_err_generic') : '';
     }
   }
 
   function render(state = client.getState()) {
     toggleBtn.dataset.helperState = state.status;
     if (toggleLabel) {
-      toggleLabel.textContent = state.status === 'connected'
-        ? t('helper_btn_connected')
-        : state.status === 'paired_pending'
-          ? t('helper_btn_paired_pending')
-          : t('helper_btn_connect');
-    }
-
-    if (addrInput && document.activeElement !== addrInput) {
-      addrInput.value = state.addr || '127.0.0.1:18794';
-    }
-    if (tokenInput && document.activeElement !== tokenInput) {
-      tokenInput.value = state.token || '';
-    }
-    if (advancedDetails) {
-      const nonDefaultAddr = Boolean(state.addr && state.addr !== '127.0.0.1:18794');
-      if (nonDefaultAddr || state.errorCode === 'invalid_origin' || state.errorCode === 'unreachable') {
-        advancedDetails.open = true;
-      }
+      toggleLabel.textContent = t(state.status === 'connected' ? 'helper_btn_connected' : 'helper_btn_connect');
     }
 
     const connected = state.status === 'connected';
+    download.textContent = t(download.dataset.i18n);
+    download.hidden = connected;
+    dialog.querySelector('.helper-intro').hidden = connected;
     const exportScope = state.scopes?.export;
     const watchScope = state.scopes?.watch;
     setCap(
@@ -116,11 +111,9 @@ export function mountLocalHelperUI({
     }
 
     if (feedback) {
-      const msg = state.status === 'connected'
-        ? t('helper_connected_note')
-        : state.status === 'paired_pending'
-          ? (state.fromFragment ? t('helper_paired_pending_note') : t('helper_remembered_note'))
-          : formatError(state);
+      const msg = state.status === 'paired_pending'
+        ? (state.fromFragment ? t('helper_paired_pending_note') : t('helper_remembered_note'))
+        : formatError(state);
       feedback.textContent = msg;
       feedback.hidden = !msg;
       feedback.dataset.tone = state.status === 'connected'
@@ -136,14 +129,15 @@ export function mountLocalHelperUI({
 
     if (connectBtn) {
       connectBtn.disabled = state.status === 'connecting';
-      connectBtn.textContent = state.status === 'connected'
+      connectBtn.hidden = connected;
+      connectBtn.textContent = state.status === 'error' || state.status === 'auth_required'
         ? t('helper_action_reconnect')
         : state.status === 'connecting'
           ? t('helper_status_connecting')
           : t('helper_action_connect');
     }
     if (disconnectBtn) {
-      disconnectBtn.hidden = state.status !== 'connected' && !state.token;
+      disconnectBtn.hidden = !connected;
     }
     onStatusChange?.(state);
   }
@@ -151,7 +145,7 @@ export function mountLocalHelperUI({
   toggleBtn.addEventListener('click', () => {
     render();
     if (!dialog.open) dialog.showModal();
-    if (!client.isConnected()) {
+    if (client.hasPreviousConnection() && !client.isConnected()) {
       void client.autoConnect();
     }
   });
@@ -172,6 +166,7 @@ export function mountLocalHelperUI({
   if (form) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
+      if (client.isConnected() || client.getState().status === 'connecting') return;
       await client.autoConnect();
     });
   }

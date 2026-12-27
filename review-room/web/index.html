@@ -325,7 +325,7 @@
     <button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button>
   </div>
   <div class="transfer-row">
-    <strong>上传</strong>
+    <strong id="webUploadLabel">上传</strong>
     <span id="uploadStatus" role="status"></span>
     <button type="button" id="pauseUpload" aria-describedby="uploadStatus"></button>
   </div>
@@ -335,6 +335,10 @@
     <button type="button" id="pauseAutoDownload" aria-describedby="downloadStatus manualDownloadHint"></button>
   </div>
   <p id="manualDownloadHint" class="hint">暂停自动下载后，仍可点「立即下载此片段」。</p>
+  <div class="transfer-tools">
+    <button type="button" id="openUploads" class="subtle" aria-haspopup="dialog" aria-controls="localHelperDialog" hidden>后台上传</button>
+    <button type="button" id="openBrowserCache" class="subtle" aria-haspopup="dialog" aria-controls="cacheDialog">浏览器缓存</button>
+  </div>
   <details id="rateLimits">
     <summary>设置限速<i data-icon="chevron"></i></summary>
     <div class="rate-row">
@@ -452,9 +456,21 @@
   <p class="hint">当前暂停画面上的所有笔迹都会消失。只想撤销自己的一笔，请使用撤销。</p>
   <div class="confirm-row"><button data-close autofocus>取消</button><button id="confirmClear" class="primary">清空全部</button></div>
 </dialog>
+<dialog id="cacheDialog" aria-labelledby="browserCacheTitle">
+  <div class="dialog-head"><h2>浏览器缓存</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <p class="hint">只清理这个浏览器里闲置的片段。正在看的片段、原录像和已保存成片都会保留。</p>
+</dialog>
+<dialog id="leaveUploadsDialog" aria-labelledby="leaveUploadsTitle">
+  <div class="dialog-head"><h2 id="leaveUploadsTitle">离开后继续上传吗？</h2><button class="subtle" data-close aria-label="返回房间"><i data-icon="x"></i></button></div>
+  <p id="leaveUploadsHint"></p>
+  <div class="helper-actions">
+    <button type="button" id="leaveCancelUploads">取消上传并离开</button>
+    <button type="button" id="leaveKeepUploads" class="primary">继续上传并离开</button>
+  </div>
+</dialog>
 <dialog id="localHelperDialog" aria-labelledby="localHelperTitle">
   <div class="dialog-head"><h2 id="localHelperTitle">桌面助手</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
-  <p id="localHelperIntro" class="hint">复盘和剪辑都不用安装助手。用 Windows 版助手可以自选缓存目录，也能减少文件被占用导致的保存失败。</p>
+  <p id="localHelperIntro" class="hint">看片和剪辑都可以直接用网页。想换缓存盘，或关掉网页后继续传片、在本机剪辑，再连接助手。</p>
   <div class="helper-row">
     <span id="localHelperStatus" role="status">未连接</span>
     <div class="helper-actions">
@@ -465,6 +481,36 @@
   </div>
   <p id="localHelperFeedback" class="helper-feedback" role="status" hidden></p>
   <p id="localHelperLnaGuide" class="hint" hidden>如果之前点了「阻止」，请打开地址栏左侧的网站设置，允许「本地网络访问」后重试。</p>
+  <section id="assistantUploads" class="helper-cache-section" aria-labelledby="assistantUploadsTitle" hidden>
+    <div class="helper-copy">
+      <h3 id="assistantUploadsTitle">后台上传</h3>
+      <p class="hint" id="assistantStatus" role="status"></p>
+    </div>
+    <div id="assistantOffer" hidden>
+      <details>
+        <summary id="assistantTarget"></summary>
+        <ul id="assistantFiles"></ul>
+      </details>
+      <p class="hint" id="assistantConsent"></p>
+      <button class="primary" type="button" id="assistantConfirm" aria-describedby="assistantTarget assistantConsent">交给助手上传</button>
+    </div>
+    <p class="helper-feedback" data-tone="error" id="assistantIssue" role="alert" hidden></p>
+    <ul id="assistantJobs"></ul>
+  </section>
+  <details id="localCuts" class="helper-cache-section" hidden>
+    <summary><strong>本机剪辑</strong><span class="hint">试用</span><span class="hint" id="localCutSummary"></span></summary>
+    <div class="local-cut-body">
+      <p class="hint" id="localCutIntro">只剪开启后发现的新录像，成片存到 ApexLocalCut，不自动分享。助手重启会补剪停机期间的新录像。点「停止本机剪辑」可结束监听。</p>
+      <div class="helper-row">
+        <span id="localCutFolder" class="hint"></span>
+        <button type="button" id="localCutPick" class="subtle">选择目录</button>
+      </div>
+      <p class="hint" id="localCutStatus" role="status"></p>
+      <button type="button" id="localCutToggle" aria-describedby="localCutIntro localCutStatus" hidden>开启本机剪辑</button>
+      <p id="localCutError" class="helper-feedback" data-tone="error" role="alert" hidden></p>
+      <ul id="localCutJobs" aria-label="本机剪辑记录"></ul>
+    </div>
+  </details>
   <section id="localHelperCacheSection" class="helper-cache-section" aria-labelledby="diskCacheTitle" hidden>
     <div class="helper-row">
       <div class="helper-copy">
@@ -493,7 +539,7 @@
     </details>
     <p id="localHelperCacheResult" class="helper-cache-result" role="status" hidden></p>
   </section>
-  <section class="helper-cache-section" aria-labelledby="browserCacheTitle">
+  <section id="browserCachePanel" class="helper-cache-section" aria-labelledby="browserCacheTitle">
     <div class="helper-row">
       <div class="helper-copy">
         <h3 id="browserCacheTitle">浏览器缓存</h3>

@@ -209,6 +209,7 @@ export function createUploadClient({
     const clips = lastConnected && lastState && !uploadPaused
       ? lastState.clips.filter(clip =>
         sources.has(clip.id) &&
+        !clip.assistantUploading &&
         !clip.cloudPurged &&
         (clip.sender === undefined || clip.sender === session.member)
       ).map(clip => ({

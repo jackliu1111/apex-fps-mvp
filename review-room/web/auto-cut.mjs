@@ -29,16 +29,7 @@ function showActivity({members, cutTasks = []}) {
   if (box.textContent !== text) box.textContent = text;
 }
 
-function isWindowsClient() {
-  try {
-    if (navigator.userAgentData?.platform) return /windows/i.test(navigator.userAgentData.platform);
-    return /Windows/i.test(navigator.userAgent || "");
-  } catch {
-    return false;
-  }
-}
-
-export function mountAutoCut(send, share, {session, shareWhole, cancelShare, localHelper = null, isWindows = isWindowsClient()} = {}) {
+export function mountAutoCut(send, share, {session, shareWhole, cancelShare, localHelper = null} = {}) {
   const reports = new Map();
   const watchingBusy = () => initializing || Array.from(reports.values()).some(active);
   const busy = () => manual.busy || Boolean(watchingBusy()) || Array.from(reports.values()).some(task => task.stage === "retry");
@@ -78,6 +69,7 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
   const canDrop = typeof window.DataTransferItem?.prototype.getAsFileSystemHandle === "function";
   const store = createWatchDirStore({dbName: "room-cut-preferences"});
   let saved, controller, stopHelperSSE = null, unsubHelper = null, disposed = false;
+  let reselectFolder = false;
   let watchingWithHelper = false;
   const timers = new Map();
   let started, tick, initializing;
@@ -118,23 +110,24 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
       ? helperState.scopes.roomAutoCut.name
       : "";
     helperNoticeText.textContent = (controller ? watchingWithHelper : helperConnected)
-      ? "助手已连接。监听时请保持复盘页打开。"
+      ? "助手已连接。房间监听会在关页后停止。只想存到电脑上，可以在助手里开启本机剪辑。"
       : "用浏览器监听时，请保持复盘页在前台。";
-    openHelperBtn.hidden = !localHelper || (!isWindows && !helperConnected);
+    openHelperBtn.hidden = !localHelper;
     drop.hidden = !!controller || !canDrop || helperConnected;
     end.hidden = !controller;
     dismiss.hidden = !!controller || !needsResume;
     pick.hidden = !!controller;
     pick.disabled = !helperConnected && !window.showDirectoryPicker;
     const savedBrowserFolder = saved && !saved.__isLocalHelper;
-    resume.hidden = !!controller || (!savedBrowserFolder && !helperRoomName);
+    resume.hidden = !!controller || (!savedBrowserFolder && (!helperRoomName || reselectFolder));
     resume.textContent = helperRoomName && (!saved || saved.__isLocalHelper)
       ? "开启 · " + helperRoomName + "（桌面助手）"
       : "开启 · " + (saved?.name || "");
     refresh();
     open.classList.toggle("watching", !!controller);
   }
-  function stop(message = "已停止监听，已登记的片段继续传输") {
+  function stop(message = "已停止监听，已登记的片段继续传输", code) {
+    if (code === "room_folder_changed") reselectFolder = true;
     rememberWatching(false);
     for (const task of reports.values()) {
       if (active(task) || task.stage === "retry") report({...task, stage: "stopped", reason: ""});
@@ -173,15 +166,30 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
       }
     };
   }
+  async function requireRoomMode(previous) {
+    if (!localHelper?.isConnected() || !localHelper.getState().capabilities.includes("offline-cut")) return;
+    const local = await localHelper.getOfflineCuts();
+    if (local.enabled || local.locked || local.stopPending) {
+      throw Error("要自动分享，请先在桌面助手里停止本机剪辑。");
+    }
+    if (previous && previous.cutRevision !== local.revision) {
+      throw Object.assign(Error("录像目录已更改，请点「选择目录并开启」重新确认。"), {code: "room_folder_changed"});
+    }
+  }
   async function authorize(previous) {
     if (watchingWithHelper) {
-      if (!previous) await localHelper.pickDirectory("room-auto-cut");
-      return localHelper.createRoomAutoCutDirectoryHandle();
+      await requireRoomMode(previous);
+      if (!previous) {
+        await localHelper.pickDirectory("room-auto-cut");
+        reselectFolder = false;
+      }
+      return previous || localHelper.createRoomAutoCutDirectoryHandle();
     }
     const mode = "readwrite";
-    if (!previous) return window.showDirectoryPicker({mode, id: "room-recordings"});
-    if (await previous.requestPermission({mode}) !== "granted") throw Error("未获得读写权限");
-    return previous;
+    const dir = previous || await window.showDirectoryPicker({mode, id: "room-recordings"});
+    if (previous && await dir.requestPermission({mode}) !== "granted") throw Error("未获得读写权限");
+    await requireRoomMode();
+    return dir;
   }
   async function start(previous) {
     if (controller || disposed) return;
@@ -209,7 +217,7 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
           if (event === "file" && data?.type === "ready") {
             void engine?.pollNow?.().catch(() => {});
           }
-        }, {scope: "room-auto-cut"});
+        }, {scope: "room-auto-cut", cutRevision: root.cutRevision});
       }
       saved = root;
       rememberWatching(true);
@@ -219,7 +227,7 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
         const cancelled = canDrop && !localHelper?.isConnected()
           ? "未开启。若选择框未出现，请直接拖入录像目录"
           : "已取消，未开启监听";
-        stop(error.name === "AbortError" ? cancelled : error.message);
+        stop(error.name === "AbortError" ? cancelled : error.message, error.code);
       }
     }
   }
@@ -230,6 +238,7 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
   if (localHelper?.subscribe) {
     unsubHelper = localHelper.subscribe(state => {
       if (disposed) return;
+      if (state.status !== "connected") reselectFolder = false;
       if (state.status !== "connected" && watchingWithHelper) {
         stop("桌面助手已断开，已停止监听");
       }

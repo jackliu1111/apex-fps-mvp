@@ -62,6 +62,10 @@ jobs:
           node tests/manual-cut-smoke.mjs "$url" --expire-seat
           node tests/auto-cut-smoke.mjs "$url"
           node tests/auto-cut-helper-smoke.mjs "$url" --direct
+          node tests/assistant-upload-smoke.mjs "$url"
+          node tests/assistant-upload-smoke.mjs "$url" --cancel --disconnect
+          node tests/assistant-upload-smoke.mjs "$url" --offline
+          node tests/assistant-upload-smoke.mjs "$url" --privacy
           node tests/presence-rejoin.mjs "$url"
           node tests/recovery-rejoin.mjs "$url" --delay-source
           node tests/recovery-rejoin.mjs "$url" --lose-both
@@ -111,13 +115,15 @@ jobs:
             $url = "http://$env:REVIEW_ROOM_ADDR"
             curl.exe --retry 10 --retry-connrefused --retry-delay 1 -fsS "$url/api/config"
             if ($LASTEXITCODE -ne 0 -or $server.HasExited) { throw "Review room failed to start" }
-            foreach ($scenario in 'presence-rejoin', 'recovery-rejoin', 'cache-smoke', 'auto-cut-smoke') {
+            foreach ($scenario in 'presence-rejoin', 'recovery-rejoin', 'cache-smoke', 'auto-cut-smoke', 'assistant-upload-smoke') {
               Write-Host "Testing $scenario"
               node "tests/$scenario.mjs" "$url"
               if ($LASTEXITCODE -ne 0) { throw "$scenario failed with exit code $LASTEXITCODE" }
             }
             node tests/recovery-rejoin.mjs "$url" --delay-source
             if ($LASTEXITCODE -ne 0) { throw "Delayed source update test failed" }
+            node tests/assistant-upload-smoke.mjs "$url" --offline
+            if ($LASTEXITCODE -ne 0) { throw "Desktop cuts after browser exit failed" }
           } finally {
             if (!$server.HasExited) { Stop-Process -Id $server.Id }
           }

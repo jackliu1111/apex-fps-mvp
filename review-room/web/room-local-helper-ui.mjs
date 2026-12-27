@@ -1,11 +1,10 @@
 import {inspectBrowserCache} from "./browser-room-cache.mjs";
-import {createLocalHelperClient, HELPER_RELEASES_URL} from "/cut/local-helper-client.mjs";
+import {createLocalHelperClient, helperDownload, HELPER_VERSION} from "/cut/local-helper-client.mjs";
 
 const byId = id => document.getElementById(id);
-const windowsVersion = "0.5.0";
 
 const connectionErrors = {
-  upgrade_required: "请先从任务栏托盘退出旧版助手，再下载并运行新版。",
+  upgrade_required: "请先退出旧版助手，再下载并运行新版。",
   origin_rejected: "助手不支持这个网站，请更新助手后重试。",
   lna_blocked_or_not_running: "没连上。请确认助手已打开，并允许浏览器访问本地网络。",
   unreachable: "没找到桌面助手。请先在电脑上打开助手，再重试。",
@@ -33,10 +32,13 @@ export function mountRoomLocalHelperUI({client = createLocalHelperClient(), onNo
   const connectBtn = byId("localHelperConnect");
   const disconnectBtn = byId("localHelperDisconnect");
   const download = byId("localHelperDownload");
-  download.href = `${HELPER_RELEASES_URL}/download/local-helper-v${windowsVersion}/Apex-Local-Helper-Windows-x64.exe`;
-  download.title = `下载桌面助手 v${windowsVersion}（Windows x64）`;
+  const {mac, url} = helperDownload();
+  download.href = url;
+  download.title = `下载桌面助手 v${HELPER_VERSION}（${mac ? "Mac · Apple 芯片" : "Windows x64"}）`;
+  if (mac) download.textContent = "下载 Mac 版（Apple 芯片）";
   const status = byId("localHelperStatus");
   const intro = byId("localHelperIntro");
+  if (mac) intro.textContent = "解压后打开「Apex 桌面助手」，菜单栏出现剪刀图标后点「连接助手」。需要 Apple 芯片和 macOS 13 或更高版本。";
   const feedback = byId("localHelperFeedback");
   const lnaGuide = byId("localHelperLnaGuide");
   const cacheSection = byId("localHelperCacheSection");
@@ -175,18 +177,34 @@ export function mountRoomLocalHelperUI({client = createLocalHelperClient(), onNo
     status.textContent = connected ? "已连接" + (state.version ? ` · v${state.version}` : "") : "未连接";
     status.hidden = state.status === "connecting";
     intro.hidden = connected;
-    download.hidden = connected && !needsUpdate && state.capabilities.includes("room-cache-lifetime");
+    download.hidden = connected && !needsUpdate && state.capabilities.includes("room-cache-lifetime") &&
+      state.capabilities.includes("room-upload") && state.capabilities.includes("offline-cut");
     connectBtn.hidden = connected;
     disconnectBtn.hidden = !connected;
     renderHelperConnection(state, connectBtn, feedback);
     if (needsUpdate) {
       feedback.textContent = "要自选缓存目录，请先更新桌面助手。";
       feedback.hidden = false;
+    } else if (connected && !state.capabilities.includes("room-upload")) {
+      feedback.textContent = "本次由网页上传。需要关页后继续传，请更新助手。";
+      feedback.hidden = false;
     }
     lnaGuide.hidden = state.errorCode !== "lna_blocked_or_not_running";
     renderCache(state);
   }
 
+  const openCache = byId("openBrowserCache");
+  if (openCache) {
+    const cacheDialog = byId("cacheDialog");
+    const cachePanel = byId("browserCachePanel");
+    openCache.onclick = () => {
+      report(browserResult);
+      cacheDialog.append(cachePanel);
+      cacheDialog.showModal();
+      void refreshBrowserCache();
+    };
+    cacheDialog.addEventListener("close", () => dialog.append(cachePanel));
+  }
   toggleBtn.onclick = async () => {
     report(browserResult);
     report(diskResult);
@@ -237,7 +255,7 @@ export function mountRoomLocalHelperUI({client = createLocalHelperClient(), onNo
 
   disconnectBtn.onclick = () => {
     client.disconnect();
-    onNotice?.("已断开桌面助手，继续用浏览器复盘。");
+    onNotice?.("已断开网页连接。助手中已开始的任务会继续。");
     if (dialog.open) dialog.close();
   };
 

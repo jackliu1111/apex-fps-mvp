@@ -243,6 +243,34 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 #localHelperRetention summary {cursor:pointer}
 #localHelperRetention[open] summary {margin-bottom:6px;color:var(--text)}
 .helper-cache-result {font-size:13px;color:var(--green)}
+.transfer-tools {display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin:2px 0 8px}
+.transfer-tools button {font-size:13px;color:var(--accent);min-height:30px}
+#cacheDialog {max-width:min(400px,94vw)}
+#cacheDialog #browserCacheTitle {display:none}
+#leaveUploadsDialog {max-width:min(440px,94vw)}
+#leaveUploadsDialog .helper-actions {margin-top:18px;justify-content:flex-end}
+#assistantOffer {display:grid;gap:8px}
+#assistantOffer summary {font-size:14px;cursor:pointer}
+#assistantConfirm {justify-self:start}
+#assistantFiles {margin:6px 0;padding-left:22px;font-size:13px;color:var(--muted)}
+#localCuts {display:block}
+#localCuts summary {font-size:14px;cursor:pointer}
+#localCuts summary .hint {margin-left:8px}
+#localCutSummary {float:right;max-width:62%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#localCuts[data-active] #localCutSummary {color:var(--green)}
+.local-cut-body {display:grid;gap:10px;padding-top:12px}
+#localCutFolder {flex:1}
+#localCutToggle {justify-self:start}
+#localCutJobs,#assistantJobs {list-style:none;margin:0;padding:0;max-height:220px;overflow:auto}
+#localCutJobs:empty {display:none}
+#assistantJobs:empty,#assistantStatus:empty {display:none}
+:is(#assistantJobs,#localCutJobs) li {display:flex;align-items:center;gap:6px;padding:9px 0}
+:is(#assistantJobs,#localCutJobs) li+li {border-top:1px solid var(--line)}
+:is(#assistantJobs,#localCutJobs) .helper-copy {flex:1}
+:is(#assistantJobs,#localCutJobs) strong {font-weight:500;font-size:13px}
+:is(#assistantJobs,#localCutJobs) button {padding:5px 9px;font-size:13px}
+:is(#assistantJobs,#localCutJobs) :is([data-state="failed"],[data-state="review"]) .hint {color:var(--error)}
+#assistantJobs [data-state="complete"] .hint,#localCutJobs [data-state="done"] .hint {color:var(--green)}
 @media(max-width:720px) {
   .topbar:has(#crew:not([hidden])) #localHelperToggleText {display:none}
   .topbar:has(#crew:not([hidden])) #localHelperToggle {min-width:32px;min-height:34px}

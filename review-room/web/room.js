@@ -7,6 +7,8 @@ import {mountPreview} from "./preview.mjs";
 import {motionEnabled} from "./flow.js";
 import {mountRasterTheme} from "./raster-theme.mjs";
 import {mountRoomLocalHelperUI} from "./room-local-helper-ui.mjs";
+import {mountAssistantUploads} from "./assistant-uploads-ui.mjs";
+import {mountLocalCuts} from "./local-cuts-ui.mjs";
 import {mountRoomUpdates, updateWindowMs} from "./room-updates.mjs";
 
 const byId = id => document.getElementById(id);
@@ -408,7 +410,7 @@ function connect() {
     if (!leaving) status.textContent = "";
     renderMembers(state);
     if (!clips) setQueue(true);
-    clips ??= mountClips({session, memberRows, player: byId("player"), request, send, showNotice, setMode, saveSession, localHelper: roomLocalHelper.client});
+    clips ??= mountClips({session, memberRows, player: byId("player"), request, send, showNotice, setMode, saveSession, localHelper: roomLocalHelper.client, uploads});
     playback.updateSnapshot(state);
     clips.update(state);
     if (firstSnapshot) {
@@ -553,10 +555,15 @@ byId("copy").onclick = async () => {
 };
 
 byId("leave").onclick = async () => {
-  if (clips?.autoCut.busy && !confirm("离开会取消未分享的选片，停止剪辑和上传。已保存成片会留在本地。确定离开？")) return;
-  clips?.autoCut.stop();
+  if (clips?.autoCut.busy && !confirm("离开会取消未分享的选片，停止剪辑和网页上传。已保存成片会留在本地。确定离开？")) return;
   const button = byId("leave");
   button.disabled = true;
+  const current = session;
+  if (!await uploads.allowLeave() || current !== session) {
+    button.disabled = false;
+    return;
+  }
+  clips?.autoCut.stop();
   leaving = true;
   // Stop file sharing before waiting for the leave request to reach the server.
   clips?.stop();
@@ -625,6 +632,10 @@ for (const tab of [byId("createTab"), byId("joinTab")]) {
 }
 
 const roomLocalHelper = mountRoomLocalHelperUI({onNotice: showNotice});
+mountLocalCuts({client: roomLocalHelper.client, roomWatching: () => clips?.autoCut.active});
+const uploads = mountAssistantUploads({
+  client: roomLocalHelper.client, getContext: () => clips?.assistantContext, request, showNotice,
+});
 const updates = mountRoomUpdates({
   getSession: () => leaving ? null : session,
   getClips: () => clips,
