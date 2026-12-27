@@ -4,6 +4,7 @@ import {join as joinPath} from "node:path";
 import {fileURLToPath} from "node:url";
 import {setTimeout as delay} from "node:timers/promises";
 import {chromium} from "playwright-core";
+import {formatBytes} from "../web/clip-status.mjs";
 import {dropRecording} from "./drop-recording.mjs";
 import {observeMedia} from "./observe-media.mjs";
 
@@ -172,7 +173,8 @@ try {
     await confirm.click();
     await status.filter({hasText: /已加入复盘清单/}).waitFor({timeout: 45000});
     await capture(page, method + "-registered");
-    assert.match(await status.innerText(), /\d[\d.]* (KB|MB).*关页/);
+    assert((await status.innerText()).includes(formatBytes(registrations.at(-1).size)));
+    assert.match(await status.innerText(), /关页/);
     await ready(before + 1);
     assert.equal(registrations.length, before + 1);
     const clip = registrations.at(-1);
@@ -354,7 +356,8 @@ try {
   assert.equal((await response.json()).id, published.id);
   assert.deepEqual(registrations.at(-1), registrations.at(-2));
   await status.filter({hasText: /已加入复盘清单/}).waitFor();
-  assert.match(await status.innerText(), /1 段.*\d[\d.]* (KB|MB).*关页/);
+  assert((await status.innerText()).includes(formatBytes(published.size)));
+  assert.match(await status.innerText(), /1 段.*关页/);
   assert.equal(await warns(page), false);
   await ready(4);
   assert.equal(registrations.length, 6);

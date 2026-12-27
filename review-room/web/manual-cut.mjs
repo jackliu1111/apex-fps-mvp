@@ -1,4 +1,5 @@
 import {createCutStaging} from "./manual-cut-staging.mjs";
+import {formatBytes} from "./clip-status.mjs";
 
 const byId = id => document.getElementById(id);
 const percent = value => Math.floor(100 * value) + "%";
@@ -15,7 +16,7 @@ function clock(seconds) {
 }
 
 function failure(error) {
-  if (error.name === "QuotaExceededError") return "浏览器缓存空间不足，请清理后重试";
+  if (error.name === "QuotaExceededError") return "浏览器暂存空间不足，请腾出空间后重试。";
   if (error.name === "NotAllowedError") return "无法读取录像或写入临时文件，请重新选择";
   return error.message || "请重试";
 }
@@ -135,12 +136,25 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
     await directory.removeEntry(artifact.fileHandle.name).catch(() => {});
   }
 
+  function resumeSelection(completed) {
+    for (const box of choices.querySelectorAll("input:checked")) {
+      if (!completed.includes(Number(box.value))) continue;
+      box.checked = false;
+      box.disabled = true;
+      box.labels[0].append(" · 已加入");
+    }
+    const {file, record, controller} = job;
+    setJob({phase: "selecting", file, record, controller, shared: job.shared || completed.length > 0});
+    updateConfirm();
+  }
+
   async function submit() {
     if (job?.phase !== "selecting" && job?.phase !== "retry") return;
     const indices = job.indices || selected();
     if (!indices.length) return;
     const {record, controller} = job, {signal} = controller;
     let pending = job.pending;
+    let bytes = job.bytes || 0;
     closePreview();
     try {
       for (let i = job.added || 0; i < indices.length; i++) {
@@ -163,21 +177,27 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
           message("正在加入复盘清单 " + position);
           const id = await share(pending.artifact, {operationId: pending.operationId}, signal);
           stage.keep(id, pending.artifact.fileHandle);
+          bytes += pending.artifact.size;
           pending = null;
         } catch (error) {
           const registrationRejected = [400, 401, 403, 404, 413, 507].includes(error.status);
           if (!signal.aborted && !registrationRejected) {
-            setJob({...job, phase: "retry", indices, pending});
+            setJob({...job, phase: "retry", indices, pending, bytes});
             return message("尚未确认分享结果 " + position + "。重试会沿用这段选片。撤回将停止后续分享。", "error");
           }
           await discard(pending);
           throw error;
         }
       }
-      if (!signal.aborted) reset(indices.length + " 段已加入复盘清单，可在清单查看传输进度。", "success");
+      if (!signal.aborted) reset(indices.length + " 段已加入复盘清单（" + formatBytes(bytes) + "）。传完再关页面。", "success");
     } catch (error) {
-      if (!signal.aborted) reset((job.added ? job.added + " 段已加入复盘清单。" : "") +
-        "分享失败，未发送原录像。" + failure(error), "error");
+      if (signal.aborted) return;
+      const added = job.added ? job.added + " 段已加入复盘清单。" : "";
+      if (job.phase === "cutting" && error.name === "QuotaExceededError") {
+        resumeSelection(indices.slice(0, job.added));
+        return message(added + "浏览器暂存空间不足。已保留勾选，腾出空间后再点「确认分享」。", "error");
+      }
+      reset(added + "分享失败，未发送原录像。" + failure(error), "error");
     }
   }
 
@@ -238,7 +258,7 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
   cancel.onclick = () => {
     if (job?.phase === "retry") return withdraw();
     if (job?.phase === "cancelRetry") return reset("若清单里仍有未传输的片段，请手动移除。");
-    reset(job?.added ? "已停止，已加入清单的片段继续传输。" : "已取消，未分享原录像。");
+    reset(job?.added || job?.shared ? "已停止，已加入清单的片段继续传输。" : "已取消，未分享原录像。");
   };
   dialog.onclose = () => {
     closePreview();
