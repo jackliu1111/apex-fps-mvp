@@ -334,9 +334,9 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     updateFlow(connected && !blocked && !pausedAuto && !check?.failed ? id : "", received, cached, size);
     byId("receivePercent").textContent = percent(received, size);
     byId("receiveBytes").textContent = "已接收 " + formatBytes(received) + " / " + formatBytes(size);
-    byId("receiveCache").textContent = workerBackendKey && workerBackendKey !== "opfs"
-      ? "已缓存 " + formatBytes(cached) + " · 本机磁盘缓存（不占浏览器 OPFS）"
-      : "已缓存 " + formatBytes(cached) + " · 断线后保留完整分片";
+    const cacheLabel = !workerBackendKey ? "已缓存" :
+      workerBackendKey === "opfs" ? "浏览器缓存" : "助手缓存";
+    byId("receiveCache").textContent = cacheLabel + " · " + formatBytes(cached);
     byId("receiveETA").textContent = blocked || pausedAuto || complete || !connected ? "" :
       "剩余 " + (recent && stable ? rateLabel(sample.rate, size - received).split(" · ")[1] : "正在计算");
     clearTimeout(etaTimer);
