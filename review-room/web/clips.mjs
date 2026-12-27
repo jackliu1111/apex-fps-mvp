@@ -14,13 +14,16 @@ import {chunkRange} from "./transfer.mjs";
 
 const byId = id => document.getElementById(id);
 
-export function mountClips({session, memberRows, player, request, send, showNotice, setMode: changeMode, saveSession, localHelper = null}) {
+export function mountClips({session, memberRows, player, request, send, showNotice, setMode: changeMode, saveSession, localHelper = null, uploads}) {
   const base = `/api/rooms/${session.room}/clips`;
   const headers = {Authorization: "Bearer " + session.token};
   const localFiles = new Map();
   const cachedFiles = new Map();
   const failedUploads = new Set();
-  const sourceIds = () => [...localFiles.keys()].filter(id => !failedUploads.has(id));
+  const assistantSources = new Map();
+  const handingOff = new Set();
+  const assisted = id => state?.clips.some(clip => clip.id === id && clip.assistantUploading);
+  const sourceIds = () => [...localFiles.keys()].filter(id => !failedUploads.has(id) && !assisted(id));
   const updateSource = clipId => send({type: "upload_sources", clipId, clipIds: sourceIds()});
   const pendingHandles = new WeakMap();
   const arrivals = new Map();
@@ -118,7 +121,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       getSource(id) {
         const file = localFiles.get(id);
         const clip = file && state?.clips.find(c => c.id === id);
-        if (!connected || !clip?.preferDirect || clip.uploader !== session.member) return;
+        if (!connected || !clip?.preferDirect || clip.uploader !== session.member || handingOff.has(id) || clip.assistantUploading) return;
         return {file, size: clip.size, chunkSize: clip.chunkSize};
       },
       onBytes: network.record,
@@ -193,6 +196,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       mediaProgress.delete(id);
       reportedProgress.delete(id);
       failedUploads.delete(id);
+      assistantSources.delete(id);
+      handingOff.delete(id);
       upload.removeSource(id);
       void autoCut.removeClip(id).finally(() => removeFileHandle(session.room, id));
     },
@@ -202,6 +207,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     session,
     onBytes: bytes => network.record({bytes, direction: "upload"}),
     onError(message, id, error, attempt) {
+      if (handingOff.has(id) || assisted(id)) return false;
       showNotice(message);
       if (!id || (![400, 401, 403, 404, 413, 507].includes(error?.status) && (attempt ?? 0) < 5)) return;
       // Keep the local file playable, but release this sender's lane until
@@ -219,7 +225,11 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   });
 
   function planUploads() {
-    upload.sync(state, connected);
+    const plan = state && handingOff.size
+      ? {...state, clips: state.clips.filter(clip => !handingOff.has(clip.id))}
+      : state;
+    upload.sync(plan, connected);
+    uploads?.refresh();
   }
 
   function postProgress(id, progress, deferred = false) {
@@ -568,6 +578,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     return state.clips.some(clip =>
       laneIds.has(clip.id) &&
       localFiles.has(clip.id) &&
+      !handingOff.has(clip.id) &&
       !failedUploads.has(clip.id) &&
       !clip.cloudPurged &&
       (clip.sender === undefined || clip.sender === session.member) &&
@@ -669,11 +680,13 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         }
         const file = saved ? saved.file : await readHandle(handle);
         if (!file || file.size !== size) return;
-        await verifyCopy(id, await fingerprintVideo(file));
+        const fingerprint = await fingerprintVideo(file);
+        await verifyCopy(id, fingerprint);
         await inspectVideo(file);
         const clip = state?.clips.find(item => item.id === id);
         if (!clip || disposed || localFiles.has(id)) return;
         restoredOriginals.add(id);
+        if (handle?.roomUploadReady) assistantSources.set(id, {handle, fingerprint});
         if (clip.sender === session.member && !clip.recoverable && !clip.cloudPurged && !clip.ready.every(Boolean)) {
           attachSource(id, file);
         } else {
@@ -844,6 +857,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       ? handle.toSerializableDescriptor()
       : handle;
     if (persistable?.kind === "local-helper") persistable.origin = rememberSourceOrigin();
+    if (persistable?.roomUploadReady) assistantSources.set(clip.id, {handle: persistable, fingerprint});
     if (persistable) void saveFileHandle(session.room, clip.id, persistable);
     attachSource(clip.id, file);
     return {clip, warning: warning ? file.name + " · 此视频可能需要软件解码，部分设备播放会卡顿" : ""};
@@ -1043,6 +1057,20 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   return {
     autoCut,
+    get assistantContext() {
+      return {
+        session, state, connected, sources: assistantSources,
+        busy: !!(autoCut.busy || checking || pendingFiles.length || loadingExample),
+        watching: autoCut.active,
+        paused: rateControl.state.pauseUpload, bytesPerSec: rateControl.uploadBytesPerSec,
+        hold(id, pending) {
+          if (disposed || pending === handingOff.has(id)) return;
+          if (pending) handingOff.add(id);
+          else handingOff.delete(id);
+          planUploads();
+        },
+      };
+    },
     captureQueueView: library.captureQueueView,
     restoreQueueView: library.restoreQueueView,
     onMessage(message) {
@@ -1077,6 +1105,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     get sourceClipIds() { return sourceIds(); },
     get updateBlock() {
       if (!connected) return "正在重新连接，请稍后更新。";
+      if (handingOff.size) return "正在交给桌面助手上传，请稍后更新。";
       if (autoCut.busy) return "剪辑或选片还没完成，请先分享、保存或取消。";
       if (checking || pendingFiles.length || loadingExample || checkingHandles.size ||
           [...validating.values()].some(check => !check.failed)) return "正在准备或校验片段，请稍后更新。";
@@ -1168,6 +1197,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       byId("retryCache").onclick = null;
       library.close();
       localFiles.clear();
+      assistantSources.clear();
+      handingOff.clear();
       cachedFiles.clear();
       state = null;
       setPlayer();

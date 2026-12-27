@@ -36,7 +36,7 @@
         <span class="room-upload-tray-label" data-i18n="room_upload_tray_short">Uploads</span>
         <span id="room-upload-tray-badge" class="room-upload-tray-badge" aria-live="polite" aria-atomic="true"></span>
       </button>
-      <button id="local-helper-toggle" class="quiet helper-toggle" type="button" data-helper-state="disconnected" title="Local Disk Helper: lock-free writes and background folder watching on this computer (optional)" aria-label="Local Disk Helper settings" data-i18n-title="helper_toggle_title" data-i18n-aria="helper_toggle_aria"><span class="helper-dot" aria-hidden="true"></span><span id="local-helper-toggle-label" data-i18n="helper_btn_connect">Disk Helper</span></button>
+      <button id="local-helper-toggle" class="quiet helper-toggle" type="button" data-helper-state="disconnected" title="Manage saving and watched folders" aria-label="Desktop Helper" data-i18n-title="helper_toggle_title" data-i18n-aria="helper_toggle_aria"><span class="helper-dot" aria-hidden="true"></span><span id="local-helper-toggle-label" data-i18n="helper_btn_connect">Desktop Helper</span></button>
       <button id="copy-diagnostics" class="quiet diag-toggle" type="button" title="Copy sanitized environment & runtime diagnostics (no file names or paths)" aria-label="Copy diagnostics to clipboard" data-i18n-title="diagnostics_title" data-i18n-aria="diagnostics_aria"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/><path d="M8 14h2l1.5-3 2 6 1.5-3h1"/></svg><span class="diag-label" data-i18n="diagnostics_btn">Diagnostics</span></button>
       <button id="raster-motion-toggle" class="quiet raster-only" type="button" aria-pressed="true" hidden>Motion: ON</button>
       <button id="ui-mode-toggle" class="quiet ui-mode-btn" type="button" aria-pressed="false">New UI</button>
@@ -550,42 +550,42 @@
   <dialog id="local-helper-dialog" class="local-helper-dialog" aria-labelledby="local-helper-dialog-title">
     <form id="local-helper-form" class="local-helper-form">
       <div class="room-upload-dialog-head">
-        <h2 id="local-helper-dialog-title" data-i18n="helper_dialog_title">Local Disk Helper</h2>
+        <h2 id="local-helper-dialog-title" data-i18n="helper_dialog_title">Desktop Helper</h2>
         <button id="local-helper-close" type="button" class="quiet icon-only" aria-label="Close" title="Close">×</button>
       </div>
-      <p class="helper-intro" data-i18n="helper_dialog_intro">Runs silently in the system tray to prevent Windows write-lock errors and watch recording subfolders. Connects automatically without any pairing code.</p>
+      <p class="helper-intro" data-i18n="helper_dialog_intro">You can cut and save clips in your browser. Connect the helper to reuse folders and watch subfolders.</p>
       <div class="helper-status-row">
         <span id="local-helper-state-badge" class="helper-state-badge" data-state="disconnected" role="status" aria-live="polite"></span>
-        <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer" data-i18n="helper_download_link">Download Windows Helper</a>
+        <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer" data-i18n="helper_download_link">Download for Windows</a>
       </div>
       <ul class="helper-capabilities" aria-label="Local helper capabilities">
         <li class="helper-cap-item" data-cap="export" data-active="false">
           <span class="helper-cap-copy">
-            <strong data-i18n="helper_cap_export_title">Lock-free clip export</strong>
-            <small data-i18n="helper_cap_export_desc">Avoids Windows browser file-lock errors and keeps your export folder remembered</small>
+            <strong data-i18n="helper_cap_export_title">Save clips</strong>
+            <small data-i18n="helper_cap_export_desc">Reuse your export folder and reduce Windows file conflicts.</small>
           </span>
           <span id="local-helper-cap-export" class="helper-cap-tag"></span>
         </li>
         <li class="helper-cap-item" data-cap="watch" data-active="false">
           <span class="helper-cap-copy">
-            <strong data-i18n="helper_cap_watch_title">Background folder watching</strong>
-            <small data-i18n="helper_cap_watch_desc">Watches subfolders automatically and stays active while you play</small>
+            <strong data-i18n="helper_cap_watch_title">Find new recordings</strong>
+            <small data-i18n="helper_cap_watch_desc">Include subfolders. Keep this page open for analysis.</small>
           </span>
           <span id="local-helper-cap-watch" class="helper-cap-tag"></span>
         </li>
       </ul>
       <p id="local-helper-feedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
       <details id="local-helper-lna-guide" class="helper-lna-guide">
-        <summary data-i18n="helper_lna_summary">First-time browser local permission prompt?</summary>
+        <summary data-i18n="helper_lna_summary">Trouble connecting?</summary>
         <ol class="helper-lna-steps">
-          <li data-i18n="helper_lna_step1">Double-click the helper on this computer (it stays silently in the system tray), then click “Auto-Connect” below.</li>
-          <li data-i18n="helper_lna_step2">When Chrome or Edge asks to allow access to other apps and services on this device, click Allow once.</li>
-          <li data-i18n="helper_lna_step3">If previously blocked, click the site settings icon in the address bar, set Local network access to Allow, and retry.</li>
+          <li data-i18n="helper_lna_step1">Open Desktop Helper on this computer and select Connect helper.</li>
+          <li data-i18n="helper_lna_step2">Allow local network access when Chrome or Edge asks.</li>
+          <li data-i18n="helper_lna_step3">If blocked, open site settings next to the address bar and allow local network access.</li>
         </ol>
       </details>
       <div class="room-upload-dialog-actions">
         <button id="local-helper-disconnect" type="button" class="quiet" hidden data-i18n="helper_action_disconnect">Disconnect</button>
-        <button id="local-helper-connect" type="submit" class="primary" data-i18n="helper_action_connect">Auto-Connect</button>
+        <button id="local-helper-connect" type="submit" class="primary" data-i18n="helper_action_connect">Connect helper</button>
       </div>
     </form>
   </dialog>

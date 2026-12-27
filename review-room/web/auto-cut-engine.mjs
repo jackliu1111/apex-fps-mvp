@@ -138,7 +138,14 @@ export async function startEngine({root, signal, status, job, share, stop, repor
       const ignored = state.tracked.find(entry => entry.state === "ignored");
       status(ignored ? "无法读取 · " + ignored.name : "正在监听 · " + root.name);
     },
-    onError: error => { if (!signal.aborted) status(error.message); },
+    onError(error) {
+      if (signal.aborted) return;
+      if (error.code === "room_folder_changed" || error.code === "offline_watching") {
+        stop(error.message, error.code);
+      } else {
+        status(error.message);
+      }
+    },
   });
   signal.addEventListener("abort", () => watcher.stop(), {once: true});
   await watcher.start({name: root.name, entries: () => recordings(root, signal),

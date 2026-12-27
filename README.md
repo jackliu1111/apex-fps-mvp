@@ -30,8 +30,12 @@ English | [简体中文](README_zh.md)
 👉 **[Try Apex Local Cut Online: https://fpslocalcut.top/](https://fpslocalcut.top/)**
 
 - **Browser Requirements**: **Desktop Google Chrome** or **Microsoft Edge** is strongly recommended.
-- **Privacy & Security**: Web assets and models load once from the network; **all video decoding, AI audio inference, and clip exports run 100% locally on your machine. Your recordings are never uploaded to any server.**
-- **Import Videos**: Once the page loads, click "Import Videos" to pick your local Apex recording.
+- **Local editing** runs video decoding, audio analysis, and export on your computer. Sharing a clip in a [review room](https://review.fpslocalcut.top/) sends it to teammates directly or through a relay. Room folder monitoring automatically shares new clips, which may include voice chat.
+- **Import videos** by clicking "Import Videos" and choosing a local recording.
+
+### Reviewing as a team
+
+You can watch together and choose clips in the browser. The optional [desktop helper 0.6.0](local-helper/README.md) for Windows x64 and Apple silicon Macs can take over eligible uploads from room folder monitoring. Wait for the page to confirm that you can close it. The separate local-only mode saves new clips on your computer without sharing them. See the [three-player guide in Chinese](docs/review/room-auto-cut-guide.md).
 
 ---
 
@@ -43,8 +47,7 @@ English | [简体中文](README_zh.md)
   - **Main Timeline**: Overlays the source waveform, candidate ranges, playhead, and trim handles; supports drag adjustments and 0.1s keyboard precision trimming.
   - **Four Sound Layers & Full-Source Overview**: Inspect gunshot, speech, music, and impact predictions, with an overview scrub bar for navigating the whole recording.
   - **One-Key Audition**: Press `Shift + Space` to audition only the active clip selection—playback pauses automatically at the end point before you commit to export.
-- 🔒 **100% In-Browser Execution, Zero Bandwidth & Zero Leakage**  
-  Powered by modern browser WebCodecs and local WebAssembly AI inference. There is no need to upload multi-gigabyte raw footage to the cloud, protecting your privacy and saving bandwidth.
+- 🔒 **Local video analysis** uses WebCodecs and WebAssembly to find candidate clips without uploading the source recording.
 - 📁 **Direct Save to Your Local Folder**  
   Exports individual clips directly as **MP4** (H.264 + AAC) or **WebM**. Select your output folder once; rendered clips stream straight onto your hard drive—no tedious individual download clicks.
 - 🔄 **Multi-Video Queue & Batch Operations**  
@@ -95,7 +98,7 @@ Keyboard shortcuts are available anywhere on the review page:
 ### Current Limitations
 
 1. **Environment:** Relies on modern WebCodecs, WebAssembly, and File System Access APIs. Currently **only desktop Google Chrome and Microsoft Edge are recommended** (mobile browsers and legacy browsers are not supported).
-2. **Export Encoding:** Exported MP4/WebM videos are re-encoded matching original resolution and frame rate; this is not a lossless stream copy.
+2. **Encoding** depends on the workflow. The local workspace re-encodes MP4 and WebM exports. Room folder monitoring can copy compatible H.264 and AAC streams from MP4 files, so a clip may start at an earlier keyframe.
 3. **Audio Tracks:** Automatically analyzes the primary default audio track; exported clips preserve the source default audio.
 
 ---

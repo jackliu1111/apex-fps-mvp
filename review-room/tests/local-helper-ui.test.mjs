@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { registerHooks } from 'node:module';
-import { createLocalHelperClient } from '../../site/local-helper-client.mjs';
+import { createLocalHelperClient, helperDownload } from '../../site/local-helper-client.mjs';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -123,8 +123,10 @@ test('the desktop assistant waits for a first click, explains blocked access, an
     },
   });
   const view = mountRoomLocalHelperUI({client});
-  assert.equal(ui.localHelperDownload.href, 'https://github.com/jackliu1111/apex-fps-mvp/releases/download/local-helper-v0.5.0/Apex-Local-Helper-Windows-x64.exe');
-  assert.match(ui.localHelperDownload.title, /v0\.5\.0.*Windows x64/);
+  assert.equal(helperDownload('Win32').url, 'https://github.com/jackliu1111/apex-fps-mvp/releases/download/local-helper-v0.6.0/Apex-Local-Helper-Windows-x64.exe');
+  assert.match(helperDownload('MacIntel').url, /v0\.6\.0\/Apex-Local-Helper-macOS-arm64\.zip$/);
+  assert.equal(ui.localHelperDownload.href, helperDownload().url);
+  assert.match(ui.localHelperDownload.title, /v0\.6\.0.*(Windows x64|Apple 芯片)/);
   await ui.localHelperToggle.onclick();
   assert.deepEqual(requests, []);
   assert.equal(ui.localHelperConnect.textContent, '连接助手');
@@ -142,6 +144,8 @@ test('the desktop assistant waits for a first click, explains blocked access, an
   assert.equal(ui.localHelperLnaGuide.hidden, true);
   assert.equal(ui.localHelperCacheSection.hidden, false);
   assert.equal(ui.localHelperStatus.textContent, '已连接 · v0.5.0');
+  assert.equal(ui.localHelperDownload.hidden, false);
+  assert.match(ui.localHelperFeedback.textContent, /本次由网页上传/);
   assert.match(ui.localHelperCacheDir.textContent, /录像.*ApexRoomCache/);
   assert.equal(ui.localHelperClearCache.disabled, true);
   assert.match(ui.localHelperCacheStats.textContent, /使用中 1 段/);
