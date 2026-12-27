@@ -1,6 +1,7 @@
 const PREVIEW_CHUNK_BYTES = 4 * 1024 * 1024;
 const BACKGROUND_IDLE_CHUNK_BYTES = 4 * 1024 * 1024;
 const BACKGROUND_CONTENDED_CHUNK_BYTES = 1 * 1024 * 1024;
+const READ_AHEAD_BYTES = 128 * 1024; // Same initial window as Mediabunny's fileSystem profile.
 const PREVIEW_ACTIVE_WINDOW_MS = 2000;
 const MAX_PREVIEW_BURST = 8;
 
@@ -133,15 +134,29 @@ export function scheduleFileRead(file, start, end, { priority = 'analysis', sign
 export function createMediaReadSource({ MB, file, priority = 'analysis', prefetchProfile = 'fileSystem' }) {
   const controller = new AbortController();
   let currentPriority = priority;
+  const readSlice = (start, end) => scheduleFileRead(file, start, end, { priority: currentPriority, signal: controller.signal });
+  const useReadAhead = prefetchProfile === 'fileSystem';
+  let readAhead = null;
   let source;
   const options = {
     file,
     priority,
     getSize: () => file.size,
-    prefetchProfile,
+    // Mediabunny's fileSystem profile starts detached reads even on cache hits.
+    // Keep the next block in the requesting read so disposal cannot orphan it.
+    prefetchProfile: useReadAhead ? 'none' : prefetchProfile,
     maxCacheSize: 8 * 1024 * 1024,
     async read(start, end) {
       controller.signal.throwIfAborted();
+      if (useReadAhead && start < end && end - start < READ_AHEAD_BYTES) {
+        if (!readAhead || start < readAhead.start || end > readAhead.end) {
+          const limit = Math.min(file.size, start + READ_AHEAD_BYTES);
+          const bytes = await readSlice(start, limit);
+          controller.signal.throwIfAborted();
+          readAhead = { start, end: limit, bytes };
+        }
+        return readAhead.bytes.slice(start - readAhead.start, end - readAhead.start);
+      }
       const result = new Uint8Array(end - start);
       let at = start;
       while (at < end) {
@@ -149,13 +164,16 @@ export function createMediaReadSource({ MB, file, priority = 'analysis', prefetc
           ? PREVIEW_CHUNK_BYTES
           : isPreviewHot() ? BACKGROUND_CONTENDED_CHUNK_BYTES : BACKGROUND_IDLE_CHUNK_BYTES;
         const nextEnd = Math.min(end, at + chunkBytes);
-        const bytes = await scheduleFileRead(file, at, nextEnd, { priority: currentPriority, signal: controller.signal });
+        const bytes = await readSlice(at, nextEnd);
         result.set(bytes, at - start);
         at = nextEnd;
       }
       return result;
     },
-    dispose: () => controller.abort(new DOMException('媒体读取已停止', 'AbortError')),
+    dispose() {
+      readAhead = null;
+      controller.abort(new DOMException('媒体读取已停止', 'AbortError'));
+    },
   };
   const setPriority = (next) => {
     currentPriority = next;
