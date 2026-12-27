@@ -57,14 +57,18 @@ func markExistingRecording(seen map[string]bool, root string, e FileEntry) {
 	if !offlineCandidate(e) {
 		return
 	}
-	f, err := os.OpenInRoot(root, filepath.FromSlash(e.RelPath))
-	if err != nil {
-		return
-	}
-	defer f.Close()
-	if id := offlineFileID(f); id != "" {
+	if id := recordingFileID(root, e.RelPath); id != "" {
 		seen[offlineVersion(id, e.Size, e.ModTimeMs)] = true
 	}
+}
+
+func recordingFileID(root, rel string) string {
+	f, err := os.OpenInRoot(root, filepath.FromSlash(rel))
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	return offlineFileID(f)
 }
 
 func offlineCandidate(e FileEntry) bool {
@@ -93,6 +97,52 @@ func offlineCandidate(e FileEntry) bool {
 
 func (job *offlineRecord) readable(input offlineInput) bool {
 	return job.SourceID != "" && job.SourceID == offlineReadableID(input)
+}
+
+func (q *offlineQueue) relocateQueued(ctx context.Context, job *offlineRecord, input *offlineInput) bool {
+	q.ScopeChanged()
+	if ctx.Err() != nil || job.SourceID == "" {
+		return false
+	}
+
+	// Scan only when the queued path failed, without blocking Stop or discovery.
+	var moved FileEntry
+	for _, e := range scanWatchDirEntries(input.Root) {
+		if ctx.Err() != nil {
+			return false
+		}
+		if e.Size != input.Size || e.ModTimeMs != input.ModTimeMs || !offlineCandidate(e) ||
+			recordingFileID(input.Root, e.RelPath) != job.SourceID {
+			continue
+		}
+		if moved.RelPath != "" {
+			return false
+		}
+		moved = e
+	}
+	if moved.RelPath == "" || ctx.Err() != nil || !job.readable(offlineInput{Root: input.Root, FileEntry: moved}) {
+		return false
+	}
+
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if ctx.Err() != nil || job.Status != "analyzing" {
+		return false
+	}
+	if !q.currentRoot() {
+		q.stopLocked(errOfflineDirectory.Error())
+		return false
+	}
+	id := offlineID(moved)
+	for _, other := range q.state.Jobs {
+		if other != job && other.ID == id {
+			return false
+		}
+	}
+	job.Path, job.Name, job.ID = moved.RelPath, moved.Name, id
+	q.state.Seen[id] = true
+	*input = job.input(q.state.Origin, q.state.Root)
+	return q.saveLocked() == nil
 }
 
 func offlineReadableID(input offlineInput) string {

@@ -315,7 +315,7 @@ func (q *offlineQueue) work() {
 			if job == nil {
 				break
 			}
-			if !job.readable(input) {
+			if !job.readable(input) && !q.relocateQueued(ctx, job, &input) {
 				q.finish(ctx, job, offlineResult{}, errors.New("原录像已变化或无法读取"))
 				continue
 			}
