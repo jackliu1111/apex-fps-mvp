@@ -133,23 +133,32 @@ export function createBrowserConverter({ MB, preferPacketCopy = false, outputNam
       catch (error) { if (!diskClosed) throw error; postSaveError = error; }
       if (!diskClosed) signal.throwIfAborted();
       if (diskFile && !diskClosed) throw new Error('输出文件尚未成功关闭');
-      let resultFile, probe, checkAbort, measuredDuration = null, verificationError = postSaveError ? postSaveError.message || String(postSaveError) : null;
+      let resultFile, probe, probeSource, checkAbort, measuredDuration = null, verificationError = postSaveError ? postSaveError.message || String(postSaveError) : null;
       try {
         signal.throwIfAborted();
         const cancelledCheck = new Promise((_, reject) => {
           checkAbort = () => reject(signal.reason || abortError());
           signal.addEventListener('abort', checkAbort, { once: true });
         });
-        measuredDuration = await Promise.race([(async () => {
-          resultFile = await diskFile.handle.getFile();
+        const measure = file => {
           signal.throwIfAborted();
-          probe = new MB.Input({ source: new MB.BlobSource(resultFile), formats: MB.ALL_FORMATS });
+          resultFile = file;
+          probeSource = file.__isLocalHelperFile
+            ? createMediaReadSource({ MB, file, priority: 'export' })
+            : new MB.BlobSource(file);
+          probe = new MB.Input({ source: probeSource, formats: MB.ALL_FORMATS });
           return probe.computeDuration();
-        })(), cancelledCheck]);
+        };
+        const handle = diskFile.handle;
+        const duration = handle.verifySavedVideo
+          ? handle.verifySavedVideo(measure, signal)
+          : Promise.resolve(handle.getFile()).then(measure);
+        measuredDuration = await Promise.race([duration, cancelledCheck]);
       } catch (error) { verificationError = [verificationError, error.message || String(error)].filter(Boolean).join('；'); }
       finally {
         if (checkAbort) signal.removeEventListener('abort', checkAbort);
         probe?.dispose();
+        probeSource?.dispose?.();
       }
       if (!diskClosed) signal.throwIfAborted();
       return { name, ...(resultFile ? { artifact: { fileHandle: diskFile.handle, size: resultFile.size, lastModified: resultFile.lastModified } } : {}), bytes: resultFile?.size ?? writtenBytes, start: clip.start, end: clip.end,

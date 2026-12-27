@@ -28,6 +28,7 @@ export function sanitizeCutFailureReason(error) {
 
 export async function startEngine({root, signal, status, job, share, stop, report}) {
   const check = () => signal.throwIfAborted();
+  const needsNewWatcher = error => error.code === "room_folder_changed" || error.code === "offline_watching";
   check();
   let current, tail = Promise.resolve();
   const cutter = await createRecordingCutter({MB, root, signal, checkClip: clipProblem,
@@ -80,9 +81,17 @@ export async function startEngine({root, signal, status, job, share, stop, repor
           rejected.delete(index);
           row(mode(entry) + " · 已交给复盘清单");
         } catch (error) {
-          rejected.add(index);
+          if (signal.aborted) return;
+          if (needsNewWatcher(error)) return stop(error.message, error.code);
           lastFailReason = sanitizeCutFailureReason(error);
-          if (!signal.aborted) row(mode(entry) + " · 已保存 · " + error.message, submit);
+          if (error.code === "saved_clip_changed") {
+            rejected.delete(index);
+            failed++;
+            row("成片已更改，已停止发送。检查文件后可点「上传整段」。");
+          } else {
+            rejected.add(index);
+            row(mode(entry) + " · 已保存 · " + error.message, submit);
+          }
         }
         publishResult();
       };
@@ -140,7 +149,7 @@ export async function startEngine({root, signal, status, job, share, stop, repor
     },
     onError(error) {
       if (signal.aborted) return;
-      if (error.code === "room_folder_changed" || error.code === "offline_watching") {
+      if (needsNewWatcher(error)) {
         stop(error.message, error.code);
       } else {
         status(error.message);
