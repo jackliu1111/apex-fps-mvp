@@ -35,7 +35,7 @@
 
 在[复盘房](https://review.fpslocalcut.top/)开启「自动剪辑」后，新录像的战斗成片会保存到本机并自动分享给当前房间，无需逐段确认。原录像留在本机。成片可能包含队内语音，开启前请确认目录和房间成员。
 
-[查看复盘房自动剪辑使用指南](docs/review/room-auto-cut-guide.md)，了解如何用样片试跑、升级 Windows 磁盘助手、使用纯浏览器模式和清理缓存。
+[查看复盘房自动剪辑使用指南](docs/review/room-auto-cut-guide.md)，了解如何用样片试跑、升级 Windows 桌面助手、使用纯浏览器模式和清理缓存。
 
 ---
 
