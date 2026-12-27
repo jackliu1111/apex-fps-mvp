@@ -12,7 +12,7 @@ permissions:
 jobs:
   review-room:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 16
     defaults:
       run:
         working-directory: review-room
@@ -44,3 +44,20 @@ jobs:
           REVIEW_SMOKE_ROOMS=1 node tests/smoke.mjs "http://$REVIEW_ROOM_ADDR" "$PWD/../site/demo-apex-clip.mp4"
           node tests/room-preload.mjs "http://$REVIEW_ROOM_ADDR"
           node tests/arrangement-smoke.mjs "http://$REVIEW_ROOM_ADDR"
+      - name: Exercise single-recording cuts, room re-entry and shared grouping
+        run: |
+          set -euo pipefail
+          export TMPDIR="$(mktemp -d)"
+          export REVIEW_ROOM_ADDR=127.0.0.1:18861
+          "$RUNNER_TEMP/review-room" &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          url="http://$REVIEW_ROOM_ADDR"
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS "$url/api/config"
+          node tests/manual-cut-smoke.mjs "$url"
+          node tests/auto-cut-smoke.mjs "$url"
+          node tests/presence-rejoin.mjs "$url"
+          node tests/recovery-rejoin.mjs "$url"
+          node tests/recovery-rejoin.mjs "$url" --direct
+      - name: Switch versions while three viewers use the old room
+        run: node tests/rolling-update.mjs

@@ -196,6 +196,7 @@ try {
   });
   await page.reload();
   await page.locator("#autoCut").filter({hasText: "恢复监听"}).waitFor();
+  await ready(3);
   await page.click("#autoCut");
   assert.match(await page.innerText("#cutStatus"), /监听已暂停/);
   await page.click("#cutResume");
