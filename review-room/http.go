@@ -56,6 +56,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/rooms/{id}/cancel-upload", s.cancelUpload)
 	mux.HandleFunc("POST /api/rooms/{id}/clips", s.registerClip)
 	mux.HandleFunc("POST /api/rooms/{id}/clips/{clip}/source", s.validateUploadSource)
+	mux.HandleFunc("POST /api/rooms/{id}/clips/{clip}/verify", s.verifyCachedCopy)
 	mux.HandleFunc("POST /api/rooms/{id}/clips/{clip}/restore", s.restoreClipSource)
 	mux.HandleFunc("PUT /api/rooms/{id}/clips/{clip}/chunks/{index}", s.uploadChunk)
 	mux.HandleFunc("GET /api/rooms/{id}/clips/{clip}/chunks/{index}", s.downloadChunk)

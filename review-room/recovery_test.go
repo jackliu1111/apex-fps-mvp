@@ -8,6 +8,57 @@ import (
 	"time"
 )
 
+func TestAnotherMemberCanVerifyAndRestoreInterruptedClip(t *testing.T) {
+	for _, direct := range []bool{true, false} {
+		t.Run(map[bool]string{true: "direct", false: "relay"}[direct], func(t *testing.T) {
+			f := setup(t, "")
+			owner := f.create(t, "")
+			hostWS := f.connect(t, owner)
+			peer := f.join(t, owner, "Peer")
+			ws := f.connect(t, peer)
+			readState(t, ws, owner.Member, 2, 2)
+			const fingerprint = "6455fdbbfa26ebe6055c3d8d388d3118da0533ed8847db78ec310a2c88b8fdef"
+			source, _ := json.Marshal(map[string]string{"fingerprint": fingerprint})
+			wrong, _ := json.Marshal(map[string]string{"fingerprint": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"})
+			fields, _ := json.Marshal(map[string]any{
+				"name": "rejoin.mp4", "size": 7, "duration": 1, "width": 640, "height": 360,
+				"fingerprint": fingerprint, "preferDirect": direct,
+			})
+			path := "/api/rooms/" + owner.Room + "/clips"
+			var c receivedClip
+			if err := json.Unmarshal(clipRequest(t, f, http.MethodPost, path, owner.Token, fields, 201), &c); err != nil {
+				t.Fatal(err)
+			}
+			path += "/" + c.ID
+			sendClipCommand(t, hostWS, map[string]any{"type": "upload_sources", "clipIds": []string{c.ID}})
+			readClips(t, ws, func(s receivedClips) bool { return len(s.Clips) == 1 && s.Clips[0].HasSource })
+			clipRequest(t, f, http.MethodPost, path+"/verify", "unrelated", source, 401)
+			clipRequest(t, f, http.MethodPost, path+"/verify", peer.Token, wrong, 422)
+			clipRequest(t, f, http.MethodPost, path+"/verify", peer.Token, source, 204)
+			clipRequest(t, f, http.MethodPost, path+"/source", peer.Token, source, 403)
+			clipRequest(t, f, http.MethodPost, path+"/restore", peer.Token, source, 409)
+			hostWS.CloseNow()
+			readClips(t, ws, func(s receivedClips) bool { return len(s.Clips) == 1 && s.Clips[0].Interrupted })
+			clipRequest(t, f, http.MethodPost, path+"/verify", owner.Token, source, 409)
+			clipRequest(t, f, http.MethodPost, path+"/restore", peer.Token, wrong, 409)
+			var restored publicClip
+			if err := json.Unmarshal(clipRequest(t, f, http.MethodPost, path+"/restore", peer.Token, source, 200), &restored); err != nil {
+				t.Fatal(err)
+			}
+			if restored.ID != c.ID || restored.Uploader != owner.Member || restored.Sender != peer.Member || restored.Interrupted || restored.PreferDirect || !restored.HasSource {
+				t.Fatalf("restored copy changed the queue or did not hand over the relay: %+v", restored)
+			}
+			other := f.join(t, peer, "Viewer")
+			f.connect(t, other)
+			clipRequest(t, f, http.MethodPost, path+"/restore", other.Token, source, 409)
+			clipRequest(t, f, http.MethodPut, path+"/chunks/0", peer.Token, []byte("last123"), 204)
+			if data := clipRequest(t, f, http.MethodGet, path+"/chunks/0", other.Token, nil, 200); string(data) != "last123" {
+				t.Fatal("restored clip unavailable")
+			}
+		})
+	}
+}
+
 // A registration and its WebSocket source announcement can be separated
 // by another member's entire registration. A later source must not start
 // a background upload that is immediately canceled by the first source.
