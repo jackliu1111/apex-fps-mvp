@@ -97,23 +97,42 @@ async function main() {
     await pageB.click('#submit');
     await pageB.waitForSelector('#room:not([hidden])');
 
-    // Configure download rate limit (10 MB/s) in Bob's network dialog and verify badge updates
-    await pageB.click('#network');
+    const settings = pageB.getByRole('dialog', {name: '传片设置'});
+    await pageB.getByRole('button', {name: '传片设置'}).click();
+    assert.ok(await settings.locator('#downloadRatePreset').isHidden());
+    assert.ok(await settings.locator('#useDirect').isHidden());
+    await settings.getByText('连接详情', {exact: true}).click();
+    assert.ok(await settings.getByText(/向队友和 STUN 服务提供你的网络地址/).isVisible());
+    assert.equal(await settings.locator('#useDirect').isChecked(), false);
+    await settings.getByText('设置限速', {exact: true}).press('Enter');
     await pageB.selectOption('#downloadRatePreset', '10');
     await pageB.click('#networkDialog [data-close]');
     const badgeText = await pageB.textContent('#rateControlBadge');
     assert.ok(badgeText.includes('↓10MB/s'), `expected download rate badge, got ${badgeText}`);
 
-    // 3. Alice uploads demo clip -> Bob downloads it into OPFS -> both reach 2/2 ready
+    await pageB.click('#roster');
+    await pageB.getByRole('dialog', {name: '房间成员'}).getByRole('button', {name: '传片设置'}).click();
+    assert.ok(await settings.locator('#downloadRatePreset').isHidden());
+    assert.match(await settings.locator('#downloadStatus').innerText(), /10 MB\/s/);
+    await settings.getByRole('button', {name: '暂停自动下载'}).press('Space');
+    assert.match(await settings.locator('#downloadStatus').innerText(), /已暂停.*10 MB\/s/);
+    assert.ok(await settings.getByRole('button', {name: '暂停上传'}).isVisible());
+    await pageB.keyboard.press('Escape');
+
     const demoFile = path.join(ROOT, 'site/demo-apex-clip.mp4');
     await pageA.locator('#clipPicker').setInputFiles(demoFile);
     await pageA.waitForFunction(() => document.querySelector('.clip-row'));
     assert.ok(fs.readdirSync(tmpDir,{recursive:true}).some(f=>String(f).endsWith('.part')));
+    await pageB.getByRole('button', {name: '立即下载此片段'}).click();
     await pageB.waitForFunction(() => {
       const v = document.getElementById('player');
       return v && !v.hidden && v.videoWidth > 0 && v.duration > 0;
     }, { timeout: 25000 });
     await pageA.waitForFunction(() => document.getElementById('readinessSummary')?.textContent?.includes('2/2'), { timeout: 15000 });
+    await pageB.click('#network');
+    await settings.getByRole('button', {name: '恢复自动下载'}).click();
+    assert.match(await settings.locator('#downloadStatus').innerText(), /已开启.*10 MB\/s/);
+    await pageB.keyboard.press('Escape');
 
     // 4. Wait past the 5s auto-purge debounce -> server file auto-deletes while Bob keeps playing!
     await new Promise((r) => setTimeout(r, 6500));

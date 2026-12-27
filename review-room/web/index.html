@@ -95,8 +95,8 @@
       <label id="keyField" hidden>建房密钥<input id="key" type="password" autocomplete="off" placeholder="输入管理员提供的密钥"></label>
       <label id="inviteField" hidden>邀请链接<input id="roomLink" spellcheck="false" autocomplete="off" placeholder="粘贴队友发来的邀请信息"></label>
       <label id="passField" hidden>房间口令<input id="pass" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入队友分享的口令"></label>
-      <label class="direct-choice"><input type="checkbox" id="directEnabled" checked>优先使用 P2P 直连</label>
-      <p class="direct-info">直连会向队友和 STUN 服务提供网络地址，失败时自动中转。取消勾选则仅使用中转。</p>
+      <label class="direct-choice"><input type="checkbox" id="directEnabled" aria-describedby="directInfo" checked>优先使用 P2P 直连</label>
+      <p id="directInfo" class="direct-info">直连会向队友和 STUN 服务提供网络地址，失败时自动中转。取消勾选则仅使用中转。</p>
       <p id="entryError" class="error" role="alert" hidden></p>
       <button id="submit" class="primary">创建房间</button>
       <p class="privacy"><i data-icon="shield"></i><span>仅分享你主动添加的录像。全员离开且后台投递已结束，或连续空闲 6 小时后，服务器自动清理房间文件。</span></p>
@@ -279,11 +279,10 @@
     <span id="syncSummary"></span>
     <span role="status" id="presenceEvent"></span>
     <button type="button" id="roomVersion" class="subtle" aria-haspopup="dialog" aria-label="复盘版本与更新">版本</button>
-    <button type="button" class="subtle" id="network" aria-haspopup="dialog" title="查看传输路径、速度与限速设置">
-      <i data-icon="signal"></i><span id="networkMode">等待队友</span>
+    <button type="button" class="subtle" id="network" aria-haspopup="dialog" aria-label="传片设置" aria-describedby="rateControlBadge transferSpeed">
+      <i data-icon="signal"></i><span>传片设置</span>
       <span id="rateControlBadge" class="rate-badge" hidden></span>
       <span id="transferSpeed" title="当前复盘房页面近 3 秒的平均视频收发速度，包含等待分片的时间"></span>
-      <span class="server-ping" title="到房间服务的往返延迟">服务器 <span id="latency">测速中</span></span>
     </button>
   </footer>
 </section>
@@ -320,52 +319,70 @@
   </form>
 </dialog>
 <dialog id="networkDialog" aria-labelledby="networkTitle">
-  <div class="dialog-head"><h2 id="networkTitle">传输与连接</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
-  <label class="direct-choice"><input type="checkbox" id="useDirect">优先使用 P2P 直连</label>
-  <p class="hint">直连会向队友和 STUN 服务提供网络地址。关闭后只用服务器中转。切换时保留已缓存的分片。</p>
-  <h3>传输流控（本机生效，防抢占游戏资源）</h3>
-  <div class="rate-control-grid">
-    <label class="rate-row">
-      <span>下载限速</span>
-      <span class="rate-inputs">
-        <select id="downloadRatePreset" aria-label="下载限速">
-          <option value="0">不限速</option>
-          <option value="10">10 MB/s</option>
-          <option value="5">5 MB/s</option>
-          <option value="2">2 MB/s</option>
-          <option value="custom">自定义</option>
-        </select>
-        <input id="downloadRateCustom" type="number" min="0.25" max="200" step="0.25" value="2" aria-label="自定义下载限速 MB/s" hidden>
-      </span>
-    </label>
-    <label class="direct-choice"><input type="checkbox" id="pauseAutoDownload">暂停后台自动下载（游戏中免打扰，仍可手动点选拉取）</label>
-    <label class="rate-row">
-      <span>上传限速</span>
-      <span class="rate-inputs">
-        <select id="uploadRatePreset" aria-label="上传限速">
-          <option value="0">不限速</option>
-          <option value="10">10 MB/s</option>
-          <option value="5">5 MB/s</option>
-          <option value="2">2 MB/s</option>
-          <option value="custom">自定义</option>
-        </select>
-        <input id="uploadRateCustom" type="number" min="0.25" max="200" step="0.25" value="2" aria-label="自定义上传限速 MB/s" hidden>
-      </span>
-    </label>
-    <label class="direct-choice"><input type="checkbox" id="pauseUpload">暂停上传（让出上行带宽）</label>
+  <div class="dialog-head">
+    <h2 id="networkTitle">传片设置</h2>
+    <span class="hint">仅本机生效</span>
+    <button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button>
   </div>
-  <h3>与队友的连接</h3>
-  <p id="noPeers" class="hint">等待队友加入</p>
-  <ul id="peerRoutes"></ul>
-  <details id="diagnostic">
-    <summary>网络诊断（已脱敏）</summary>
-    <pre id="diagnosticText"></pre>
-    <button id="copyDiagnostic">复制诊断信息</button>
+  <div class="transfer-row">
+    <strong>上传</strong>
+    <span id="uploadStatus" role="status"></span>
+    <button type="button" id="pauseUpload" aria-describedby="uploadStatus"></button>
+  </div>
+  <div class="transfer-row">
+    <strong>自动下载</strong>
+    <span id="downloadStatus" role="status"></span>
+    <button type="button" id="pauseAutoDownload" aria-describedby="downloadStatus manualDownloadHint"></button>
+  </div>
+  <p id="manualDownloadHint" class="hint">暂停自动下载后，仍可点「立即下载此片段」。</p>
+  <details id="rateLimits">
+    <summary>设置限速<i data-icon="chevron"></i></summary>
+    <div class="rate-row">
+      <label for="uploadRatePreset">上传</label>
+      <select id="uploadRatePreset" aria-label="上传限速">
+        <option value="0">不限速</option>
+        <option value="10">10 MB/s</option>
+        <option value="5">5 MB/s</option>
+        <option value="2">2 MB/s</option>
+        <option value="custom">自定义</option>
+      </select>
+      <input id="uploadRateCustom" type="number" min="0.25" max="200" step="0.25" value="2" aria-label="自定义上传限速 MB/s" hidden>
+      <span>MB/s</span>
+    </div>
+    <div class="rate-row">
+      <label for="downloadRatePreset">下载</label>
+      <select id="downloadRatePreset" aria-label="下载限速">
+        <option value="0">不限速</option>
+        <option value="10">10 MB/s</option>
+        <option value="5">5 MB/s</option>
+        <option value="2">2 MB/s</option>
+        <option value="custom">自定义</option>
+      </select>
+      <input id="downloadRateCustom" type="number" min="0.25" max="200" step="0.25" value="2" aria-label="自定义下载限速 MB/s" hidden>
+      <span>MB/s</span>
+    </div>
   </details>
-  <h3>服务器中转 · 近 3 秒平均速度</h3>
-  <p id="relayHost" class="hint"></p>
-  <p id="relaySpeed"></p>
-  <p class="hint">↑ 发送　↓ 接收。仅统计当前复盘房页面的视频流量，包含等待上传的时间。工作区直传固定走服务器中转，工作区的上传流量不计入此处。</p>
+  <details id="connectionDetails">
+    <summary>连接详情<i data-icon="chevron"></i></summary>
+    <div class="connection-overview">
+      <span id="networkMode">等待队友</span>
+      <span>服务器延迟 <span id="latency">测速中</span></span>
+    </div>
+    <p class="hint" id="directWarning">开启直连会向队友和 STUN 服务提供你的网络地址。关闭后只用服务器中转。</p>
+    <label class="direct-choice"><input type="checkbox" id="useDirect" aria-describedby="directWarning">优先使用 P2P 直连</label>
+    <h3>与队友的连接</h3>
+    <p id="noPeers" class="hint">等待队友加入</p>
+    <ul id="peerRoutes"></ul>
+    <h3>服务器中转</h3>
+    <p id="relayHost" class="hint"></p>
+    <p id="relaySpeed"></p>
+    <p class="hint">↑ 上传　↓ 下载。仅统计本页近 3 秒的平均速度，不含工作区直传。</p>
+    <details id="diagnostic">
+      <summary>网络诊断（已脱敏）</summary>
+      <pre id="diagnosticText"></pre>
+      <button id="copyDiagnostic">复制诊断信息</button>
+    </details>
+  </details>
 </dialog>
 <dialog id="cutDialog" aria-labelledby="cutTitle">
   <div class="dialog-head"><h2 id="cutTitle">自动剪辑</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
@@ -421,7 +438,7 @@
   <div class="dialog-head"><h2 id="membersTitle">房间成员</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
   <p class="hint">当前片段的媒体就绪状态和你与队友的连接方式</p>
   <ul id="members"></ul>
-  <button id="memberNetwork"><i data-icon="signal"></i>传输与连接详情</button>
+  <button id="memberNetwork" aria-haspopup="dialog"><i data-icon="signal"></i>传片设置</button>
 </dialog>
 <dialog id="clearDialog" aria-labelledby="clearTitle">
   <div class="dialog-head"><h2 id="clearTitle">清空所有人的画笔？</h2></div>

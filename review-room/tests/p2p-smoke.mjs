@@ -156,9 +156,14 @@ async function waitMode(pages, mode) {
     page.locator("#networkMode").textContent()))).every(text => text.includes(mode)));
 }
 
+async function openConnections(page, entry = "#network") {
+  await page.locator(entry).click();
+  await page.getByText("连接详情", {exact: true}).click();
+}
+
 async function switchToRelay(guest, g, h, clip) {
   const id = g.room.members.find(member => member.name === "Guest").id;
-  await guest.locator("#network").click();
+  await openConnections(guest);
   const toggle = guest.locator("#networkDialog #useDirect");
   await toggle.waitFor();
   assert(await toggle.isChecked(), "Direct mode should be active before manual switch");
@@ -249,7 +254,7 @@ async function mixed(browser, base, size) {
     assert.deepEqual(viaCloud, source);
     const screenshots = process.env.REVIEW_SMOKE_SCREENSHOTS;
     if (screenshots) await host.screenshot({path: screenshots + "/mixed.png"});
-    await host.locator("#network").click();
+    await openConnections(host);
     const routes = await host.locator("#peerRoutes li").allTextContents();
     assert(routes.some(text => text.includes("Direct" + direct)));
     assert(routes.some(text => text.includes("Relay" + relay)));
@@ -320,7 +325,8 @@ async function scenario(browser, edge, base, size, kind) {
     }
     if (kind === "direct" && !switching && !edge) {
       await host.click("#network");
-      await host.check("#pauseUpload");
+      await host.getByRole("button", {name: "暂停上传"}).click();
+      assert(await host.getByRole("button", {name: "恢复上传"}).isVisible());
       await host.click("#networkDialog [data-close]");
     }
     phase = "add the fixture";
@@ -353,7 +359,8 @@ async function scenario(browser, edge, base, size, kind) {
       const guestId=g.room.members.find(m=>m.name==="Guest").id;
       assert.equal(g.room.clips[0].progress[guestId] || 0,0);
       await host.click("#network");
-      await host.uncheck("#pauseUpload");
+      await host.getByRole("button", {name: "恢复上传"}).click();
+      assert(await host.getByRole("button", {name: "暂停上传"}).isVisible());
       await host.click("#networkDialog [data-close]");
       console.log("PASS intentional P2P pause without relay or false readiness");
     }
@@ -401,7 +408,7 @@ async function scenario(browser, edge, base, size, kind) {
     assert.deepEqual(cache, source, "Guest OPFS SHA-256 differs from source");
     await playback(pages);
     if (switching) {
-      await guest.locator("#network").click();
+      await openConnections(guest);
       await guest.locator("#diagnostic summary").click();
       console.log("Receiver", await guest.locator("#diagnosticText").innerText());
       await guest.keyboard.press("Escape");
@@ -564,7 +571,7 @@ async function recovery(browser, base, size) {
       {urlPattern:"", latency:10, downloadThroughput:380000, uploadThroughput:-1},
     ]});
     await host.locator("#clipPicker").setInputFiles(fixture);
-    await host.locator("#network").click();
+    await openConnections(host);
     const row = host.locator("#peerRoutes li").filter({hasText:"Guest"});
     const action = row.getByRole("button",{name:"重新尝试直连"});
     const bytes = async () => Number(await guest.locator("#mediaStatus").getAttribute("data-received"));
@@ -593,7 +600,7 @@ async function recovery(browser, base, size) {
     await target.locator(".retry-direct").click();
     await target.getByText(direct,{exact:true}).waitFor();
     assert(await target.locator(".retry-direct").isHidden());
-    await host.locator("#memberNetwork").click();
+    await openConnections(host, "#memberNetwork");
     await row.getByText(direct,{exact:true}).waitFor();
     await host.locator("#diagnostic summary").click();
     await shot("retry-restored");

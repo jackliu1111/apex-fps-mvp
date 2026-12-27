@@ -63,26 +63,36 @@ export function rateControlBadge(state) {
 export function mountRateControl(onChange) {
   let state = loadRateControl();
   const badge = document.getElementById("rateControlBadge");
-  const rows = DIRECTIONS.map(({direction, rateKey, pauseKey}) => {
+  const rows = DIRECTIONS.map(({direction, name, rateKey, pauseKey}) => {
     const select = document.getElementById(direction + "RatePreset");
     const custom = document.getElementById(direction + "RateCustom");
     const pause = document.getElementById(pauseKey);
+    const status = document.getElementById(direction + "Status");
     let editing = false;
 
-    pause.onchange = () => update({[pauseKey]: pause.checked});
+    pause.onclick = () => update({[pauseKey]: !state[pauseKey]});
     select.onchange = () => {
       editing = select.value === "custom";
-      update({[rateKey]: editing ? normalizeRateMBps(custom.value) || 2 : select.value});
+      update({[rateKey]: editing ? state[rateKey] || 2 : select.value});
       if (editing) custom.focus();
     };
-    custom.onchange = () => update({[rateKey]: custom.value});
+    custom.onchange = () => {
+      editing = custom.valueAsNumber > 0;
+      update({[rateKey]: custom.value});
+    };
 
     return () => {
-      pause.checked = state[pauseKey];
-      select.value = editing ? "custom" : String(state[rateKey]);
+      const paused = state[pauseKey], rate = state[rateKey];
+      const action = paused ? "恢复" : "暂停";
+      const text = (paused ? "已暂停" : "已开启") + (rate ? " · 限速 " + rate + " MB/s" : "");
+      if (status.textContent !== text) status.textContent = text;
+      status.dataset.paused = String(paused);
+      pause.textContent = action;
+      pause.setAttribute("aria-label", action + name);
+      select.value = editing ? "custom" : String(rate);
       if (!select.value) select.value = "custom";
       custom.hidden = select.value !== "custom";
-      if (!custom.hidden) custom.value = String(state[rateKey] || 2);
+      if (!custom.hidden) custom.value = String(rate);
     };
   });
 

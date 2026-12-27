@@ -100,12 +100,18 @@ export function diagnosis(stats, now = Date.now()) {
 
 export function mountNetwork({memberId, memberRows, status, setMode, details, retry, sample, localTiming}) {
   const button = byId("network"), dialog = byId("networkDialog");
+  const connection = byId("connectionDetails");
   const checkbox = byId("useDirect");
   setText(byId("relayHost"), "中转地址 · " + location.host);
   const alert = byId("routeAlert");
   let traffic = createTrafficMeter(), peers = [], timer;
-  button.onclick = () => { dialog.showModal(); render(); };
   const copy = byId("copyDiagnostic");
+  button.onclick = () => {
+    for (const section of dialog.querySelectorAll("details[open]")) section.open = false;
+    setText(copy, "复制诊断信息");
+    dialog.showModal();
+  };
+  connection.ontoggle = render;
   copy.onclick = async () => {
     try {
       await navigator.clipboard.writeText(byId("diagnosticText").textContent);
@@ -116,7 +122,7 @@ export function mountNetwork({memberId, memberRows, status, setMode, details, re
 
   function render() {
     setText(byId("transferSpeed"), speedText(traffic.read()));
-    if (!dialog.open) return;
+    if (!dialog.open || !connection.open) return;
     sample();
     const stats = peers.map(({id, mode}) => ({mode, ...details(id)}));
     const ms = n => Number.isFinite(n) ? Math.round(n) + " ms" : "未知";
@@ -211,9 +217,7 @@ export function mountNetwork({memberId, memberRows, status, setMode, details, re
     },
     close() {
       this.stop();
-      button.onclick = checkbox.onchange = copy.onclick = null;
-      byId("diagnostic").open = false;
-      setText(copy, "复制诊断信息");
+      button.onclick = checkbox.onchange = copy.onclick = connection.ontoggle = null;
       setText(byId("diagnosticText"), "");
     },
   };
