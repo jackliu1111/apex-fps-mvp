@@ -19,9 +19,9 @@
 }
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
-    // Let the Go server flush its queues and close the listener.
+    // The callback closes the server and its queues before returning.
     apexMenuAction(self.handle, 0);
-    return NSTerminateLater;
+    return NSTerminateNow;
 }
 
 + (void)stopMenu {

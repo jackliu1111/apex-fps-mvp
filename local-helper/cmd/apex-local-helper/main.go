@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -88,8 +89,6 @@ func main() {
 	if err != nil {
 		log.Fatalf("init local helper: %v", err)
 	}
-	defer srv.Close()
-
 	ln, actualAddr, err := srv.Listen()
 	if err != nil {
 		log.Fatalf("listen failed: %v", err)
@@ -151,6 +150,15 @@ func main() {
 		}
 	}
 
+	// AppKit can exit the process as soon as its termination callback returns.
+	// Close the listener and queues there as well as on signal or API shutdown.
+	shutdown := sync.OnceFunc(func() {
+		cancel()
+		shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer shutdownCancel()
+		_ = httpServer.Shutdown(shutdownCtx)
+		srv.Close()
+	})
 	if useTray {
 		_ = helper.RunTray(ctx, helper.TrayOptions{
 			Tooltip: "Apex 桌面助手（运行中）",
@@ -170,15 +178,13 @@ func main() {
 			OnOpenWorkspace: func() {
 				_ = helper.OpenBrowser(helper.DefaultWorkspaceURL)
 			},
-			OnQuit: cancel,
+			OnQuit: shutdown,
 		})
 	} else {
 		<-ctx.Done()
 	}
 
-	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer shutdownCancel()
-	_ = httpServer.Shutdown(shutdownCtx)
+	shutdown()
 	if srvErr := <-serverErrCh; srvErr != nil {
 		log.Fatalf("server error: %v", srvErr)
 	}
