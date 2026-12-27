@@ -106,12 +106,22 @@ try {
     observer.observe(event, {childList: true});
     return {observer, messages};
   });
+  // Delay the ordinary browser refresh past the normal host election.
+  let refreshing;
+  await returning.page.route("**/room.js", async route => {
+    await Promise.all([roster(first, 2), roster(second, 2)]);
+    await delay(5500);
+    refreshing = [first, second].map(view => [view.state.members.length, view.state.host === host.member]);
+    console.log("Slow browser refresh, occupied seats and same host", refreshing);
+    await route.continue();
+  }, {times:1});
   const refreshStart = Date.now();
   await returning.page.reload();
   await roster(returning, 3);
   console.log("Trio host refresh took", Date.now() - refreshStart, "ms");
   assert.equal((await identity(returning)).member, host.member);
   assert.equal(returning.state.host, host.member);
+  assert.deepEqual(refreshing, [[2, true], [2, true]]);
   const background = await context.newPage();
   await background.bringToFront();
   await second.page.setInputFiles("#clipPicker", fixture);
@@ -150,6 +160,7 @@ try {
     else await returning.page.close();
     await roster(first, 2);
     await roster(second, 2);
+    assert(!first.state.updating?.includes(host.member), "a real close must use the ordinary handoff window");
     if (attempt === 1) {
       returning = await openProfile();
       await context.newPage();

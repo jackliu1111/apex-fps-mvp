@@ -1,4 +1,5 @@
 import {parseInvitation} from "./invitation.mjs";
+import {endRefresh, readSession, sessionKey} from "./room-session.mjs";
 import {mountClips} from "./clips.mjs";
 import {mountPlayback} from "./playback-controls.mjs";
 import {mountBrush} from "./brush.mjs";
@@ -33,7 +34,7 @@ const directChoice = byId("directEnabled");
 directChoice.disabled = byId("useDirect").disabled = !supportsDirect;
 directChoice.checked = supportsDirect;
 if (!supportsDirect) document.querySelector(".direct-info").textContent = "浏览器不支持直连，将使用服务器中转。";
-const storageKey = () => "review-room.session." + roomId;
+const storageKey = () => sessionKey(roomId);
 const keyName = "review-room.create-key";
 const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_UPDATE = 4002, CLOSE_FULL = 4003, CLOSE_EXPIRED = 4004;
 let socket, clips, timer, noticeTimer, retryDelay = 400, keyRequired = false, leaving = false;
@@ -50,10 +51,7 @@ function removeStorage(store, key) {
   try { store.removeItem(key); } catch {}
 }
 
-function loadSession() {
-  if (!roomId) return null;
-  try { return JSON.parse(readStorage(sessionStorage, storageKey()) || "null"); } catch { return null; }
-}
+const loadSession = () => readSession(roomId);
 
 let session = loadSession();
 function saveSession() {
@@ -191,6 +189,7 @@ function enterRoom() {
 }
 
 let lastRoster, presenceTimer;
+let refreshingMembers = [];
 const memberRows = new Map();
 const pendingDepartures = new Map();
 const departureNoticeDelay = 4000; // Match the host handoff window. Seats update immediately.
@@ -259,6 +258,7 @@ function reconcile(parent, next) {
 }
 
 function renderMembers({members, host, updating = []}) {
+  refreshingMembers = updating;
   const signature = JSON.stringify([host, members]);
   if (signature === lastRoster) return;
   const existing = !!lastRoster;
@@ -270,12 +270,18 @@ function renderMembers({members, host, updating = []}) {
     memberRows.delete(id);
     if (!item.joined) continue;
     const {name} = item;
-    pendingDepartures.set(id, setTimeout(() => {
+    const announce = () => {
       pendingDepartures.delete(id);
       if (![...memberRows.values()].some(row => row.name === name && row.online)) {
         announcePresence(name, "离开了房间");
       }
-    }, updating.includes(id) ? updateWindowMs : departureNoticeDelay));
+    };
+    pendingDepartures.set(id, setTimeout(() => {
+      // A refresh can be confirmed after the first disconnected snapshot.
+      if (refreshingMembers.includes(id)) {
+        pendingDepartures.set(id, setTimeout(announce, updateWindowMs - departureNoticeDelay));
+      } else announce();
+    }, departureNoticeDelay));
   }
   for (const member of members) {
     let row = memberRows.get(member.id);
@@ -405,6 +411,7 @@ function connect() {
       laser.onMessage(state);
       return;
     }
+    endRefresh();
     retryDelay = 400;
     if (room.hidden) enterRoom();
     room.classList.remove("disconnected");

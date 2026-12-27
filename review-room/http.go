@@ -24,6 +24,7 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/rooms/{id}/join", s.joinRoom)
 	mux.HandleFunc("POST /api/rooms/{id}/ingest", s.joinWorkspaceIngest)
 	mux.HandleFunc("POST /api/rooms/{id}/handoff", s.claimHostHandoff)
+	mux.HandleFunc("POST /api/rooms/{id}/refresh", s.refresh)
 	mux.HandleFunc("POST /api/rooms/{id}/leave", s.leave)
 	mux.HandleFunc("GET /api/rooms/{id}/socket", s.socket)
 	mux.HandleFunc("POST /api/rooms/{id}/cancel-upload", s.cancelUpload)
@@ -169,6 +170,47 @@ func (s *server) joinRoom(w http.ResponseWriter, req *http.Request) {
 	res := newAdmission(r, m)
 	s.mu.Unlock()
 	reply(w, http.StatusCreated, res)
+}
+
+// A browser reload is identifiable by the new document, which can arrive
+// before the old socket closes. Only mark an existing disconnect.
+func (s *server) refresh(w http.ResponseWriter, req *http.Request) {
+	token, bearer := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+	r := s.lockRoom(req.PathValue("id"))
+	if r == nil {
+		reject(w, http.StatusNotFound, "房间已销毁或不存在")
+		return
+	}
+	m := r.session(token)
+	switch {
+	case !bearer || m == nil:
+		s.mu.Unlock()
+		reject(w, http.StatusUnauthorized, "会话已失效")
+		return
+	case m.ingest || !m.everConnected:
+		s.mu.Unlock()
+		reject(w, http.StatusForbidden, "仅已进房的观看成员可刷新")
+		return
+	case m.peer != nil:
+		s.mu.Unlock()
+		reject(w, http.StatusConflict, "原页面仍在连接")
+		return
+	}
+	if !m.updating {
+		disconnectedAt := m.graceUntil.Add(-reconnectGrace)
+		if !s.now().Before(disconnectedAt.Add(hostGrace)) {
+			s.mu.Unlock()
+			reject(w, http.StatusGone, "刷新通知已超时")
+			return
+		}
+		m.updating = true
+		if r.host == m.ID {
+			r.hostUntil = m.graceUntil
+		}
+		r.broadcast(r.snapshot())
+	}
+	s.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *server) leave(w http.ResponseWriter, req *http.Request) {
