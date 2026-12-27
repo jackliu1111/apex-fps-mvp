@@ -1,4 +1,3 @@
-// Use a temporary helper and recordings folder. Never attach to an installed helper.
 import assert from "node:assert/strict";
 import {execFileSync, spawn} from "node:child_process";
 import {once} from "node:events";
@@ -38,7 +37,6 @@ try {
     if (request.method() === "POST" && endpoint.pathname === "/local-api/writes") {
       const {relPath} = request.postDataJSON();
       if (!conflict && /^ApexLocalCut\/\d{4}-\d{2}-\d{2}\/冲突\/manifest\.json$/.test(relPath)) {
-        // Create a real filesystem collision after the clip has been saved.
         conflict = join(recordings, relPath);
         await mkdir(conflict);
       }

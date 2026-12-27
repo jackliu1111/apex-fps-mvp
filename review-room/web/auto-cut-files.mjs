@@ -3,6 +3,8 @@ const output = "ApexLocalCut";
 const marker = ".apex-local-cut-v1";
 const create = {create: true};
 const lockRetryDelays = [150, 400, 900, 1800, 3000];
+const helperManifestRetryDelays = [400];
+const maxStemBytes = 80;
 
 function clock(seconds) {
   return [seconds / 3600, seconds / 60 % 60, seconds % 60].map(n => pad(Math.floor(n))).join("-");
@@ -11,8 +13,7 @@ function clock(seconds) {
 export function stem(name) {
   const text = name.replace(/\.[^.]+$/, "").replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, "_")
     .replace(/^\.+/, "_").replace(/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?=\.|$)/i, "_$&");
-  // The stem appears twice in Windows paths. Leave room for the date, version and time codes.
-  const {read} = new TextEncoder().encodeInto(text, new Uint8Array(80));
+  const {read} = new TextEncoder().encodeInto(text, new Uint8Array(maxStemBytes));
   return text.slice(0, read).replace(/[. ]+$/, "") || "Recording";
 }
 
@@ -94,19 +95,22 @@ async function writeText(getHandle, text, {signal, delays, probe = false}) {
   }
 }
 
+async function markedOutput(root, signal) {
+  const existing = await lookup(() => root.getDirectoryHandle(output));
+  signal?.throwIfAborted();
+  const dir = existing ?? await root.getDirectoryHandle(output, create);
+  const mark = existing ? await lookup(() => dir.getFileHandle(marker)) : await dir.getFileHandle(marker, create);
+  if (!mark) throw Error("已有同名 ApexLocalCut 目录，未写入。请更换录像目录。");
+  return {dir, mark};
+}
+
 export async function openOutput(root, {signal, delays = lockRetryDelays.slice(0, 2)} = {}) {
   if (/^(_recording|_recording_obs|apexlocalcut|highlights)$/i.test(root.name)) throw Error("请选原始录像目录，不能监听成片目录");
   signal?.throwIfAborted();
   try {
-    const existing = await lookup(() => root.getDirectoryHandle(output));
-    signal?.throwIfAborted();
-    const dir = existing ?? await root.getDirectoryHandle(output, create);
-    // Finish marking a newly created folder even if the watch stopped during creation.
-    const handle = existing ? await lookup(() => dir.getFileHandle(marker)) : await dir.getFileHandle(marker, create);
-    if (!handle) throw Error("已有同名 ApexLocalCut 目录，未写入。请更换录像目录。");
-    // The helper's marker is virtual. Abort a real staged write in both paths, leaving the marker untouched.
-    const probeHandle = () => handle.__isLocalHelper ? dir.getFileHandle("write-check.tmp", create) : handle;
-    await writeText(probeHandle, "1", {probe: true, signal, delays});
+    const {dir, mark} = await markedOutput(root, signal);
+    const writableProbe = () => mark.__isLocalHelper ? dir.getFileHandle("write-check.tmp", create) : mark;
+    await writeText(writableProbe, "1", {probe: true, signal, delays});
     return dir;
   } catch (error) {
     signal?.throwIfAborted();
@@ -128,7 +132,6 @@ export async function newRecordingDirectory(root, name, time) {
   throw Error("同名目录过多，无法保存");
 }
 
-// On Windows the helper already retries atomic replacement for about 2.3 s per commit.
-export async function saveManifest(dir, data, {signal, delays = dir.__isLocalHelper ? [400] : lockRetryDelays} = {}) {
+export async function saveManifest(dir, data, {signal, delays = dir.__isLocalHelper ? helperManifestRetryDelays : lockRetryDelays} = {}) {
   await writeText(() => dir.getFileHandle("manifest.json", create), JSON.stringify(data, null, 2), {signal, delays});
 }

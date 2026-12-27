@@ -1,7 +1,7 @@
 const PREVIEW_CHUNK_BYTES = 4 * 1024 * 1024;
 const BACKGROUND_IDLE_CHUNK_BYTES = 4 * 1024 * 1024;
 const BACKGROUND_CONTENDED_CHUNK_BYTES = 1 * 1024 * 1024;
-const READ_AHEAD_BYTES = 128 * 1024; // Same initial window as Mediabunny's fileSystem profile.
+const READ_AHEAD_BYTES = 128 * 1024;
 const PREVIEW_ACTIVE_WINDOW_MS = 2000;
 const MAX_PREVIEW_BURST = 8;
 
