@@ -322,7 +322,7 @@ func TestOfflineCutsBlockAnotherRoomWatchingTheFolder(t *testing.T) {
 	if err := s.offline.Stop(offlineTestOrigin); err != nil {
 		t.Fatal(err)
 	}
-	if got := doReq(t, h, "GET", "/local-api/files?scope=room-auto-cut", nil, nil); got.Code != 200 {
+	if got := doReq(t, h, "GET", "/local-api/files?scope=room-auto-cut&cutRevision=1", nil, nil); got.Code != 200 {
 		t.Fatalf("did not restore directory on stop: %d", got.Code)
 	}
 }

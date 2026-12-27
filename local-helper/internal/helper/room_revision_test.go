@@ -137,6 +137,54 @@ func TestRoomCutRevisionGuardsEveryRoomOperation(t *testing.T) {
 	}
 }
 
+func TestRoomCutRevisionOldPageCannotFollowNewDirectory(t *testing.T) {
+	s, _, b := revisionServer(t)
+	h := s.Handler()
+	if r := revisionRequest(h, "GET", "files?scope=room-auto-cut", ""); r.Code != 200 {
+		t.Fatalf("unmodified legacy folder unavailable: %d", r.Code)
+	}
+	if _, err := s.setScope(ScopeRoomAutoCut, b); err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range []struct{ method, url string }{
+		{"POST", "room-auto-cut/open"}, {"GET", "files?scope=room-auto-cut"}, {"GET", "watch?scope=room-auto-cut"},
+	} {
+		r := revisionRequest(h, req.method, req.url, "")
+		if r.Code != 409 || !strings.Contains(r.Body.String(), "room_folder_changed") {
+			t.Errorf("page without a confirmed folder followed a new selection: %s %d", req.url, r.Code)
+		}
+	}
+	if r := revisionRequest(h, "GET", "files?scope=room-auto-cut&cutRevision=1", ""); r.Code != 200 {
+		t.Fatalf("confirmed selection denied: %d", r.Code)
+	}
+}
+
+func TestRoomCutRevisionRejectsReplacementAtTheSamePath(t *testing.T) {
+	s, a, _ := revisionServer(t)
+	h := s.Handler()
+	if err := os.Rename(a, a+"-archived"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(a, 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, req := range []struct{ method, url string }{
+		{"POST", "room-auto-cut/open?cutRevision=0"}, {"GET", "files?scope=room-auto-cut&cutRevision=0"},
+		{"GET", "watch?scope=room-auto-cut&cutRevision=0"},
+	} {
+		r := revisionRequest(h, req.method, req.url, "")
+		if r.Code != 409 || !strings.Contains(r.Body.String(), "room_folder_changed") {
+			t.Errorf("confirmed path now points to a different directory: %s %d", req.url, r.Code)
+		}
+	}
+	if s.startOffline(offlineTestOrigin, 0) == nil {
+		t.Fatal("started private processing on an unconfirmed replacement folder")
+	}
+	if _, err := os.Stat(filepath.Join(a, RoomAutoCutOutputDirName)); !os.IsNotExist(err) {
+		t.Errorf("created an output in the replacement folder: %v", err)
+	}
+}
+
 func TestRoomCutRevisionFailedSelectionKeepsOriginal(t *testing.T) {
 	s, a, b := revisionServer(t)
 	if err := os.Mkdir(s.scopes.configPath+".tmp", 0700); err != nil {
