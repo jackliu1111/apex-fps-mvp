@@ -292,8 +292,14 @@ func (s *server) purgeClipFile(c *clip, cf *clipFile, reason string) bool {
 		c.file = nil
 		c.path = ""
 		c.committed = c.committed || c.fullyUploaded()
-		c.CloudPurged = true
-		c.PurgeReason = reason
+		if c.manualPending && !c.Recoverable {
+			// Only an empty reservation was evicted. The first PUT can
+			// allocate the new generation after the sender gets its ID.
+			c.CloudGen++
+		} else {
+			c.CloudPurged = true
+			c.PurgeReason = reason
+		}
 		c.HasSource = false
 		c.activeRestorer = ""
 		c.announceUntil = time.Time{}

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -131,6 +132,91 @@ func TestManualCutCancellation(t *testing.T) {
 	}
 	cancel(guest, "direct", 409)
 	register("direct", `,"preferDirect":true`, 200)
+}
+
+func TestManualCutAfterQuotaEviction(t *testing.T) {
+	video, err := os.ReadFile("../tests/fixtures/recordings-v1/B.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	size := int64(len(video))
+	fingerprint := testFingerprint(video)
+	for _, action := range []string{"cancel", "retry"} {
+		t.Run(action, func(t *testing.T) {
+			// Only two copies fit. The current clip is protected while viewers need it.
+			f := setupWithStorage(t, "", 5*size/2, time.Hour)
+			f.clock.Store(int64(time.Second))
+			host := f.create(t, "")
+			view := f.connect(t, host)
+			guest, peer := f.join(t, host, "Guest"), f.join(t, host, "Peer")
+			owner := f.connect(t, guest)
+			f.connect(t, peer)
+			readState(t, view, host.Member, 3, 3)
+			base := "/api/rooms/" + host.Room
+			register := func(fp string, status int) []byte {
+				t.Helper()
+				fields := fmt.Appendf(nil, `{"operationId":"selection","fingerprint":%q,"name":"B.mp4","width":320,"height":180,"duration":60,"size":%d}`, fp, size)
+				return clipRequest(t, f, "POST", base+"/clips", guest.Token, fields, status)
+			}
+			cancel := func(status int) {
+				t.Helper()
+				data := clipRequest(t, f, "POST", base+"/cancel-upload", guest.Token, []byte(`{"operationId":"selection","manualCut":true}`), status)
+				var result struct{ Completed *bool }
+				if status == 200 && (json.Unmarshal(data, &result) != nil || result.Completed == nil || *result.Completed) {
+					t.Fatalf("missing withdrawal confirmation: %s", data)
+				}
+			}
+			active := addClip(t, f, host, size, "B.mp4")
+			clipRequest(t, f, "PUT", base+"/clips/"+active.ID+"/chunks/0", host.Token, video, 204)
+			register(fingerprint, 201) // Discard the response. Only the room has the new ID.
+			first := readArrangement(t, view, func(s snapshot) bool { return len(s.Clips) == 2 }).Clips[1]
+			f.clock.Add(int64(2 * time.Second))
+			other := addClip(t, f, peer, size, "B.mp4")
+			clipRequest(t, f, "PUT", base+"/clips/"+other.ID+"/chunks/0", peer.Token, video, 204)
+			state := readArrangement(t, view, func(s snapshot) bool { return len(s.Clips) == 3 && s.Clips[2].Ready[0] })
+			if state.ActiveClip != active.ID || !state.Clips[0].Ready[0] || state.Clips[1].ID != first.ID {
+				t.Fatalf("quota eviction disrupted playback or the queue: %+v", state.Clips)
+			}
+			if action == "cancel" {
+				cancel(200)
+				cancel(200)
+				register(fingerprint, 404)
+				readClips(t, view, func(s receivedClips) bool {
+					return len(s.Clips) == 2 && s.ActiveClip == active.ID && s.Clips[1].ID == other.ID && s.Clips[1].Ready[0]
+				})
+				return
+			}
+
+			register(strings.Repeat("0", 64), 409)
+			var retry publicClip
+			data := register(fingerprint, 200)
+			if json.Unmarshal(data, &retry) != nil || retry.ID != first.ID || retry.UploadedAt != first.UploadedAt || retry.CloudPurged || retry.CloudGen <= first.CloudGen {
+				t.Fatalf("retry must resume the original selection: %s", data)
+			}
+			replayed := register(fingerprint, 200)
+			var again publicClip
+			if json.Unmarshal(replayed, &again) != nil || again.ID != retry.ID || again.CloudGen != retry.CloudGen {
+				t.Fatalf("duplicate retry replaced the pending upload: %s", replayed)
+			}
+			sendClipCommand(t, owner, map[string]any{"type": "upload_sources", "clipIds": []string{retry.ID}})
+			pending := readClips(t, view, func(s receivedClips) bool { return len(s.Clips) == 3 && s.Clips[1].HasSource })
+			if !pending.Clips[2].Ready[0] {
+				t.Fatal("retry evicted the teammate's copy before the upload began")
+			}
+			chunk := base + "/clips/" + retry.ID + "/chunks/0"
+			clipRequest(t, f, "PUT", chunk, guest.Token, video, 204)
+			uploaded := readClips(t, view, func(s receivedClips) bool { return len(s.Clips) == 3 && s.Clips[1].Ready[0] })
+			if !uploaded.Clips[0].Ready[0] || !uploaded.Clips[2].CloudPurged {
+				t.Fatal("first PUT bypassed quota or evicted the active clip")
+			}
+			if got := clipRequest(t, f, "GET", chunk, peer.Token, nil, 200); !bytes.Equal(got, video) {
+				t.Fatal("teammate received a different cut")
+			}
+			addClip(t, f, peer, size, "B.mp4")
+			readClips(t, view, func(s receivedClips) bool { return len(s.Clips) == 4 && s.Clips[1].CloudPurged })
+			cancel(409)
+		})
+	}
 }
 
 func TestAutoCutKeepsPlaybackOffsetsWithoutMakingGroups(t *testing.T) {

@@ -367,7 +367,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusConflict, "该分片正在上传")
 		return
 	}
-	// Lazy backing file allocation for P2P clips that fell back to relay.
+	// A direct fallback or an evicted empty reservation needs a file on first PUT.
 	if c.file == nil {
 		gen := c.CloudGen
 		src := admissionSource(req)
