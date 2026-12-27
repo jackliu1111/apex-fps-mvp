@@ -2,6 +2,7 @@ import * as MB from "/assets/vendor/mediabunny.mjs";
 import {createBrowserAnalysis} from "/cut/browser-analysis.mjs";
 import {createBrowserConverter, UnsupportedOutputCodecError} from "/cut/browser-export.mjs";
 import {clipName} from "./auto-cut-files.mjs";
+import {roomCandidates} from "./room-candidates.mjs";
 
 export async function analyzeRecording(file, signal, progress) {
   signal.throwIfAborted();
@@ -17,8 +18,8 @@ export async function analyzeRecording(file, signal, progress) {
     await analysis.whenIdle();
     signal.throwIfAborted();
     if (record.status !== "complete") throw Error(record.error || "分析未完成");
-    const {origin, outputAudioTrackIndex, candidates} = record;
-    return {file, origin, outputAudioTrackIndex, candidates};
+    const {origin, duration, outputAudioTrackIndex} = record;
+    return {file, origin, duration, outputAudioTrackIndex, candidates: roomCandidates(record)};
   } finally {
     signal.removeEventListener("abort", cancel);
     await analysis.dispose();

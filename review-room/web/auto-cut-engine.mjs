@@ -4,6 +4,7 @@ import {createBrowserConverter} from "/cut/browser-export.mjs";
 import {createDirectoryWatcher} from "/cut/directory-watcher.mjs";
 import {probeRecordingFile} from "/cut/recording-probe.mjs";
 import {clipName, clipProblem, cutMetadata, newRecordingDirectory, openOutput, recordings, saveManifest} from "./auto-cut-files.mjs";
+import {roomCandidates} from "./room-candidates.mjs";
 
 export function sanitizeCutFailureReason(error) {
   const code = error?.code || "";
@@ -54,7 +55,8 @@ export async function startEngine({root, signal, status, job, share, stop, repor
     await analysis.whenIdle();
     check();
     if (record.status !== "complete") throw Error(record.error || "分析未完成");
-    const {duration, origin, candidates, outputAudioTrackIndex} = record;
+    const {duration, origin, outputAudioTrackIndex} = record;
+    const candidates = roomCandidates(record);
     analysis.remove(record.id);
 
     const verify = async () => {
@@ -69,7 +71,7 @@ export async function startEngine({root, signal, status, job, share, stop, repor
     }
     const directoryHandle = await newRecordingDirectory(output, file.name, time);
     const manifest = {source: file.name, size: file.size, modified: file.lastModified,
-      durationMs: Math.round(duration * 1000), time, outputAudioTrackIndex, strategy: "local-cut-v2", clips: []};
+      durationMs: Math.round(duration * 1000), time, outputAudioTrackIndex, strategy: "room-cut-v3", clips: []};
     const convert = createBrowserConverter({MB, preferPacketCopy: true, outputName: ({index, clip}) => clipName(file.name, index, clip)});
     const rejected = new Set();
     let finished = false, failed = 0, lastFailReason = "";
