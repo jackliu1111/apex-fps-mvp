@@ -26,7 +26,7 @@ func TestDelayedSourceUpdatePreservesNextRestore(t *testing.T) {
 	peer := f.join(t, owner, "Bravo")
 	ws := f.connect(t, peer)
 	viewer := f.join(t, owner, "Charlie")
-	f.connect(t, viewer)
+	receiver := f.connect(t, viewer)
 	readState(t, ws, owner.Member, 3, 3)
 	const fingerprint = "6455fdbbfa26ebe6055c3d8d388d3118da0533ed8847db78ec310a2c88b8fdef"
 	source, _ := json.Marshal(map[string]string{"fingerprint": fingerprint})
@@ -55,15 +55,20 @@ func TestDelayedSourceUpdatePreservesNextRestore(t *testing.T) {
 	}
 	for i, id := range ids {
 		sendClipCommand(t, ws, map[string]any{"type": "upload_sources", "clipId": id, "clipIds": ids[:i+1]})
+		sendClipCommand(t, ws, map[string]any{"type": "media_progress", "clipId": id, "progress": 1})
 	}
 	sendClipCommand(t, ws, map[string]any{"type": "ping"})
 	readPlayback(t, ws, func(msg playbackMessage) bool { return msg.Type == "pong" })
 	for _, id := range ids {
+		clipRequest(t, f, http.MethodPut, path+"/"+id+"/chunks/0", peer.Token, []byte("last123"), 204)
+	}
+	for _, id := range ids {
+		expectClipFocus(t, receiver, ids[0], "", id)
 		chunk := path + "/" + id + "/chunks/0"
-		clipRequest(t, f, http.MethodPut, chunk, peer.Token, []byte("last123"), 204)
 		if got := clipRequest(t, f, http.MethodGet, chunk, viewer.Token, nil, 200); string(got) != "last123" {
 			t.Fatal("viewer could not read both restored clips")
 		}
+		sendClipCommand(t, receiver, map[string]any{"type": "media_progress", "clipId": id, "progress": 1})
 	}
 }
 
