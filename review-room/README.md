@@ -140,16 +140,21 @@ node review-room/tests/presence-smoke.mjs http://localhost:8080
 node review-room/tests/presence-rejoin.mjs http://127.0.0.1:8080
 node review-room/tests/manual-cut-smoke.mjs http://127.0.0.1:8080
 node review-room/tests/manual-cut-smoke.mjs http://127.0.0.1:8080 --direct
+node review-room/tests/manual-cut-smoke.mjs http://127.0.0.1:8080 --expire-seat
 node review-room/tests/recovery-rejoin.mjs http://127.0.0.1:8080
 node review-room/tests/recovery-rejoin.mjs http://127.0.0.1:8080 --direct
+node review-room/tests/recovery-rejoin.mjs http://127.0.0.1:8080 --lose-both
 # 自动构建两套带不同版本标记的进程和网关
 node review-room/tests/rolling-update.mjs
 # 测试会编译并启动独立磁盘助手，使用临时目录和随机端口
 node review-room/tests/cache-smoke.mjs http://127.0.0.1:8080
+node review-room/tests/auto-cut-helper-smoke.mjs http://127.0.0.1:8080 --direct
 node review-room/tests/p2p-smoke.mjs http://localhost:8080
 ```
 
 若已配置建房密钥，通过 `REVIEW_SMOKE_CREATE_KEY` 给脚本传入同一个值。HTTPS 验证可将 URL 换为代理地址。
+
+`--expire-seat` 让已完成选片的成员断线超过 30 秒，再重新进房。`recovery-rejoin.mjs` 的直连模式丢弃最后一次补传的成功回包，`--lose-both` 连重试回包也丢弃，验证另一位队友可接手这段。`auto-cut-helper-smoke.mjs` 在助手只负责监听、浏览器负责缓存的情况下检查刷新恢复。
 
 `presence-smoke.mjs` 仅接受本机回环地址，验证入口演示、进出房过渡、头像移动和浅色主题。它还会限制访客的接收速度，以便检查传输动效、减少动态效果、刷新恢复和跨端同步。
 

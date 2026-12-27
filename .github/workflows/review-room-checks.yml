@@ -54,10 +54,12 @@ jobs:
           trap 'kill "$pid" || true' EXIT
           url="http://$REVIEW_ROOM_ADDR"
           curl --retry 10 --retry-connrefused --retry-delay 1 -fsS "$url/api/config"
-          node tests/manual-cut-smoke.mjs "$url"
+          node tests/manual-cut-smoke.mjs "$url" --expire-seat
           node tests/auto-cut-smoke.mjs "$url"
+          node tests/auto-cut-helper-smoke.mjs "$url" --direct
           node tests/presence-rejoin.mjs "$url"
-          node tests/recovery-rejoin.mjs "$url"
+          node tests/recovery-rejoin.mjs "$url" --lose-both
           node tests/recovery-rejoin.mjs "$url" --direct
+          INTERRUPT_RESTORE=1 node tests/storage-recovery-e2e.mjs
       - name: Switch versions while three viewers use the old room
         run: node tests/rolling-update.mjs
