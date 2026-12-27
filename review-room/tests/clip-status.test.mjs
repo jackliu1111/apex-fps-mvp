@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {clipName} from "../web/auto-cut-files.mjs";
+import {clipName} from "../../site/auto-cut-files.mjs";
 import {
   clipDuration, displayClipName, formatBytes, measureRate, memberTransfer,
   rateLifetime, transferEstimate, uploadedBytes,
