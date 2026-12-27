@@ -39,5 +39,6 @@ test("a stale page or a teammate's newer playback never gets a false success mes
   assert.match(resumeMessage(view, "B", {...paused, clipId: "d"}), /跟随/);
   assert.match(resumeMessage(view, "B", {...paused, mediaTime: 30}), /跟随/);
   assert.match(resumeMessage(view, "B", {...paused, playbackRate: 1}), /跟随/);
-  assert.match(resumeMessage({...view, watching: true}, "B", paused), /恢复监听/);
+  assert.match(resumeMessage({...view, watching: true}, "B", paused), /恢复监听.*开启/);
+  assert.doesNotMatch(resumeMessage(view, "B", paused), /恢复监听/);
 });

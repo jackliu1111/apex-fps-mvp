@@ -279,6 +279,14 @@ try {
   await page.click("#arrangeCompact");
   await page.click("#groupByDiscovery");
   await until("grouping on", () => host.state.groupByDiscovery);
+  await page.evaluate(() => {
+    window.showDirectoryPicker = async () =>
+      (await navigator.storage.getDirectory()).getDirectoryHandle("排位录像", {create: true});
+  });
+  await page.click("#autoCut");
+  await page.click("#cutPick");
+  await page.locator("#cutStatus").filter({hasText: "正在监听"}).waitFor();
+  await page.click("#cutDialog [data-close]");
   const before = host.state;
   const chunks = host.chunks;
   await second.page.evaluate(() => {
@@ -287,6 +295,7 @@ try {
   });
   await showVersions(page, "web-B");
   await page.locator("#applyUpdate:enabled").waitFor();
+  assert(await page.locator("#updateWatch").isVisible());
   await shot(page, "ready");
   await Promise.all([page.waitForEvent("load"), page.click("#applyUpdate")]);
   await page.waitForSelector("#addClips:enabled");
@@ -309,9 +318,18 @@ try {
   assert.equal(await page.innerText("#loadedVersion"), "web-B");
   assert.equal(await page.innerText("#roomServiceVersion"), "srv-A");
   assert.match(await page.innerText("#updateOutcome"), /进度已保留/);
+  assert.match(await page.innerText("#updateOutcome"), /恢复监听.*开启/);
   await shot(page, "returned");
   await page.click("#versionDialog [data-close]");
   console.log("PASS reader updated to web-B on srv-A with identity, clip, rate, time, pin, checks, compact and grouping retained");
+  await page.locator("#autoCut").filter({hasText: "恢复监听"}).click();
+  assert.match(await page.innerText("#cutStatus"), /监听已暂停/);
+  await page.locator("#cutResume").filter({hasText: "开启 · 排位录像"}).click();
+  await page.locator("#cutStatus").filter({hasText: "正在监听"}).waitFor();
+  assert.deepEqual(host.state.clips.map(c => c.id), order);
+  await page.click("#cutStop");
+  await page.click("#cutDialog [data-close]");
+  console.log("PASS watch paused through the update and resumed only after confirming the original directory");
   const newer = await open("新房主");
   await showVersions(newer.page, "web-B");
   assert.equal(await newer.page.innerText("#roomServiceVersion"), "srv-B");
