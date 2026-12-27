@@ -651,7 +651,7 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 		}
 		return
 	case "upload_sources":
-		if r.setUploadSources(m, cmd.ClipIDs) {
+		if r.setUploadSources(m, cmd.ClipIDs, cmd.ClipID) {
 			s.publishLocked(r, false)
 		}
 		return

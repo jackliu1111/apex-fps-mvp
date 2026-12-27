@@ -58,6 +58,7 @@ jobs:
           node tests/auto-cut-smoke.mjs "$url"
           node tests/auto-cut-helper-smoke.mjs "$url" --direct
           node tests/presence-rejoin.mjs "$url"
+          node tests/recovery-rejoin.mjs "$url" --delay-source
           node tests/recovery-rejoin.mjs "$url" --lose-both
           node tests/recovery-rejoin.mjs "$url" --direct
           INTERRUPT_RESTORE=1 node tests/storage-recovery-e2e.mjs
@@ -101,6 +102,8 @@ jobs:
               node "tests/$scenario.mjs" "$url"
               if ($LASTEXITCODE -ne 0) { throw "$scenario failed with exit code $LASTEXITCODE" }
             }
+            node tests/recovery-rejoin.mjs "$url" --delay-source
+            if ($LASTEXITCODE -ne 0) { throw "Delayed source update test failed" }
           } finally {
             if (!$server.HasExited) { Stop-Process -Id $server.Id }
           }

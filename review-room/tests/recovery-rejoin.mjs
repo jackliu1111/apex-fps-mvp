@@ -9,6 +9,7 @@ const base = new URL(process.argv[2]);
 assert.equal(base.hostname, "127.0.0.1");
 const direct = process.argv.includes("--direct");
 const loseBoth = process.argv.includes("--lose-both");
+const delaySource = process.argv.includes("--delay-source");
 const browsers = [];
 const errors = [], transfers = [], reloads = [];
 const online = state => state.members.filter(m => m.online);
@@ -39,14 +40,18 @@ async function enter(name, invitation, context) {
     if (frame.type === "error") errors.push(Error(frame.error));
     client.state = observeMedia(client.state, frame);
   }
-  if (direct && !invitation) {
+  if ((direct && !invitation) || (delaySource && name === "Bravo")) {
     await page.routeWebSocket("**/socket", route => {
       const server = route.connectToServer();
       let forward = Promise.resolve();
       route.onMessage(message => {
         forward = forward.then(async () => {
           const cmd = JSON.parse(message.toString());
-          if (cmd.type === "upload_sources" && cmd.clipIds.length === 1) {
+          if (cmd.type === "upload_sources" && client.holdSource) {
+            client.delayed = true;
+            await client.holdSource;
+            client.holdSource = null;
+          } else if (direct && cmd.type === "upload_sources" && cmd.clipIds.length === 1) {
             client.delayed = true;
             await delay(350);
           }
@@ -213,6 +218,15 @@ try {
   await b.page.click('#recoverDialog button[value="cancel"]');
   await b.page.click("#recoverCopies");
   assert.deepEqual(transfers, [], "Reselection or cancellation shared data");
+  if (delaySource) {
+    // Preserve WebSocket order but let the second HTTP restore finish first.
+    const secondClaim = Promise.withResolvers();
+    b.holdSource = secondClaim.promise;
+    let claims = 0;
+    b.page.on("response", response => {
+      if (response.url().endsWith("/restore") && response.ok() && ++claims === 2) secondClaim.resolve();
+    });
+  }
   let lost;
   if (direct || loseBoth) {
     await b.page.route("**/" + own.at(-1) + "/restore", async route => {
@@ -232,10 +246,12 @@ try {
   await until("three members ready for all original clips", () => group.every(({state}) => ready(state).length === 12))
     .catch(async error => {
       console.error("Lost reply", lost, "ready", ready(b.state).length, "retry visible", await b.page.isVisible("#recoverCopies"),
-        "waiting", b.state.clips.filter(c => c.id === lost).map(c => [c.hasSource, c.interrupted, c.ready]));
+        "waiting", b.state.clips.filter(c => !ready(b.state).includes(c))
+          .map(c => [c.name, c.hasSource, c.interrupted, c.ready, c.progress]));
       throw error;
     });
   if (direct || loseBoth) assert(lost, "expected a lost success response for recovery");
+  if (delaySource) assert(b.delayed, "expected a delayed source update during batch recovery");
   for (const {state} of group) {
     assert.deepEqual(ids(online(state)).sort(), expected);
     assert.deepEqual(ids(state.clips), order);

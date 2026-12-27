@@ -21,6 +21,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   const cachedFiles = new Map();
   const failedUploads = new Set();
   const sourceIds = () => [...localFiles.keys()].filter(id => !failedUploads.has(id));
+  const updateSource = clipId => send({type: "upload_sources", clipId, clipIds: sourceIds()});
   const pendingHandles = new WeakMap();
   const arrivals = new Map();
   const validating = new Map();
@@ -207,7 +208,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       // the user explicitly resumes. A failed restore must allow takeover.
       failedUploads.add(id);
       upload.removeSource(id);
-      if (connected) send({type: "upload_sources", clipIds: sourceIds()});
+      if (connected) updateSource(id);
       planUploads();
       return false;
     },
@@ -608,7 +609,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     validating.delete(id);
     localFiles.set(id, file);
     upload.attachSource(id, file);
-    send({type: "upload_sources", clipIds: sourceIds()});
+    updateSource(id);
     postProgress(id, 1);
     if (state.clips.some(clip => clip.id === id)) library.render(state, connected);
     planUploads();
@@ -749,7 +750,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       try {
         await claim();
       } catch {
-        if (!disposed && connected) send({type: "upload_sources", clipIds: sourceIds()});
+        if (!disposed && connected) updateSource(id);
         throw Error("补传未确认，请稍后重试，或请其他队友补传。");
       }
     }

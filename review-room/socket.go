@@ -114,7 +114,7 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	if !auth.ResumeCutTasks {
 		r.stopCuts(m.ID)
 	}
-	r.setUploadSources(m, auth.SourceClipIDs)
+	r.setUploadSources(m, auth.SourceClipIDs, "")
 	s.publishLocked(r, false)
 	for _, ing := range r.ingests {
 		if ing.peer != nil && ing.claimedBy != "" && (ing.claimedBy == m.ID || ing == m && slices.ContainsFunc(r.members, func(v *member) bool { return v.ID == ing.claimedBy && v.everConnected })) {
