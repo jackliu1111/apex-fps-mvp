@@ -11,6 +11,14 @@ import (
 	"time"
 )
 
+func instanceStorageLimit(slot string) (int64, error) {
+	budget := int64(defaultStorageLimit)
+	if slot != "" {
+		budget /= 2
+	}
+	return storageLimitFromEnv("REVIEW_ROOM_STORAGE_LIMIT_BYTES", budget)
+}
+
 func run() error {
 	addr := os.Getenv("REVIEW_ROOM_ADDR")
 	if addr == "" {
@@ -23,7 +31,7 @@ func run() error {
 	if _, err := currentBuild(); err != nil {
 		return err
 	}
-	storageLimit, err := storageLimitFromEnv("REVIEW_ROOM_STORAGE_LIMIT_BYTES", defaultStorageLimit)
+	storageLimit, err := instanceStorageLimit(slot)
 	if err != nil {
 		return err
 	}

@@ -8,6 +8,17 @@ import (
 	"time"
 )
 
+func TestMissingFingerprintCannotProveCachedBytesWrong(t *testing.T) {
+	f := setup(t, "")
+	owner := f.create(t, "")
+	ws := f.connect(t, owner)
+	readState(t, ws, owner.Member, 1, 1)
+	c := addClip(t, f, owner, 7, "legacy.mp4")
+	path := "/api/rooms/" + owner.Room + "/clips/" + c.ID + "/verify"
+	source := []byte(`{"fingerprint":"6455fdbbfa26ebe6055c3d8d388d3118da0533ed8847db78ec310a2c88b8fdef"}`)
+	clipRequest(t, f, http.MethodPost, path, owner.Token, source, http.StatusConflict)
+}
+
 func TestAnotherMemberCanVerifyAndRestoreInterruptedClip(t *testing.T) {
 	for _, direct := range []bool{true, false} {
 		t.Run(map[bool]string{true: "direct", false: "relay"}[direct], func(t *testing.T) {

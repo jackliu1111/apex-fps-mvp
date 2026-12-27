@@ -56,7 +56,8 @@ func (s *server) checkFingerprint(w http.ResponseWriter, req *http.Request, requ
 	c := r.clip(req.PathValue("clip"))
 	missing := c == nil || c.removing
 	allowed := !missing && (!requireOwner || c.ownedBy(m) || c.CloudPurged)
-	matches := allowed && secretEqual(c.fingerprint, input.Fingerprint)
+	verifiable := allowed && c.fingerprint != ""
+	matches := verifiable && secretEqual(c.fingerprint, input.Fingerprint)
 	s.mu.Unlock()
 
 	switch {
@@ -64,6 +65,8 @@ func (s *server) checkFingerprint(w http.ResponseWriter, req *http.Request, requ
 		reject(w, http.StatusNotFound, "复盘片段已删除")
 	case !allowed:
 		reject(w, http.StatusForbidden, "仅上传者可以重选原文件")
+	case !verifiable:
+		reject(w, http.StatusConflict, "片段缺少原文件校验信息，无法确认本机副本")
 	case !matches && !requireOwner:
 		reject(w, http.StatusUnprocessableEntity, "本机副本与原文件不一致")
 	case !matches:

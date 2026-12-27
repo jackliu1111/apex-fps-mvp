@@ -17,6 +17,23 @@ import (
 	"github.com/jackliu1111/apex-fps-mvp/review-room/internal/rollout"
 )
 
+func TestRollingSlotsShareTheDefaultStorageBudget(t *testing.T) {
+	t.Setenv("REVIEW_ROOM_STORAGE_LIMIT_BYTES", "")
+	for slot, expected := range map[string]int64{"": defaultStorageLimit, "a": defaultStorageLimit / 2, "b": defaultStorageLimit / 2} {
+		if limit, err := instanceStorageLimit(slot); err != nil || limit != expected {
+			t.Errorf("slot %q got %d (%v), want %d", slot, limit, err, expected)
+		}
+	}
+	t.Setenv("REVIEW_ROOM_STORAGE_LIMIT_BYTES", "12345")
+	if limit, err := instanceStorageLimit("b"); err != nil || limit != 12345 {
+		t.Fatalf("explicit per-process budget got %d (%v)", limit, err)
+	}
+	t.Setenv("REVIEW_ROOM_STORAGE_LIMIT_BYTES", "-20")
+	if _, err := instanceStorageLimit("b"); err == nil {
+		t.Fatal("accepted a negative storage limit")
+	}
+}
+
 func TestDrainWaitsForAPendingCreate(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "active")
 	if err := os.WriteFile(state, []byte("a\n"), 0600); err != nil {
