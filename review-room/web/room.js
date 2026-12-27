@@ -96,9 +96,11 @@ function resetRoomUI() {
   document.body.classList.add("lobby");
   entry.classList.remove("outgoing");
   entry.getAnimations().forEach(animation => animation.cancel());
+  if (!room.hidden) {
+    for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
+  }
   room.hidden = byId("crew").hidden = true;
   byId("portal").hidden = byId("back").hidden = false;
-  for (const dialog of document.querySelectorAll("dialog[open]")) dialog.close();
   byId("invite").value = byId("sharePass").value = "";
   byId("pass").value = byId("key").value = "";
   byId("members").replaceChildren();
@@ -601,7 +603,7 @@ byId("leave").onclick = async () => {
   status.textContent = "正在清理本地缓存…";
   await clips?.dispose();
   removeStorage(sessionStorage, storageKey());
-  location.replace("/");
+  location.replace(byId("home").href);
 };
 
 for (const tab of [byId("createTab"), byId("joinTab")]) {
@@ -643,6 +645,8 @@ const updates = mountRoomUpdates({
 });
 
 if (location.hostname === "112.126.89.38") {
+  byId("createTab").href = byId("home").href = "/review/";
+  byId("joinTab").href = "/review/?join=1";
   for (const el of [document.querySelector(".brand"), byId("portal")]) {
     if (el) el.href = "/landing.html";
   }
