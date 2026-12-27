@@ -216,7 +216,9 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
       if (!root.__isLocalHelper) void store.save(root);
     } catch (error) {
       if (controller === run) {
-        const cancelled = canDrop ? "未开启。若选择框未出现，请直接拖入录像目录" : "未开启";
+        const cancelled = canDrop && !localHelper?.isConnected()
+          ? "未开启。若选择框未出现，请直接拖入录像目录"
+          : "已取消，未开启监听";
         stop(error.name === "AbortError" ? cancelled : error.message);
       }
     }

@@ -34,6 +34,12 @@ try {
     const request = route.request();
     const endpoint = new URL(request.url());
     if (endpoint.origin !== origin) return route.abort();
+    if (request.method() === "POST" && endpoint.pathname === "/local-api/pick-dir") {
+      return route.fulfill({
+        headers: {"access-control-allow-origin": url.origin},
+        json: {ok: false, cancelled: true, scope: "room-auto-cut"},
+      });
+    }
     if (request.method() === "POST" && endpoint.pathname === "/local-api/writes") {
       const {relPath} = request.postDataJSON();
       if (!conflict && /^ApexLocalCut\/\d{4}-\d{2}-\d{2}\/冲突\/manifest\.json$/.test(relPath)) {
@@ -64,6 +70,15 @@ try {
   await page.waitForSelector("#room");
   await page.waitForSelector('#localHelperToggle[data-helper-state="connected"]');
   await page.click("#autoCut");
+  const cancelled = page.waitForResponse(origin + "/local-api/pick-dir");
+  await page.click("#cutPick");
+  await cancelled;
+  await page.locator("#cutResume").waitFor();
+  assert.ok(await page.isHidden("#cutDrop"));
+  const notice = await page.innerText("#cutStatus");
+  assert.match(notice, /未开启/);
+  assert.doesNotMatch(notice, /拖入/);
+  console.log("PASS cancelling the helper picker keeps the previous folder available without suggesting a hidden drop target");
   await page.click("#cutResume");
   await page.waitForFunction(() => document.querySelector("#cutStatus").textContent.includes("正在监听"));
   assert.deepEqual(writes, [["POST", true], ["PUT", true], ["DELETE", true]]);
