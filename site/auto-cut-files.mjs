@@ -22,9 +22,12 @@ export function clipName(name, index, clip, format = "mp4") {
 }
 
 export function clipProblem(result) {
+  return savedClipProblem(result) || (result.bytes > 2_000_000_000 ? "超过 2 GB，仅保存在本地" : null);
+}
+
+export function savedClipProblem(result) {
   if (result.verificationError) return result.verificationError;
   if (!result.saved || !result.artifact) return "成片未成功保存";
-  if (result.bytes > 2_000_000_000) return "超过 2 GB，仅保存在本地";
   const expected = result.actualEnd - result.actualStart;
   if (!(result.measuredDuration > 0 && Math.abs(result.measuredDuration - expected) <= 1)) return "成片时长校验失败";
   if (result.actualStart > result.start + 1e-6 || result.actualEnd < result.end - 1e-6) return "成片未覆盖完整选片";

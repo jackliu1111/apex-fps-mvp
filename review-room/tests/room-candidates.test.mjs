@@ -1,6 +1,6 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {roomCandidates} from "../web/room-candidates.mjs";
+import {roomCandidates} from "../../site/room-candidates.mjs";
 
 const range = (start, end) => ({start, end});
 

@@ -1,7 +1,23 @@
 import {test} from "node:test";
+import {registerHooks} from "node:module";
 import assert from "node:assert/strict";
-import {clipName, clipProblem, cutMetadata, recordings, openOutput, saveManifest, stem} from "../web/auto-cut-files.mjs";
+import {clipName, clipProblem, cutMetadata, recordings, openOutput, saveManifest, stem} from "../../site/auto-cut-files.mjs";
 import {createLocalHelperClient} from "../../site/local-helper-client.mjs";
+
+test("both room cutters resolve their shared modules on the /cut/ mount", async t => {
+  const hooks = registerHooks({resolve(specifier, context, resolve) {
+    if (specifier.startsWith("/cut/")) return resolve("../../site/" + specifier.slice(5), context);
+    if (specifier.startsWith("/assets/")) return resolve("../../site" + specifier, context);
+    return resolve(specifier, context);
+  }});
+  t.after(() => hooks.deregister());
+  const {startEngine} = await import("../web/auto-cut-engine.mjs");
+  const {analyzeRecording, trimSelection} = await import("../web/manual-cut-engine.mjs");
+  const signal = AbortSignal.abort();
+  await assert.rejects(startEngine({signal}), {name: "AbortError"});
+  await assert.rejects(analyzeRecording(null, signal), {name: "AbortError"});
+  assert.equal(typeof trimSelection, "function");
+});
 
 test("traceable names use original position, room clock uses exact relative milliseconds", () => {
   const clip = {start:495.123,end:587.9};

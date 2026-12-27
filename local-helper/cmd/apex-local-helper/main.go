@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -41,6 +42,25 @@ func main() {
 			return
 		}
 		defer release()
+	}
+	if *configPath == "" {
+		*configPath = helper.DefaultConfigPath()
+	}
+	// Acquire ownership before NewServer can resume any saved work. The
+	// listening port can change, so it cannot guard the on-disk queues.
+	if *configPath != "" {
+		if err := os.MkdirAll(filepath.Dir(*configPath), 0700); err != nil {
+			log.Fatal("无法打开助手设置目录，请检查写入权限。")
+		}
+		lock, err := lockConfig(*configPath + ".lock")
+		if err != nil {
+			log.Fatal("无法锁定助手设置，请检查目录权限或磁盘空间。")
+		}
+		if lock == nil {
+			fmt.Fprintln(os.Stderr, "桌面助手已在运行，请直接在复盘页连接。")
+			return
+		}
+		defer lock.Close()
 	}
 
 	var cacheMaxBytes int64
@@ -136,6 +156,7 @@ func main() {
 			Tooltip: "Apex 桌面助手（运行中）",
 			Cache:   srv.RoomCache(),
 			Uploads: srv.RoomUploads(),
+			Offline: srv.OfflineCuts(),
 			OnPickCacheDir: func() (string, error) {
 				name, cancelled, err := srv.PickDirectory(ctx, helper.ScopeRoomCache, "")
 				if cancelled || err != nil {

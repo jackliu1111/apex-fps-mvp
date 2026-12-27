@@ -7,6 +7,7 @@ type TrayOptions struct {
 	Tooltip         string
 	Cache           *RoomCache
 	Uploads         *uploadQueue
+	Offline         *offlineQueue
 	OnPickCacheDir  func() (string, error)
 	OnOpenRoom      func()
 	OnOpenWorkspace func()
@@ -17,6 +18,8 @@ type TrayOptions struct {
 func (s *Server) RoomCache() *RoomCache { return s.cache }
 
 func (s *Server) RoomUploads() *uploadQueue { return s.uploads }
+
+func (s *Server) OfflineCuts() *offlineQueue { return s.offline }
 
 type trayUploadAction struct {
 	id, action, label string

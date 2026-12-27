@@ -88,9 +88,15 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit
-      - name: Test Windows file handles, protected upload storage and watcher
+      - name: Build Windows GUI and test tray, upload storage and watcher
         working-directory: local-helper
-        run: go test ./...
+        shell: pwsh
+        run: |
+          python ../scripts/build-local-helper.py --output "$env:RUNNER_TEMP" --platforms windows-amd64
+          if ($LASTEXITCODE -ne 0) { throw "Windows helper build failed" }
+          $env:APEX_TEST_HELPER_GUI = Join-Path $env:RUNNER_TEMP "Apex-Local-Helper-Windows-x64.exe"
+          "REVIEW_HELPER_BIN=$env:APEX_TEST_HELPER_GUI" >> $env:GITHUB_ENV
+          go test -v ./...
       - name: Test browser exit, playback, clip recovery and idle cache cleanup
         working-directory: review-room
         shell: pwsh

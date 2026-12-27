@@ -1,8 +1,8 @@
 import * as MB from "/assets/vendor/mediabunny.mjs";
 import {createBrowserAnalysis} from "/cut/browser-analysis.mjs";
 import {createBrowserConverter, UnsupportedOutputCodecError} from "/cut/browser-export.mjs";
-import {clipName} from "./auto-cut-files.mjs";
-import {roomCandidates} from "./room-candidates.mjs";
+import {clipName} from "/cut/auto-cut-files.mjs";
+import {roomCandidates} from "/cut/room-candidates.mjs";
 
 export async function analyzeRecording(file, signal, progress) {
   signal.throwIfAborted();
