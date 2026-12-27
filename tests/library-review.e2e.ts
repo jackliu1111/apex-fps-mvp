@@ -48,13 +48,22 @@ test('import-corrupt-isolation: deduplicate A.mp4, isolate a broken file and rem
   }
 });
 
-test('review-manual-and-edit: Keep, Exclude via More, Undo and add a five-second clip', async ({ app, browser }) => {
+test('review-manual-and-edit: toggle Keep, exclude in one click, undo and add a five-second clip', async ({ app, browser }) => {
+  await browser.setViewport({ width: 1280, height: 720 });
   await app.open('/');
   await expect(browser.locator('#import-files')).toBeEnabled();
   await browser.locator('#files').setInputFiles([join(fixtures, 'B.mp4')]);
   await expect(browser.locator('#queue .library-status-badge[data-status="ready"]')).toBeVisible({ timeout: 60_000 });
   const markers = browser.locator('#player-overview-markers span');
   const keep = browser.locator('#toggle-current-clip');
+  const exclude = browser.locator('#exclude-selection');
+  const checkToolbarRow = async () => {
+    const button = await exclude.boundingBox();
+    const toolbar = await browser.locator('.timeline-toolbar').boundingBox();
+    expect(toolbar.height).toBeLessThan(button.height * 2);
+    expect(button.x).toBeGreaterThanOrEqual(toolbar.x);
+    expect(button.x + button.width).toBeLessThanOrEqual(toolbar.x + toolbar.width);
+  };
   const summary = browser.locator('#selection-summary');
   const selected = (n: number) => new RegExp('^(' + n + ' clips? selected|已选 ' + n + ' 段)');
   await expect(markers).toHaveCount(1);
@@ -67,26 +76,69 @@ test('review-manual-and-edit: Keep, Exclude via More, Undo and add a five-second
   await expect(keep).toHaveAttribute('aria-pressed', 'false');
   await expect(summary).toContainText(selected(0));
   await expect(markers).toHaveCount(1);
+  await expect(exclude).toBeEnabled();
   await expect(browser.locator('#export')).toBeDisabled();
   await keep.tap();
   await expect(keep).toHaveAttribute('aria-pressed', 'true');
   await expect(summary).toHaveText(original);
 
-  await browser.locator('#timeline-more-menu > summary').tap();
-  await expect(browser.locator('#exclude-selection')).toBeVisible();
-  await app.screenshot('review-more-actions');
-  await browser.locator('#exclude-selection').tap();
+  await expect(exclude).toBeVisible();
+  await expect(exclude).toHaveText('Exclude');
+  await expect(exclude).toHaveAttribute('title', /Delete.*Backspace/);
+  await expect(browser.locator('#show-excluded')).toBeHidden();
+  await app.screenshot('review-primary-actions');
+  await checkToolbarRow();
+  await exclude.tap();
   await expect(markers).toHaveCount(0);
   await expect(summary).toContainText(selected(0));
+  await expect(exclude).toBeVisible();
+  await expect(exclude).toBeDisabled();
   await browser.locator('#undo-selection').tap();
   await expect(markers).toHaveCount(1);
   await expect(summary).toHaveText(original);
+
+  const more = browser.locator('#timeline-more-menu > summary');
+  await more.tap();
+  for (const control of ['#quick-set-start', '#quick-set-end', '#show-excluded']) {
+    await expect(browser.locator(control)).toBeVisible();
+  }
+  await more.tap();
+  await browser.emulateMedia({ reducedMotion: 'reduce' });
+  for (const width of [375, 390, 641, 768, 900, 1024, 1200]) {
+    await browser.setViewport({ width, height: 844 });
+    await expect(exclude).toBeVisible();
+    await more.tap();
+    await expect(browser.locator('#show-excluded')).toBeVisible();
+    const panel = await browser.locator('#timeline-more-menu .timeline-popover-panel').boundingBox();
+    await app.screenshot('review-more-' + width);
+    expect(panel.x).toBeGreaterThanOrEqual(0);
+    expect(panel.x + panel.width).toBeLessThanOrEqual(width);
+    await more.tap();
+  }
+  await browser.setViewport({ width: 1280, height: 720 });
 
   await browser.locator('#quick-manual').tap();
   await expect(markers).toHaveCount(2);
   await expect(summary).toContainText(selected(2));
   await expect(browser.locator('#selection-readout')).toContainText('5.0s');
   await app.screenshot('review-manual-clip');
+
+  await browser.locator('#ui-mode-toggle').tap();
+  await browser.locator('#lang-toggle').tap();
+  await expect(exclude).toHaveText('排除');
+  await expect(exclude).toHaveAttribute('title', /排除.*Delete.*Backspace/);
+  await app.screenshot('review-primary-actions-raster-zh');
+  await checkToolbarRow();
+  await browser.locator('#selection-player-axis').press('Delete');
+  await expect(markers).toHaveCount(1);
+  await browser.locator('#undo-selection').tap();
+  await expect(markers).toHaveCount(2);
+  await browser.locator('#redo-selection').tap();
+  await expect(markers).toHaveCount(1);
+  await browser.locator('#undo-selection').tap();
+  await expect(markers).toHaveCount(2);
+  await browser.locator('#selection-player-axis').press('Backspace');
+  await expect(markers).toHaveCount(1);
 });
 
 test('empty library: keep the disabled review toolbar visible on narrow screens', async ({ app, browser }) => {
@@ -98,7 +150,7 @@ test('empty library: keep the disabled review toolbar visible on narrow screens'
     await browser.setViewport({ width, height });
     await expect(browser.locator('#review-welcome')).toBeVisible();
     await expect(browser.locator('#library-drawer-toggle')).toBeVisible();
-    for (const control of ['#play-pause', '#toggle-current-clip', '#quick-manual', '#export']) {
+    for (const control of ['#play-pause', '#toggle-current-clip', '#exclude-selection', '#quick-manual', '#export']) {
       await expect(browser.locator(control)).toBeVisible();
       await expect(browser.locator(control)).toBeDisabled();
     }

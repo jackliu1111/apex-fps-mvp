@@ -1832,6 +1832,8 @@ body:has(.player-frame[data-fullscreen="true"]) .app-header {
     justify-content: flex-start;
     margin-left: 0;
   }
+  .timeline-more-menu { margin-left: auto; }
+  .timeline-more-menu .timeline-popover-panel { left: auto; right: 0; }
 }
 .timeline-toolbar button {
   min-height: 25px;
