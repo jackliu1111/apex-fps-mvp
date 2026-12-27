@@ -149,8 +149,30 @@ try {
     await capture(page, method);
     assert.equal(registrations.length, before);
     assert(clients.every(c => c.state.clips.length === before && !c.state.cutTasks?.length));
+    if (method === "picker") {
+      const storage = await page.context().newCDPSession(page);
+      const quota = quotaSize => storage.send("Storage.overrideQuotaForOrigin", {origin: url.origin, quotaSize});
+      await quota(1);
+      try {
+        await confirm.click();
+        await status.filter({hasText: /空间不足/}).waitFor({timeout: 45000});
+        await capture(page, "quota");
+        assert.equal(registrations.length, before);
+        assert.deepEqual(await stagedFiles(page), []);
+        assert.equal(await choices.count(), 1, "a full disk must not erase the analyzed selection");
+        assert(await choices.first().isChecked());
+        assert(await confirm.isEnabled());
+        assert(await warns(page));
+      } finally {
+        await quota(undefined);
+        await storage.detach();
+      }
+      console.log("PASS staging quota kept the selection without sharing the original");
+    }
     await confirm.click();
     await status.filter({hasText: /已加入复盘清单/}).waitFor({timeout: 45000});
+    await capture(page, method + "-registered");
+    assert.match(await status.innerText(), /\d[\d.]* (KB|MB).*关页/);
     await ready(before + 1);
     assert.equal(registrations.length, before + 1);
     const clip = registrations.at(-1);
@@ -332,6 +354,7 @@ try {
   assert.equal((await response.json()).id, published.id);
   assert.deepEqual(registrations.at(-1), registrations.at(-2));
   await status.filter({hasText: /已加入复盘清单/}).waitFor();
+  assert.match(await status.innerText(), /1 段.*\d[\d.]* (KB|MB).*关页/);
   assert.equal(await warns(page), false);
   await ready(4);
   assert.equal(registrations.length, 6);
