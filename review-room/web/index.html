@@ -389,7 +389,7 @@
   <section id="cutFileDrop" aria-label="剪辑已有录像">
     <input id="cutFileInput" type="file" accept=".mp4,.webm,.mkv,.mov" hidden>
     <strong id="cutFileName" hidden></strong>
-    <p id="cutFileIntro">拖入一份原录像，或点下方按钮选择。仅在本机分析，勾选并确认后才会分享给本房间。</p>
+    <p id="cutFileIntro">拖入一份原录像，在本机选片。勾选并确认后才会分享。</p>
     <p id="cutFileStatus" role="status" hidden></p>
     <video id="cutFilePreview" aria-label="本机预览" controls muted playsinline hidden></video>
     <div id="cutFileChoices" role="group" aria-label="选择分享范围"></div>
@@ -400,30 +400,29 @@
       <button id="cutFileCancel" type="button" hidden>取消</button>
     </div>
   </section>
-  <h3 class="cut-watch-title">监听后续录像</h3>
-  <p>自动剪辑时请保持复盘页打开。开启后，本机会自动剪辑并分享目录及子目录里新增或继续写入的录像，跳过历史录像和 highlights 目录。成片保存在录像监听目录下的 ApexLocalCut，原录像不变。房主开启分局后，同一份原录像的片段按首次确认写完的时间归到同一局。</p>
-  <p class="hint">原画剪辑可能从上一关键帧开始，选片前的画面也会分享给队友。队友可见录像完成时间、时长和剪辑进度。</p>
-  <section id="cutHelperGate" class="cut-helper-gate" hidden>
-    <p class="hint">可以直接用浏览器监听。如果 Windows 提示文件被占用，试试桌面助手。</p>
-    <div class="helper-actions">
-      <button type="button" id="cutAllowBrowser" class="primary">用浏览器监听</button>
-      <button type="button" id="cutHelperRetryBtn">连接助手</button>
-      <a id="cutHelperDownload" class="helper-download-link" download target="_blank" rel="noopener noreferrer">下载 Windows 版<i data-icon="external"></i></a>
-    </div>
-    <p id="cutHelperFeedback" class="helper-feedback" role="status" hidden></p>
-  </section>
-  <div id="cutHelperNotice" class="cut-helper-notice">
-    <span id="cutHelperNoticeText"></span>
-    <button type="button" id="cutOpenHelper" class="subtle" aria-haspopup="dialog" aria-controls="localHelperDialog">桌面助手设置</button>
+  <div class="cut-watch-heading">
+    <h3>监听后续录像</h3>
+    <span id="cutStatus" role="status"></span>
+    <strong id="cutTimer" role="timer"></strong>
   </div>
-  <div class="cut-state"><span id="cutStatus" role="status"></span><strong id="cutTimer" role="timer"></strong></div>
-  <div id="cutDrop" hidden>将录像监听目录拖入这里，再点击开启</div>
-  <div class="cut-actions">
+  <p>开启后，目录和子目录里新增或继续写入的录像会自动剪辑并分享给本房间。</p>
+  <p class="hint">队友能看到录制完成时间、时长和剪辑进度，也可能看到选片前的画面。</p>
+  <div class="cut-actions cut-folders">
     <button id="cutResume" class="primary" hidden></button>
     <button id="cutPick">选择目录并开启</button>
+    <div id="cutDrop" hidden>拖入录像目录，再点开启</div>
     <button id="cutDismiss" class="subtle" hidden>暂不恢复</button>
     <button id="cutStop" hidden>停止监听</button>
   </div>
+  <div class="cut-helper-notice">
+    <span id="cutHelperNoticeText"></span>
+    <button type="button" id="cutOpenHelper" class="subtle" aria-haspopup="dialog" aria-controls="localHelperDialog">桌面助手</button>
+  </div>
+  <details class="cut-watch-info">
+    <summary>哪些录像会跳过？成片存在哪？</summary>
+    <p>跳过已录完的旧录像和 highlights 目录。成片存入录像监听目录下的 ApexLocalCut，原录像不变。</p>
+    <p>原画剪辑可能从上一关键帧开始。房主开启分局后，同一份原录像的选片按首次确认录完的时间归到同一局。</p>
+  </details>
   <ul id="cutTasks"></ul>
 </dialog>
 <dialog id="inviteDialog" aria-labelledby="inviteTitle">

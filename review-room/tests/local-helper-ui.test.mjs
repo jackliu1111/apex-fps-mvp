@@ -65,10 +65,8 @@ test('helper UX uses zero-token auto-connect and links auto-cut context cleanly'
   const roomHtml = fs.readFileSync(path.join(root, 'review-room/web/index.html'), 'utf8');
   assert.doesNotMatch(roomHtml, /id="localHelperToken"/);
   assert.doesNotMatch(roomHtml, /id="cutHelperToken"/);
-  assert.match(roomHtml, /id="cutHelperNotice"/);
-  assert.match(roomHtml, /id="cutOpenHelper"/);
-  assert.match(roomHtml, /id="cutHelperGate"/);
-  assert.match(roomHtml, /id="cutHelperRetryBtn"/);
+  assert.match(roomHtml, /id="cutOpenHelper"[^>]*aria-controls="localHelperDialog"/);
+  assert.doesNotMatch(roomHtml, /id="cut(?:AllowBrowser|HelperGate|HelperRetryBtn|HelperDownload)"/);
   assert.match(roomHtml, /id="localHelperToggle"[^>]*hidden/);
   assert.match(roomHtml, /class="helper-download-link"/);
 
@@ -99,7 +97,7 @@ test('the desktop assistant waits for a first click, explains blocked access, an
   t.after(() => hooks.deregister());
   const {mountRoomLocalHelperUI} = await import('../web/room-local-helper-ui.mjs');
   const html = fs.readFileSync(path.join(root, 'review-room/web/index.html'), 'utf8');
-  const ui = Object.fromEntries([...html.matchAll(/id="(localHelper\w+|browserCache\w+|cutHelperDownload)"/g)]
+  const ui = Object.fromEntries([...html.matchAll(/id="(localHelper\w+|browserCache\w+)"/g)]
     .map(([, id]) => [id, {dataset: {}}]));
   ui.localHelperDialog.showModal = () => { ui.localHelperDialog.open = true; };
   ui.localHelperCacheLimit.options = [{value: '8589934592'}];
@@ -125,10 +123,8 @@ test('the desktop assistant waits for a first click, explains blocked access, an
     },
   });
   const view = mountRoomLocalHelperUI({client});
-  for (const link of [ui.localHelperDownload, ui.cutHelperDownload]) {
-    assert.equal(link.href, 'https://github.com/jackliu1111/apex-fps-mvp/releases/download/local-helper-v0.5.0/Apex-Local-Helper-Windows-x64.exe');
-    assert.match(link.title, /v0\.5\.0.*Windows x64/);
-  }
+  assert.equal(ui.localHelperDownload.href, 'https://github.com/jackliu1111/apex-fps-mvp/releases/download/local-helper-v0.5.0/Apex-Local-Helper-Windows-x64.exe');
+  assert.match(ui.localHelperDownload.title, /v0\.5\.0.*Windows x64/);
   await ui.localHelperToggle.onclick();
   assert.deepEqual(requests, []);
   assert.equal(ui.localHelperConnect.textContent, '连接助手');

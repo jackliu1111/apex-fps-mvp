@@ -258,7 +258,4 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
   #localHelperDialog {padding:16px}
   .helper-row,.helper-actions {column-gap:8px}
 }
-.cut-helper-gate,.cut-helper-notice {margin:12px 0;font-size:13px;color:var(--muted)}
-.cut-helper-notice {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px}
-.cut-helper-gate .helper-actions {margin-top:10px}
-#cutDialog .helper-feedback {font-size:13px}
+.cut-helper-notice {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;margin:8px 0;font-size:13px;color:var(--muted)}
