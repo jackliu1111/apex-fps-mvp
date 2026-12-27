@@ -195,8 +195,17 @@ async function main() {
     assert.equal(hostStillConnected, '已连接', 'host tab must stay connected during background workspace upload');
 
     assert.equal(info.width,960); assert.equal(info.height,540); assert.ok(Math.abs(info.duration-5)<0.25);
-    await roomPage.evaluate(()=>document.querySelector("#player").play());
-    await roomPage.waitForFunction(()=>{const v=document.querySelector("#player"); return v.currentTime>0.2 && v.webkitAudioDecodedByteCount>0 && v.webkitDecodedFrameCount>0;});
+    async function checkRoomPlayback() {
+      await roomPage.click('#playToggle[aria-label="播放"]');
+      await roomPage.waitForFunction(() => {
+        const video = document.querySelector('#player');
+        return !video.paused && video.currentTime > 0.2 &&
+          video.webkitAudioDecodedByteCount > 0 && video.webkitDecodedFrameCount > 0;
+      });
+      await roomPage.click('#playToggle[aria-label="暂停"]');
+      await roomPage.waitForSelector('#playToggle[aria-label="播放"]');
+    }
+    await checkRoomPlayback();
     // Change both the interval and container, then use the bound-room batch menu.
     const wave = await sitePage.locator('#prediction-wave').boundingBox();
     await sitePage.mouse.click(wave.x + wave.width * 0.57, wave.y + wave.height / 2);
@@ -221,8 +230,7 @@ async function main() {
     assert.ok(registrations.every(m=>m.name.endsWith('.webm') && m.width===960 && m.height===540 && Math.abs(m.duration-5)<0.25));
     await roomPage.locator('.clip-select').last().click();
     await roomPage.waitForFunction(()=>document.querySelector('.clip-row:last-child.is-active') && document.querySelector('#player').videoWidth===960);
-    await roomPage.evaluate(()=>document.querySelector('#player').play());
-    await roomPage.waitForFunction(()=>{const v=document.querySelector('#player');return v.currentTime>0.15 && v.webkitAudioDecodedByteCount>0 && v.webkitDecodedFrameCount>0;});
+    await checkRoomPlayback();
     console.log('PASS distinct WebM selections', registrations.map(m=>m.duration));
     const announced = new Set(), finished = new Set();
     for (const {clipId, clipIds} of sourceUpdates) {
