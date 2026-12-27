@@ -1,9 +1,9 @@
-import * as ort from '/assets/vendor/ort.wasm.min.mjs';
+import * as ort from '../assets/vendor/ort.wasm.min.mjs';
 import { createSedFrontend } from './efficientsed-frontend.mjs';
 import { loadCachedModel } from './model-cache.mjs';
 import { assetRecoveryHint, getModelSpec, resolveModelAssets } from './model-registry.mjs';
 
-ort.env.wasm.wasmPaths = new URL('/assets/vendor/', self.location).href;
+ort.env.wasm.wasmPaths = new URL('../assets/vendor/', import.meta.url).href;
 ort.env.wasm.numThreads = 1;
 
 const FRONTEND_LOADERS = {

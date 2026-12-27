@@ -90,7 +90,8 @@ func TestDrainWaitsForAPendingCreate(t *testing.T) {
 	}
 }
 
-func TestSlotSwitchKeepsExistingRooms(t *testing.T) {
+func newRolloutTestGateway(t *testing.T) (*rollout.Gateway, *fixture, *fixture) {
+	t.Helper()
 	state := filepath.Join(t.TempDir(), "active")
 	start := func(slot string) *httptest.Server {
 		s := newWorkspaceTestServer(t, "")
@@ -104,6 +105,13 @@ func TestSlotSwitchKeepsExistingRooms(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	edge := httptest.NewServer(g)
+	t.Cleanup(edge.Close)
+	return g, &fixture{url: edge.URL}, &fixture{url: a.URL}
+}
+
+func TestSlotSwitchKeepsExistingRooms(t *testing.T) {
+	g, f, a := newRolloutTestGateway(t)
 	switchTo := func(slot string) {
 		t.Helper()
 		if err := g.Activate(slot); err != nil {
@@ -111,9 +119,6 @@ func TestSlotSwitchKeepsExistingRooms(t *testing.T) {
 		}
 	}
 	switchTo("a")
-	edge := httptest.NewServer(g)
-	t.Cleanup(edge.Close)
-	f := &fixture{url: edge.URL}
 	host := f.create(t, "")
 	if len(host.Room) != 16 || host.Room[0] != 'a' {
 		t.Fatal("old room did not get slot A")
@@ -133,7 +138,7 @@ func TestSlotSwitchKeepsExistingRooms(t *testing.T) {
 		t.Fatal("active or occupied slot reported drained")
 	}
 	for _, route := range []string{"/api/rooms", "/api/rooms/workspace"} {
-		(&fixture{url: a.URL}).post(t, route, "", map[string]string{"name": "Stale"}, 503)
+		a.post(t, route, "", map[string]string{"name": "Stale"}, 503)
 	}
 	later := f.create(t, "")
 	if len(later.Room) != 16 || later.Room[0] != 'b' {
@@ -216,5 +221,46 @@ func TestReleaseConfiguration(t *testing.T) {
 		if resp.StatusCode != http.StatusNotFound {
 			t.Fatal("operator status exposed to regular requests")
 		}
+	}
+}
+
+func TestDeferredPageKeepsItsAssetsAcrossCutover(t *testing.T) {
+	g, f, a := newRolloutTestGateway(t)
+	get := func(path string) []byte {
+		t.Helper()
+		return clipRequest(t, f, "GET", path, "", nil, 200)
+	}
+	openPage := func(slot string) string {
+		t.Helper()
+		if err := g.Activate(slot); err != nil {
+			t.Fatal(err)
+		}
+		var version rollout.Version
+		if err := json.Unmarshal(get("/api/version"), &version); err != nil {
+			t.Fatal(err)
+		}
+		prefix := "/_web/" + slot + "/" + version.Web + "/"
+		page := string(get("/"))
+		if !strings.Contains(page, `src="`+prefix+`room.js"`) || !strings.Contains(page, `href="`+prefix+`room.css"`) {
+			t.Fatalf("page missing release-specific entry assets for %s", prefix)
+		}
+		return prefix
+	}
+	old := openPage("a")
+	current := openPage("b")
+	for _, name := range []string{
+		"room.js", "room.css", "opfs-worker.mjs", "upload-worker.mjs", "manual-cut-engine.mjs",
+		"auto-cut-engine.mjs", "cut/inference-worker.js", "assets/efficientsed/model.json",
+	} {
+		if !bytes.Equal(get(old+name), get(current+name)) {
+			t.Errorf("the same build served different %s", name)
+		}
+	}
+	clipRequest(t, a, "GET", current+"room.js", "", nil, 404)
+	for _, path := range []string{
+		"/_web/a/retired/room.js", "/_web/x/version/room.js", old + "api/version",
+		old + "internal/review-slot", old + "index.html", old + "cut%2Finference-worker.js",
+	} {
+		clipRequest(t, f, "GET", path, "", nil, 404)
 	}
 }

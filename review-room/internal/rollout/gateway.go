@@ -67,6 +67,8 @@ func NewGateway(a, b, state string, trustProxy bool) (*Gateway, error) {
 
 var roomID = regexp.MustCompile(`^[ab][A-Za-z0-9_-]{15}$`)
 
+const WebPath = "/_web/"
+
 func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Path
 	if r.Method == http.MethodConnect || r.URL.IsAbs() || name != path.Clean(name) ||
@@ -75,7 +77,13 @@ func (g *Gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var slot string
-	if tail, ok := strings.CutPrefix(name, "/api/rooms/"); ok && tail != "workspace" {
+	if tail, ok := strings.CutPrefix(name, WebPath); ok {
+		slot, _, _ = strings.Cut(tail, "/")
+		if !ValidSlot(slot) || r.URL.EscapedPath() != name || (r.Method != http.MethodGet && r.Method != http.MethodHead) {
+			http.NotFound(w, r)
+			return
+		}
+	} else if tail, ok := strings.CutPrefix(name, "/api/rooms/"); ok && tail != "workspace" {
 		id, _, _ := strings.Cut(tail, "/")
 		if !roomID.MatchString(id) {
 			http.NotFound(w, r)

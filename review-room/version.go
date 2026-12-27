@@ -33,7 +33,7 @@ var currentBuild = sync.OnceValues(loadBuild)
 
 func loadBuild() (*webBuild, error) {
 	valid := regexp.MustCompile(`^[A-Za-z0-9._+-]{0,80}$`)
-	if !valid.MatchString(webVersion) || !valid.MatchString(releaseVersion) {
+	if !valid.MatchString(webVersion) || webVersion == "." || webVersion == ".." || !valid.MatchString(releaseVersion) {
 		return nil, fmt.Errorf("invalid web or service version")
 	}
 	files, err := fs.Sub(assets, "web")
@@ -67,8 +67,6 @@ func loadBuild() (*webBuild, error) {
 		return nil, err
 	}
 	b.entry = bytes.Replace(entry, []byte("__REVIEW_WEB_BUILD__"), []byte(b.web), 1)
-	stamped := sha256.Sum256(b.entry)
-	b.tags["/"] = fmt.Sprintf(`"%x"`, stamped[:16])
 	return b, nil
 }
 
@@ -126,17 +124,29 @@ func (s *server) serveBuild(mux *http.ServeMux) {
 			reply(w, http.StatusOK, status)
 		})
 	}
+	prefix, importMap := "", ""
+	if s.slot != "" {
+		prefix = rollout.WebPath + s.slot + "/" + b.web
+		importMap = fmt.Sprintf(`<script type="importmap">{"imports":{"/cut/":"%s/cut/","/assets/":"%s/assets/"}}</script>`, prefix, prefix)
+	}
+	entry := bytes.ReplaceAll(b.entry, []byte("__REVIEW_ASSETS__"), []byte(prefix))
+	entry = bytes.Replace(entry, []byte("<!--REVIEW_IMPORTMAP-->"), []byte(importMap), 1)
+	stamped := sha256.Sum256(entry)
+	entryTag := fmt.Sprintf(`"%x"`, stamped[:16])
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		w.Header().Set("ETag", entryTag)
+		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(entry))
+	})
 	static := http.FileServerFS(b.webFS)
 	cut := http.FileServerFS(site.CutAssets)
 	cutFiles := http.StripPrefix("/cut", cut)
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
+	files := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
 		if tag := b.tags[path.Clean(r.URL.Path)]; tag != "" && r.URL.Path != "/index.html" {
 			w.Header().Set("ETag", tag)
 		}
 		switch {
-		case r.URL.Path == "/":
-			http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(b.entry))
 		case strings.HasPrefix(r.URL.Path, "/cut/"):
 			cutFiles.ServeHTTP(w, r)
 		case strings.HasPrefix(r.URL.Path, "/assets/"):
@@ -145,4 +155,14 @@ func (s *server) serveBuild(mux *http.ServeMux) {
 			static.ServeHTTP(w, r)
 		}
 	})
+	mux.Handle("GET /", files)
+	if prefix != "" {
+		mux.Handle("GET "+rollout.WebPath, http.StripPrefix(prefix, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if b.tags[r.URL.Path] == "" || r.URL.Path == "/index.html" {
+				http.NotFound(w, r)
+				return
+			}
+			files.ServeHTTP(w, r)
+		})))
+	}
 }
