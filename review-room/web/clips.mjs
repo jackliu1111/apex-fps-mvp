@@ -302,7 +302,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     const peer = state.members.find(m => m.id === (clip.sender || clip.uploader));
     const recent = sample && performance.now() - sample.at < 3000;
     const pausedAuto = rateControl.state.pauseAutoDownload && !manualPullIds.has(id);
-    const missing = connected && !check && !checkingHandles.has(id) && !loadingExample &&
+    const pairing = !worker && localHelper?.getState?.().status === "connecting";
+    const missing = connected && !pairing && !check && !checkingHandles.has(id) && !loadingExample &&
       (clip.cloudPurged || (clip.interrupted && !recent && !complete));
     const stage = !connected ? "等待重连" : loadingExample && id === session.exampleClip ? "正在载入示例片段" :
       check?.failed ? "本机副本校验或解码失败，请重试" :
@@ -310,6 +311,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       missing ? (clip.cloudPurged ? "中转缓存已清理，请找回这段录像" : "传输中断，请找回这段录像") :
       pausedAuto ? "已暂停自动下载（游戏中免打扰）" :
       blocked ? "本地空间不足，请清理后重试" : complete ? "正在完成缓存" :
+      pairing ? "正在连接桌面助手" :
       route === "connecting" ? "正在尝试 P2P 直连" :
       route === "direct" ? "正在通过 P2P 直连接收" :
       (id === state.downloadFocus || state.parallelDownloads?.includes(id)) ? "正在通过服务器中转接收" : "等待传输";
@@ -331,14 +333,15 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       return;
     }
     byId("receiveMeter").value = received / size;
-    updateFlow(connected && !blocked && !pausedAuto && !check?.failed ? id : "", received, cached, size);
+    const canReceive = connected && !pairing && !blocked && !pausedAuto && !check?.failed;
+    updateFlow(canReceive ? id : "", received, cached, size);
     byId("receivePercent").textContent = percent(received, size);
     byId("receiveBytes").textContent = "已接收 " + formatBytes(received) + " / " + formatBytes(size);
     const cacheLabel = !workerBackendKey ? "已缓存" :
       workerBackendKey === "opfs" ? "浏览器缓存" : "助手缓存";
     byId("receiveCache").textContent = cacheLabel + " · " + formatBytes(cached);
-    byId("receiveETA").textContent = blocked || pausedAuto || complete || !connected ? "" :
-      "剩余 " + (recent && stable ? rateLabel(sample.rate, size - received).split(" · ")[1] : "正在计算");
+    byId("receiveETA").textContent = canReceive && !complete && recent && stable
+      ? "还需" + rateLabel(sample.rate, size - received).split(" · ")[1] : "";
     clearTimeout(etaTimer);
     if (recent && stable && connected && !complete) {
       etaTimer = setTimeout(() => {

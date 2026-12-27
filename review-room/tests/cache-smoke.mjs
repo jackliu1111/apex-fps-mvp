@@ -34,10 +34,14 @@ try {
   };
   const files = async () => (await readdir(join(dir, "ApexRoomCache"))).filter(path => /\.(media|meta\.json)$/.test(path));
   browser = await chromium.launch({channel: process.env.REVIEW_BROWSER_CHANNEL || "chrome"});
-  async function enter(name, invite, disk = false) {
+  async function enter(name, invite, disk = false, pairing) {
     const context = await browser.newContext();
-    await context.route("**/local-api/**", route =>
-      new URL(route.request().url()).origin === origin ? route.continue() : route.abort());
+    await context.route("**/local-api/**", async route => {
+      const api = new URL(route.request().url());
+      if (api.origin !== origin) return route.abort();
+      if (pairing && api.pathname === "/local-api/pair/auto") await pairing.promise;
+      return route.continue();
+    });
     if (disk) await context.addInitScript(({key, origin}) => {
       if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({origin, everConnected: true}));
     }, {key: DEFAULT_STORAGE_KEY, origin});
@@ -49,7 +53,7 @@ try {
     if (invite) await page.fill("#pass", invite.pass);
     await page.click("#submit");
     await page.waitForSelector("#room");
-    if (disk) await page.waitForSelector('#localHelperToggle[data-helper-state="connected"]');
+    if (disk && !pairing) await page.waitForSelector('#localHelperToggle[data-helper-state="connected"]');
     return page;
   }
   async function manager(context) {
@@ -87,8 +91,18 @@ try {
   assert.equal(await receiver.textContent("#receiveCache"), "助手缓存 · " + size);
   assert.equal(await guest.textContent("#receiveCache"), "浏览器缓存 · " + size);
   console.log("PASS visible browser and assistant cache labels while paused, final byte counts after resume");
-  const other = await enter("磁盘乙", invite, true);
+  const pairing = Promise.withResolvers();
+  const other = await enter("磁盘乙", invite, true, pairing);
+  try {
+    await other.waitForSelector("#mediaStatus");
+    assert.equal(await other.textContent("#receiveStage"), "正在连接桌面助手");
+    assert.equal(await other.textContent("#receiveETA"), "");
+  } finally {
+    pairing.resolve();
+  }
+  await other.waitForSelector('#localHelperToggle[data-helper-state="connected"]');
   await other.waitForSelector(".clip-info.is-ready");
+  console.log("PASS pending pairing shows the actual wait before trying the assistant cache");
   await other.click("#leave");
   await other.waitForSelector("#entry");
   assert.equal((await files()).length, 2);

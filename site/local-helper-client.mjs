@@ -151,6 +151,7 @@ export function createLocalHelperClient({
   locationObj = globalThis.location,
   historyObj = globalThis.history,
   timeoutMs = 3500,
+  rememberedPairTimeoutMs = timeoutMs,
 } = {}) {
   const listeners = new Set();
   const legacyStorage = storage === getDefaultStorage() ? getLegacySessionStorage(storage) : null;
@@ -336,6 +337,15 @@ export function createLocalHelperClient({
    * and perform origin-bound CORS-preflighted pairing with zero manual token entry.
    */
   async function autoConnect({ candidates } = {}) {
+    if (!candidates?.length && state.status === 'connecting') {
+      return new Promise(resolve => {
+        const unsubscribe = subscribe(next => {
+          if (next.status === 'connecting') return;
+          unsubscribe();
+          resolve(next);
+        });
+      });
+    }
     if (typeof fetchImpl !== 'function') {
       setState({
         status: 'error',
@@ -367,7 +377,7 @@ export function createLocalHelperClient({
     let lastErrDetail = '';
 
     for (const origin of origins) {
-      const perAttemptTimeout = origin === pairedOrigin ? timeoutMs : Math.min(timeoutMs, 1500);
+      const perAttemptTimeout = origin === pairedOrigin ? rememberedPairTimeoutMs : Math.min(timeoutMs, 1500);
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       const timer = controller ? setTimeout(() => controller.abort(), perAttemptTimeout) : null;
       try {
