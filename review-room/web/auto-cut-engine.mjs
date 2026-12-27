@@ -30,7 +30,7 @@ export function sanitizeCutFailureReason(error) {
 export async function startEngine({root, signal, status, job, share, stop, report}) {
   const check = () => signal.throwIfAborted();
   check();
-  const output = await openOutput(root);
+  const output = await openOutput(root, {signal});
   check();
   let current, tail = Promise.resolve();
   const analysis = createBrowserAnalysis({MB, onChange(record) {
@@ -95,7 +95,14 @@ export async function startEngine({root, signal, status, job, share, stop, repor
       manifest.clips.push({name: result.name, index: index + 1, ...metadata.autoCut, exportMode, fallbackReason,
         bytes, measuredDurationMs: measuredDuration == null ? null : Math.round(measuredDuration * 1000),
         saved: result.saved, verificationError: problem});
-      await saveManifest(directoryHandle, manifest);
+      try {
+        await saveManifest(directoryHandle, manifest, {signal});
+      } catch (error) {
+        check();
+        failed++;
+        lastFailReason = "剪辑记录写入失败";
+        return job(result.name)((result.saved ? "成片已保存 · " : "") + lastFailReason + " · 未投递 · " + sanitizeCutFailureReason(error));
+      }
       check();
       if (problem) {
         failed++;

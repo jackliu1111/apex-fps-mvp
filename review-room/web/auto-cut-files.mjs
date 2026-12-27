@@ -2,16 +2,18 @@ const pad = n => String(n).padStart(2, "0");
 const output = "ApexLocalCut";
 const marker = ".apex-local-cut-v1";
 const create = {create: true};
+const lockRetryDelays = [150, 400, 900, 1800, 3000];
 
 function clock(seconds) {
   return [seconds / 3600, seconds / 60 % 60, seconds % 60].map(n => pad(Math.floor(n))).join("-");
 }
 
 export function stem(name) {
-  let text = name.replace(/\.[^.]+$/, "").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
-  const encoder = new TextEncoder();
-  while (encoder.encode(text).length > 150) text = text.slice(0, -1);
-  return text.replace(/[. ]+$/, "") || "Recording";
+  const text = name.replace(/\.[^.]+$/, "").replace(/[<>:"/\\|?*\x00-\x1f\x7f]/g, "_")
+    .replace(/^\.+/, "_").replace(/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³]) *(?=\.|$)/i, "_$&");
+  // The stem appears twice in Windows paths. Leave room for the date, version and time codes.
+  const {read} = new TextEncoder().encodeInto(text, new Uint8Array(80));
+  return text.slice(0, read).replace(/[. ]+$/, "") || "Recording";
 }
 
 export function clipName(name, index, clip) {
@@ -54,16 +56,65 @@ async function lookup(action) {
   catch (error) { if (error.name !== "NotFoundError") throw error; }
 }
 
-export async function openOutput(root) {
-  if (/^(_recording|_recording_obs|apexlocalcut|highlights)$/i.test(root.name)) throw Error("请选原始录像目录，不能监听成片目录");
-  const existing = await lookup(() => root.getDirectoryHandle(output));
-  if (existing) {
-    if (!await lookup(() => existing.getFileHandle(marker))) throw Error("已有同名 ApexLocalCut 目录，未写入。请更换录像目录。");
-    return existing;
+function isLocked(error) {
+  return error.code === "file_locked" || error.name === "NoModificationAllowedError" || error.name === "InvalidModificationError";
+}
+
+function waitForRetry(ms, signal) {
+  return new Promise((resolve, reject) => {
+    const cancel = () => { clearTimeout(timer); reject(signal.reason); };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", cancel);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", cancel, {once: true});
+  });
+}
+
+async function writeText(getHandle, text, {signal, delays, probe = false}) {
+  for (let attempt = 0; ; attempt++) {
+    signal?.throwIfAborted();
+    let writer;
+    try {
+      const handle = await getHandle();
+      signal?.throwIfAborted();
+      writer = await handle.createWritable();
+      signal?.throwIfAborted();
+      await writer.write(text);
+      signal?.throwIfAborted();
+      if (probe) await writer.abort();
+      else await writer.close();
+      return;
+    } catch (error) {
+      await writer?.abort().catch(() => {});
+      signal?.throwIfAborted();
+      if (!isLocked(error) || attempt >= delays.length) throw error;
+      await waitForRetry(delays[attempt], signal);
+    }
   }
-  const dir = await root.getDirectoryHandle(output, create);
-  await dir.getFileHandle(marker, create);
-  return dir;
+}
+
+export async function openOutput(root, {signal, delays = lockRetryDelays.slice(0, 2)} = {}) {
+  if (/^(_recording|_recording_obs|apexlocalcut|highlights)$/i.test(root.name)) throw Error("请选原始录像目录，不能监听成片目录");
+  signal?.throwIfAborted();
+  try {
+    const existing = await lookup(() => root.getDirectoryHandle(output));
+    signal?.throwIfAborted();
+    const dir = existing ?? await root.getDirectoryHandle(output, create);
+    // Finish marking a newly created folder even if the watch stopped during creation.
+    const handle = existing ? await lookup(() => dir.getFileHandle(marker)) : await dir.getFileHandle(marker, create);
+    if (!handle) throw Error("已有同名 ApexLocalCut 目录，未写入。请更换录像目录。");
+    // The helper's marker is virtual. Abort a real staged write in both paths, leaving the marker untouched.
+    const probeHandle = () => handle.__isLocalHelper ? dir.getFileHandle("write-check.tmp", create) : handle;
+    await writeText(probeHandle, "1", {probe: true, signal, delays});
+    return dir;
+  } catch (error) {
+    signal?.throwIfAborted();
+    if (isLocked(error) || error.name === "NotAllowedError" || error.code === "dir_not_writable") {
+      throw new Error("无法写入 ApexLocalCut 目录。请检查读写权限、文件占用或更换录像目录。", {cause: error});
+    }
+    throw error;
+  }
 }
 
 export async function newRecordingDirectory(root, name, time) {
@@ -77,14 +128,7 @@ export async function newRecordingDirectory(root, name, time) {
   throw Error("同名目录过多，无法保存");
 }
 
-export async function saveManifest(dir, data) {
-  const handle = await dir.getFileHandle("manifest.json", create);
-  const writer = await handle.createWritable();
-  try {
-    await writer.write(JSON.stringify(data, null, 2));
-    await writer.close();
-  } catch (error) {
-    await writer.abort().catch(() => {});
-    throw error;
-  }
+// On Windows the helper already retries atomic replacement for about 2.3 s per commit.
+export async function saveManifest(dir, data, {signal, delays = dir.__isLocalHelper ? [400] : lockRetryDelays} = {}) {
+  await writeText(() => dir.getFileHandle("manifest.json", create), JSON.stringify(data, null, 2), {signal, delays});
 }

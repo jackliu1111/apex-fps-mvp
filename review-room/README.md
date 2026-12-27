@@ -193,3 +193,5 @@ REVIEW_ARRANGE_DIRECT=1 node review-room/tests/arrangement-smoke.mjs http://127.
 自动剪辑和手动上传共用时间栏。房间显示每位成员的剪辑进度与片段的原片相对范围。同一份原片的成片沿用首段登记时的时间栏。详见[产品方案](../docs/review/room-auto-cut.md)。
 
 构建需保留同一仓库的 ../site 目录，Go 通过本地模块嵌入剪辑核心、模型与依赖，运行仍只需一个二进制。反向代理应同时转发 /cut/ 和 /assets/。模型按需加载。双浏览器验证使用 `node tests/auto-cut-smoke.mjs http://127.0.0.1:8080/`，以浏览器私有文件系统代替原生目录选择器。
+
+在本地服务运行时，可从 `review-room/` 执行 `node tests/auto-cut-helper-smoke.mjs http://127.0.0.1:8080/`。测试使用 Chrome、Playwright 和 Go，在临时目录启动独立助手，检查写入预检、保存与登记、剪辑记录冲突时的成片保留。普通用户在 macOS 或 Linux 上还会验证只读目录和恢复权限后重新开启监听。
