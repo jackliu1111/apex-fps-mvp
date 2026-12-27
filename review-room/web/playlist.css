@@ -225,11 +225,24 @@
 #cutDialog #cutFileStatus { font-size:13px; }
 #cutFileStatus[data-tone=error] { color:var(--error); }
 #cutFileStatus[data-tone=success] { color:var(--green); }
-#cutFilePreview { width:100%; max-height:24vh; border-radius:8px; background:black; margin-top:10px; }
+#cutFilePreview { display:block; width:100%; max-height:24vh; border-radius:8px; background:black; margin-top:10px; }
+#cutFileEditor { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:7px; }
+#cutFileEditor button,#cutFileChoices button { padding-inline:8px; }
+#cutFileFocus { flex:1 0 100%; font-size:13px; font-variant-numeric:tabular-nums; }
 #cutFileChoices { max-height:24vh; overflow:auto; font-variant-numeric:tabular-nums; }
 #cutFileChoices>div { display:flex; align-items:center; gap:8px; margin-top:8px; padding:5px 8px; background:var(--panel); border-radius:8px; }
+#cutFileChoices>div[aria-current] { box-shadow:inset 0 0 0 1px var(--accent); }
 #cutFileChoices label { display:flex; flex:1; align-items:center; gap:8px; margin:0; font-size:13px; cursor:pointer; }
 #cutFileChoices input { margin:0; width:16px; height:16px; flex:none; accent-color:var(--accent); }
+#cutFileChoices span { text-wrap:balance; }
+#cutDialog :is(#cutFileSummary,#cutFileOverlap) { font-size:13px; margin-top:6px; font-variant-numeric:tabular-nums; }
+#cutFileOverlap { color:var(--warning); }
+@media(max-width:480px) {
+  #cutFileEditor { gap:4px; }
+  #cutFileEditor button,#cutFileChoices button { padding-inline:5px; font-size:12px; }
+  #cutFileChoices>div { gap:4px; padding-inline:6px; }
+  #cutFileChoices label { gap:5px; font-size:12px; }
+}
 .cut-watch-heading { margin:20px 0 6px; display:flex; align-items:baseline; gap:4px 12px; flex-wrap:wrap; font-size:13px; }
 .cut-watch-heading h3 { margin:0; font-size:15px; }
 #cutStatus { color:var(--muted); }

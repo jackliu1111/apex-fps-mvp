@@ -15,6 +15,9 @@ function clock(seconds) {
   return pad(Math.floor(cs / 6000)) + ":" + pad(Math.floor(cs / 100) % 60) + "." + pad(cs % 100);
 }
 
+const interval = clip => clock(clip.start) + " – " + clock(clip.end);
+const rangeLabel = clip => interval(clip) + " · " + (clip.end - clip.start).toFixed(2) + " 秒";
+
 function failure(error) {
   if (error.name === "QuotaExceededError") return "浏览器暂存空间不足，请腾出空间后重试。";
   if (error.name === "NotAllowedError") return "无法读取录像或写入临时文件，请重新选择";
@@ -26,6 +29,9 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
   const input = byId("cutFileInput"), pick = byId("cutFilePick"), whole = byId("cutShareWhole");
   const name = byId("cutFileName"), intro = byId("cutFileIntro"), status = byId("cutFileStatus");
   const choices = byId("cutFileChoices"), preview = byId("cutFilePreview");
+  const editor = byId("cutFileEditor"), focus = byId("cutFileFocus");
+  const earlier = byId("cutFileEarlier"), later = byId("cutFileLater"), restore = byId("cutFileRestore");
+  const summary = byId("cutFileSummary"), overlap = byId("cutFileOverlap");
   const confirm = byId("cutFileConfirm"), cancel = byId("cutFileCancel");
   const stage = createCutStaging(session);
   let job;
@@ -51,6 +57,7 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
     cancel.disabled = job?.phase === "registering" || job?.phase === "canceling";
     cancel.textContent = cancelRetry ? "仅删除临时文件" : retry ? "撤回分享" : "取消";
     choices.hidden = !selecting;
+    if (!selecting) summary.hidden = overlap.hidden = true;
     confirm.hidden = !selecting && !retry && !cancelRetry;
     if (retry) confirm.textContent = "重试分享";
     if (cancelRetry) confirm.textContent = "重试撤回";
@@ -58,7 +65,12 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
   }
 
   function closePreview() {
+    editor.hidden = true;
+    earlier.onclick = later.onclick = restore.onclick = null;
+    choices.querySelector("[aria-current]")?.removeAttribute("aria-current");
+    preview.ontimeupdate = null;
     if (preview.src) {
+      preview.pause();
       URL.revokeObjectURL(preview.src);
       preview.removeAttribute("src");
       preview.load();
@@ -81,7 +93,10 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
     preview.hidden = false;
     preview.currentTime = clip.start;
     preview.ontimeupdate = () => {
-      if (preview.currentTime >= clip.end) preview.pause();
+      if (!preview.paused && preview.currentTime >= clip.end) {
+        preview.pause();
+        preview.currentTime = clip.end;
+      }
     };
     preview.play().catch(error => {
       if (error.name !== "AbortError" && !preview.hidden) message("浏览器无法预览原录像，可按下方范围选片。");
@@ -89,13 +104,56 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
   }
 
   function selected() {
-    return Array.from(choices.querySelectorAll("input:checked"), cb => Number(cb.value));
+    return Array.from(choices.querySelectorAll("input:checked"), cb => {
+      const index = Number(cb.value);
+      return {index, clip: job.ranges[index]};
+    });
   }
 
   function updateConfirm() {
-    const count = selected().length;
+    const batch = selected(), count = batch.length;
     confirm.disabled = !count;
     confirm.textContent = count ? "确认分享 " + count + " 段至本房间" : "请先勾选片段";
+    summary.hidden = !count;
+    const total = batch.reduce((seconds, {clip}) => seconds + (clip.end - clip.start), 0);
+    summary.textContent = count === 1 ? "将分享 " + interval(batch[0].clip) : "已勾选 " + count + " 段，共 " + total.toFixed(2) + " 秒";
+    if (batch.some(({clip}) => clip.start === 0 && clip.end === job.record.duration)) summary.textContent += " · 包含整份原录像";
+    const next = job.ranges.findIndex((clip, i, ranges) => i > 0 && clip.start < ranges[i-1].end);
+    overlap.hidden = next < 0;
+    if (next >= 0) overlap.textContent = "第 " + next + "、" + (next + 1) + " 段有重叠，同时分享会有重复画面。";
+  }
+
+  function edit(index, action) {
+    const row = choices.children[index];
+    if (job?.phase !== "selecting" || row.querySelector("input").disabled) return;
+    const {ranges, record} = job;
+    const previous = ranges[index], original = record.candidates[index];
+    let part = "预览选片", clip = previous, playback = clip;
+    if (action === "earlier") {
+      clip = {...previous, start: Math.max(0, previous.start - 5)};
+      playback = {start: clip.start, end: previous.start};
+      part = "新增开头";
+    } else if (action === "later") {
+      clip = {...previous, end: Math.min(record.duration, previous.end + 5)};
+      playback = {start: previous.end, end: clip.end};
+      part = "新增结尾";
+    } else if (action === "restore") {
+      playback = clip = original;
+    }
+    ranges[index] = clip;
+    row.querySelector("span").textContent = rangeLabel(clip);
+    choices.querySelector("[aria-current]")?.removeAttribute("aria-current");
+    row.setAttribute("aria-current", "true");
+    editor.hidden = false;
+    focus.textContent = "第 " + (index + 1) + " 段 · " + part + " " + interval(playback);
+    earlier.disabled = clip.start === 0;
+    later.disabled = clip.end === record.duration;
+    restore.disabled = clip === original;
+    earlier.onclick = () => edit(index, "earlier");
+    later.onclick = () => edit(index, "later");
+    restore.onclick = () => edit(index, "restore");
+    updateConfirm();
+    play(playback);
   }
 
   function choose(record) {
@@ -105,15 +163,17 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
       cb.type = "checkbox";
       cb.value = String(index);
       cb.onchange = updateConfirm;
-      label.append(cb, clock(clip.start) + " – " + clock(clip.end) + " · " + (clip.end - clip.start).toFixed(2) + " 秒");
+      const details = document.createElement("span");
+      details.textContent = rangeLabel(clip);
+      label.append(cb, details);
       view.type = "button";
-      view.textContent = "预览";
-      view.onclick = () => play(clip);
+      view.textContent = "预览与调整";
+      view.onclick = () => edit(index);
       row.append(label, view);
       choices.append(row);
     }
-    setJob({...job, phase: "selecting", record});
-    message("仅在本机预览。确认后按勾选范围精确裁切并分享给队友，不另存成片。");
+    setJob({...job, phase: "selecting", record, ranges: record.candidates.slice()});
+    message("本机预览。确认后只分享勾选范围，不另存成片。");
     updateConfirm();
   }
 
@@ -137,29 +197,29 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
   }
 
   function resumeSelection(completed) {
-    for (const box of choices.querySelectorAll("input:checked")) {
-      if (!completed.includes(Number(box.value))) continue;
+    for (const {index} of completed) {
+      const row = choices.children[index], box = row.querySelector("input");
       box.checked = false;
-      box.disabled = true;
+      box.disabled = row.querySelector("button").disabled = true;
       box.labels[0].append(" · 已加入");
     }
-    const {file, record, controller} = job;
-    setJob({phase: "selecting", file, record, controller, shared: job.shared || completed.length > 0});
+    const {file, record, ranges, controller} = job;
+    setJob({phase: "selecting", file, record, ranges, controller, shared: job.shared || completed.length > 0});
     updateConfirm();
   }
 
   async function submit() {
     if (job?.phase !== "selecting" && job?.phase !== "retry") return;
-    const indices = job.indices || selected();
-    if (!indices.length) return;
+    const batch = job.batch || selected();
+    if (!batch.length) return;
     const {record, controller} = job, {signal} = controller;
     let pending = job.pending;
     let bytes = job.bytes || 0;
     closePreview();
     try {
-      for (let i = job.added || 0; i < indices.length; i++) {
+      for (let i = job.added || 0; i < batch.length; i++) {
         signal.throwIfAborted();
-        const position = (i + 1) + "/" + indices.length;
+        const position = (i + 1) + "/" + batch.length;
         if (!pending) {
           setJob({...job, phase: "cutting", added: i});
           const progress = value => {
@@ -168,7 +228,7 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
           progress(0);
           const {trimSelection} = await import("./manual-cut-engine.mjs");
           const directory = await stage.directory();
-          const artifact = await trimSelection(record, indices[i], directory, signal, progress);
+          const artifact = await trimSelection(record, batch[i], directory, signal, progress);
           pending = {directory, artifact, operationId: crypto.randomUUID()};
         }
         try {
@@ -182,19 +242,19 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
         } catch (error) {
           const registrationRejected = [400, 401, 403, 404, 413, 507].includes(error.status);
           if (!signal.aborted && !registrationRejected) {
-            setJob({...job, phase: "retry", indices, pending, bytes});
+            setJob({...job, phase: "retry", batch, pending, bytes});
             return message("尚未确认分享结果 " + position + "。重试会沿用这段选片。撤回将停止后续分享。", "error");
           }
           await discard(pending);
           throw error;
         }
       }
-      if (!signal.aborted) reset(indices.length + " 段已加入复盘清单（" + formatBytes(bytes) + "）。传完再关页面。", "success");
+      if (!signal.aborted) reset(batch.length + " 段已加入复盘清单（" + formatBytes(bytes) + "）。传完再关页面。", "success");
     } catch (error) {
       if (signal.aborted) return;
       const added = job.added ? job.added + " 段已加入复盘清单。" : "";
       if (job.phase === "cutting" && error.name === "QuotaExceededError") {
-        resumeSelection(indices.slice(0, job.added));
+        resumeSelection(batch.slice(0, job.added));
         return message(added + "浏览器暂存空间不足。已保留勾选，腾出空间后再点「确认分享」。", "error");
       }
       reset(added + "分享失败，未发送原录像。" + failure(error), "error");

@@ -392,7 +392,15 @@
     <p id="cutFileIntro">拖入一份原录像，在本机选片。勾选并确认后才会分享。</p>
     <p id="cutFileStatus" role="status" hidden></p>
     <video id="cutFilePreview" aria-label="本机预览" controls muted playsinline hidden></video>
+    <div id="cutFileEditor" role="group" aria-labelledby="cutFileFocus" hidden>
+      <span id="cutFileFocus" role="status"></span>
+      <button type="button" id="cutFileEarlier">开头提前 5 秒</button>
+      <button type="button" id="cutFileLater">结尾延后 5 秒</button>
+      <button type="button" id="cutFileRestore" class="subtle">恢复原范围</button>
+    </div>
     <div id="cutFileChoices" role="group" aria-label="选择分享范围"></div>
+    <p id="cutFileSummary" role="status" hidden></p>
+    <p id="cutFileOverlap" role="status" hidden></p>
     <div class="cut-actions">
       <button id="cutFilePick" class="primary" type="button"><i data-icon="strip"></i>剪辑已有录像</button>
       <button id="cutShareWhole" type="button">直接分享整段成片</button>

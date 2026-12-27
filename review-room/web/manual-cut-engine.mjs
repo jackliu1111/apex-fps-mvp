@@ -28,8 +28,7 @@ export async function analyzeRecording(file, signal, progress) {
 
 const convert = createBrowserConverter({MB, outputName: ({index, clip, format}) => clipName("选片", index, clip, format)});
 
-export async function trimSelection(record, index, directoryHandle, signal, onProgress) {
-  const clip = record.candidates[index];
+export async function trimSelection(record, {index, clip}, directoryHandle, signal, onProgress) {
   const encode = format => convert({
     batch: {audio: {trackIndex: record.outputAudioTrackIndex}, output: {format}},
     source: {file: record.file, origin: record.origin, directoryHandle},
