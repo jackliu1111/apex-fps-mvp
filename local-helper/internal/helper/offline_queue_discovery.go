@@ -46,6 +46,27 @@ func offlineID(e FileEntry) string {
 	return hex.EncodeToString(digest[:16])
 }
 
+// Keep the path key for cheap snapshot filtering, and a file-version key
+// so renaming a recording or moving it into a subfolder is not a new match.
+func offlineVersion(source string, size, modified int64) string {
+	return fmt.Sprintf("file:%s:%d:%d", source, size, modified)
+}
+
+func markExistingRecording(seen map[string]bool, root string, e FileEntry) {
+	seen[offlineID(e)] = true
+	if !offlineCandidate(e) {
+		return
+	}
+	f, err := os.OpenInRoot(root, filepath.FromSlash(e.RelPath))
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	if id := offlineFileID(f); id != "" {
+		seen[offlineVersion(id, e.Size, e.ModTimeMs)] = true
+	}
+}
+
 func offlineCandidate(e FileEntry) bool {
 	rel, err := ValidateRelPath(e.RelPath)
 	if err != nil || rel != e.RelPath || path.Base(rel) != e.Name || !isCandidateWatchVideo(e.Name) {
@@ -198,6 +219,11 @@ func (q *offlineQueue) discover(ctx context.Context, snap WatchSnapshot, pending
 	}
 	for _, job := range ready {
 		q.state.Seen[job.ID] = true
+		version := offlineVersion(job.SourceID, job.Size, job.ModTimeMs)
+		if q.state.Seen[version] {
+			continue
+		}
+		q.state.Seen[version] = true
 		q.state.Jobs = append(q.state.Jobs, job)
 	}
 	if q.saveLocked() == nil {

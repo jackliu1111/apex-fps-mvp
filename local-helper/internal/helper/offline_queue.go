@@ -128,7 +128,7 @@ func (q *offlineQueue) Start(origin string) error {
 		next.Seen = prev.Seen
 	}
 	for _, e := range scanWatchDirEntries(root) {
-		next.Seen[offlineID(e)] = true
+		markExistingRecording(next.Seen, root, e)
 	}
 	q.state = next
 	q.problem = ""
