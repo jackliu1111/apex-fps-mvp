@@ -102,6 +102,8 @@ function resetRoomUI() {
   byId("members").replaceChildren();
   byId("avatars").replaceChildren();
   clearTimeout(presenceTimer);
+  for (const timer of pendingDepartures.values()) clearTimeout(timer);
+  pendingDepartures.clear();
   byId("presenceEvent").textContent = "";
   byId("team").replaceChildren(inviteSeat);
   byId("entryForm").inert = false;
@@ -186,6 +188,25 @@ function enterRoom() {
 
 let lastRoster, presenceTimer;
 const memberRows = new Map();
+const pendingDepartures = new Map();
+const departureNoticeDelay = 4000; // Match the host handoff window. Seats update immediately.
+
+function announcePresence(member, action) {
+  const event = byId("presenceEvent");
+  clearTimeout(presenceTimer);
+  const name = document.createElement("bdi");
+  name.textContent = member;
+  event.replaceChildren(name, " " + action);
+  event.getAnimations().forEach(animation => animation.cancel());
+  if (motionEnabled()) event.animate([
+    {opacity:0, transform:"translateY(5px)"},
+    {opacity:1, transform:"none", offset:.1},
+    {opacity:1, offset:.9},
+    {opacity:0},
+  ], 2600);
+  presenceTimer = setTimeout(() => { event.textContent = ""; }, 2600);
+}
+
 function setQueue(open) {
   byId("queue").hidden = !open;
   byId("queueToggle").setAttribute("aria-expanded", String(open));
@@ -242,8 +263,15 @@ function renderMembers({members, host}) {
   let message;
   for (const [id, item] of memberRows) {
     if (members.some(m => m.id === id)) continue;
-    if (item.joined) message = [item.name, "离开了房间"];
     memberRows.delete(id);
+    if (!item.joined) continue;
+    const {name} = item;
+    pendingDepartures.set(id, setTimeout(() => {
+      pendingDepartures.delete(id);
+      if (![...memberRows.values()].some(row => row.name === name && row.online)) {
+        announcePresence(name, "离开了房间");
+      }
+    }, departureNoticeDelay));
   }
   for (const member of members) {
     let row = memberRows.get(member.id);
@@ -277,7 +305,12 @@ function renderMembers({members, host}) {
     }
     if (member.online) {
       avatars.push(row.avatar);
-      if (existing && !row.online) message = [member.name, row.joined ? "已重新连接" : "加入了房间"];
+      if (pendingDepartures.has(member.id)) {
+        clearTimeout(pendingDepartures.get(member.id));
+        pendingDepartures.delete(member.id);
+      } else if (existing && !row.online) {
+        message = [member.name, row.joined ? "已重新连接" : "加入了房间"];
+      }
       row.joined = true;
     } else if (row.online) message = [member.name, "正在重连"];
     row.online = member.online;
@@ -296,21 +329,7 @@ function renderMembers({members, host}) {
   reconcile(byId("avatars"), avatars);
   if (seats.length < 6) seats.push(inviteSeat);
   reconcile(byId("team"), seats);
-  if (message) {
-    const event = byId("presenceEvent");
-    clearTimeout(presenceTimer);
-    const name = document.createElement("bdi");
-    name.textContent = message[0];
-    event.replaceChildren(name, " " + message[1]);
-    event.getAnimations().forEach(animation => animation.cancel());
-    if (motionEnabled()) event.animate([
-      {opacity:0, transform:"translateY(5px)"},
-      {opacity:1, transform:"none", offset:.1},
-      {opacity:1, offset:.9},
-      {opacity:0},
-    ], 2600);
-    presenceTimer = setTimeout(() => { event.textContent = ""; }, 2600);
-  }
+  if (message) announcePresence(...message);
   byId("count").textContent = avatars.length + " / 6";
   byId("roster").title = avatars.length + " 人在线，共占用 " + members.length + " 个席位";
 }
