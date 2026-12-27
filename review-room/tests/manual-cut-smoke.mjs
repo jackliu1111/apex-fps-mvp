@@ -15,6 +15,12 @@ const browser = await chromium.launch({channel: "chrome"});
 const clients = [], registrations = [], errors = [], admissions = [];
 const direct = process.argv.includes("--direct");
 
+async function capture(page, name) {
+  if (!process.env.REVIEW_SMOKE_SCREENSHOTS) return;
+  await page.locator("#cutDialog").evaluate(dialog => Promise.all(dialog.getAnimations().map(animation => animation.finished)));
+  await page.screenshot({path: joinPath(process.env.REVIEW_SMOKE_SCREENSHOTS, name + ".jpg"), quality: 90});
+}
+
 async function join(name, address, pass) {
   const page = await browser.newPage({viewport: {width: 1280, height: 800}});
   const client = {page};
@@ -100,6 +106,7 @@ try {
   const status = page.locator("#cutFileStatus");
   assert(await page.locator("#cutFilePick").isVisible(), "existing recordings need a file picker");
   assert(await page.locator("#cutPick").isVisible(), "watching remains optional");
+  await capture(page, "intake");
 
   await pick(page, []);
   assert.equal(await warns(page), false);
@@ -146,14 +153,13 @@ try {
     assert.equal(await choices.first().isChecked(), false);
     await page.locator("#cutFileChoices button").first().click();
     await page.waitForFunction(() => document.querySelector("#cutFilePreview").currentTime > 12);
+    if (method === "picker") await capture(page, "preview");
     assert(await confirm.isDisabled());
     await choices.first().check();
     await page.click("#cutDialog [data-close]");
     await page.click("#autoCut");
     assert(await choices.first().isChecked());
-    if (process.env.REVIEW_SMOKE_SCREENSHOTS) {
-      await page.screenshot({path: joinPath(process.env.REVIEW_SMOKE_SCREENSHOTS, method + ".jpg")});
-    }
+    await capture(page, method);
     assert.equal(registrations.length, before);
     assert(clients.every(c => c.state.clips.length === before && !c.state.cutTasks?.length));
     await confirm.click();
