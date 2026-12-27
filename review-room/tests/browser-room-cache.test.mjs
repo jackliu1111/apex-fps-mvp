@@ -1,6 +1,26 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import {cacheRootName, inspectBrowserCache, memberLock, roomLock} from "../web/browser-room-cache.mjs";
+import {cacheRootName, inspectBrowserCache, memberLock, reserveMemberCache, roomLock} from "../web/browser-room-cache.mjs";
+
+test("a new seat can reuse only an idle cache from this room", async () => {
+  const dir = new Map(["active", "old"].map(key => [key, {kind: "directory"}]));
+  const busy = new Set([memberLock("room", "active")]);
+  const lock = async key => {
+    if (busy.has(key)) return null;
+    busy.add(key);
+    return () => busy.delete(key);
+  };
+  const first = await reserveMemberCache(dir, "room", "new", lock);
+  assert.equal(first.name, "old");
+  const second = await reserveMemberCache(dir, "room", "another", lock);
+  assert.equal(second.name, "another");
+  first.release();
+  second.release();
+  const refreshed = await reserveMemberCache(dir, "room", "old", lock);
+  assert.equal(refreshed.name, "old");
+  refreshed.release();
+  assert.deepEqual([...busy], [memberLock("room", "active")]);
+});
 
 function dir(entries) {
   const data = new Map(Object.entries(entries));

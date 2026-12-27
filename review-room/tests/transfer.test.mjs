@@ -3,6 +3,43 @@ import {test} from "node:test";
 import {createDownloadPipeline} from "../web/transfer.mjs";
 
 const chunks = new Map();
+
+test("a rejected pre-existing copy can be fetched again without clearing good clips", {timeout: 3000}, async () => {
+  const removed = [], fetched = [];
+  const clips = ["damaged", "valid"].map(id => ({id, size: 1, chunkSize: 1, ready: [true]}));
+  const received = [];
+  let done;
+  const finished = new Promise(resolve => { done = resolve; });
+  const refresh = () => pipeline.update(clips, new Set(), {focus: "damaged", active: "damaged"});
+  const pipeline = createDownloadPipeline({
+    store: {
+      async open({id}) {
+        return {ready: [!removed.includes(id)], async file() {return new Blob();}, async close() {}, async write() {}};
+      },
+      async remove(id) { removed.push(id); },
+    },
+    async fetchChunk({id}) {
+      fetched.push(id);
+      return new Response(Uint8Array.of(10)).body;
+    },
+    onProgress() {},
+    onError: (_, error) => assert.fail(error),
+    onFile(id, _file, reused) {
+      received.push([id, reused]);
+      if (id === "damaged" && reused) {
+        pipeline.discard(id);
+        refresh();
+      }
+      if (received.length === 3) done();
+    },
+  });
+  refresh();
+  await finished;
+  assert.deepEqual(removed, ["damaged"]);
+  assert.deepEqual(fetched, ["damaged"]);
+  assert.deepEqual(received.sort(), [["damaged", false], ["damaged", true], ["valid", true]]);
+  await pipeline.close();
+});
 const store = {
   async open() {
     return {

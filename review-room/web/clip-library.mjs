@@ -2,6 +2,7 @@ import {percent, clipDuration, displayClipName, formatBytes, measureRate, member
 import {createThumbnails} from "./clip-thumbnails.mjs";
 import {mountArrangement, clipActions} from "./arrangement.mjs";
 import {filterQueue, formatUploadTime, nextInQueue} from "./arrangement-model.mjs";
+import {confirmRecovery, needsCopy, recoveryOrder} from "./recovery.mjs";
 
 const byId = id => document.getElementById(id);
 
@@ -14,6 +15,10 @@ function node(tag, className, text = "") {
 
 function text(el, value) {
   if (el.textContent !== value) el.textContent = value;
+}
+
+function attribute(el, name, value) {
+  if (el.getAttribute(name) !== value) el.setAttribute(name, value);
 }
 
 function createRow(clip, send, resumeUpload, restoreCloud) {
@@ -45,10 +50,12 @@ function createRow(clip, send, resumeUpload, restoreCloud) {
   content.append(name, meta);
   select.append(thumb, content);
 
-  const resume = node("button", "clip-resume", "重选原文件");
+  const resume = node("button", "clip-resume", "重选");
   resume.type = "button";
-  const restore = node("button", "clip-restore", "一键补传");
+  resume.title = "重选原文件，找回此片段";
+  const restore = node("button", "clip-restore", "补传");
   restore.type = "button";
+  restore.title = "用本机副本通过服务器中转补传给队友";
   restore.hidden = true;
   const picker = node("input", "resume-picker");
   picker.type = "file";
@@ -62,8 +69,9 @@ function createRow(clip, send, resumeUpload, restoreCloud) {
   restore.onclick = async () => {
     if (restore.disabled || parts.restoring || !row.isConnected) return;
     parts.restoring = restore.disabled = true;
-    text(restore, "校验补传中…");
+    text(restore, "校验");
     try {
+      if (parts.clip.preferDirect && await confirmRecovery([parts.clip]) !== "recover") return;
       const ok = await restoreCloud(id);
       if (ok === false) {
         picker.hidden = false;
@@ -72,7 +80,7 @@ function createRow(clip, send, resumeUpload, restoreCloud) {
     } finally {
       parts.restoring = false;
       restore.disabled = select.disabled;
-      text(restore, "一键补传");
+      text(restore, "补传");
     }
   };
   picker.onchange = async () => {
@@ -81,13 +89,13 @@ function createRow(clip, send, resumeUpload, restoreCloud) {
     picker.hidden = true;
     if (!file || resume.disabled || !row.isConnected) return;
     parts.checking = resume.disabled = true;
-    text(resume, "校验中…");
+    text(resume, "校验");
     try {
       await resumeUpload(id, file);
     } finally {
       parts.checking = false;
       resume.disabled = select.disabled;
-      text(resume, "重选原文件");
+      text(resume, "重选");
     }
   };
   row.append(check, select, more, menu, rate, bar, restore, resume, picker);
@@ -126,6 +134,27 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
   const arrangement = mountArrangement({send, rows, showNotice, canRemove});
   const thumbnails = createThumbnails();
   const filters = byId("clipFilters");
+  const recover = byId("recoverCopies");
+  const hasCopy = id => localFiles.has(id) || cachedFiles.has(id);
+  let recovering = false;
+  let copies = [];
+  recover.onclick = async () => {
+    if (recovering || !available || !copies.length) return;
+    const batch = copies;
+    if (await confirmRecovery(batch) !== "recover") return;
+    recovering = recover.disabled = true;
+    let started = 0;
+    try {
+      for (const {id} of batch) {
+        if (!available || !copies.some(clip => clip.id === id)) continue;
+        if (await restoreCloud(id)) started++;
+      }
+      if (available && started) showNotice(`已开始补传 ${started} 段，可在清单查看进度`);
+    } finally {
+      recovering = false;
+      if (available) render(snapshot, true);
+    }
+  };
 
   filters.onclick = event => {
     const tab = event.target.closest("[data-filter]");
@@ -169,6 +198,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
     const summary = pending ? " · " + pending + " 段待就绪" : "";
     toggle.setAttribute("aria-label", "复盘清单 " + state.clips.length + " 段" + summary);
     for (const tab of filters.children) {
+      if (!tab.dataset.filter) continue;
       const checked = String(filter === tab.dataset.filter);
       if (tab.getAttribute("aria-pressed") !== checked) tab.setAttribute("aria-pressed", checked);
     }
@@ -176,6 +206,15 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
     empty.hidden = !state.clips.length || !!visible.size;
     if (!empty.hidden) text(empty, filter === "mine" ? "你还没有分享录像" : "所有片段均已就绪");
     const online = state.members.filter(member => member.online);
+    const others = online.filter(member => member.id !== session.member);
+    copies = recoveryOrder(state.clips.filter(clip => hasCopy(clip.id) && needsCopy(clip, others)), state.activeClip, state.nextClip);
+    const missing = state.clips.filter(clip => !hasCopy(clip.id) && needsCopy(clip, online)).length;
+    recover.hidden = !copies.length;
+    recover.disabled = !connected || recovering;
+    text(recover, recovering ? "校验中" : "补传 " + copies.length);
+    recover.title = "用本机副本帮队友补齐 " + copies.length + " 段";
+    const pendingTab = byId("pendingCount").parentElement;
+    pendingTab.title = missing ? `本机缺少 ${missing} 段，可重选原文件，或请有副本的队友补传` : "查看还未全员就绪的片段";
     const now = performance.now();
     const nextRates = new Map();
     let deadline = Infinity;
@@ -207,15 +246,14 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
         rows.set(id, parts);
       }
       const {row, select, info, remove, resume, restore, canvas} = parts;
-      row.hidden = !visible.has(id);
-      select.title = (active ? "当前片段" : "全员切换") + " · " + parts.details +
-        (canSort ? " · 拖动或按 Alt + ↑ / ↓ 排序" : "");
-      if (canSort) select.setAttribute("aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
+      parts.clip = clip;
+      if (row.hidden === visible.has(id)) row.hidden = !row.hidden;
+      if (canSort) attribute(select, "aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
       else select.removeAttribute("aria-keyshortcuts");
       const title = clip.displayName || displayClipName(clip.name);
       text(parts.name, title);
-      parts.check.setAttribute("aria-label", "选择 " + title);
-      parts.more.setAttribute("aria-label", "管理片段「" + title + "」");
+      attribute(parts.check, "aria-label", "选择 " + title);
+      attribute(parts.more, "aria-label", "管理片段「" + title + "」");
       text(parts.badge, active ? "当前" : next === clip ? "下一段" : "");
       text(parts.next, state.nextClip === id ? "取消指定" : "设为下一段");
       parts.next.hidden = active;
@@ -237,23 +275,27 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       const deferred = !localFiles.has(id) && !cachedFiles.has(id) && mediaProgress.get(id)?.deferred;
       const label = deferred ? "缓存空间不足" : incoming && incoming.received === size ? "正在完成缓存" :
         incoming && !clip.interrupted ? "接收 " + percent(incoming.received, size) : "";
-      const purgedStatus = purged
-        ? (count === online.length ? count + "/" + online.length + " 就绪" : "中转缓存已清理 · " + count + "/" + online.length + " 就绪")
-        : "";
-      text(info, !connected ? "等待重连" : purgedStatus || label || (waiting ? "等待队友" :
+      const missingCopy = needsCopy(clip, online);
+      const roomStatus = purged || clip.interrupted ? count + "/" + online.length + " 就绪" : "";
+      text(info, !connected ? "等待重连" : roomStatus || label || (waiting ? "等待队友" :
         complete ? count + "/" + online.length + " 就绪" : stage + " " + percent(up, size)));
+      attribute(info, "title", missingCopy ? (hasCopy(id) ? "你已就绪，可帮队友补传" : "本机缺少副本，可重选原文件或请队友补传") : info.textContent);
       info.classList.toggle("is-ready", connected && complete && count === online.length && !waiting);
       info.classList.toggle("is-interrupted", !!deferred || (clip.interrupted && !complete) || (purged && count < online.length));
-      meter(parts, purged || deferred ? null : incoming ? incoming.received : complete || waiting ? null : up, size, uploading ? estimate(id, up, size) : "");
+      meter(parts, purged || deferred || clip.interrupted ? null : incoming ? incoming.received : complete || waiting ? null : up, size, uploading ? estimate(id, up, size) : "");
+      attribute(select, "title", (active ? "当前片段" : "全员切换") + " · " + parts.details +
+        (canSort ? " · 拖动或按 Alt + ↑ / ↓ 排序" : "") + (parts.rate.hidden ? "" : " · " + parts.rate.textContent));
       row.classList.toggle("is-active", active);
       row.classList.toggle("is-next", next === clip);
       if (select.getAttribute("aria-pressed") !== String(active)) select.setAttribute("aria-pressed", String(active));
-      const canResume = clip.interrupted && owner && !clip.recoverable;
-      const canRestore = (purged || (clip.recoverable && clip.interrupted)) && count < online.length;
+      const canResume = missingCopy && !hasCopy(id);
+      const canRestore = hasCopy(id) && needsCopy(clip, others);
+      attribute(resume, "aria-label", "重选原文件「" + title + "」");
+      attribute(restore, "aria-label", "通过服务器补传「" + title + "」");
       if (resume.hidden !== !canResume) resume.hidden = !canResume;
       if (resume.disabled !== (!connected || parts.checking)) resume.disabled = !connected || parts.checking;
       if (restore.hidden !== !canRestore) restore.hidden = !canRestore;
-      if (restore.disabled !== (!connected || parts.restoring)) restore.disabled = !connected || parts.restoring;
+      if (restore.disabled !== (!connected || parts.restoring || recovering)) restore.disabled = !connected || parts.restoring || recovering;
       if (select.disabled !== !connected) select.disabled = !connected;
       const allowed = canRemove(clip);
       if (remove.hidden === allowed) remove.hidden = !allowed;
@@ -323,6 +365,9 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
     },
     close() {
       clearTimeout(expiry);
+      available = false;
+      recover.onclick = null;
+      recover.hidden = true;
       filters.onclick = null;
       filters.hidden = true;
       byId("filterEmpty").hidden = true;

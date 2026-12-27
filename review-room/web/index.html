@@ -148,6 +148,7 @@
       <div id="playbackControls" class="playback-controls" hidden>
         <div id="playbackWait" hidden>
           <span>正在等待队友媒体就绪</span><button id="forcePlay">让已就绪的队友先播</button>
+          <label id="waitForAll" hidden><input type="checkbox">等全员就绪</label>
         </div>
         <div class="playback-info">
           <output id="playbackTime" for="playbackSeek">0:00.00 / 0:00.00</output>
@@ -215,6 +216,7 @@
           <button data-filter="all" aria-pressed="true">全部</button>
           <button data-filter="mine" aria-pressed="false">我分享的 <span id="mineCount"></span></button>
           <button data-filter="pending" aria-pressed="false">待就绪 <span id="pendingCount"></span></button>
+          <button id="recoverCopies" aria-haspopup="dialog" hidden></button>
         </div>
         <form id="arrangeEdit" aria-labelledby="arrangeEditTitle" hidden>
           <h3 id="arrangeEditTitle"></h3>
@@ -276,6 +278,16 @@
 <a href="/" id="home" hidden>返回建房页</a>
 <p role="status" id="notice" hidden></p>
 </main>
+<dialog id="recoverDialog" aria-labelledby="recoverTitle" aria-describedby="recoverHint">
+  <div class="dialog-head"><h2 id="recoverTitle"></h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <p id="recoverHint"></p>
+  <ul id="recoverNames"></ul>
+  <form method="dialog">
+    <button class="subtle" value="cancel">取消</button>
+    <button class="subtle" id="recoverAdd" value="add">另加一段</button>
+    <button id="recoverConfirm" value="recover"></button>
+  </form>
+</dialog>
 <dialog id="networkDialog" aria-labelledby="networkTitle">
   <div class="dialog-head"><h2 id="networkTitle">传输与连接</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
   <label class="direct-choice"><input type="checkbox" id="useDirect">优先使用 P2P 直连</label>

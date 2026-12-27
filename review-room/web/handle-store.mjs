@@ -55,6 +55,29 @@ export async function loadFileHandle(roomId, clipId) {
   });
 }
 
+export async function loadRoomHandles(roomId) {
+  const db = await openDB();
+  const handles = new Map();
+  if (!db) return handles;
+  try {
+    const tx = db.transaction(STORE_NAME, "readonly");
+    const range = IDBKeyRange.bound(roomId + ":", roomId + ":\uffff");
+    const req = tx.objectStore(STORE_NAME).getAll(range);
+    await new Promise(resolve => {
+      req.onsuccess = () => {
+        for (const row of req.result) handles.set(row.clipId, row.handle);
+        resolve();
+      };
+      req.onerror = resolve;
+    });
+  } catch {
+    return handles;
+  } finally {
+    db.close();
+  }
+  return handles;
+}
+
 export async function removeFileHandle(roomId, clipId) {
   if (!roomId || !clipId) return;
   const db = await openDB();

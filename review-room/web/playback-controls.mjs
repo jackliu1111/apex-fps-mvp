@@ -24,6 +24,10 @@ export function mountPlayback({player, send, localClip, showNotice}) {
   const volume = byId("localVolume");
   const mute = byId("localMute");
   const wait = byId("playbackWait");
+  const waitForAll = byId("waitForAll");
+  const requireAll = waitForAll.querySelector("input");
+  requireAll.onchange = render;
+  let playReady = false;
   const time = byId("playbackTime");
   const action = byId("playbackAction");
   const analysis = byId("analysisToggle");
@@ -115,16 +119,21 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     byId("previousClip").disabled = !previousClip || !connected;
     byId("nextClip").disabled = !nextClip || !connected;
     byId("stepBack").disabled = byId("stepForward").disabled = playing || !connected;
-    playToggle.disabled = waiting || !connected;
     const playable = localClip() === clip.id;
+    const missing = waiting && playable && (clip.interrupted || clip.cloudPurged);
+    playReady = missing && !requireAll.checked;
+    playToggle.disabled = !connected || (waiting && !playReady);
+    playToggle.title = playReady ? "已就绪的队友先播，其他人就绪后跟进" : label;
+    waitForAll.hidden = !missing;
+    forcePlay.hidden = !!playReady;
     forcePlay.disabled = !connected || pending.length === onlineMembers.length;
     wait.hidden = !waiting;
     if (waiting) {
       const who = pending.length === 1 ? pending[0].name : pending[0].name + " 等 " + pending.length + " 人";
       const hint = playable ? "正在等 " + who + " · 先播后，队友就绪时会自动跟进" :
         "本机尚未就绪 · 先播后，你将在就绪时自动跟进";
-      wait.querySelector("span").textContent = pending.length === onlineMembers.length ?
-        "正在准备视频，暂无成员就绪" : hint;
+      wait.querySelector("span").textContent = playReady ? who + " 正在找回片段，可以先播" :
+        pending.length === onlineMembers.length ? "正在准备视频，暂无成员就绪" : hint;
     }
     for (const button of speeds) {
       button.disabled = !connected;
@@ -175,7 +184,7 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       updateTime();
       return;
     }
-    command("play");
+    command(playReady ? "force_play" : "play");
   };
   forcePlay.onclick = () => command("force_play");
   rate.onchange = () => command("set_rate", {playbackRate: Number(rate.value)});
@@ -279,6 +288,8 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     },
     clearRoom() {
       clearInterval(pingTimer);
+      requireAll.checked = false;
+      playReady = false;
       clip = null;
       byId("queueCount").textContent = "0";
       for (const id of ["activeGroup", "activeOwner"]) {

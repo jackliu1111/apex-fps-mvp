@@ -200,7 +200,7 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
         publish(entry, true);
         if (entries.get(id) !== entry) return;
         entry.complete = true;
-        onFile(id, file);
+        onFile(id, file, entry.reused);
         onProgress(id, 1);
       } catch (error) {
         if (entries.get(id) !== entry) return;
@@ -383,6 +383,7 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
       }
       if (signal.aborted) return;
       entry.ready = [...entry.cache.ready];
+      entry.reused = entry.ready.some(Boolean);
       publish(entry, true);
       if (isEvictable(entry)) storageChanged();
       await report(entry);
@@ -460,6 +461,10 @@ export function createDownloadPipeline({store, fetchChunk, onReceive = () => {},
       plan();
     },
     retry(id) { unblock(id); plan(); },
+    discard(id) {
+      const entry = entries.get(id);
+      if (entry?.complete && entry.reused) drop(id, entry, true);
+    },
     pause() { paused = true; plan(); },
     resume() { if (!closed) { paused = false; plan(); } },
     async close() {
