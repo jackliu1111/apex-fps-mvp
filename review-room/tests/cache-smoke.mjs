@@ -32,7 +32,7 @@ try {
     return result.json();
   };
   const files = async () => (await readdir(join(dir, "ApexRoomCache"))).filter(path => /\.(media|meta\.json)$/.test(path));
-  browser = await chromium.launch({channel: "chrome"});
+  browser = await chromium.launch({channel: process.env.REVIEW_BROWSER_CHANNEL || "chrome"});
   async function enter(name, invite, disk = false) {
     const context = await browser.newContext();
     await context.route("**/local-api/**", route =>
@@ -69,9 +69,11 @@ try {
   const invite = {url: await host.inputValue("#invite"), pass: await host.inputValue("#sharePass")};
   await host.click("#inviteDialog [data-close]");
   const receiver = await enter("磁盘甲", invite, true);
+  const guest = await enter("浏览器", invite);
   const video = await readFile(new URL("../../site/demo-apex-clip.mp4", import.meta.url));
   await host.setInputFiles("#clipPicker", {name: "测试.mp4", mimeType: "video/mp4", buffer: video});
   await receiver.waitForSelector(".clip-info.is-ready");
+  await guest.waitForSelector(".clip-info.is-ready");
   const other = await enter("磁盘乙", invite, true);
   await other.waitForSelector(".clip-info.is-ready");
   await other.click("#leave");
@@ -102,8 +104,6 @@ try {
   assert.deepEqual(await files(), []);
   console.log("PASS shared cache, one viewer leaving, reload without downloads, idle cleanup and cancellation");
 
-  const guest = await enter("浏览器", invite);
-  await guest.waitForSelector(".clip-info.is-ready");
   const opfs = await manager(guest.context());
   await opfs.waitForFunction(() => document.querySelector("#browserCacheStats").textContent.includes("已跳过"));
   assert.ok(await opfs.isDisabled("#browserCacheClear"));

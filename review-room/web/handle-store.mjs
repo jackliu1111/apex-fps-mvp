@@ -22,6 +22,25 @@ function openDB() {
 
 const keyFor = (roomId, clipId) => `${roomId}:${clipId}`;
 
+export async function readSavedFile(handle, {prompt = false, timeoutMs = 2000} = {}) {
+  let timer;
+  try {
+    if (prompt && await handle.requestPermission({mode: "read"}) !== "granted") return {};
+    const expired = new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); });
+    if (!prompt) {
+      const access = await Promise.race([handle.queryPermission({mode: "read"}), expired]);
+      if (access === "prompt") return {needsPermission: true};
+      if (access !== "granted") return {};
+    }
+    const file = await Promise.race([handle.getFile(), expired]);
+    return file ? {file} : {};
+  } catch {
+    return {};
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function saveFileHandle(roomId, clipId, handle) {
   if (!roomId || !clipId || !handle) return;
   const db = await openDB();
@@ -53,6 +72,29 @@ export async function loadFileHandle(roomId, clipId) {
       resolve(null);
     }
   });
+}
+
+export async function loadRoomHandles(roomId) {
+  const db = await openDB();
+  const handles = new Map();
+  if (!db) return handles;
+  try {
+    const tx = db.transaction(STORE_NAME, "readonly");
+    const range = IDBKeyRange.bound(roomId + ":", roomId + ":\uffff");
+    const req = tx.objectStore(STORE_NAME).getAll(range);
+    await new Promise(resolve => {
+      req.onsuccess = () => {
+        for (const row of req.result) handles.set(row.clipId, row.handle);
+        resolve();
+      };
+      req.onerror = resolve;
+    });
+  } catch {
+    return handles;
+  } finally {
+    db.close();
+  }
+  return handles;
 }
 
 export async function removeFileHandle(roomId, clipId) {

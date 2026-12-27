@@ -110,7 +110,7 @@ func (s *server) createWorkspaceRoom(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusForbidden, "建房密钥错误")
 		return
 	}
-	roomID := randomID(12)
+	roomID := s.newRoomID()
 	if err := os.Mkdir(filepath.Join(s.root, roomID), 0700); err != nil {
 		reject(w, http.StatusInternalServerError, "无法创建房间临时目录")
 		return
@@ -209,15 +209,15 @@ func (s *server) claimHostHandoff(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusForbidden, "房主认领链接已失效或已使用")
 		return
 	}
-	if len(r.members) >= maxMembers {
+	h := r.handoff
+	m := r.admit(h.name, now)
+	if m == nil {
 		s.mu.Unlock()
 		reject(w, http.StatusConflict, "房间已满")
 		return
 	}
-	h := r.handoff
 	r.handoff = nil
-	m := r.admit(h.name, now)
-	r.host = m.ID
+	r.host, r.hostUntil = m.ID, time.Time{}
 	if input.Attempt != "" {
 		// A lost response may be replayed only for this reserved, never connected
 		// seat, and only until the original handoff expires.
@@ -240,7 +240,7 @@ func (s *server) claimHostHandoff(w http.ResponseWriter, req *http.Request) {
 	reply(w, http.StatusCreated, res)
 }
 
-// Operations are scoped to a single authenticated ingest. Keep tombstones so a
+// Operations are scoped to a single authenticated seat or ingest. Keep tombstones so a
 // late registration cannot undo a cancellation or an explicit playlist deletion.
 func (s *server) replayRegistration(w http.ResponseWriter, r *room, m *member, op, fingerprint string) bool {
 	id, ok := m.operations[op]
@@ -270,7 +270,10 @@ func (s *server) replayRegistration(w http.ResponseWriter, r *room, m *member, o
 }
 
 func (s *server) cancelUpload(w http.ResponseWriter, req *http.Request) {
-	var input struct{ OperationID string }
+	var input struct {
+		OperationID string
+		ManualCut   bool
+	}
 	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&input) != nil || input.OperationID == "" || len(input.OperationID) > 80 {
 		reject(w, 400, "无效操作")
 		return
@@ -279,9 +282,9 @@ func (s *server) cancelUpload(w http.ResponseWriter, req *http.Request) {
 	if r == nil {
 		return
 	}
-	if !m.ingest {
+	if !m.ingest && !input.ManualCut {
 		s.mu.Unlock()
-		reject(w, 403, "仅限投递会话")
+		reject(w, 403, "仅可撤回本席位的手动选片")
 		return
 	}
 	if m.operations == nil {
@@ -297,10 +300,20 @@ func (s *server) cancelUpload(w http.ResponseWriter, req *http.Request) {
 		m.operations[input.OperationID] = ""
 	}
 	c := r.clip(id)
+	if c != nil && !m.ingest {
+		if c.Uploader != m.ID || c.ingestOwner != "" || c.AutoCut != nil {
+			s.mu.Unlock()
+			reject(w, 403, "仅可撤回本席位的手动选片")
+			return
+		}
+		if !c.awaitingManualSource || c.HasSource || c.CloudPurged {
+			s.mu.Unlock()
+			reject(w, 409, "片段已开始传输，请在复盘清单中查看")
+			return
+		}
+	}
 	if c != nil && !c.committed && !c.fullyUploaded() {
-		p := m.peer
-		s.mu.Unlock()
-		s.deleteClip(r, m, p, id)
+		s.deleteClipsAndUnlock(r, m, m.peer, roomCommand{Type: "delete_clip", ClipID: id})
 		s.mu.Lock()
 		c = r.clip(id)
 	}

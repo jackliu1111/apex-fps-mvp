@@ -4,6 +4,24 @@ export const cacheRootName = "apex-review-room";
 export const roomLock = room => cacheRootName + "/" + room;
 export const memberLock = (room, member) => roomLock(room) + "/" + member;
 
+export async function reserveMemberCache(dir, room, member, tryLock) {
+  const names = [];
+  for await (const [name, entry] of dir) {
+    if (entry.kind !== "directory") continue;
+    if (name === member) names.unshift(name);
+    else names.push(name);
+  }
+  if (!names.includes(member)) names.push(member);
+  for (const name of names) {
+    const release = await tryLock(memberLock(room, name));
+    if (release) return {name, release};
+  }
+  const name = crypto.randomUUID();
+  const release = await tryLock(memberLock(room, name));
+  if (!release) throw new Error("无法锁定本机缓存目录");
+  return {name, release};
+}
+
 export async function inspectBrowserCache({clear = false, storage = navigator.storage, locks = navigator.locks} = {}) {
   if (!storage?.getDirectory || !locks?.request) return null;
   const result = {clips: 0, bytes: 0, busyRooms: 0, removed: 0};

@@ -11,8 +11,27 @@ import (
 	"time"
 )
 
+func instanceStorageLimit(slot string) (int64, error) {
+	budget := int64(defaultStorageLimit)
+	if slot != "" {
+		budget /= 2
+	}
+	return storageLimitFromEnv("REVIEW_ROOM_STORAGE_LIMIT_BYTES", budget)
+}
+
 func run() error {
-	storageLimit, err := storageLimitFromEnv("REVIEW_ROOM_STORAGE_LIMIT_BYTES", defaultStorageLimit)
+	addr := os.Getenv("REVIEW_ROOM_ADDR")
+	if addr == "" {
+		addr = "127.0.0.1:8080"
+	}
+	slot, state := os.Getenv("REVIEW_ROOM_SLOT"), os.Getenv("REVIEW_ROOM_STATE")
+	if err := validateSlot(slot, state, addr); err != nil {
+		return err
+	}
+	if _, err := currentBuild(); err != nil {
+		return err
+	}
+	storageLimit, err := instanceStorageLimit(slot)
 	if err != nil {
 		return err
 	}
@@ -30,6 +49,8 @@ func run() error {
 	}
 	defer closeSpool()
 	s := &server{
+		slot:        slot,
+		slotState:   state,
 		stunURLs:    stunURLs,
 		corsOrigins: parseCORSOrigins(os.Getenv("REVIEW_ROOM_CORS_ORIGINS")),
 		rooms:       map[string]*room{},
@@ -37,10 +58,6 @@ func run() error {
 		key:         os.Getenv("REVIEW_ROOM_CREATE_KEY"),
 		now:         time.Now,
 		limits:      limits,
-	}
-	addr := os.Getenv("REVIEW_ROOM_ADDR")
-	if addr == "" {
-		addr = "127.0.0.1:8080"
 	}
 	srv := &http.Server{Addr: addr, Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

@@ -292,8 +292,13 @@ func (s *server) purgeClipFile(c *clip, cf *clipFile, reason string) bool {
 		c.file = nil
 		c.path = ""
 		c.committed = c.committed || c.fullyUploaded()
-		c.CloudPurged = true
-		c.PurgeReason = reason
+		retryableEmptyReservation := c.awaitingManualSource && !c.Recoverable
+		if retryableEmptyReservation {
+			c.CloudGen++
+		} else {
+			c.CloudPurged = true
+			c.PurgeReason = reason
+		}
 		c.HasSource = false
 		c.activeRestorer = ""
 		c.announceUntil = time.Time{}
@@ -410,6 +415,10 @@ func (s *server) deleteClip(r *room, m *member, p *peer, id string) {
 // through intermediate clips that are also about to disappear.
 func (s *server) deleteClips(r *room, m *member, p *peer, cmd roomCommand) {
 	s.mu.Lock()
+	s.deleteClipsAndUnlock(r, m, p, cmd)
+}
+
+func (s *server) deleteClipsAndUnlock(r *room, m *member, p *peer, cmd roomCommand) {
 	if s.rooms[r.id] != r || m.peer != p || r.session(m.token) != m {
 		s.mu.Unlock()
 		return

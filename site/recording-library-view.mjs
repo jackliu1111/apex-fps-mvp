@@ -359,8 +359,7 @@ export function createRecordingLibraryView({
     const detail = formatRecordingDetail(item, { translate, showSize });
     if (!showActions) {
       row.setAttribute('aria-selected', String(Boolean(item.selected)));
-      const rowTitle = detail.error ? `${detail.filename} — ${detail.error}` : detail.filename;
-      if (row.title !== rowTitle) row.title = rowTitle;
+      if (row.title !== detail.filename) row.title = detail.filename;
       const ariaParts = [detail.filename, item.recordedTimeText, detail.statusLabel, detail.error].filter(Boolean);
       row.setAttribute('aria-label', ariaParts.join(' · '));
     }

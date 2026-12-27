@@ -12,7 +12,7 @@ permissions:
 jobs:
   review-room:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 16
     defaults:
       run:
         working-directory: review-room
@@ -44,3 +44,63 @@ jobs:
           REVIEW_SMOKE_ROOMS=1 node tests/smoke.mjs "http://$REVIEW_ROOM_ADDR" "$PWD/../site/demo-apex-clip.mp4"
           node tests/room-preload.mjs "http://$REVIEW_ROOM_ADDR"
           node tests/arrangement-smoke.mjs "http://$REVIEW_ROOM_ADDR"
+      - name: Exercise single-recording cuts, room re-entry and shared grouping
+        run: |
+          set -euo pipefail
+          export TMPDIR="$(mktemp -d)"
+          export REVIEW_ROOM_ADDR=127.0.0.1:18861
+          "$RUNNER_TEMP/review-room" &
+          pid=$!
+          trap 'kill "$pid" || true' EXIT
+          url="http://$REVIEW_ROOM_ADDR"
+          curl --retry 10 --retry-connrefused --retry-delay 1 -fsS "$url/api/config"
+          node tests/manual-cut-smoke.mjs "$url" --expire-seat
+          node tests/auto-cut-smoke.mjs "$url"
+          node tests/auto-cut-helper-smoke.mjs "$url" --direct
+          node tests/presence-rejoin.mjs "$url"
+          node tests/recovery-rejoin.mjs "$url" --lose-both
+          node tests/recovery-rejoin.mjs "$url" --direct
+          INTERRUPT_RESTORE=1 node tests/storage-recovery-e2e.mjs
+      - name: Switch versions while three viewers use the old room
+        run: node tests/rolling-update.mjs
+
+  windows-room:
+    name: Windows Edge / Three-player review
+    runs-on: windows-latest
+    timeout-minutes: 15
+    env:
+      REVIEW_BROWSER_CHANNEL: msedge
+      REVIEW_ROOM_ADDR: 127.0.0.1:18861
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: review-room/go.mod
+          cache-dependency-path: review-room/go.sum
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci --ignore-scripts --no-audit
+      - name: Test browser exit, playback, clip recovery and idle cache cleanup
+        working-directory: review-room
+        shell: pwsh
+        run: |
+          $edge = Get-Item "${env:ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe" -ErrorAction Stop
+          Write-Host "Edge $($edge.VersionInfo.ProductVersion), testing $(git rev-parse HEAD)"
+          $binary = Join-Path $env:RUNNER_TEMP "review-room.exe"
+          go build -o $binary .
+          if ($LASTEXITCODE -ne 0) { throw "Review room build failed" }
+          $server = Start-Process -FilePath $binary -NoNewWindow -PassThru
+          try {
+            $url = "http://$env:REVIEW_ROOM_ADDR"
+            curl.exe --retry 10 --retry-connrefused --retry-delay 1 -fsS "$url/api/config"
+            if ($LASTEXITCODE -ne 0 -or $server.HasExited) { throw "Review room failed to start" }
+            foreach ($scenario in 'presence-rejoin', 'recovery-rejoin', 'cache-smoke') {
+              Write-Host "Testing $scenario"
+              node "tests/$scenario.mjs" "$url"
+              if ($LASTEXITCODE -ne 0) { throw "$scenario failed with exit code $LASTEXITCODE" }
+            }
+          } finally {
+            if (!$server.HasExited) { Stop-Process -Id $server.Id }
+          }

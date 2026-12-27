@@ -1,11 +1,12 @@
 import {chunkRange, createDownloadPipeline} from "./transfer.mjs";
-import {cacheRootName, memberLock, roomLock} from "./browser-room-cache.mjs";
+import {cacheRootName, memberLock, reserveMemberCache, roomLock} from "./browser-room-cache.mjs";
 
-function holdLock(name, mode) {
+function holdLock(name, mode, ifAvailable = false) {
   let release;
   const held = new Promise(resolve => { release = resolve; });
   return new Promise((resolve, reject) => {
-    navigator.locks.request(name, {mode}, async () => {
+    navigator.locks.request(name, {mode, ifAvailable}, async lock => {
+      if (!lock) return resolve(null);
       resolve(release);
       await held;
     }).catch(reject);
@@ -19,8 +20,9 @@ async function openStore(room, member) {
   let unlockMember;
   try {
     const roomDir = await root.getDirectoryHandle(room, {create: true});
-    unlockMember = await holdLock(memberLock(room, member), "exclusive");
-    const dir = await roomDir.getDirectoryHandle(member, {create: true});
+    const cache = await reserveMemberCache(roomDir, room, member, name => holdLock(name, "exclusive", true));
+    unlockMember = cache.release;
+    const dir = await roomDir.getDirectoryHandle(cache.name, {create: true});
 
     // Other tabs may use a different room or a different seat in this room.
     // Their active locks keep their files out of this cleanup pass.
@@ -33,14 +35,14 @@ async function openStore(room, member) {
       }
     }
     await prune(root, room, roomLock);
-    await prune(roomDir, member, other => memberLock(room, other));
+    await prune(roomDir, cache.name, other => memberLock(room, other));
 
     return {
       async open(clip) { return openClip(dir, clip); },
       async remove(id) { await dir.removeEntry(id, {recursive: true}); },
       async close(remove) {
         try {
-          if (remove) await roomDir.removeEntry(member, {recursive: true});
+          if (remove) await roomDir.removeEntry(cache.name, {recursive: true});
         } finally {
           unlockMember();
           unlockRoom();
@@ -345,9 +347,9 @@ self.onmessage = async ({data}) => {
           },
           onProgress: (id, progress, deferred = false) => self.postMessage({type: "progress", id, progress, deferred}),
           onEvict: id => self.postMessage({type: "evicted", id}),
-          onFile: (id, file) => {
+          onFile: (id, file, reused) => {
             workspaceCopies.delete(id);
-            self.postMessage({type: "file", id, file});
+            self.postMessage({type: "file", id, file, reused});
           },
           onError: (id, error) => self.postMessage({type: "error", id, error: error.message}),
         });
@@ -375,6 +377,9 @@ self.onmessage = async ({data}) => {
         break;
       case "retry":
         pipeline.retry(data.id);
+        break;
+      case "discard":
+        pipeline.discard(data.id);
         break;
       case "pause":
         pipeline.pause();

@@ -21,132 +21,92 @@ export function rateMBpsToBytesPerSec(mbps) {
   return clean > 0 ? Math.round(clean * BYTES_PER_MB) : 0;
 }
 
-export function loadRateControl(storage = globalThis.localStorage) {
-  try {
-    const raw = storage?.getItem(STORAGE_KEY);
-    if (!raw) return {...DEFAULT_RATE_CONTROL};
-    const parsed = JSON.parse(raw);
-    return {
-      downloadRateMBps: normalizeRateMBps(parsed?.downloadRateMBps),
-      pauseAutoDownload: Boolean(parsed?.pauseAutoDownload),
-      uploadRateMBps: normalizeRateMBps(parsed?.uploadRateMBps),
-      pauseUpload: Boolean(parsed?.pauseUpload),
-    };
-  } catch {
-    return {...DEFAULT_RATE_CONTROL};
-  }
-}
-
-export function saveRateControl(state, storage = globalThis.localStorage) {
-  const clean = {
+function normalizeRateControl(state) {
+  return {
     downloadRateMBps: normalizeRateMBps(state?.downloadRateMBps),
     pauseAutoDownload: Boolean(state?.pauseAutoDownload),
     uploadRateMBps: normalizeRateMBps(state?.uploadRateMBps),
     pauseUpload: Boolean(state?.pauseUpload),
   };
+}
+
+export function loadRateControl(storage = globalThis.localStorage) {
+  try {
+    const raw = storage?.getItem(STORAGE_KEY);
+    if (raw) return normalizeRateControl(JSON.parse(raw));
+  } catch {}
+  return {...DEFAULT_RATE_CONTROL};
+}
+
+export function saveRateControl(state, storage = globalThis.localStorage) {
+  const clean = normalizeRateControl(state);
   try {
     storage?.setItem(STORAGE_KEY, JSON.stringify(clean));
   } catch {}
   return clean;
 }
 
+const DIRECTIONS = [
+  {direction: "download", name: "自动下载", arrow: "↓", rateKey: "downloadRateMBps", pauseKey: "pauseAutoDownload"},
+  {direction: "upload", name: "上传", arrow: "↑", rateKey: "uploadRateMBps", pauseKey: "pauseUpload"},
+];
+
 export function rateControlBadge(state) {
   const parts = [];
-  if (state.pauseAutoDownload) parts.push("暂停自动下载");
-  else if (state.downloadRateMBps > 0) parts.push(`↓${state.downloadRateMBps}MB/s`);
-  if (state.pauseUpload) parts.push("暂停上传");
-  else if (state.uploadRateMBps > 0) parts.push(`↑${state.uploadRateMBps}MB/s`);
+  for (const {name, arrow, rateKey, pauseKey} of DIRECTIONS) {
+    if (state[pauseKey]) parts.push("暂停" + name);
+    else if (state[rateKey] > 0) parts.push(arrow + state[rateKey] + "MB/s");
+  }
   return parts.join(" · ");
 }
 
-const PRESETS = new Set(["0", "2", "5", "10"]);
-
 export function mountRateControl(onChange) {
   let state = loadRateControl();
-  let dlEditing = false, ulEditing = false;
-  const dlSelect = document.getElementById("downloadRatePreset");
-  const dlCustom = document.getElementById("downloadRateCustom");
-  const dlPause = document.getElementById("pauseAutoDownload");
-  const ulSelect = document.getElementById("uploadRatePreset");
-  const ulCustom = document.getElementById("uploadRateCustom");
-  const ulPause = document.getElementById("pauseUpload");
   const badge = document.getElementById("rateControlBadge");
+  const rows = DIRECTIONS.map(({direction, name, rateKey, pauseKey}) => {
+    const select = document.getElementById(direction + "RatePreset");
+    const custom = document.getElementById(direction + "RateCustom");
+    const pause = document.getElementById(pauseKey);
+    const status = document.getElementById(direction + "Status");
+    let editing = false;
+
+    pause.onclick = () => update({[pauseKey]: !state[pauseKey]});
+    select.onchange = () => {
+      editing = select.value === "custom";
+      update({[rateKey]: editing ? state[rateKey] || 2 : select.value});
+      if (editing) custom.focus();
+    };
+    custom.onchange = () => {
+      editing = custom.valueAsNumber > 0;
+      update({[rateKey]: custom.value});
+    };
+
+    return () => {
+      const paused = state[pauseKey], rate = state[rateKey];
+      const action = paused ? "恢复" : "暂停";
+      const text = (paused ? "已暂停" : "已开启") + (rate ? " · 限速 " + rate + " MB/s" : "");
+      if (status.textContent !== text) status.textContent = text;
+      status.dataset.paused = String(paused);
+      pause.textContent = action;
+      pause.setAttribute("aria-label", action + name);
+      select.value = editing ? "custom" : String(rate);
+      if (!select.value) select.value = "custom";
+      custom.hidden = select.value !== "custom";
+      if (!custom.hidden) custom.value = String(rate);
+    };
+  });
 
   function syncUI() {
-    if (dlSelect) {
-      const key = String(state.downloadRateMBps);
-      dlSelect.value = !dlEditing && PRESETS.has(key) ? key : "custom";
-      if (dlCustom) {
-        dlCustom.hidden = dlSelect.value !== "custom";
-        if (!dlCustom.hidden) dlCustom.value = String(state.downloadRateMBps || 2);
-      }
-    }
-    if (dlPause) dlPause.checked = state.pauseAutoDownload;
-    if (ulSelect) {
-      const key = String(state.uploadRateMBps);
-      ulSelect.value = !ulEditing && PRESETS.has(key) ? key : "custom";
-      if (ulCustom) {
-        ulCustom.hidden = ulSelect.value !== "custom";
-        if (!ulCustom.hidden) ulCustom.value = String(state.uploadRateMBps || 2);
-      }
-    }
-    if (ulPause) ulPause.checked = state.pauseUpload;
-    if (badge) {
-      const label = rateControlBadge(state);
-      badge.textContent = label;
-      badge.hidden = !label;
-    }
+    for (const render of rows) render();
+    const label = rateControlBadge(state);
+    badge.textContent = label;
+    badge.hidden = !label;
   }
 
   function update(patch) {
     state = saveRateControl({...state, ...patch});
     syncUI();
     onChange(state);
-  }
-
-  if (dlSelect) {
-    dlSelect.onchange = () => {
-      dlEditing = dlSelect.value === "custom";
-      if (dlEditing) {
-        if (dlCustom) {
-          dlCustom.hidden = false;
-          const next = normalizeRateMBps(dlCustom.value || 2) || 2;
-          dlCustom.value = String(next);
-          update({downloadRateMBps: next});
-          dlCustom.focus();
-        }
-      } else {
-        update({downloadRateMBps: Number(dlSelect.value)});
-      }
-    };
-  }
-  if (dlCustom) {
-    dlCustom.onchange = () => update({downloadRateMBps: normalizeRateMBps(dlCustom.value)});
-  }
-  if (dlPause) {
-    dlPause.onchange = () => update({pauseAutoDownload: dlPause.checked});
-  }
-  if (ulSelect) {
-    ulSelect.onchange = () => {
-      ulEditing = ulSelect.value === "custom";
-      if (ulEditing) {
-        if (ulCustom) {
-          ulCustom.hidden = false;
-          const next = normalizeRateMBps(ulCustom.value || 2) || 2;
-          ulCustom.value = String(next);
-          update({uploadRateMBps: next});
-          ulCustom.focus();
-        }
-      } else {
-        update({uploadRateMBps: Number(ulSelect.value)});
-      }
-    };
-  }
-  if (ulCustom) {
-    ulCustom.onchange = () => update({uploadRateMBps: normalizeRateMBps(ulCustom.value)});
-  }
-  if (ulPause) {
-    ulPause.onchange = () => update({pauseUpload: ulPause.checked});
   }
 
   syncUI();

@@ -489,7 +489,7 @@ async function checkLiveReconnect(host, g) {
     await host.context().setOffline(true);
     await Promise.all([client.close({code: 1011}), connection.close({code: 1011})]);
     await until("both pages observe the disconnect before releasing the old tail", async () =>
-      g.state?.members.some(item => item.id === hostId && !item.online) &&
+      g.state?.members.every(item => item.id !== hostId) &&
       await host.locator("#room.disconnected").count() === 1);
     holding = false;
     interrupt();

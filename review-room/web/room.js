@@ -7,6 +7,7 @@ import {mountPreview} from "./preview.mjs";
 import {motionEnabled} from "./flow.js";
 import {mountRasterTheme} from "./raster-theme.mjs";
 import {mountRoomLocalHelperUI} from "./room-local-helper-ui.mjs";
+import {mountRoomUpdates} from "./room-updates.mjs";
 
 const byId = id => document.getElementById(id);
 const entry = byId("entry"), room = byId("room"), status = byId("status"), notice = byId("notice");
@@ -32,7 +33,7 @@ directChoice.checked = supportsDirect;
 if (!supportsDirect) document.querySelector(".direct-info").textContent = "浏览器不支持直连，将使用服务器中转。";
 const storageKey = () => "review-room.session." + roomId;
 const keyName = "review-room.create-key";
-const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_EXPIRED = 4004;
+const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_FULL = 4003, CLOSE_EXPIRED = 4004;
 let socket, clips, timer, noticeTimer, retryDelay = 400, keyRequired = false, leaving = false;
 
 function readStorage(store, key) {
@@ -101,6 +102,8 @@ function resetRoomUI() {
   byId("members").replaceChildren();
   byId("avatars").replaceChildren();
   clearTimeout(presenceTimer);
+  for (const timer of pendingDepartures.values()) clearTimeout(timer);
+  pendingDepartures.clear();
   byId("presenceEvent").textContent = "";
   byId("team").replaceChildren(inviteSeat);
   byId("entryForm").inert = false;
@@ -185,6 +188,25 @@ function enterRoom() {
 
 let lastRoster, presenceTimer;
 const memberRows = new Map();
+const pendingDepartures = new Map();
+const departureNoticeDelay = 4000; // Match the host handoff window. Seats update immediately.
+
+function announcePresence(member, action) {
+  const event = byId("presenceEvent");
+  clearTimeout(presenceTimer);
+  const name = document.createElement("bdi");
+  name.textContent = member;
+  event.replaceChildren(name, " " + action);
+  event.getAnimations().forEach(animation => animation.cancel());
+  if (motionEnabled()) event.animate([
+    {opacity:0, transform:"translateY(5px)"},
+    {opacity:1, transform:"none", offset:.1},
+    {opacity:1, offset:.9},
+    {opacity:0},
+  ], 2600);
+  presenceTimer = setTimeout(() => { event.textContent = ""; }, 2600);
+}
+
 function setQueue(open) {
   byId("queue").hidden = !open;
   byId("queueToggle").setAttribute("aria-expanded", String(open));
@@ -241,12 +263,19 @@ function renderMembers({members, host}) {
   let message;
   for (const [id, item] of memberRows) {
     if (members.some(m => m.id === id)) continue;
-    if (item.joined) message = [item.name, "离开了房间"];
     memberRows.delete(id);
+    if (!item.joined) continue;
+    const {name} = item;
+    pendingDepartures.set(id, setTimeout(() => {
+      pendingDepartures.delete(id);
+      if (![...memberRows.values()].some(row => row.name === name && row.online)) {
+        announcePresence(name, "离开了房间");
+      }
+    }, departureNoticeDelay));
   }
   for (const member of members) {
     let row = memberRows.get(member.id);
-    if (!row) {
+    if (!row || row.color !== member.color) {
       const avatar = document.createElement("span");
       avatar.className = "avatar";
       avatar.style.setProperty("--member-color", member.color);
@@ -271,12 +300,17 @@ function renderMembers({members, host}) {
       name.textContent = member.name;
       const role = document.createElement("small");
       seat.append(avatar.cloneNode(true), name, role);
-      row = {li, label, media, route, retry, name:member.name, avatar:avatar.cloneNode(true), seat, role};
+      row = {li, label, media, route, retry, name:member.name, color:member.color, avatar:avatar.cloneNode(true), seat, role};
       memberRows.set(member.id, row);
     }
     if (member.online) {
       avatars.push(row.avatar);
-      if (existing && !row.online) message = [member.name, row.joined ? "已重新连接" : "加入了房间"];
+      if (pendingDepartures.has(member.id)) {
+        clearTimeout(pendingDepartures.get(member.id));
+        pendingDepartures.delete(member.id);
+      } else if (existing && !row.online) {
+        message = [member.name, row.joined ? "已重新连接" : "加入了房间"];
+      }
       row.joined = true;
     } else if (row.online) message = [member.name, "正在重连"];
     row.online = member.online;
@@ -295,21 +329,7 @@ function renderMembers({members, host}) {
   reconcile(byId("avatars"), avatars);
   if (seats.length < 6) seats.push(inviteSeat);
   reconcile(byId("team"), seats);
-  if (message) {
-    const event = byId("presenceEvent");
-    clearTimeout(presenceTimer);
-    const name = document.createElement("bdi");
-    name.textContent = message[0];
-    event.replaceChildren(name, " " + message[1]);
-    event.getAnimations().forEach(animation => animation.cancel());
-    if (motionEnabled()) event.animate([
-      {opacity:0, transform:"translateY(5px)"},
-      {opacity:1, transform:"none", offset:.1},
-      {opacity:1, offset:.9},
-      {opacity:0},
-    ], 2600);
-    presenceTimer = setTimeout(() => { event.textContent = ""; }, 2600);
-  }
+  if (message) announcePresence(...message);
   byId("count").textContent = avatars.length + " / 6";
   byId("roster").title = avatars.length + " 人在线，共占用 " + members.length + " 个席位";
 }
@@ -333,11 +353,32 @@ const laser = mountLaser({
   onActiveChange: active => { laserActive = active; syncStageBanner(); },
 });
 
+function disconnect() {
+  clips?.stop();
+  playback.disconnect();
+  brush.disconnect();
+  laser.disconnect();
+}
+
+// Closing a page releases its socket, while a refresh keeps the tab's token.
+// Switching tabs only changes visibility and must leave the socket alone.
+window.addEventListener("pagehide", event => {
+  clearTimeout(timer);
+  if (event.persisted) disconnect();
+  const old = socket;
+  socket = null;
+  old?.close();
+});
+window.addEventListener("pageshow", event => {
+  if (event.persisted && session && !leaving && !socket) connect();
+});
+
 function connect() {
   clearTimeout(timer);
   const url = new URL(`/api/rooms/${encodeURIComponent(roomId)}/socket`, location.href);
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(url);
+  let firstSnapshot = true;
   socket = ws;
   ws.onopen = () => {
     if (socket !== ws) return;
@@ -369,19 +410,20 @@ function connect() {
     clips ??= mountClips({session, memberRows, player: byId("player"), request, send, showNotice, setMode, saveSession, localHelper: roomLocalHelper.client});
     playback.updateSnapshot(state);
     clips.update(state);
+    if (firstSnapshot) {
+      firstSnapshot = false;
+      updates.connected();
+    }
     brush.updateSnapshot(state);
     laser.updateSnapshot(state);
   };
   ws.onclose = ({code}) => {
     // While leaving, the server ends this socket with 4001; don't flash the re-entry form.
     if (socket !== ws || leaving) return;
-    clips?.stop();
-    playback.disconnect();
-    brush.disconnect();
-    laser.disconnect();
+    disconnect();
     if ([CLOSE_REPLACED, CLOSE_ENDED, CLOSE_EXPIRED].includes(code)) {
       removeStorage(sessionStorage, storageKey());
-      clips?.dispose(code !== CLOSE_REPLACED);
+      clips?.dispose(code === CLOSE_EXPIRED);
       clips = null;
       playback.clearRoom();
       session = null;
@@ -395,8 +437,8 @@ function connect() {
       return;
     }
     room.classList.add("disconnected");
-    byId("connection").textContent = "正在重连";
-    status.textContent = "连接中断，正在重连…";
+    byId("connection").textContent = code === CLOSE_FULL ? "等待空位" : "正在重连";
+    status.textContent = code === CLOSE_FULL ? "房间已满，等待空位后自动重连…" : "连接中断，正在重连…";
     timer = setTimeout(connect, retryDelay);
     retryDelay = Math.min(retryDelay * 2, 3000);
   };
@@ -510,7 +552,7 @@ byId("copy").onclick = async () => {
 };
 
 byId("leave").onclick = async () => {
-  if (clips?.autoCut.busy && !confirm("离开将停止自动剪辑和未完成的上传，已保存的成片留在本地。确定离开？")) return;
+  if (clips?.autoCut.busy && !confirm("离开会取消未分享的选片，停止剪辑和上传。已保存成片会留在本地。确定离开？")) return;
   clips?.autoCut.stop();
   const button = byId("leave");
   button.disabled = true;
@@ -582,6 +624,11 @@ for (const tab of [byId("createTab"), byId("joinTab")]) {
 }
 
 const roomLocalHelper = mountRoomLocalHelperUI({onNotice: showNotice});
+const updates = mountRoomUpdates({
+  getSession: () => leaving ? null : session,
+  getClips: () => clips,
+  loadSession, playback, request, setQueue, showNotice, helper: roomLocalHelper.client,
+});
 
 if (location.hostname === "112.126.89.38") {
   for (const el of [document.querySelector(".brand"), byId("portal")]) {

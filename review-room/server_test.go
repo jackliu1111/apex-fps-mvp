@@ -212,9 +212,9 @@ func TestAdmissionPresenceAndSuccession(t *testing.T) {
 	}
 	f.post(t, path+"/join", "", map[string]string{"name": "Seventh", "pass": host.Pass}, 409)
 	sockets[0].CloseNow()
-	disconnected := readState(t, hws, host.Member, 5, 6)
-	if disconnected.Members[1].Online || disconnected.Members[1].Pending {
-		t.Fatal("disconnected member should be marked offline (not pending) during grace window")
+	disconnected := readState(t, hws, host.Member, 5, 5)
+	if disconnected.Members[1].ID != guests[1].Member {
+		t.Fatal("disconnect should free the seat without changing admission order")
 	}
 	f.clock.Add(int64(29 * time.Second))
 	sockets[0] = f.connect(t, guests[0])
@@ -284,9 +284,9 @@ func TestDisconnectGraceAndAbandonedAdmissions(t *testing.T) {
 		t.Fatalf("connected guest should not be pending: %+v", g)
 	}
 	hws.CloseNow()
-	offlineHost := readState(t, gws, host.Member, 1, 3)
-	if offlineHost.Members[0].ID != host.Member || offlineHost.Members[0].Online {
-		t.Fatal("host should remain visible as offline during grace window")
+	afterClose := readState(t, gws, host.Member, 1, 2)
+	if !afterClose.Members[0].Pending || afterClose.Members[1].ID != guest.Member {
+		t.Fatal("only the pending seat and the online guest should remain")
 	}
 	// Still alive at 29s: neither pending admission nor disconnected host expired yet.
 	f.clock.Add(int64(29 * time.Second))

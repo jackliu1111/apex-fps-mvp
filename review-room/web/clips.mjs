@@ -1,10 +1,11 @@
 import {mountAutoCut} from "./auto-cut.mjs";
-import {arrival, formatBytes, percent, rateLabel} from "./clip-status.mjs";
+import {arrival, displayClipName, formatBytes, percent, rateLabel} from "./clip-status.mjs";
 import {createPeerTransport} from "./peer-transport.mjs";
 import {downloadFocus, downloadRoute, mountNetwork} from "./transfer-network.mjs";
 import {createUploadClient} from "./upload-client.mjs";
 import {mountRateControl} from "./rate-control.mjs";
-import {saveFileHandle, loadFileHandle, removeFileHandle, clearRoomHandles} from "./handle-store.mjs";
+import {saveFileHandle, loadFileHandle, loadRoomHandles, readSavedFile, removeFileHandle, clearRoomHandles} from "./handle-store.mjs";
+import {confirmRecovery, localChecks, needsCopy, recoveryOrder} from "./recovery.mjs";
 import {createClipLibrary} from "./clip-library.mjs";
 import {fingerprintVideo} from "./file-fingerprint.mjs";
 import {inspectVideo, mediaType} from "./media-preflight.mjs";
@@ -23,6 +24,13 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   const pendingHandles = new WeakMap();
   const arrivals = new Map();
   const validating = new Map();
+  const checkLocal = localChecks(() => state?.activeClip);
+  const checkingHandles = new Set();
+  const restoredOriginals = new Set();
+  const needsPermission = new Map();
+  const waitingForHelper = new Set();
+  const discarded = new Set();
+  let handlesLoaded = false;
   const mediaProgress = new Map();
   const reportedProgress = new Map();
   const picker = byId("clipPicker");
@@ -147,11 +155,20 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   const library = createClipLibrary({
     session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, showNotice,
+    needsPermission,
     async resumeUpload(id, file) {
       try {
+        if (!file) {
+          const handle = needsPermission.get(id);
+          needsPermission.delete(id);
+          file = await readHandle(handle, true);
+          if (!file) return false;
+        }
         await restoreSource(id, file);
+        return true;
       } catch (error) {
         if (!disposed) showNotice(error.message);
+        return false;
       }
     },
     async restoreCloud(id, fallbackFile) {
@@ -167,11 +184,16 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       cachedFiles.delete(id);
       arrivals.delete(id);
       validating.delete(id);
+      restoredOriginals.delete(id);
+      needsPermission.delete(id);
+      checkingHandles.delete(id);
+      waitingForHelper.delete(id);
+      discarded.delete(id);
       mediaProgress.delete(id);
       reportedProgress.delete(id);
       failedUploads.delete(id);
       upload.removeSource(id);
-      void removeFileHandle(session.room, id);
+      void autoCut.removeClip(id).finally(() => removeFileHandle(session.room, id));
     },
   });
 
@@ -213,22 +235,43 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   // Check decoding even for background items. The worker's 100% is only
   // a storage acknowledgement, never a room-wide playback acknowledgement.
-  async function validate(id, file) {
-    const check = {file};
+  function verifyCopy(id, fingerprint) {
+    return request(`${base}/${id}/verify`, {
+      method: "POST", headers: {...headers, "Content-Type": "application/json"},
+      body: JSON.stringify({fingerprint}),
+    });
+  }
+
+  async function validate(id, file, reused = false) {
+    const check = {file, reused};
     const started = performance.now();
     validating.set(id, check);
     try {
-      await inspectVideo(file);
+      await checkLocal(id, async () => {
+        if (disposed || validating.get(id) !== check) return;
+        if (reused) await verifyCopy(id, await fingerprintVideo(file));
+        await inspectVideo(file);
+      });
       if (disposed || validating.get(id) !== check) return;
       const timing = arrivals.get(id)?.timing;
       if (timing) timing.decodeMs = performance.now() - started;
       cachedFiles.set(id, file);
       validating.delete(id);
       postProgress(id, 1);
-    } catch {
+    } catch (error) {
       if (disposed || validating.get(id) !== check) return;
-      check.failed = true;
-      postProgress(id, mediaProgress.get(id)?.progress || 0, true);
+      if (reused && error.status === 422 && !discarded.has(id)) {
+        discarded.add(id);
+        validating.delete(id);
+        arrivals.delete(id);
+        worker?.postMessage({type: "discard", id});
+        workerPlan = undefined;
+        postProgress(id, 0);
+        showNotice("本机副本校验未通过，已请求重新接收该片段");
+      } else {
+        check.failed = true;
+        postProgress(id, mediaProgress.get(id)?.progress || 0, true);
+      }
     }
     setPlayer();
     library.render(state, connected);
@@ -248,18 +291,34 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     const peer = state.members.find(m => m.id === (clip.sender || clip.uploader));
     const recent = sample && performance.now() - sample.at < 3000;
     const pausedAuto = rateControl.state.pauseAutoDownload && !manualPullIds.has(id);
+    const missing = connected && !check && !checkingHandles.has(id) && !loadingExample &&
+      (clip.cloudPurged || (clip.interrupted && !recent && !complete));
     const stage = !connected ? "等待重连" : loadingExample && id === session.exampleClip ? "正在载入示例片段" :
-      check?.failed ? "无法解码视频，请重试或更换浏览器" :
-      clip.cloudPurged ? "服务端中转缓存已清理，等待已下载成员一键补传" :
+      check?.failed ? "本机副本校验或解码失败，请重试" :
+      checkingHandles.has(id) || check?.reused ? "正在校验本机副本" :
+      missing ? (clip.cloudPurged ? "中转缓存已清理，请找回这段录像" : "传输中断，请找回这段录像") :
       pausedAuto ? "已暂停自动下载（游戏中免打扰）" :
       blocked ? "本地空间不足，请清理后重试" : complete ? "正在完成缓存" :
-      clip.interrupted && !recent ? "上传中断，等待分享者重选原文件" :
       route === "connecting" ? "正在尝试 P2P 直连" :
       route === "direct" ? "正在通过 P2P 直连接收" :
       (id === state.downloadFocus || state.parallelDownloads?.includes(id)) ? "正在通过服务器中转接收" : "等待传输";
     status.dataset.received = received;
     if (byId("receiveStage").textContent !== stage) byId("receiveStage").textContent = stage;
-    byId("receiveSource").textContent = (peer?.name || clip.uploaderName || "已离房") + " · " + (clip.displayName || clip.name);
+    const who = missing ? "原分享者 " + (clip.uploaderName || "已离房") : peer?.name || clip.uploaderName || "已离房";
+    const detail = who + " · " + (clip.displayName || displayClipName(clip.name));
+    if (byId("receiveSource").textContent !== detail) byId("receiveSource").textContent = detail;
+    status.classList.toggle("is-missing", !!missing);
+    byId("recoverPrompt").hidden = !missing;
+    if (missing) {
+      const holders = state.members.filter(m => m.online && m.id !== session.member && clip.progress[m.id] === 1);
+      const help = holders.length ? "可以请 " + holders.map(m => m.name).join("、") +
+        " 在清单里点「补传」，也可以从这台电脑找回。" : "目前没有在线队友持有完整副本。请从这台电脑找回。";
+      if (byId("recoverHelp").textContent !== help) byId("recoverHelp").textContent = help;
+      byId("retryCache").hidden = true;
+      clearTimeout(etaTimer);
+      updateFlow("");
+      return;
+    }
     byId("receiveMeter").value = received / size;
     updateFlow(connected && !blocked && !pausedAuto && !check?.failed ? id : "", received, cached, size);
     byId("receivePercent").textContent = percent(received, size);
@@ -285,7 +344,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         refreshRoutes();
         syncWorkerRateControl();
         setPlayer();
-      } else if (check?.failed) validate(id, check.file);
+      } else if (check?.failed) validate(id, check.file, check.reused);
       else worker?.postMessage({type: "retry", id});
       retry.hidden = true;
     };
@@ -293,7 +352,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   function setPlayer() {
     const id = state?.activeClip;
-    const file = localFiles.get(id) || cachedFiles.get(id);
+    const file = cachedFiles.get(id) || localFiles.get(id);
     const active = state?.clips.find(clip => clip.id === id);
     const empty = byId("emptyStage");
     const status = byId("mediaStatus");
@@ -323,7 +382,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       player.removeAttribute("crossorigin");
       player.removeAttribute("src");
       player.load();
-      player.src = "/silence.wav";
+      player.src = new URL("./silence.wav", import.meta.url);
       player.hidden = true;
     }
     player.dispatchEvent(new Event("clipchange"));
@@ -358,6 +417,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   function startWorker() {
     if (worker || disposed || localHelper?.getState?.().status === "connecting") return;
+    if (!handlesLoaded) void recoverHandles();
     const helperCache = activeHelperCacheConfig();
     if (!helperCache && (!navigator.storage?.getDirectory || !navigator.locks)) return;
     workerBackendKey = desiredWorkerBackendKey();
@@ -401,15 +461,15 @@ export function mountClips({session, memberRows, player, request, send, showNoti
             }
             break;
           case "file":
-            if (state.clips.some(clip => clip.id === data.id)) {
+            if (!localFiles.has(data.id) && state.clips.some(clip => clip.id === data.id)) {
               const resolvedFile = data.file?.__isLocalHelperCache && localHelper?.createCachedClipMedia
                 ? localHelper.createCachedClipMedia(data.file)
                 : data.file;
-              validate(data.id, resolvedFile);
+              validate(data.id, resolvedFile, data.reused);
             }
             break;
           case "progress":
-            if (data.progress === 1) break;
+            if (data.progress === 1 || localFiles.has(data.id)) break;
             if (state.clips.some(clip => clip.id === data.id)) {
               postProgress(data.id, data.progress, data.deferred);
               setPlayer();
@@ -484,13 +544,21 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   // This runs after the server restores the same authenticated room seat.
   // Resume its known helper only. Never discover ports or pair on page load.
   const savedHelper = localHelper?.getState?.();
-  if (session.cacheOrigin && savedHelper?.origin === session.cacheOrigin &&
+  if (savedHelper?.origin && [session.cacheOrigin, session.sourceOrigin].includes(savedHelper.origin) &&
       savedHelper.status === "paired_pending" && !savedHelper.fromFragment && localHelper.hasPreviousConnection()) {
     void localHelper.connect();
   }
 
+  function retryWaitingHelper() {
+    if (!connected || disposed || !waitingForHelper.size || !localHelper?.isConnected()) return;
+    const waiting = state.clips.filter(c => waitingForHelper.has(c.id) && !localFiles.has(c.id) && !cachedFiles.has(c.id));
+    waitingForHelper.clear();
+    void recoverHandles(waiting);
+  }
+
   const unsubscribeHelper = localHelper?.subscribe?.(() => {
     void syncCacheBackend();
+    retryWaitingHelper();
   }) || null;
 
   function hasActiveRelayUpload() {
@@ -507,13 +575,14 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   function planDownloads() {
-    const clips = state.clips.map(clip => {
+    const clips = recoveryOrder(state.clips, state.activeClip, state.nextClip).map(clip => {
       const {id, name, size, chunkSize, ready, preferDirect, cloudPurged} = clip;
       return {id, name, size, chunkSize, ready, preferDirect, recoverable: !!clip.recoverable, cloudPurged: !!cloudPurged, route: routeFor(clip)};
     });
     // A completed clip stays playable through OPFS if its uploader reloads.
     const localIds = state.clips.filter(clip =>
-      localFiles.has(clip.id) || (clip.sender === session.member && !clip.recoverable && !clip.cloudPurged && !clip.ready.every(Boolean))
+      localFiles.has(clip.id) || checkingHandles.has(clip.id) || restoredOriginals.has(clip.id) ||
+      (clip.sender === session.member && !clip.recoverable && !clip.cloudPurged && !clip.ready.every(Boolean))
     ).map(clip => clip.id);
     receiving = downloadFocus(state, clips, mediaProgress, receiving);
     const parallel = (state.parallelDownloads ?? []).filter(id => !localIds.includes(id) &&
@@ -536,42 +605,160 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   function attachSource(id, file) {
     failedUploads.delete(id);
+    validating.delete(id);
     localFiles.set(id, file);
     upload.attachSource(id, file);
-    if (connected) send({type: "upload_sources", clipIds: sourceIds()});
+    send({type: "upload_sources", clipIds: sourceIds()});
     postProgress(id, 1);
     if (state.clips.some(clip => clip.id === id)) library.render(state, connected);
     planUploads();
     setPlayer();
   }
 
-  async function restoreSource(id, file) {
+  function rememberSourceOrigin() {
+    const origin = localHelper.getState().origin;
+    if (session.sourceOrigin !== origin) {
+      session.sourceOrigin = origin;
+      saveSession();
+    }
+    return origin;
+  }
+
+  async function readHandle(handle, prompt = false) {
+    if (!handle) return null;
+    try {
+      if (handle.kind === "local-helper") {
+        if (!localHelper?.isConnected() || (handle.origin && handle.origin !== localHelper.getState().origin)) return null;
+        const file = await localHelper.readFileFromDescriptor(handle);
+        if (!disposed) rememberSourceOrigin();
+        return file;
+      }
+      return (await readSavedFile(handle, {prompt})).file;
+    } catch {
+      return null;
+    }
+  }
+
+  async function recoverHandles(candidates = state.clips) {
+    handlesLoaded = true;
+    const clips = recoveryOrder(candidates, state.activeClip, state.nextClip);
+    if (!clips.length) return;
+    for (const {id} of clips) checkingHandles.add(id);
+    const handles = await loadRoomHandles(session.room);
+    if (disposed) return;
+    for (const {id} of clips) {
+      if (!handles.has(id) || id === session.exampleClip) checkingHandles.delete(id);
+    }
+    if (connected) planDownloads();
+    for (const {id, size} of clips) {
+      if (!checkingHandles.has(id)) continue;
+      const handle = handles.get(id);
+      const access = handle?.kind === "file" ? readSavedFile(handle) : null;
+      void checkLocal(id, async () => {
+        if (disposed || !checkingHandles.has(id) || localFiles.has(id)) return;
+        if (handle?.kind === "local-helper" && !localHelper?.isConnected()) {
+          waitingForHelper.add(id);
+          return;
+        }
+        const saved = await access;
+        if (disposed || !checkingHandles.has(id)) return;
+        if (saved?.needsPermission) {
+          needsPermission.set(id, handle);
+          return;
+        }
+        const file = saved ? saved.file : await readHandle(handle);
+        if (!file || file.size !== size) return;
+        await verifyCopy(id, await fingerprintVideo(file));
+        await inspectVideo(file);
+        const clip = state?.clips.find(item => item.id === id);
+        if (!clip || disposed || localFiles.has(id)) return;
+        restoredOriginals.add(id);
+        if (clip.sender === session.member && !clip.recoverable && !clip.cloudPurged && !clip.ready.every(Boolean)) {
+          attachSource(id, file);
+        } else {
+          cachedFiles.set(id, file);
+          postProgress(id, 1);
+        }
+      }).catch(() => {}).finally(() => {
+        checkingHandles.delete(id);
+        if (disposed) return;
+        setPlayer();
+        library.render(state, connected);
+        if (connected) planDownloads();
+      });
+    }
+  }
+
+  async function restoreSource(id, file, {automatic = false} = {}) {
     if (disposed || !connected) return;
     const clip = state.clips.find(item => item.id === id);
     if (!clip || clip.size !== file.size) throw new Error("所选文件与原文件不一致，请重新选择");
     const fingerprint = await fingerprintVideo(file);
     if (disposed || !connected) return;
-    if (clip.cloudPurged || clip.recoverable) {
-      await request(`${base}/${id}/restore`, {
-        method: "POST", headers: {...headers, "Content-Type": "application/json"},
-        body: JSON.stringify({fingerprint}),
-      });
-    } else {
+    if (!clip.cloudPurged && !clip.recoverable && clip.sender === session.member) {
       await request(`${base}/${id}/source`, {
         method: "POST", headers: {...headers, "Content-Type": "application/json"},
         body: JSON.stringify({fingerprint}),
       });
+      if (!disposed) attachSource(id, file);
+      return;
     }
-    if (!disposed) {
+    await verifyCopy(id, fingerprint);
+    if (disposed) return;
+    if (automatic) await playOriginal(id, file);
+    else await useOriginal(clip, file, fingerprint);
+  }
+
+  async function playOriginal(id, file) {
+    await inspectVideo(file);
+    if (disposed || !state.clips.some(item => item.id === id)) return;
+    restoredOriginals.add(id);
+    cachedFiles.set(id, file);
+    validating.delete(id);
+    postProgress(id, 1);
+    setPlayer();
+    planDownloads();
+    library.render(state, connected);
+  }
+
+  async function useOriginal(clip, file, fingerprint, add = false) {
+    const {id} = clip;
+    const others = state.members.filter(m => m.online && m.id !== session.member);
+    const current = state.clips.find(item => item.id === id);
+    if (!current || !connected) throw Error("请在房间重连后重试");
+    const relay = needsCopy(current, others);
+    if (add || relay) {
+      const action = await confirmRecovery([current], {add, relay});
+      if (action !== "recover") return action;
+      if (!connected || disposed) throw Error("请在房间重连后重试");
+    }
+    if (relay) await relayCopy(id, file, fingerprint);
+    else await playOriginal(id, file);
+    return "recover";
+  }
+
+  async function relayCopy(id, file, fingerprint) {
+    const claim = () => request(`${base}/${id}/restore`, {
+      method: "POST", headers: {...headers, "Content-Type": "application/json"},
+      body: JSON.stringify({fingerprint}), signal: AbortSignal.timeout(10000),
+    });
+    try {
+      await claim();
+    } catch (error) {
+      if (disposed || !connected || (error.status && ![502, 503, 504].includes(error.status))) throw error;
+      try {
+        await claim();
+      } catch {
+        if (!disposed && connected) send({type: "upload_sources", clipIds: sourceIds()});
+        throw Error("补传未确认，请稍后重试，或请其他队友补传。");
+      }
+    }
+    if (!disposed && state.clips.some(item => item.id === id)) {
       attachSource(id, file);
+      showNotice("已开始通过服务器中转补传");
     }
   }
 
-  // Multi-tier one-click recovery:
-  // 1) in-memory localFiles or cachedFiles (materializing local-helper disk cache to a File)
-  // 2) local-helper disk cache lookup across reload (zero dialog!)
-  // 3) IndexedDB persisted FileSystemFileHandle / local-helper descriptor
-  // 4) optional fallbackFile from file picker
   async function restoreCloudClip(id, fallbackFile = null) {
     if (disposed || !connected) return null;
     const clip = state.clips.find(item => item.id === id);
@@ -592,40 +779,12 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         // Fall through to IndexedDB handle / picker.
       }
     }
-    if (!file) {
-      const handle = await loadFileHandle(session.room, id);
-      if (handle) {
-        try {
-          if (handle.kind === "local-helper") {
-            if (localHelper?.isConnected()) {
-              const candidate = await localHelper.readFileFromDescriptor(handle);
-              if (candidate && candidate.size === clip.size) file = candidate;
-            }
-          } else {
-            let perm = await handle.queryPermission?.({mode: "read"});
-            if (perm !== "granted") perm = await handle.requestPermission?.({mode: "read"});
-            if (perm === "granted") {
-              const candidate = await handle.getFile();
-              if (candidate && candidate.size === clip.size) file = candidate;
-            }
-          }
-        } catch {
-          // Handle moved/deleted or permission denied -> fall back to file picker.
-        }
-      }
-    }
+    if (!file) file = await readHandle(await loadFileHandle(session.room, id), true);
     if (!file) return false;
     if (clip.size !== file.size) throw new Error("所选文件与原文件不一致，请重新选择");
     const fingerprint = await fingerprintVideo(file);
     if (disposed || !connected) return null;
-    await request(`${base}/${id}/restore`, {
-      method: "POST", headers: {...headers, "Content-Type": "application/json"},
-      body: JSON.stringify({fingerprint}),
-    });
-    if (!disposed) {
-      attachSource(id, file);
-      showNotice("已启动一键补传，正在恢复服务端中转缓存");
-    }
+    await relayCopy(id, file, fingerprint);
     return true;
   }
 
@@ -642,42 +801,74 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     add.style.setProperty("--checked", percent + "%");
   }
 
-  async function registerFile(file, {handle, signal, details, progress}) {
+  async function registerFile(file, {handle, signal, details, progress, offerRecovery = false}) {
     const check = () => {
       signal?.throwIfAborted();
-      if (!connected || disposed) throw Error("请在房间重连后重试");
+      if (disposed || !connected) throw Error("请在房间重连后重试");
     };
     check();
     const {metadata, warning} = await inspectVideo(file);
     const fingerprint = await fingerprintVideo(file, bytes => { check(); progress?.(bytes); });
     check();
+    if (offerRecovery) {
+      const online = state.members.filter(m => m.online);
+      const matches = state.clips.filter(c => c.size === file.size && needsCopy(c, online) &&
+        (!localFiles.has(c.id) || failedUploads.has(c.id) || c.cloudPurged));
+      matches.sort((a, b) => Number(b.name === file.name) - Number(a.name === file.name));
+      for (const existing of matches) {
+        try {
+          await verifyCopy(existing.id, fingerprint);
+        } catch (error) {
+          if (error.status === 422 || error.status === 404) continue;
+          throw error;
+        }
+        check();
+        const action = await useOriginal(existing, file, fingerprint, true);
+        if (action === "add") break;
+        if (action === "recover" && handle) {
+          await saveFileHandle(session.room, existing.id, handle);
+        }
+        return {clip: existing};
+      }
+    }
+    check();
     const clip = await request(base, {
       signal, method: "POST", headers: {...headers, "Content-Type": "application/json"},
       body: JSON.stringify({...metadata, ...details, fingerprint, preferDirect: !!session.p2p}),
     });
-    check();
+    signal?.throwIfAborted();
+    if (disposed) throw Error("已离开房间");
+    if (!clip?.id) throw Error("未收到片段登记结果");
     const persistable = typeof handle?.toSerializableDescriptor === "function"
       ? handle.toSerializableDescriptor()
       : handle;
+    if (persistable?.kind === "local-helper") persistable.origin = rememberSourceOrigin();
     if (persistable) void saveFileHandle(session.room, clip.id, persistable);
     attachSource(clip.id, file);
     return {clip, warning: warning ? file.name + " · 此视频可能需要软件解码，部分设备播放会卡顿" : ""};
   }
 
+  async function cancelShare(operationId, signal) {
+    const result = await request(`/api/rooms/${session.room}/cancel-upload`, {
+      method: "POST", headers: {...headers, "Content-Type": "application/json"},
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      body: JSON.stringify({operationId, manualCut: true}),
+    });
+    if (result?.completed !== false) throw Error("未确认撤回");
+  }
+
   const autoCut = mountAutoCut(send, async (artifact, details, signal) => {
     const file = await artifact.fileHandle.getFile();
     if (file.size !== artifact.size || file.lastModified !== artifact.lastModified) throw Error("本地成片已更改");
-    const {warning} = await registerFile(file, {handle: artifact.fileHandle, signal, details});
+    const {clip, warning} = await registerFile(file, {handle: artifact.fileHandle, signal, details});
     if (warning) showNotice(warning);
-  }, {localHelper});
+    return clip.id;
+  }, {localHelper, session, shareWhole: addFiles, cancelShare});
 
   // Manual selections share one serial preflight queue.
   async function addFiles(files, isExample = false) {
     if (!connected || disposed || !files.length) return;
-    // A picker action remains a single batch while the serial preflight
-    // checks each file. A second selection has an independent start time.
-    const uploadBatch = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
-    for (const file of files) pendingFiles.push({file, uploadBatch});
+    for (const file of files) pendingFiles.push(file);
     if (checking) {
       showCheck(checking.file, checking.index, checking.percent);
       return;
@@ -691,13 +882,14 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     drop.classList.add("checking");
     try {
       while (pendingFiles.length && connected && !disposed) {
-        const {file, uploadBatch} = pendingFiles.shift();
+        const file = pendingFiles.shift();
         showCheck(file, ++index);
         feedback.hidden = false;
         try {
           let lastPercent = -1;
           const {clip, warning} = await registerFile(file, {
-            handle: pendingHandles.get(file), details: {uploadBatch},
+            handle: pendingHandles.get(file),
+            offerRecovery: !isExample,
             progress(bytes) {
               const percent = Math.floor(bytes * 100 / file.size);
               if (lastPercent === percent) return;
@@ -728,7 +920,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   function clearCheck() {
     emptyTitle.textContent = emptyCopy.title;
     emptyHint.textContent = emptyCopy.hint;
-    choose.querySelector("span").textContent = "上传录像";
+    choose.querySelector("span").textContent = "分享整段成片";
     drop.classList.remove("checking", "file-drop");
     addStatus.hidden = true;
     addStatus.textContent = "";
@@ -758,19 +950,20 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     }
     picker.click();
   };
-  // Restore only an explicitly added example from this seat. A direct-only
-  // sender loses its File on reload. The server verifies the original digest
-  // on resume, even if the clip has been renamed or the example has changed.
+  async function exampleFile(url = new URL("./replay.mp4", import.meta.url)) {
+    const response = await fetch(url);
+    if (!response.ok) throw new Error();
+    return new File([await response.blob()], "复盘示例.mp4", {type: "video/mp4"});
+  }
+
   async function loadExample(id) {
     if (!connected || disposed || loadingExample || (!id && checking)) return;
     loadingExample = true;
     example.disabled = true;
     try {
-      const response = await fetch("/replay.mp4");
-      if (!response.ok) throw new Error();
-      const file = new File([await response.blob()], "复盘示例.mp4", {type: "video/mp4"});
+      const file = await exampleFile();
       if (disposed || !connected) return;
-      if (id) await restoreSource(id, file);
+      if (id) await restoreSource(id, file, {automatic: true});
       else if (!state.activeClip && !checking) await addFiles([file], true);
     } catch {
       if (!disposed) showNotice("示例加载失败，请重试或选择本机录像");
@@ -827,7 +1020,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     } else {
       files.push(...event.dataTransfer.files);
     }
-    if (files.length) addFiles(files);
+    if (files.length && connected && !disposed) autoCut.offer(files);
   };
 
   if (!activeHelperCacheConfig() && (!navigator.storage?.getDirectory || !navigator.locks)) {
@@ -849,6 +1042,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   return {
     autoCut,
+    captureQueueView: library.captureQueueView,
+    restoreQueueView: library.restoreQueueView,
     onMessage(message) {
       if (!connected || !state) return;
       if (message.type === "arrangement_result") return library.editResult(message);
@@ -862,6 +1057,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
           }
         }
         if (selfCompleted) planUploads();
+        if (message.progress[state.activeClip] && !readyClip) setPlayer();
       } else if (message.type === "chunk_ready") {
         const clip = state.clips.find(c => c.id === message.clipId);
         if (clip?.ready[message.index] !== false) return;
@@ -878,6 +1074,43 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     signal(message) { peers?.signal(message); },
     get readyClip() { return readyClip; },
     get sourceClipIds() { return sourceIds(); },
+    get updateBlock() {
+      if (!connected) return "正在重新连接，请稍后更新。";
+      if (autoCut.busy) return "剪辑或选片还没完成，请先分享、保存或取消。";
+      if (checking || pendingFiles.length || loadingExample || checkingHandles.size ||
+          [...validating.values()].some(check => !check.failed)) return "正在准备或校验片段，请稍后更新。";
+      if (reads.size || state.clips.some(clip => {
+        if (clip.cloudPurged || clip.interrupted) return false;
+        if (!localFiles.has(clip.id) && !cachedFiles.has(clip.id)) return true;
+        if (clip.sender !== session.member || !clip.hasSource) return false;
+        if (!clip.preferDirect) return !clip.ready.every(Boolean);
+        return state.members.some(member => member.online && clip.progress[member.id] !== 1);
+      })) return "正在传片，请等传输完成后再更新。";
+      if (state.activeClip && readyClip !== state.activeClip) return "当前片段尚未找回，请在本房结束后更新。";
+      return "";
+    },
+    async sourceUpdateBlock({slot, web}) {
+      const handles = await loadRoomHandles(session.room);
+      for (const id of new Set([...localFiles.keys(), ...restoredOriginals])) {
+        if (cachedFiles.has(id) && !restoredOriginals.has(id)) continue;
+        if (id === session.exampleClip) {
+          const prefix = slot ? `/_web/${slot}/${web}` : "";
+          try {
+            const candidate = await exampleFile(prefix + "/replay.mp4");
+            await verifyCopy(id, await fingerprintVideo(candidate));
+          } catch {
+            return "无法确认新版示例与本房片段相同，请在本房结束后更新。";
+          }
+          continue;
+        }
+        const file = localFiles.get(id) || cachedFiles.get(id);
+        const saved = await readHandle(handles.get(id));
+        if (!file || !saved || saved.size !== file.size || saved.lastModified !== file.lastModified) {
+          return "本机有片段需要重新选择原文件。请在本房结束后更新。";
+        }
+      }
+      return "";
+    },
     update(snapshot) {
       state = snapshot;
       const restart = !connected;
@@ -888,7 +1121,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         reportedProgress.clear();
         startWorker();
         const sample = state.clips.find(clip => clip.id === session.exampleClip);
-        if (sample?.uploader === session.member && !sample.cloudPurged && !localFiles.has(sample.id) && !sample.ready.every(Boolean)) {
+        if (sample?.uploader === session.member && !localFiles.has(sample.id) && !cachedFiles.has(sample.id) &&
+            (sample.cloudPurged || !sample.ready.every(Boolean))) {
           loadExample(sample.id);
         }
       }
@@ -898,6 +1132,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       refreshRoutes();
       if (restart) {
         upload.resume();
+        retryWaitingHelper();
         worker?.postMessage({type: "resume"});
       }
     },
@@ -917,7 +1152,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       const usedHelperCache = Boolean((workerBackendKey && workerBackendKey !== "opfs") || activeHelperCacheConfig());
       const viewer = cacheWatch?.viewer;
       unsubscribeHelper?.();
-      autoCut.dispose();
+      const cutsClosed = autoCut.dispose(remove);
       disposed = true;
       connected = false;
       pendingFiles.length = 0;
@@ -938,6 +1173,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       byId("clipMessages").textContent = "";
       byId("clipMessages").hidden = true;
       await Promise.all([
+        cutsClosed,
         upload.close(),
         remove ? clearRoomHandles(session.room) : Promise.resolve(),
         stopWorker(remove).then(() => {

@@ -55,7 +55,7 @@ html[data-ui="classic"] #uiModeToggle:hover {
 }
 
 @media (max-width: 460px) {
-  .topbar:has(#crew:not([hidden])) .ui-controls {
+  .topbar:has(#crew:not([hidden])) #uiModeToggle {
     display: none !important;
   }
 }
@@ -222,6 +222,11 @@ html[data-ui="raster"].motion-on .reveal-text.is-shown {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+
+  html[data-ui="raster"] .topbar,
+  html[data-ui="raster"] .topbar * {
+    transition-duration: 0s !important;
+  }
 }
 
 /* ==========================================================================
@@ -314,19 +319,6 @@ html[data-ui="raster"] .topbar {
   html[data-ui="raster"] .topbar {
     padding: 0 8px;
     gap: 4px;
-  }
-  html[data-ui="raster"] #roster,
-  html[data-ui="raster"] #inviteButton,
-  html[data-ui="raster"] #leave,
-  html[data-ui="raster"] body[data-surface="ink"] .room-actions button {
-    padding: 4px 6px;
-  }
-}
-
-@media (max-width: 360px) {
-  html[data-ui="raster"] #roster,
-  html[data-ui="raster"] #leave {
-    padding: 4px;
   }
 }
 
@@ -541,6 +533,26 @@ html[data-ui="raster"] #inviteButton {
 html[data-ui="raster"] #leave {
   min-height: 32px;
   padding: 4px 8px;
+}
+
+@media (max-width: 540px) {
+  html[data-ui="raster"] body[data-surface="ink"] .room-actions {
+    gap: 3px;
+  }
+
+  html[data-ui="raster"] #roster,
+  html[data-ui="raster"] #inviteButton,
+  html[data-ui="raster"] #leave,
+  html[data-ui="raster"] body[data-surface="ink"] .room-actions button {
+    padding: 4px 6px;
+  }
+}
+
+@media (max-width: 360px) {
+  html[data-ui="raster"] #roster,
+  html[data-ui="raster"] #leave {
+    padding: 4px;
+  }
 }
 
 html[data-ui="raster"] #routeAlert {
@@ -1238,18 +1250,19 @@ html[data-ui="raster"] #clipCount {
   color: var(--muted);
 }
 
-html[data-ui="raster"] #arrangeCreate {
+html[data-ui="raster"] #groupByDiscovery {
   background: transparent;
   color: var(--r-paper);
   border: 1px solid var(--line);
 }
 
-html[data-ui="raster"] #arrangeCreate:hover:not(:disabled) {
+html[data-ui="raster"] #groupByDiscovery:hover:not(:disabled) {
   background: var(--r-sodium);
   color: var(--r-ink);
   border-color: var(--r-sodium);
 }
 
+html[data-ui="raster"] #groupByDiscovery[aria-checked="true"],
 html[data-ui="raster"] #arrangeCompact[aria-pressed="true"] {
   background: var(--r-sodium);
   color: var(--r-ink);
@@ -1555,16 +1568,6 @@ html[data-ui="raster"] body[data-surface="sodium"] dialog select {
   background: var(--r-paper);
   color: var(--r-ink);
   border: 1px solid var(--r-ink);
-}
-
-html[data-ui="raster"] .rate-control-grid {
-  padding: 12px;
-  border: 1px solid var(--rule-subtle);
-  background: var(--r-ink);
-}
-
-html[data-ui="raster"] .rate-control-grid .direct-choice {
-  margin: 4px 0;
 }
 
 html[data-ui="raster"] #diagnosticText {

@@ -2,11 +2,15 @@ export const DEFAULT_MODEL = 'efficientsed';
 export const GUNSHOT_CLASSES = Object.freeze(['Gunshot, gunfire', 'Machine gun']);
 export const GRENADE_CLASSES = Object.freeze(['Explosion', 'Boom', 'Artillery fire']);
 
+const modelRoot = import.meta.url.startsWith('file:')
+  ? '/assets/efficientsed/'
+  : new URL('../assets/efficientsed/', import.meta.url).pathname;
+
 const BUILTIN_MODELS = Object.freeze({
   efficientsed: {
-    manifestUrl: '/assets/efficientsed/model.json',
-    onnxUrl: '/assets/efficientsed/fmn10-tf256.onnx',
-    frontendUrl: '/assets/efficientsed/frontend.json',
+    manifestUrl: modelRoot + 'model.json',
+    onnxUrl: modelRoot + 'fmn10-tf256.onnx',
+    frontendUrl: modelRoot + 'frontend.json',
     frontendType: 'efficientsed',
     sampleRate: 16000,
     windowSeconds: 10,

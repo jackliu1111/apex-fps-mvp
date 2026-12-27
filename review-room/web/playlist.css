@@ -2,9 +2,13 @@
    and leave the playback controls and transfer status at their natural width. */
 #clipList {counter-reset:clip}
 .clip-row {
-  counter-increment:clip;display:grid;grid-template-columns:18px minmax(0,1fr) 24px;
+  counter-increment:clip;display:grid;position:relative;grid-template-columns:18px minmax(0,1fr) 24px;
   align-items:center;gap:5px 6px;padding:7px 4px 7px 8px;border:1px solid transparent;border-radius:9px;
 }
+.clip-row:has(:is(.clip-resume,.clip-restore):not([hidden])) { grid-template-columns:18px minmax(0,1fr) auto 24px; }
+.clip-row [data-action="more"] { grid-column:-2/-1; grid-row:1; }
+.clip-row .transfer-bar { position:absolute; inset:auto 4px 1px; }
+.clip-row .clip-rate { position:absolute; clip-path:inset(50%); width:1px; height:1px; overflow:hidden; }
 .clip-row[draggable=true] {cursor:grab}
 .clip-row:hover {background:var(--control)}
 .arr-check {
@@ -107,9 +111,10 @@
 .clip-info.is-interrupted { color: var(--error); }
 .clip-row .clip-resume,
 .clip-row .clip-restore {
-  grid-column: 1/-1;
+  grid-column: 3;
+  grid-row: 1;
   justify-self: end;
-  padding: 4px 9px;
+  padding: 4px 6px;
   color: var(--accent);
   font-size: 12px;
   font-weight: 500;
@@ -177,13 +182,18 @@
   padding:5px 4px 9px; font-size:12px; font-weight:500; gap:5px;
 }
 #clipFilters button span { font-variant-numeric:tabular-nums; opacity:.85; }
+#clipPanel #clipFilters #recoverCopies {color:var(--accent);font-weight:600}
+#recoverDialog form {display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px}
+#recoverNames {max-height:32vh;overflow:auto;padding-inline-start:20px;overflow-wrap:anywhere;color:var(--muted)}
+#waitForAll {display:flex;align-items:center;gap:5px;white-space:nowrap;font-size:12px;cursor:pointer;margin:0}
+#waitForAll input {margin:0;width:15px;height:15px;accent-color:var(--accent)}
 #clipFilters button:hover:not(:disabled) { color:var(--text); background:none; }
 #clipFilters button[aria-pressed=true] { color:var(--text); box-shadow:inset 0 -2px var(--text); font-weight:600; }
 #queueBody #filterEmpty {margin:32px 16px auto;color:var(--muted);text-align:center;font-size:13px}
 #room.checking .clip-feedback { display:none; }
 #room.checking #emptyHint { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #room.file-drop #videoStage::after {
-  content:"松开鼠标，上传到复盘房"; position:absolute; z-index:6; inset:10px;
+  content:"松开鼠标，选择分享方式"; position:absolute; z-index:6; inset:10px;
   border:2px dashed var(--accent); border-radius:12px; pointer-events:none; display:grid;
   place-items:center; background:var(--drop-bg); font-size:18px; font-weight:650; color:var(--text);
 }
@@ -205,8 +215,23 @@
   .room-actions button { font-size:12px; }
 }
 
-#cutDialog { max-width:min(500px,94vw); overflow-wrap:anywhere; }
+#cutDialog { max-width:min(540px,94vw); overflow-wrap:anywhere; }
 #cutDialog p { line-height:1.65; font-size:14px; }
+#emptyStage .stage-actions { flex-wrap:wrap; justify-content:center; }
+#cutFileDrop { padding:14px 16px; border:1px dashed var(--accent); border-radius:12px; background:var(--wash); }
+#cutFileDrop.dragging { outline:2px solid var(--accent); }
+#cutFileDrop .cut-actions { margin-top:12px; }
+#cutFileName { display:block; margin-bottom:5px; }
+#cutDialog #cutFileStatus { font-size:13px; }
+#cutFileStatus[data-tone=error] { color:var(--error); }
+#cutFileStatus[data-tone=success] { color:var(--green); }
+#cutFilePreview { width:100%; max-height:24vh; border-radius:8px; background:black; margin-top:10px; }
+#cutFileChoices { max-height:24vh; overflow:auto; font-variant-numeric:tabular-nums; }
+#cutFileChoices>div { display:flex; align-items:center; gap:8px; margin-top:8px; padding:5px 8px; background:var(--panel); border-radius:8px; }
+#cutFileChoices label { display:flex; flex:1; align-items:center; gap:8px; margin:0; font-size:13px; cursor:pointer; }
+#cutFileChoices input { margin:0; width:16px; height:16px; flex:none; accent-color:var(--accent); }
+.cut-watch-title { margin:18px 0 5px; font-size:15px; }
+#cutDialog .hint { margin-top:4px; font-size:13px; }
 #cutTimer { white-space:nowrap; font-variant-numeric:tabular-nums; }
 .cut-state { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; border-left:3px solid currentColor; padding:9px 12px; background:var(--control); font-weight:600; }
 #cutDrop { margin-top:12px; padding:16px; text-align:center; font-size:14px; border:1px dashed currentColor; border-radius:8px; }

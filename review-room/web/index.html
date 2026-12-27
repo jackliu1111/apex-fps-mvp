@@ -2,25 +2,27 @@
 <html lang="zh-CN" data-ui="classic">
 <head>
 <meta charset="utf-8">
+<meta name="review-web" content="__REVIEW_WEB_BUILD__">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#fcfcfd">
 <title>联机复盘房 · Apex Local Cut</title>
-<link rel="icon" href="/mark.svg" type="image/svg+xml">
-<link rel="stylesheet" href="/room.css">
-<link rel="stylesheet" href="/player.css">
-<link rel="stylesheet" href="/playlist.css">
-<link rel="stylesheet" href="/arena.css">
-<link rel="stylesheet" href="/arrangement.css">
-<link rel="stylesheet" href="/raster.css">
-<script type="module" src="/room.js"></script>
+<link rel="icon" href="__REVIEW_ASSETS__/mark.svg" type="image/svg+xml">
+<link rel="stylesheet" href="__REVIEW_ASSETS__/room.css">
+<link rel="stylesheet" href="__REVIEW_ASSETS__/player.css">
+<link rel="stylesheet" href="__REVIEW_ASSETS__/playlist.css">
+<link rel="stylesheet" href="__REVIEW_ASSETS__/arena.css">
+<link rel="stylesheet" href="__REVIEW_ASSETS__/arrangement.css">
+<link rel="stylesheet" href="__REVIEW_ASSETS__/raster.css">
+<!--REVIEW_IMPORTMAP-->
+<script type="module" src="__REVIEW_ASSETS__/room.js"></script>
 </head>
 <body class="lobby">
 <canvas id="trail-canvas" aria-hidden="true" hidden></canvas>
 <canvas id="wipe-canvas" aria-hidden="true" hidden></canvas>
 <header class="topbar">
   <a class="brand" href="https://www.fpslocalcut.top/landing.html" target="_blank" rel="noopener noreferrer" aria-label="Apex Local Cut 主页">
-    <img src="/mark.svg" width="31" height="31" alt=""><span class="brand-text">Apex Local Cut</span><span id="rasterBrandLogo" class="raster-only" aria-hidden="true"></span>
+    <img src="__REVIEW_ASSETS__/mark.svg" width="31" height="31" alt=""><span class="brand-text">Apex Local Cut</span><span id="rasterBrandLogo" class="raster-only" aria-hidden="true"></span>
   </a>
   <nav class="topbar-nav" id="topbarNav" aria-label="主导航">
     <a class="nav-link" id="portal" href="https://www.fpslocalcut.top/landing.html" target="_blank" rel="noopener noreferrer">主页</a>
@@ -30,8 +32,8 @@
   <div class="crew" id="crew" hidden>
     <div class="room-actions" role="group" aria-label="房间视频">
       <button id="queueToggle" aria-expanded="false" aria-controls="queue" title="展开复盘清单"><i data-icon="sidebar"></i>清单 <span id="queueCount">0</span></button>
-      <button type="button" id="addClips" title="选择本机录像分享给房间成员，支持多选" aria-label="上传录像"><i data-icon="upload"></i><span>上传<span class="wide-label">录像</span></span><span id="addStatus" hidden></span></button>
-      <button id="autoCut" type="button" aria-haspopup="dialog">自动剪辑</button>
+      <button type="button" id="addClips" title="将所选成片整段分享给房间成员，支持多选" aria-label="上传整段成片"><i data-icon="upload"></i><span>上传<span class="wide-label">整段</span></span><span id="addStatus" hidden></span></button>
+      <button id="autoCut" type="button" title="剪辑已有录像或监听后续录像" aria-haspopup="dialog">自动剪辑</button>
     </div>
     <button id="roster" class="subtle" aria-label="在线成员" title="查看成员" aria-haspopup="dialog">
       <span id="avatars" aria-hidden="true"></span><span id="count"></span><span id="routeAlert" hidden></span>
@@ -39,10 +41,13 @@
     <button id="inviteButton" aria-label="邀请队友" class="invite" aria-haspopup="dialog"><i data-icon="invite"></i><span>邀请队友</span></button>
     <button id="leave" class="subtle" aria-label="离开房间" title="离开房间"><i data-icon="leave"></i><span>离开</span></button>
   </div>
-  <div class="ui-controls" role="group" aria-label="缓存与界面设置">
-    <button type="button" id="localHelperToggle" class="subtle helper-toggle" data-helper-state="disconnected" aria-haspopup="dialog" hidden title="查看和清理本机复盘缓存"><span class="helper-dot" aria-hidden="true"></span><span id="localHelperToggleText">复盘缓存</span></button>
+  <div class="ui-controls" role="group" aria-label="桌面助手与界面设置">
+    <button type="button" id="localHelperToggle" class="subtle" data-helper-state="disconnected" aria-haspopup="dialog" aria-controls="localHelperDialog" aria-label="桌面助手" hidden title="连接桌面助手或清理缓存">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/></svg>
+      <span id="localHelperToggleText">桌面助手</span>
+    </button>
     <button type="button" id="rasterMotionToggle" class="subtle raster-only" aria-pressed="true" hidden>动效: 开</button>
-    <button type="button" id="uiModeToggle" class="subtle" aria-pressed="false" title="切换到新版 RASTER 界面"><span>新版界面</span></button>
+    <button type="button" id="uiModeToggle" class="subtle" aria-pressed="false" title="切换界面风格"><span>像素界面</span></button>
   </div>
 </header>
 <main>
@@ -55,7 +60,7 @@
     </div>
     <figure class="tour" aria-label="联机复盘示例">
       <div class="tour-picture">
-        <video id="preview" playsinline muted preload="none" poster="/replay-poster.jpg" disablepictureinpicture aria-hidden="true"></video>
+        <video id="preview" playsinline muted preload="none" poster="__REVIEW_ASSETS__/replay-poster.jpg" disablepictureinpicture aria-hidden="true"></video>
         <svg id="demoInk" viewBox="0 0 960 540" aria-hidden="true">
           <path pathLength="1" d="M571 105 C509 68 447 109 445 173 S532 252 579 217 C636 173 610 98 534 95"/>
           <path pathLength="1" d="M342 346 Q398 319 453 324 T550 311"/>
@@ -90,8 +95,8 @@
       <label id="keyField" hidden>建房密钥<input id="key" type="password" autocomplete="off" placeholder="输入管理员提供的密钥"></label>
       <label id="inviteField" hidden>邀请链接<input id="roomLink" spellcheck="false" autocomplete="off" placeholder="粘贴队友发来的邀请信息"></label>
       <label id="passField" hidden>房间口令<input id="pass" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="输入队友分享的口令"></label>
-      <label class="direct-choice"><input type="checkbox" id="directEnabled" checked>优先使用 P2P 直连</label>
-      <p class="direct-info">直连会向队友和 STUN 服务提供网络地址，失败时自动中转。取消勾选则仅使用中转。</p>
+      <label class="direct-choice"><input type="checkbox" id="directEnabled" aria-describedby="directInfo" checked>优先使用 P2P 直连</label>
+      <p id="directInfo" class="direct-info">直连会向队友和 STUN 服务提供网络地址，失败时自动中转。取消勾选则仅使用中转。</p>
       <p id="entryError" class="error" role="alert" hidden></p>
       <button id="submit" class="primary">创建房间</button>
       <p class="privacy"><i data-icon="shield"></i><span>仅分享你主动添加的录像。全员离开且后台投递已结束，或连续空闲 6 小时后，服务器自动清理房间文件。</span></p>
@@ -110,7 +115,7 @@
         <button id="shortcuts" class="subtle" aria-label="快捷键" title="快捷键 (?)" aria-haspopup="dialog"><i data-icon="keyboard"></i></button>
       </div>
       <div class="video-stage" id="videoStage">
-        <video hidden playsinline preload="auto" id="player" src="/silence.wav"></video>
+        <video hidden playsinline preload="auto" id="player" src="__REVIEW_ASSETS__/silence.wav"></video>
         <canvas id="brushCanvas" aria-hidden="true" hidden></canvas>
         <canvas id="laserCanvas" aria-hidden="true" hidden></canvas>
         <div class="stage-tool-banner raster-only" id="stageToolBanner" hidden>
@@ -122,16 +127,21 @@
               <span class="avatar"><i data-icon="plus"></i></span>邀请
             </button>
           </div>
-          <h2 id="emptyTitle">拖入录像，开始复盘</h2>
-          <p id="emptyHint">MP4、MKV 或 WebM · 每段不超过 2 GB</p>
+          <h2 id="emptyTitle">拖入录像，选择分享方式</h2>
+          <p id="emptyHint">先在本机剪辑，或直接分享整段成片 · 每段不超过 2 GB</p>
           <div class="stage-actions">
-            <button id="chooseVideo" class="primary"><i data-icon="upload"></i><span>上传录像</span></button>
+            <button id="chooseCut" class="primary" aria-haspopup="dialog"><i data-icon="strip"></i>剪辑已有录像</button>
+            <button id="chooseVideo"><i data-icon="upload"></i><span>分享整段成片</span></button>
             <button id="addExample" title="把内置的 6.8 秒样片分享给房间成员"><i data-icon="film"></i>添加示例片段</button>
           </div>
         </div>
         <div id="mediaStatus" hidden>
           <div class="receive-heading"><strong id="receiveStage"></strong><b id="receivePercent"></b></div>
           <p id="receiveSource"></p>
+          <div id="recoverPrompt" hidden>
+            <p id="recoverHelp"></p>
+            <button type="button" id="recoverCurrent" class="primary">重选原文件</button>
+          </div>
           <div class="receive-track">
             <progress id="receiveMeter" aria-label="已接收" max="1" value="0"></progress>
             <canvas id="flow" aria-hidden="true" hidden></canvas>
@@ -148,6 +158,7 @@
       <div id="playbackControls" class="playback-controls" hidden>
         <div id="playbackWait" hidden>
           <span>正在等待队友媒体就绪</span><button id="forcePlay">让已就绪的队友先播</button>
+          <label id="waitForAll" hidden><input type="checkbox">等全员就绪</label>
         </div>
         <div class="playback-info">
           <output id="playbackTime" for="playbackSeek">0:00.00 / 0:00.00</output>
@@ -207,14 +218,17 @@
         <div class="panel-head">
           <h2 id="queueTitle">复盘清单 <span id="clipCount">0</span></h2>
           <input type="file" id="clipPicker" multiple accept=".mp4,.webm,.mkv" hidden>
-          <button id="arrangeCreate" title="新建分组"><i data-icon="plus"></i>新建组</button>
+          <button id="groupByDiscovery" role="switch" aria-label="按发现时间分局（试验）" aria-checked="false" disabled>
+            <span><span class="group-method">按发现时间</span>分局</span><small>试验</small><span class="group-state">关</span>
+          </button>
           <button id="arrangeCompact" class="subtle" aria-label="紧凑列表" aria-pressed="false" title="紧凑列表"><i data-icon="compact"></i></button>
           <button id="queueClose" class="subtle" aria-label="收起复盘清单" title="收起复盘清单"><i data-icon="x"></i></button>
         </div>
         <div id="clipFilters" role="group" aria-label="筛选复盘清单" hidden>
           <button data-filter="all" aria-pressed="true">全部</button>
           <button data-filter="mine" aria-pressed="false">我分享的 <span id="mineCount"></span></button>
-          <button data-filter="pending" aria-pressed="false">待就绪 <span id="pendingCount"></span></button>
+          <button data-filter="pending" aria-pressed="false"><span id="pendingLabel">待就绪</span> <span id="pendingCount"></span></button>
+          <button id="recoverCopies" aria-haspopup="dialog" hidden></button>
         </div>
         <form id="arrangeEdit" aria-labelledby="arrangeEditTitle" hidden>
           <h3 id="arrangeEditTitle"></h3>
@@ -233,7 +247,7 @@
           <div class="arr-welcome" id="queueEmpty">
             <i data-icon="groups"></i>
             <h3>还没有录像</h3>
-            <p>所有人都能添加录像。清单按上传时间分栏，也可以手动建组和排序。</p>
+            <p>所有人都能添加录像、调整顺序。房主可开启按发现时间分局。</p>
           </div>
           <p id="filterEmpty" hidden></p>
         </div>
@@ -264,11 +278,11 @@
   <footer><span class="connection"><b></b><span id="connection">连接中</span></span>
     <span id="syncSummary"></span>
     <span role="status" id="presenceEvent"></span>
-    <button type="button" class="subtle" id="network" aria-haspopup="dialog" title="查看传输路径、速度与限速设置">
-      <i data-icon="signal"></i><span id="networkMode">等待队友</span>
+    <button type="button" id="roomVersion" class="subtle" aria-haspopup="dialog" aria-label="复盘版本与更新">版本</button>
+    <button type="button" class="subtle" id="network" aria-haspopup="dialog" aria-label="传片设置" aria-describedby="rateControlBadge transferSpeed">
+      <i data-icon="signal"></i><span>传片设置</span>
       <span id="rateControlBadge" class="rate-badge" hidden></span>
       <span id="transferSpeed" title="当前复盘房页面近 3 秒的平均视频收发速度，包含等待分片的时间"></span>
-      <span class="server-ping" title="到房间服务的往返延迟">服务器 <span id="latency">测速中</span></span>
     </button>
   </footer>
 </section>
@@ -276,86 +290,139 @@
 <a href="/" id="home" hidden>返回建房页</a>
 <p role="status" id="notice" hidden></p>
 </main>
-<dialog id="networkDialog" aria-labelledby="networkTitle">
-  <div class="dialog-head"><h2 id="networkTitle">传输与连接</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
-  <label class="direct-choice"><input type="checkbox" id="useDirect">优先使用 P2P 直连</label>
-  <p class="hint">直连会向队友和 STUN 服务提供网络地址。关闭后只用服务器中转。切换时保留已缓存的分片。</p>
-  <h3>传输流控（本机生效，防抢占游戏资源）</h3>
-  <div class="rate-control-grid">
-    <label class="rate-row">
-      <span>下载限速</span>
-      <span class="rate-inputs">
-        <select id="downloadRatePreset" aria-label="下载限速">
-          <option value="0">不限速</option>
-          <option value="10">10 MB/s</option>
-          <option value="5">5 MB/s</option>
-          <option value="2">2 MB/s</option>
-          <option value="custom">自定义</option>
-        </select>
-        <input id="downloadRateCustom" type="number" min="0.25" max="200" step="0.25" value="2" aria-label="自定义下载限速 MB/s" hidden>
-      </span>
-    </label>
-    <label class="direct-choice"><input type="checkbox" id="pauseAutoDownload">暂停后台自动下载（游戏中免打扰，仍可手动点选拉取）</label>
-    <label class="rate-row">
-      <span>上传限速</span>
-      <span class="rate-inputs">
-        <select id="uploadRatePreset" aria-label="上传限速">
-          <option value="0">不限速</option>
-          <option value="10">10 MB/s</option>
-          <option value="5">5 MB/s</option>
-          <option value="2">2 MB/s</option>
-          <option value="custom">自定义</option>
-        </select>
-        <input id="uploadRateCustom" type="number" min="0.25" max="200" step="0.25" value="2" aria-label="自定义上传限速 MB/s" hidden>
-      </span>
-    </label>
-    <label class="direct-choice"><input type="checkbox" id="pauseUpload">暂停上传（让出上行带宽）</label>
+<dialog id="versionDialog" aria-labelledby="versionTitle">
+  <div class="dialog-head"><h2 id="versionTitle">复盘版本与更新</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <p id="updateStatus" role="status">正在检查版本…</p>
+  <dl class="room-versions">
+    <dt>当前网页</dt><dd id="loadedVersion"></dd>
+    <dt>最新网页</dt><dd id="latestWebVersion"></dd>
+    <dt>本房服务</dt><dd id="roomServiceVersion"></dd>
+    <dt>新房服务</dt><dd id="latestServiceVersion"></dd>
+    <dt>桌面助手</dt><dd id="helperVersion"></dd>
+  </dl>
+  <p class="hint">更新网页不用先退房。有更新时，暂停播放并完成剪辑和传片，再点「更新并返回原房」。桌面助手需单独更新。</p>
+  <p id="updateWatch" hidden>更新会暂停监听。回房后点「恢复监听」，核对录像目录，再点「开启」。</p>
+  <p id="updateOutcome" role="status"></p>
+  <div class="version-actions">
+    <button id="checkVersion" type="button" class="subtle">检查更新</button>
+    <button id="applyUpdate" type="button" class="primary" hidden>更新并返回原房</button>
   </div>
-  <h3>与队友的连接</h3>
-  <p id="noPeers" class="hint">等待队友加入</p>
-  <ul id="peerRoutes"></ul>
-  <details id="diagnostic">
-    <summary>网络诊断（已脱敏）</summary>
-    <pre id="diagnosticText"></pre>
-    <button id="copyDiagnostic">复制诊断信息</button>
+</dialog>
+<dialog id="recoverDialog" aria-labelledby="recoverTitle" aria-describedby="recoverHint">
+  <div class="dialog-head"><h2 id="recoverTitle"></h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <p id="recoverHint"></p>
+  <ul id="recoverNames"></ul>
+  <form method="dialog">
+    <button class="subtle" value="cancel">取消</button>
+    <button class="subtle" id="recoverAdd" value="add">另加一段</button>
+    <button id="recoverConfirm" value="recover"></button>
+  </form>
+</dialog>
+<dialog id="networkDialog" aria-labelledby="networkTitle">
+  <div class="dialog-head">
+    <h2 id="networkTitle">传片设置</h2>
+    <span class="hint">仅本机生效</span>
+    <button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button>
+  </div>
+  <div class="transfer-row">
+    <strong>上传</strong>
+    <span id="uploadStatus" role="status"></span>
+    <button type="button" id="pauseUpload" aria-describedby="uploadStatus"></button>
+  </div>
+  <div class="transfer-row">
+    <strong>自动下载</strong>
+    <span id="downloadStatus" role="status"></span>
+    <button type="button" id="pauseAutoDownload" aria-describedby="downloadStatus manualDownloadHint"></button>
+  </div>
+  <p id="manualDownloadHint" class="hint">暂停自动下载后，仍可点「立即下载此片段」。</p>
+  <details id="rateLimits">
+    <summary>设置限速<i data-icon="chevron"></i></summary>
+    <div class="rate-row">
+      <label for="uploadRatePreset">上传</label>
+      <select id="uploadRatePreset" aria-label="上传限速">
+        <option value="0">不限速</option>
+        <option value="10">10 MB/s</option>
+        <option value="5">5 MB/s</option>
+        <option value="2">2 MB/s</option>
+        <option value="custom">自定义</option>
+      </select>
+      <input id="uploadRateCustom" type="number" min="0.25" max="200" step="0.25" value="2" aria-label="自定义上传限速 MB/s" hidden>
+      <span>MB/s</span>
+    </div>
+    <div class="rate-row">
+      <label for="downloadRatePreset">下载</label>
+      <select id="downloadRatePreset" aria-label="下载限速">
+        <option value="0">不限速</option>
+        <option value="10">10 MB/s</option>
+        <option value="5">5 MB/s</option>
+        <option value="2">2 MB/s</option>
+        <option value="custom">自定义</option>
+      </select>
+      <input id="downloadRateCustom" type="number" min="0.25" max="200" step="0.25" value="2" aria-label="自定义下载限速 MB/s" hidden>
+      <span>MB/s</span>
+    </div>
   </details>
-  <h3>服务器中转 · 近 3 秒平均速度</h3>
-  <p id="relayHost" class="hint"></p>
-  <p id="relaySpeed"></p>
-  <p class="hint">↑ 发送　↓ 接收。仅统计当前复盘房页面的视频流量，包含等待上传的时间。工作区直传固定走服务器中转，工作区的上传流量不计入此处。</p>
+  <details id="connectionDetails">
+    <summary>连接详情<i data-icon="chevron"></i></summary>
+    <div class="connection-overview">
+      <span id="networkMode">等待队友</span>
+      <span>服务器延迟 <span id="latency">测速中</span></span>
+    </div>
+    <p class="hint" id="directWarning">开启直连会向队友和 STUN 服务提供你的网络地址。关闭后只用服务器中转。</p>
+    <label class="direct-choice"><input type="checkbox" id="useDirect" aria-describedby="directWarning">优先使用 P2P 直连</label>
+    <h3>与队友的连接</h3>
+    <p id="noPeers" class="hint">等待队友加入</p>
+    <ul id="peerRoutes"></ul>
+    <h3>服务器中转</h3>
+    <p id="relayHost" class="hint"></p>
+    <p id="relaySpeed"></p>
+    <p class="hint">↑ 上传　↓ 下载。仅统计本页近 3 秒的平均速度，不含工作区直传。</p>
+    <details id="diagnostic">
+      <summary>网络诊断（已脱敏）</summary>
+      <pre id="diagnosticText"></pre>
+      <button id="copyDiagnostic">复制诊断信息</button>
+    </details>
+  </details>
 </dialog>
 <dialog id="cutDialog" aria-labelledby="cutTitle">
   <div class="dialog-head"><h2 id="cutTitle">自动剪辑</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
-  <p>选择专用的 Apex 原片目录。开启后，新增或继续写入的录像（含子目录）会在本机分析，战斗片段自动分享给当前房间。队友会看到录像完成时间、时长和剪辑进度。同一份原片的成片按首次上传时间显示在一起。</p>
-  <p>兼容的 H.264 + AAC MP4 优先保留原画，可能多保留几帧或提前到上一关键帧。需要重编码时会显示原因。跳过历史录像和 highlights 目录。成片长期保存在所选目录下的 ApexLocalCut，原片保持不变。</p>
-  <section id="cutHelperGate" class="cut-helper-gate" hidden>
-    <h3>Windows 开启自动剪辑需先运行本机磁盘助手</h3>
-    <p class="hint">Windows 浏览器直接写盘容易因文件锁导致剪辑报错或无法上传。只需下载并双击运行一次（无黑框，常驻右下角托盘），网页会自动连接，无需输入任何配对码。</p>
-    <div class="cut-gate-steps">
-      <div class="cut-gate-step">
-        <span>请确认已下载并双击运行本机助手（右下角出现蓝色托盘图标）</span>
-        <div class="cut-gate-input-row">
-          <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer">下载 Windows 本机助手</a>
-          <button type="button" id="cutHelperRetryBtn" class="primary">已启动，重试检测</button>
-        </div>
-      </div>
-      <p id="cutHelperFeedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
+  <section id="cutFileDrop" aria-label="剪辑已有录像">
+    <input id="cutFileInput" type="file" accept=".mp4,.webm,.mkv,.mov" hidden>
+    <strong id="cutFileName" hidden></strong>
+    <p id="cutFileIntro">拖入一份原录像，或点下方按钮选择。仅在本机分析，勾选并确认后才会分享给本房间。</p>
+    <p id="cutFileStatus" role="status" hidden></p>
+    <video id="cutFilePreview" aria-label="本机预览" controls muted playsinline hidden></video>
+    <div id="cutFileChoices" role="group" aria-label="选择分享范围"></div>
+    <div class="cut-actions">
+      <button id="cutFilePick" class="primary" type="button"><i data-icon="strip"></i>剪辑已有录像</button>
+      <button id="cutShareWhole" type="button">直接分享整段成片</button>
+      <button id="cutFileConfirm" class="primary" type="button" hidden>确认分享至本房间</button>
+      <button id="cutFileCancel" type="button" hidden>取消</button>
     </div>
-    <details id="cutBrowserFallback" class="cut-browser-fallback">
-      <summary>不使用助手，仅尝试纯浏览器模式（可能遇到 Windows 写盘报错）</summary>
-      <button type="button" id="cutAllowBrowser" class="subtle">继续使用纯浏览器模式</button>
-    </details>
   </section>
-  <div id="cutHelperNotice" class="cut-helper-notice" data-mode="browser">
-    <span id="cutHelperNoticeText">当前为纯浏览器模式。</span>
-    <button type="button" id="cutOpenHelper" class="subtle">管理本机助手</button>
+  <h3 class="cut-watch-title">监听后续录像</h3>
+  <p>自动剪辑时请保持复盘页打开。开启后，本机会自动剪辑并分享目录及子目录里新增或继续写入的录像，跳过历史录像和 highlights 目录。成片保存在录像监听目录下的 ApexLocalCut，原录像不变。房主开启分局后，同一份原录像的片段按首次确认写完的时间归到同一局。</p>
+  <p class="hint">原画剪辑可能从上一关键帧开始，选片前的画面也会分享给队友。队友可见录像完成时间、时长和剪辑进度。</p>
+  <section id="cutHelperGate" class="cut-helper-gate" hidden>
+    <p class="hint">可以直接用浏览器监听。如果 Windows 提示文件被占用，试试桌面助手。</p>
+    <div class="helper-actions">
+      <button type="button" id="cutAllowBrowser" class="primary">用浏览器监听</button>
+      <button type="button" id="cutHelperRetryBtn">连接助手</button>
+      <a id="cutHelperDownload" class="helper-download-link" download target="_blank" rel="noopener noreferrer">下载 Windows 版<i data-icon="external"></i></a>
+    </div>
+    <p id="cutHelperFeedback" class="helper-feedback" role="status" hidden></p>
+  </section>
+  <div id="cutHelperNotice" class="cut-helper-notice">
+    <span id="cutHelperNoticeText"></span>
+    <button type="button" id="cutOpenHelper" class="subtle" aria-haspopup="dialog" aria-controls="localHelperDialog">桌面助手设置</button>
   </div>
   <div class="cut-state"><span id="cutStatus" role="status"></span><strong id="cutTimer" role="timer"></strong></div>
-  <div id="cutDrop" hidden>也可以将一个录像目录拖入这里，再点击开启</div>
+  <div id="cutDrop" hidden>将录像监听目录拖入这里，再点击开启</div>
   <div class="cut-actions">
     <button id="cutResume" class="primary" hidden></button>
-    <button id="cutPick" class="primary">选择目录并开启</button>
-    <button id="cutStop" hidden>停止自动剪辑</button>
+    <button id="cutPick">选择目录并开启</button>
+    <button id="cutDismiss" class="subtle" hidden>暂不恢复</button>
+    <button id="cutStop" hidden>停止监听</button>
   </div>
   <ul id="cutTasks"></ul>
 </dialog>
@@ -371,7 +438,7 @@
   <div class="dialog-head"><h2 id="membersTitle">房间成员</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
   <p class="hint">当前片段的媒体就绪状态和你与队友的连接方式</p>
   <ul id="members"></ul>
-  <button id="memberNetwork"><i data-icon="signal"></i>传输与连接详情</button>
+  <button id="memberNetwork" aria-haspopup="dialog"><i data-icon="signal"></i>传片设置</button>
 </dialog>
 <dialog id="clearDialog" aria-labelledby="clearTitle">
   <div class="dialog-head"><h2 id="clearTitle">清空所有人的画笔？</h2></div>
@@ -379,56 +446,55 @@
   <div class="confirm-row"><button data-close autofocus>取消</button><button id="confirmClear" class="primary">清空全部</button></div>
 </dialog>
 <dialog id="localHelperDialog" aria-labelledby="localHelperTitle">
-  <div class="dialog-head"><h2 id="localHelperTitle">复盘缓存</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
-  <p class="hint">只清理本机闲置副本，保留原录像、成片和房间清单。</p>
-  <section class="helper-cache-section">
-    <h3>浏览器缓存</h3>
-    <div class="helper-cache-row">
-      <span id="browserCacheStats" class="helper-cache-stats" role="status">正在检查当前站点…</span>
-      <button type="button" id="browserCacheClear" disabled>清空浏览器缓存</button>
+  <div class="dialog-head"><h2 id="localHelperTitle">桌面助手</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <p id="localHelperIntro" class="hint">复盘和剪辑都不用安装助手。用 Windows 版助手可以自选缓存目录，也能减少文件被占用导致的保存失败。</p>
+  <div class="helper-row">
+    <span id="localHelperStatus" role="status">未连接</span>
+    <div class="helper-actions">
+      <a id="localHelperDownload" class="helper-download-link" download target="_blank" rel="noopener noreferrer">下载 Windows 版<i data-icon="external"></i></a>
+      <button type="button" id="localHelperConnect" class="primary">连接助手</button>
+      <button type="button" id="localHelperDisconnect" class="subtle" hidden>断开连接</button>
+    </div>
+  </div>
+  <p id="localHelperFeedback" class="helper-feedback" role="status" hidden></p>
+  <p id="localHelperLnaGuide" class="hint" hidden>如果之前点了「阻止」，请打开地址栏左侧的网站设置，允许「本地网络访问」后重试。</p>
+  <section id="localHelperCacheSection" class="helper-cache-section" aria-labelledby="diskCacheTitle" hidden>
+    <div class="helper-row">
+      <div class="helper-copy">
+        <h3 id="diskCacheTitle">助手缓存</h3>
+        <p id="localHelperCacheDir" class="hint"></p>
+      </div>
+      <button type="button" id="localHelperPickCache">选择目录</button>
+    </div>
+    <p id="localHelperCacheStats" class="hint" role="status"></p>
+    <div class="helper-row" id="localHelperCacheControls" hidden>
+      <label class="helper-cache-limit">缓存上限
+        <select id="localHelperCacheLimit">
+          <option value="2147483648">2 GB</option>
+          <option value="4294967296">4 GB</option>
+          <option value="8589934592">8 GB</option>
+          <option value="17179869184">16 GB</option>
+          <option value="34359738368">32 GB</option>
+        </select>
+      </label>
+      <button type="button" id="localHelperClearCache" aria-label="清理闲置缓存（桌面助手）" hidden disabled>清理闲置缓存</button>
+    </div>
+    <p id="localHelperCacheHint" class="hint" hidden></p>
+    <details id="localHelperRetention" class="hint" hidden>
+      <summary>什么时候自动清理？</summary>
+      <p>点「离开」后立即清理，其他标签页还在用的房间会保留。直接关页后，助手会把缓存保留约 10 分钟。没有离房记录的旧缓存闲置 24 小时后清理。助手退出期间到期的缓存，下次启动时清理。超过容量上限也会触发清理。</p>
+    </details>
+    <p id="localHelperCacheResult" class="helper-cache-result" role="status" hidden></p>
+  </section>
+  <section class="helper-cache-section" aria-labelledby="browserCacheTitle">
+    <div class="helper-row">
+      <div class="helper-copy">
+        <h3 id="browserCacheTitle">浏览器缓存</h3>
+        <p id="browserCacheStats" class="hint" role="status">正在计算可清理的空间…</p>
+      </div>
+      <button type="button" id="browserCacheClear" aria-label="清理闲置缓存（浏览器）" disabled>清理闲置缓存</button>
     </div>
     <p id="browserCacheResult" class="helper-cache-result" role="status" hidden></p>
-  </section>
-  <section class="helper-cache-section">
-    <h3>本机磁盘助手</h3>
-    <div class="helper-status-line">
-      <span id="localHelperBadge" class="helper-badge" data-state="disconnected" role="status" aria-live="polite">未连接</span>
-      <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer">下载 Windows 助手</a>
-    </div>
-    <p id="localHelperFeedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
-    <details id="localHelperLnaGuide" class="helper-lna-guide">
-      <summary>首次连接弹出浏览器权限提示？</summary>
-      <ol>
-        <li>启动电脑上的磁盘助手，等托盘出现图标后，在下方检测助手。</li>
-        <li>首次连接时浏览器左上角会询问「允许访问此设备上的其他应用和服务」，点一次「允许」即可长期记住。</li>
-        <li>若之前误点了「阻止」，点击地址栏左侧的站点设置图标，将「本地网络访问」改为「允许」后重试。</li>
-      </ol>
-    </details>
-    <div id="localHelperCacheSection" hidden>
-      <p id="localHelperCacheHint" class="hint"></p>
-      <div class="helper-cache-row">
-        <span id="localHelperCacheDir" class="helper-cache-dir">未选择目录，默认使用浏览器缓存</span>
-        <button type="button" id="localHelperPickCache">选择缓存目录</button>
-      </div>
-      <div class="helper-cache-row">
-        <label class="helper-cache-limit">缓存上限
-          <select id="localHelperCacheLimit" aria-label="复盘缓存容量上限">
-            <option value="2147483648">2 GB</option>
-            <option value="4294967296">4 GB</option>
-            <option value="8589934592" selected>8 GB</option>
-            <option value="17179869184">16 GB</option>
-            <option value="34359738368">32 GB</option>
-          </select>
-        </label>
-        <button type="button" id="localHelperClearCache" hidden disabled>清空磁盘缓存</button>
-      </div>
-      <span id="localHelperCacheStats" class="helper-cache-stats" role="status"></span>
-      <p id="localHelperCacheResult" class="helper-cache-result" role="status" hidden></p>
-    </div>
-    <div class="helper-actions">
-      <button type="button" id="localHelperDisconnect" hidden>断开连接</button>
-      <button type="button" id="localHelperConnect" class="primary">重新检测</button>
-    </div>
   </section>
 </dialog>
 <dialog id="shortcutDialog" aria-labelledby="keysTitle">

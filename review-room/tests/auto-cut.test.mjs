@@ -1,6 +1,7 @@
 import {test} from "node:test";
 import assert from "node:assert/strict";
-import {clipName, clipProblem, cutMetadata, recordings, openOutput} from "../web/auto-cut-files.mjs";
+import {clipName, clipProblem, cutMetadata, recordings, openOutput, saveManifest, stem} from "../web/auto-cut-files.mjs";
+import {createLocalHelperClient} from "../../site/local-helper-client.mjs";
 
 test("traceable names use original position, room clock uses exact relative milliseconds", () => {
   const clip = {start:495.123,end:587.9};
@@ -55,4 +56,150 @@ test("only saved clips covering the request within room limits can be shared", (
   assert.match(clipProblem({...clip, measuredDuration:80}), /时长/);
   assert.equal(clipProblem({...clip, verificationError:"解码失败"}), "解码失败");
   assert.ok(clipProblem({...clip, saved:false}));
+});
+
+test("preflight catches a locked browser output without replacing its marker", async () => {
+  let attempts = 0, aborted = 0, closed = 0;
+  const dir = {async getFileHandle(name) {
+    assert.equal(name, ".apex-local-cut-v1");
+    return {async createWritable() {
+      return {
+        async write() { attempts++; throw new DOMException("locked", "NoModificationAllowedError"); },
+        async abort() { aborted++; },
+        async close() { closed++; },
+      };
+    }};
+  }};
+  const root = {name: "Evo", getDirectoryHandle: async () => dir};
+  await assert.rejects(openOutput(root, {delays: [1]}), /无法写入/);
+  assert.deepEqual({attempts, aborted, closed}, {attempts: 2, aborted: 2, closed: 0});
+});
+
+test("helper preflight writes and discards a staged file, not its virtual ownership marker", async () => {
+  const writes = [];
+  const client = createLocalHelperClient({storage: null, fetchImpl: async (url, {method, body}) => {
+    const path = new URL(url).pathname;
+    if (path === "/local-api/health") return Response.json({ok: true, authenticated: true});
+    if (path === "/local-api/room-auto-cut/open") return Response.json({ok: true});
+    writes.push([method, path]);
+    if (method === "POST") {
+      const {scope, relPath} = JSON.parse(body);
+      assert.equal(scope, "room-auto-cut");
+      assert.match(relPath, /^ApexLocalCut\/[^./][^/]*$/);
+      return Response.json({id: "probe"});
+    }
+    return Response.json({ok: true});
+  }});
+  await client.connect();
+  await openOutput(client.createRoomAutoCutDirectoryHandle());
+  assert.deepEqual(writes, [
+    ["POST", "/local-api/writes"], ["PUT", "/local-api/writes/probe"], ["DELETE", "/local-api/writes/probe"],
+  ]);
+});
+
+test("manifest retries browser write locks and helper commit locks with a fresh stream", async () => {
+  const data = {source: "match.mkv", clips: [{name: "saved.mp4", saved: true}]};
+  let opened = 0, aborted = 0, saved;
+  const dir = {async getFileHandle(name, {create}) {
+    assert.equal(name, "manifest.json");
+    assert.equal(create, true);
+    return {async createWritable() {
+      opened++;
+      let draft;
+      return {
+        async write(text) {
+          if (opened === 1) throw new DOMException("locked", "NoModificationAllowedError");
+          draft = text;
+        },
+        async close() {
+          if (opened === 2) throw Object.assign(new Error("locked"), {code: "file_locked"});
+          saved = JSON.parse(draft);
+        },
+        async abort() { aborted++; },
+      };
+    }};
+  }};
+  await saveManifest(dir, data, {delays: [1, 1]});
+  assert.deepEqual({opened, aborted, saved}, {opened: 3, aborted: 2, saved: data});
+});
+
+test("permission denial is terminal and never retries or deletes saved clips", async () => {
+  const denied = new DOMException("denied", "NotAllowedError");
+  let attempts = 0;
+  const dir = {async getFileHandle(name) {
+    assert.equal(name, "manifest.json");
+    attempts++;
+    throw denied;
+  }};
+  await assert.rejects(saveManifest(dir, {}, {delays: [1, 1]}), error => error === denied);
+  assert.equal(attempts, 1);
+});
+
+test("cancelling while writing a manifest aborts its stream before commit", async () => {
+  const controller = new AbortController();
+  let closed = 0, aborted = 0;
+  const dir = {async getFileHandle() {
+    return {async createWritable() {
+      return {
+        async write() { controller.abort(); },
+        async close() { closed++; },
+        async abort() { aborted++; },
+      };
+    }};
+  }};
+  await assert.rejects(saveManifest(dir, {}, {signal: controller.signal}), {name: "AbortError"});
+  assert.deepEqual({closed, aborted}, {closed: 0, aborted: 1});
+});
+
+test("stopping a watch interrupts the manifest retry delay", {timeout: 1000}, async () => {
+  const controller = new AbortController();
+  let attempts = 0;
+  const dir = {async getFileHandle() {
+    attempts++;
+    setImmediate(() => controller.abort());
+    throw new DOMException("locked", "NoModificationAllowedError");
+  }};
+  await assert.rejects(saveManifest(dir, {}, {signal: controller.signal, delays: [3000]}), {name: "AbortError"});
+  assert.equal(attempts, 1);
+});
+
+test("Windows output stems avoid device names and keep Unicode intact within the path budget", () => {
+  for (const name of ["CON", "NUL", "com1", "LPT9", "aux.demo"]) {
+    assert.equal(stem(name + ".mp4"), "_" + name);
+  }
+  assert.equal(stem("a".repeat(78) + "🎮.mp4"), "a".repeat(78));
+  assert.ok(Buffer.byteLength(stem("排位录像".repeat(12) + ".mkv")) <= 80);
+  assert.equal(stem("bad:name. .mp4"), "bad_name");
+});
+
+test("stopping during folder creation leaves a recognized output for the next watch", async () => {
+  const controller = new AbortController();
+  let marked = false, probed = false;
+  const root = {name: "Evo", async getDirectoryHandle(name, options) {
+    if (!options?.create) throw new DOMException("missing", "NotFoundError");
+    controller.abort();
+    return {async getFileHandle(name, options) {
+      marked = options?.create && name === ".apex-local-cut-v1";
+      return {async createWritable() { probed = true; }};
+    }};
+  }};
+  await assert.rejects(openOutput(root, {signal: controller.signal}), {name: "AbortError"});
+  assert.ok(marked);
+  assert.equal(probed, false);
+});
+
+test("a persistent helper lock gets one extra attempt after native replacement retries", async () => {
+  const lock = Object.assign(new Error("busy"), {code: "file_locked"});
+  let attempts = 0;
+  const dir = {__isLocalHelper: true, async getFileHandle() {
+    return {async createWritable() {
+      return {
+        async write() {},
+        async close() { attempts++; throw lock; },
+        async abort() {},
+      };
+    }};
+  }};
+  await assert.rejects(saveManifest(dir, {}), error => error === lock);
+  assert.equal(attempts, 2);
 });

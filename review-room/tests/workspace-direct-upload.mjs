@@ -169,8 +169,9 @@ async function main() {
     const info = await videoInfo.jsonValue();
     assert.ok(info.width > 0 && info.height > 0 && info.duration > 0, `unexpected video info: ${JSON.stringify(info)}`);
     assert.equal(info.clipCount, '1');
-    assert.equal(await roomPage.locator('#networkMode').textContent(), '服务器中转');
     await roomPage.click('#network');
+    await roomPage.getByText('连接详情', {exact: true}).click();
+    assert.equal(await roomPage.locator('#networkMode').innerText(), '服务器中转');
     assert.equal(await roomPage.locator('#relayHost').innerText(), '中转地址 · ' + new URL(ROOM_URL).host);
     await roomPage.click('#networkDialog [data-close]');
 

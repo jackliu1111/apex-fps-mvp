@@ -59,7 +59,7 @@ try {
   assert.equal(await page.locator(".raster-entry-header").count(), 0);
   assert.equal(await page.locator(".entry-tracks-section").count(), 0);
   assert.equal(await page.locator("#rasterMotionToggle").isVisible(), true);
-  assert.equal(await page.locator("#uiModeToggle").textContent(), "经典版");
+  assert.equal(await page.locator("#uiModeToggle").textContent(), "经典界面");
   assert.equal(await page.locator("#entry .admission").evaluate(el => getComputedStyle(el).boxShadow), "none");
   assert.equal(await page.locator("#entry .admission").evaluate(el => getComputedStyle(el).backgroundColor), "rgb(255, 255, 255)");
   await assertEntryAboveFold(page, "raster 1440x900");
@@ -82,7 +82,7 @@ try {
   assert.equal(await page.locator("#back").isVisible(), true);
   assert.equal(await page.locator(".topbar-nav .section-name").isVisible(), true);
   assert.equal(await page.locator("#rasterMotionToggle").isHidden(), true);
-  assert.equal(await page.locator("#uiModeToggle").textContent(), "新版界面");
+  assert.equal(await page.locator("#uiModeToggle").textContent(), "像素界面");
   await assertEntryAboveFold(page, "classic 1280x800");
   await page.setViewportSize({width: 1440, height: 900});
   await assertEntryAboveFold(page, "classic 1440x900");

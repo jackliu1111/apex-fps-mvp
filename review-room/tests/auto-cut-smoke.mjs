@@ -7,7 +7,7 @@ import {observeMedia} from "./observe-media.mjs";
 
 const url = new URL(process.argv[2]);
 assert.equal(url.hostname, "127.0.0.1");
-const source = await readFile(new URL("../../site/demo-apex-clip.mp4", import.meta.url));
+const source = await readFile(new URL("../../tests/fixtures/recordings-v1/B.mp4", import.meta.url));
 const browser = await chromium.launch({channel:"chrome"});
 const clients = [];
 async function join(name, address, pass) {
@@ -88,6 +88,9 @@ try {
   assert.doesNotMatch(await b.innerText("#cutActivity"), /第 \d+ 局/, "analysis must not show provisional match numbers");
   assert(await a.evaluate(() => !window.dispatchEvent(new Event("beforeunload", {cancelable:true}))), "pending export must warn on navigation");
   await a.waitForFunction(() => /分析中 0:0[1-9]/.test(document.querySelector("#autoCut").textContent));
+  await b.waitForFunction(() => document.querySelector("#cutActivity").innerText.includes("队友"));
+  const discoveries = clients[1].state.cutTasks.filter(task => task.discoveredAt).map(task => task.discoveredAt);
+  assert.equal(discoveries.length, 2, "each discovery should reach the room before analysis can finish");
   pending.resolve();
   await runs;
   await b.waitForFunction(() => /Jack.*待重试/.test(document.querySelector("#cutActivity").innerText),null,{timeout:3000});
@@ -111,13 +114,41 @@ try {
   for (const {state,page} of clients) {
     assert.equal(state.clips.length,2);
     assert.equal(state.groups.length,0);
-    assert.equal(new Set(state.clips.map(c => c.uploadWindow)).size, 1);
-    assert(state.clips.every(c => !c.groupId && c.autoCut && c.name.includes("__F01__") && c.uploadedAt >= c.uploadWindow));
-    assert.match(await page.innerText(".arr-group .group-name"), /上传$/);
+    assert.equal(state.groupByDiscovery, false);
+    assert.deepEqual(state.cutTasks.map(task => task.discoveredAt), discoveries);
+    assert(state.clips.every(c => !c.groupId && c.autoCut && c.name.includes("__F01__") && c.uploadedAt >= Math.min(...discoveries)));
+    assert.equal(await page.locator(".arr-group-head").count(), 0);
     assert(!JSON.stringify(state).includes("matchHint"));
     assert(state.clips.every(c => state.members.every(member => c.progress[member.id] === 1)));
-    console.log("one upload window", state.clips.map(c => [c.displayName,c.size]));
+    console.log("flat queue", state.clips.map(c => [c.displayName,c.size]));
   }
+  await a.click("#cutDialog [data-close]");
+  await a.click("#groupByDiscovery");
+  await b.locator("#groupByDiscovery[aria-checked=true]").waitFor();
+  await b.locator("#clipPicker").setInputFiles({
+    name:"manual.mp4", mimeType:"video/mp4", buffer:source,
+  });
+  await a.locator(".group-name", {hasText:"手动添加"}).waitFor();
+  await a.click("#inviteButton");
+  await join("后来的人", await a.inputValue("#invite"), await a.inputValue("#sharePass"));
+  await a.click("#inviteDialog [data-close]");
+  const order = clients[0].state.clips.map(c => c.id);
+  assert.equal(order.length,3);
+  for (const {state,page} of clients) {
+    assert.equal(state.groupByDiscovery,true);
+    assert.deepEqual(state.discoveryGroups, [
+      {discoveredAt: Math.min(...discoveries), clipIds:order.slice(0,2)},
+      {discoveredAt:0, clipIds:[order[2]]},
+    ]);
+    assert.deepEqual(await page.locator(".group-name").allTextContents(), ["第 1 局","手动添加"]);
+    assert.equal(await page.locator(".arr-group .arr-group").count(),0);
+    assert.equal(await page.locator(".arr-group").first().locator(".clip-row").count(),2);
+  }
+  await a.click("#groupByDiscovery");
+  await b.locator("#groupByDiscovery[aria-checked=false]").waitFor();
+  assert.equal(await b.locator(".arr-group-head").count(),0);
+  assert.deepEqual(await b.locator(".clip-row").evaluateAll(rows => rows.map(row => row.dataset.clipId)),order);
+  console.log("PASS watcher starts before blocked analysis; retry, manual upload, late join and toggling preserve one shared queue");
 } catch (e) {
   for (const {page} of clients) console.log(await page.locator("#cutDialog").textContent());
   throw e;

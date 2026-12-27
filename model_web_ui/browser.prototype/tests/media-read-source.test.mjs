@@ -1,5 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { openAsBlob } from 'node:fs';
+import * as MB from '../../../site/assets/vendor/mediabunny.mjs';
 import {
   createMediaReadSource,
   acquirePreviewUrgent,
@@ -43,6 +45,7 @@ const mockMB = {
   StreamSource: class { constructor(options) { Object.assign(this, options); } },
   BlobSource: class { constructor(file) { this.file = file; } },
 };
+const recording = new URL('../../../tests/fixtures/recordings-v1/B.mp4', import.meta.url);
 
 test('global read scheduler serializes reads across different files and prioritizes preview over analysis', async () => {
   const tracker = { seq: 0, inFlight: 0, maxConcurrent: 0, started: [], finished: [] };
@@ -143,6 +146,41 @@ test('disposing a read source removes its pending queued reads without touching 
   gate.resolve();
   await rA;
   assert.deepEqual(tracker.started.map((e) => e.file), ['A.mkv'], 'disposed queued read must never hit disk');
+});
+
+test('switching away immediately after a cached packet leaves no unhandled media read', async () => {
+  const file = await openAsBlob(recording);
+  const source = createMediaReadSource({ MB, file, priority: 'preview' });
+  const input = new MB.Input({ source, formats: MB.ALL_FORMATS });
+  try {
+    const video = await input.getPrimaryVideoTrack();
+    // This packet is cached after probing B.mp4, but the following block is not.
+    const packet = await new MB.EncodedPacketSink(video).getPacket(3);
+    assert.equal(packet.timestamp, 3);
+  } finally {
+    input.dispose();
+  }
+});
+
+test('adjacent packet reads share disk I/O and propagate failures on a cache miss', async () => {
+  const original = await openAsBlob(recording);
+  const failure = new DOMException('disk read failed', 'NotReadableError');
+  let reads = 0;
+  const file = {
+    size: original.size,
+    slice(start, end) {
+      if (++reads > 1) throw failure;
+      return original.slice(start, end);
+    },
+  };
+  const source = createMediaReadSource({ MB: mockMB, file, priority: 'preview' });
+  const bytes = new Uint8Array(await original.slice(0, 100).arrayBuffer());
+  assert.deepEqual(await source.read(0, 16), bytes.slice(0, 16));
+  assert.deepEqual(await source.read(16, 100), bytes.slice(16));
+  assert.equal(reads, 1);
+  await assert.rejects(source.read(file.size - 16, file.size), (error) => error === failure);
+  source.dispose();
+  await assert.rejects(source.read(0, 16), { name: 'AbortError' });
 });
 
 test('batch identifyFile serializes file header/tail reads globally instead of spiking HDD concurrency', async () => {

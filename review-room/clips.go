@@ -36,11 +36,10 @@ type clipMetadata struct {
 
 type publicClip struct {
 	clipMetadata
-	AutoCut      *cutRange `json:"autoCut,omitempty"`
-	GroupID      string    `json:"groupId,omitempty"`
-	DisplayName  string    `json:"displayName,omitempty"`
-	UploadedAt   int64     `json:"uploadedAt"`
-	UploadWindow int64     `json:"uploadWindow"`
+	AutoCut     *cutRange `json:"autoCut,omitempty"`
+	GroupID     string    `json:"groupId,omitempty"`
+	DisplayName string    `json:"displayName,omitempty"`
+	UploadedAt  int64     `json:"uploadedAt"`
 
 	ID           string             `json:"id"`
 	Sender       string             `json:"sender"`
@@ -61,25 +60,26 @@ type publicClip struct {
 
 type clip struct {
 	publicClip
-	resumeTime     float64
-	resumeRate     float64
-	room           *room
-	source         netip.Addr
-	fingerprint    string
-	uploadBatch    string
-	ingestOwner    string
-	committed      bool
-	activeRestorer string
-	file           *clipFile
-	openFiles      int
-	unlinked       bool
-	removing       bool
-	path           string
-	purgeAt        time.Time
-	paused         map[string]bool
-	deferred       map[string]bool
-	requests       map[string][]bool
-	writing        []bool // Each chunk can have only one writer. Completed chunks are immutable.
+	resumeTime           float64
+	resumeRate           float64
+	room                 *room
+	source               netip.Addr
+	fingerprint          string
+	discoveredAt         int64
+	ingestOwner          string
+	awaitingManualSource bool
+	committed            bool
+	activeRestorer       string
+	file                 *clipFile
+	openFiles            int
+	unlinked             bool
+	removing             bool
+	path                 string
+	purgeAt              time.Time
+	paused               map[string]bool
+	deferred             map[string]bool
+	requests             map[string][]bool
+	writing              []bool // Each chunk can have only one writer. Completed chunks are immutable.
 
 	// The POST must return an ID before the browser can confirm its File
 	// over the socket. This short wait never holds a global transfer slot.
@@ -158,9 +158,8 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		clipMetadata
 		OperationID string
 		Fingerprint string
-		UploadBatch string
 		AutoCut     *cutRange
-		Task        cutTask
+		Task        cutReport
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&input) != nil ||
 		(input.Fingerprint != "" && !validFingerprint(input.Fingerprint)) {
@@ -188,9 +187,9 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		metadata.PreferDirect = false
 	}
 	// A lost POST response must not duplicate a file or give it a new upload time.
-	retryable := input.OperationID != "" && (m.ingest || (input.AutoCut != nil && input.Fingerprint != ""))
+	retryable := input.OperationID != ""
 	if retryable {
-		if len(input.OperationID) > 80 {
+		if len(input.OperationID) > 80 || (!m.ingest && input.Fingerprint == "") {
 			s.mu.Unlock()
 			reject(w, 400, "无效操作")
 			return
@@ -255,21 +254,30 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	}
 	if retryable {
 		m.operations[input.OperationID] = id
-	}
-	if !m.ingest {
-		// HTTP can overtake the first WebSocket update after a reconnect.
-		if cut := input.AutoCut; cut != nil && cut.TaskID != "" && cut.TaskID == input.Task.ID && r.cutTask(m.ID, cut.TaskID) == nil {
-			r.reportCut(m, input.Task)
-		}
-		c.describeCut(input.AutoCut)
+		c.awaitingManualSource = !m.ingest && input.AutoCut == nil
 	}
 	r.active = s.now()
-	r.addUpload(c, m.ID, input.UploadBatch, r.active)
+	if !m.ingest {
+		c.describeCut(input.AutoCut)
+		if cut := c.AutoCut; cut != nil && cut.TaskID != "" {
+			// HTTP can overtake the first WebSocket update after a reconnect.
+			task := r.cutTask(m.ID, cut.TaskID)
+			if task == nil && cut.TaskID == input.Task.ID {
+				r.reportCut(m, input.Task.onRoomClock(r.active))
+				task = r.cutTask(m.ID, cut.TaskID)
+			}
+			if task != nil {
+				c.discoveredAt = task.DiscoveredAt
+			}
+		}
+	}
+	c.UploadedAt = r.active.UnixMilli()
+	r.clips = append(r.clips, c)
 	r.arrangementVersion++
 	if m.ingest {
 		r.extendHandoff(r.active)
 	}
-	if !c.HasSource && !c.PreferDirect {
+	if !c.HasSource {
 		c.announceUntil = r.active.Add(sourceGrace)
 	}
 	if r.activeClip == "" {
@@ -359,7 +367,6 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusConflict, "该分片正在上传")
 		return
 	}
-	// Lazy backing file allocation for P2P clips that fell back to relay.
 	if c.file == nil {
 		gen := c.CloudGen
 		src := admissionSource(req)
@@ -404,6 +411,8 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	c.writing[index] = true
+	c.announceUntil = time.Time{}
+	c.awaitingManualSource = false
 	cf.openFiles++
 	lease := r.uploadFocus.lane(c.ID).begin()
 	s.mu.Unlock()
@@ -526,7 +535,8 @@ type chunkReady struct {
 }
 
 type roomCommand struct {
-	Task               cutTask
+	Task               cutReport
+	GroupByDiscovery   *bool
 	EditID             uint64
 	Op                 string
 	ArrangementVersion *uint64
@@ -588,7 +598,18 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 	now := s.now()
 	switch cmd.Type {
 	case "cut_status":
-		if r.reportCut(m, cmd.Task) {
+		if r.reportCut(m, cmd.Task.onRoomClock(now)) {
+			r.broadcast(r.snapshot())
+		}
+		return
+	case "set_discovery_grouping":
+		if r.host != m.ID || cmd.GroupByDiscovery == nil {
+			p.send(commandError{Type: "error", Error: "仅房主可切换按发现时间分局"})
+			return
+		}
+		if r.groupByDiscovery != *cmd.GroupByDiscovery {
+			r.groupByDiscovery = *cmd.GroupByDiscovery
+			r.active = now
 			r.broadcast(r.snapshot())
 		}
 		return
@@ -709,6 +730,9 @@ func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 			r.active = s.now()
 		}
 		c.Progress[m.ID] = cmd.Progress
+		if cmd.Progress > 0 {
+			c.awaitingManualSource = false
+		}
 		if cmd.Route == "" {
 			delete(c.Routes, m.ID)
 		} else {

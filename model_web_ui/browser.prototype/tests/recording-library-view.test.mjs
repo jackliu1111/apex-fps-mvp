@@ -636,6 +636,24 @@ test('compact sidebar options (showActions: false, showSize: false) reuse the ex
   assert.deepEqual(selectedIds, ['sidebar-1']);
 });
 
+test('a failed sidebar row keeps its filename and announces the error separately', () => {
+  const doc = createFakeDocument();
+  const listContainer = doc.createElement('div');
+  const view = createRecordingLibraryView({ listContainer, doc, showActions: false, translate: key => translations.en[key] });
+  const file = { name: 'broken.mp4' };
+  for (const status of ['failed', 'error']) {
+    view.render(projectRecordingLibrary({ records: [{ id: 'bad', file, status, error: 'Unreadable file' }] }));
+    const row = listContainer.querySelector('.file');
+    const badge = row.querySelector('.library-status-badge');
+    assert.equal(row.title, file.name);
+    assert.equal(badge.dataset.status, 'failed');
+    assert.equal(badge.dataset.phase, 'failed');
+    assert.equal(badge.title, 'Unreadable file');
+    assert.match(row.getAttribute('aria-label'), /broken\.mp4.*Failed.*Unreadable file/);
+    assert.equal(row.querySelector('[data-action="remove"]').hidden, false);
+  }
+});
+
 test('pure library modules have zero imports from audio capture, watcher, alignment, or mediabunny engines', () => {
   const testDir = path.dirname(fileURLToPath(import.meta.url));
   const siteDir = path.resolve(testDir, '../../../site');

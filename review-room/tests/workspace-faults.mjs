@@ -16,9 +16,12 @@ export async function exerciseTransfers(site, browser, origin, fixture) {
   await uploader.click('#submit');
   await uploader.waitForSelector('#room:not([hidden])');
   await uploader.click('#network');
+  await uploader.getByText('设置限速', {exact: true}).click();
   await uploader.selectOption('#uploadRatePreset','custom');
   await uploader.fill('#uploadRateCustom','0.5');
   await uploader.locator('#uploadRateCustom').blur();
+  await uploader.getByText('设置限速', {exact: true}).click();
+  assert.match(await uploader.locator('#uploadStatus').innerText(), /0\.5 MB\/s/);
   await uploader.click('#networkDialog [data-close]');
   const buffer = Buffer.alloc(size);
   fs.readFileSync(fixture).copy(buffer);

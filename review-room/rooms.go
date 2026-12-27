@@ -15,12 +15,15 @@ import (
 )
 
 const (
-	maxMembers     = 6
-	reconnectGrace = 30 * time.Second
-	idleTimeout    = 6 * time.Hour
+	maxMembers      = 6
+	reconnectGrace  = 30 * time.Second
+	hostGrace       = 4 * time.Second
+	maxDisconnected = 2 * maxMembers
+	idleTimeout     = 6 * time.Hour
 
 	socketReplaced websocket.StatusCode = 4000
 	sessionEnded   websocket.StatusCode = 4001
+	roomFull       websocket.StatusCode = 4003
 	roomExpired    websocket.StatusCode = 4004
 
 	passAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -39,6 +42,10 @@ type member struct {
 	operations              map[string]string
 	ingest                  bool
 	claimedBy               string
+}
+
+func (m *member) occupiesSeat() bool {
+	return !m.ingest && (!m.everConnected || m.peer != nil)
 }
 
 type peer struct {
@@ -111,11 +118,13 @@ func (r *room) publishProgress(c *clip) {
 }
 
 type snapshot struct {
-	CutTasks           []cutTask   `json:"cutTasks,omitempty"`
-	Groups             []clipGroup `json:"groups"`
-	ArrangementVersion uint64      `json:"arrangementVersion"`
-	NextClip           string      `json:"nextClip"`
-	PreloadOrder       []string    `json:"preloadOrder"`
+	GroupByDiscovery   bool             `json:"groupByDiscovery"`
+	DiscoveryGroups    []discoveryGroup `json:"discoveryGroups,omitempty"`
+	CutTasks           []cutTask        `json:"cutTasks,omitempty"`
+	Groups             []clipGroup      `json:"groups"`
+	ArrangementVersion uint64           `json:"arrangementVersion"`
+	NextClip           string           `json:"nextClip"`
+	PreloadOrder       []string         `json:"preloadOrder"`
 
 	StunURLs          []string       `json:"stunUrls"`
 	Strokes           []brushStroke  `json:"strokes"`
@@ -145,9 +154,11 @@ type publicMember struct {
 }
 
 type room struct {
+	groupByDiscovery           bool
 	cutTasks                   []cutTask
 	stunURLs                   []string
 	id, pass, host             string
+	hostUntil                  time.Time
 	members                    []*member // Admission order determines host succession.
 	ingests                    []*member // Workspace upload sessions; do not occupy viewing seats.
 	handoff                    *hostHandoff
@@ -167,6 +178,8 @@ type room struct {
 }
 
 type server struct {
+	slot, slotState          string
+	creating                 int
 	stunURLs                 []string
 	corsOrigins              []string
 	mu                       sync.Mutex // Serializes admission, presence changes and publication order.
@@ -216,21 +229,38 @@ func randomPass(length int) string {
 	return string(out)
 }
 
-func (r *room) admit(name string, now time.Time) *member {
+func (r *room) reserveSeat(m *member) bool {
 	used := map[string]bool{}
-	for _, m := range r.members {
-		used[m.Color] = true
+	occupied := 0
+	for _, other := range r.members {
+		if other != m && other.occupiesSeat() {
+			occupied++
+			if occupied >= maxMembers {
+				return false
+			}
+			used[other.Color] = true
+		}
 	}
+	if m.Color != "" && !used[m.Color] {
+		return true
+	}
+	for _, color := range colors {
+		if !used[color] {
+			m.Color = color
+			return true
+		}
+	}
+	return false
+}
+
+func (r *room) admit(name string, now time.Time) *member {
 	m := &member{
 		publicMember: publicMember{ID: randomID(12), Name: name},
 		token:        randomID(32),
 		graceUntil:   now.Add(reconnectGrace),
 	}
-	for _, color := range colors {
-		if !used[color] {
-			m.Color = color
-			break
-		}
+	if !r.reserveSeat(m) {
+		return nil
 	}
 	r.members = append(r.members, m)
 	r.active = now
@@ -255,7 +285,7 @@ func (r *room) session(token string) *member {
 }
 
 func (r *room) remove(m *member) {
-	r.stopCuts(m.ID)
+	r.cutTasks = slices.DeleteFunc(r.cutTasks, func(task cutTask) bool { return task.Member == m.ID })
 	r.clearLaser(m.ID)
 	r.resetTransfers(m)
 	if m.peer != nil {
@@ -271,7 +301,7 @@ func (r *room) remove(m *member) {
 		r.members = slices.Delete(r.members, index, index+1)
 	}
 	if r.host == m.ID {
-		r.host = ""
+		r.host, r.hostUntil = "", time.Time{}
 	}
 }
 
@@ -289,8 +319,8 @@ func (r *room) publish() {
 
 func (r *room) snapshot() snapshot {
 	state := snapshot{
-		CutTasks: slices.Clone(r.cutTasks),
-		Groups:   append([]clipGroup{}, r.groups...), ArrangementVersion: r.arrangementVersion,
+		GroupByDiscovery: r.groupByDiscovery, DiscoveryGroups: r.discoveryGroups(),
+		Groups: append([]clipGroup{}, r.groups...), ArrangementVersion: r.arrangementVersion,
 		NextClip: r.nextClip, PreloadOrder: r.preloadOrder(),
 		StunURLs: append([]string{}, r.stunURLs...),
 		Host:     r.host, Members: make([]publicMember, 0, len(r.members)),
@@ -301,10 +331,18 @@ func (r *room) snapshot() snapshot {
 		Strokes: r.snapshotStrokes(),
 	}
 	for _, m := range r.members {
+		if !m.occupiesSeat() {
+			continue
+		}
 		pm := m.publicMember
 		pm.Online = m.peer != nil
 		pm.Pending = !m.everConnected
 		state.Members = append(state.Members, pm)
+	}
+	for _, task := range r.cutTasks {
+		if slices.ContainsFunc(state.Members, func(m publicMember) bool { return m.ID == task.Member }) {
+			state.CutTasks = append(state.CutTasks, task)
+		}
 	}
 	return state
 }
@@ -353,8 +391,16 @@ func (s *server) expireLocked(r *room, now time.Time) bool {
 		return true
 	}
 	changed := false
+	if !r.hostUntil.IsZero() && !now.Before(r.hostUntil) {
+		r.host, r.hostUntil = "", time.Time{}
+		changed = true
+	}
 	for _, c := range r.clips {
 		if !c.announceUntil.IsZero() && !now.Before(c.announceUntil) {
+			if c.activeRestorer != "" {
+				c.activeRestorer = ""
+				c.HasSource = false
+			}
 			c.announceUntil = time.Time{}
 			changed = true
 		}

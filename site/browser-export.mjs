@@ -1,6 +1,11 @@
 import { planPacketCopy } from './packet-copy.mjs';
 import { MAX_EXPORT_BUFFER_BYTES, EXPORT_WRITE_CHUNK_BYTES, sourceExportSettings, exportSettings } from './export-policy.mjs';
 import { createMediaReadSource } from './media-read-source.mjs';
+
+export class UnsupportedOutputCodecError extends Error {
+  name = 'UnsupportedOutputCodecError';
+}
+
 const abortError = () => new DOMException('本批导出已取消', 'AbortError');
 async function directoryOperation(action) {
   try { return await action(); }
@@ -95,7 +100,15 @@ export function createBrowserConverter({ MB, preferPacketCopy = false, outputNam
             height: settings.height, fit: 'contain', bitrate: settings.videoBitrate, forceTranscode: true } : { discard: true },
           audio: (track) => track === audio ? { codec: settings.audioCodec, bitrate: settings.audioBitrate, forceTranscode: true } : { discard: true },
         });
-        if (!conversion.isValid || conversion.discardedTracks.some((entry) => entry.track === video || entry.track === audio)) throw new Error(`浏览器无法按 ${settings.width}×${settings.height} 和原片帧率完整导出 ${format.toUpperCase()} 声画轨；未降低分辨率或帧率。${format === 'mp4' ? '请改选 WebM，或尝试支持 H.264 + AAC 编码的浏览器。' : '请尝试支持该规格的浏览器。'}`);
+        const discarded = conversion.discardedTracks.filter(({ track }) => track === video || track === audio);
+        if (!conversion.isValid || discarded.length) {
+          const message = `浏览器无法按 ${settings.width}×${settings.height} 和原片帧率完整导出 ${format.toUpperCase()} 声画轨；未降低分辨率或帧率。`;
+          if (discarded.length && discarded.every(({ reason }) => reason === 'no_encodable_target_codec')) {
+            throw new UnsupportedOutputCodecError(message + (format === 'mp4'
+              ? '请改选 WebM，或尝试支持 H.264 + AAC 编码的浏览器。' : '请尝试支持 VP8 + Opus 编码的浏览器。'));
+          }
+          throw new Error(message + '请检查浏览器能否解码原录像的声画轨。');
+        }
         conversion.onProgress = onProgress;
       }
       signal.throwIfAborted();

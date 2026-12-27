@@ -622,15 +622,7 @@ async function createBrowserDriver({ rootDir, assetsDir, samplePath }) {
     }
     await driver.clickSelector('#overview-markers button:last-of-type');
     await driver.waitFor(() => !document.getElementById('selection-player-axis').dataset.transitioning && reviewApp.player.state.status === 'paused', 10000);
-    await driver.evaluate(() => {
-      const menu = document.getElementById('timeline-more-menu');
-      if (menu && !menu.open) menu.open = true;
-    });
     await driver.clickSelector('#exclude-selection');
-    await driver.evaluate(() => {
-      const menu = document.getElementById('timeline-more-menu');
-      if (menu && menu.open) menu.open = false;
-    });
 
     const decisionsState = await driver.evaluate(() => {
       const rec = reviewApp.queue.records[0];

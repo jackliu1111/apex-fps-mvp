@@ -3,19 +3,34 @@ package main
 import (
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 // One report per source recording. Routes, local paths and filenames never
 // enter this channel. The server owns the seat. Progress never assigns groups.
 type cutTask struct {
-	ID          string `json:"id"`
-	Member      string `json:"member"`
-	CompletedAt int64  `json:"completedAt"`
-	Duration    int64  `json:"durationMs"`
-	Stage       string `json:"stage"`
-	Percent     int    `json:"percent"`
-	Reason      string `json:"reason,omitempty"`
+	ID           string `json:"id"`
+	Member       string `json:"member"`
+	DiscoveredAt int64  `json:"discoveredAt,omitempty"`
+	CompletedAt  int64  `json:"completedAt"`
+	Duration     int64  `json:"durationMs"`
+	Stage        string `json:"stage"`
+	Percent      int    `json:"percent"`
+	Reason       string `json:"reason,omitempty"`
+}
+
+type cutReport struct {
+	cutTask
+	DiscoveryAgeMs *int64 `json:"discoveryAgeMs"`
+}
+
+func (report cutReport) onRoomClock(now time.Time) cutTask {
+	report.DiscoveredAt = noDiscoveryTime
+	if age := report.DiscoveryAgeMs; age != nil && *age >= 0 && *age <= idleTimeout.Milliseconds() {
+		report.DiscoveredAt = now.UnixMilli() - *age
+	}
+	return report.cutTask
 }
 
 var (
@@ -81,8 +96,13 @@ func (r *room) reportCut(m *member, t cutTask) bool {
 func (r *room) stopCuts(member string) {
 	for i := range r.cutTasks {
 		task := &r.cutTasks[i]
-		if task.Member == member && (task.Stage == "queued" || task.Stage == "analyzing" || task.Stage == "cutting") {
+		if task.Member != member {
+			continue
+		}
+		switch task.Stage {
+		case "queued", "analyzing", "cutting", "retry":
 			task.Stage = "stopped"
+			task.Reason = ""
 		}
 	}
 }

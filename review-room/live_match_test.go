@@ -56,6 +56,31 @@ func TestPeerSeesAnalysisBeforeAnyUpload(t *testing.T) {
 	}
 }
 
+func TestDepartedActivityDoesNotFillThePlaylist(t *testing.T) {
+	f := setup(t, "")
+	a := f.create(t, "")
+	host := f.connect(t, a)
+	b := f.join(t, a, "viewer")
+	guest := f.connect(t, b)
+	reportCut(t, host, "notice", time.Now().UnixMilli(), 1200000, "retry", 40)
+	awaitTask(t, guest, a.Member, "notice", "retry")
+	host.CloseNow()
+	state := readArrangement(t, guest, func(s snapshot) bool { return len(s.Members) == 1 })
+	if len(state.CutTasks) != 0 {
+		t.Errorf("departed member still on the activity list: %+v", state.CutTasks)
+	}
+	f.connect(t, a)
+	state = readArrangement(t, guest, func(s snapshot) bool { return len(s.Members) == 2 })
+	if len(state.CutTasks) != 1 || state.CutTasks[0].Stage != "stopped" || state.CutTasks[0].Reason != "" {
+		t.Fatalf("a new page cannot retry the previous page's job: %+v", state.CutTasks)
+	}
+	f.post(t, "/api/rooms/"+a.Room+"/leave", a.Token, nil, 204)
+	state = readArrangement(t, guest, func(s snapshot) bool { return len(s.Members) == 1 })
+	if len(state.CutTasks) != 0 {
+		t.Fatalf("activity retained after leaving: %+v", state.CutTasks)
+	}
+}
+
 func TestRefreshDoesNotLeavePhantomAnalysis(t *testing.T) {
 	f := setup(t, "")
 	a := f.create(t, "")

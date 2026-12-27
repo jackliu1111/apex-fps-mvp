@@ -1,5 +1,3 @@
-// Three independent Chrome sessions. Recording names span three different
-// times, but the uploads arrive together and only people can create groups.
 import assert from "node:assert/strict";
 import {readFile, mkdir} from "node:fs/promises";
 import {setTimeout as delay} from "node:timers/promises";
@@ -15,7 +13,7 @@ const browser = await chromium.launch({channel: "chrome"});
 const clients = [], errors = [], transfers = [];
 const resumeUploads = Promise.withResolvers(), resumeBackground = Promise.withResolvers();
 const pendingChunks = new Set(), uploadPaths = new Set();
-let holdRename = false, sendDelayedRename, reportProgress;
+let holdRename = false, sendDelayedRename, reportProgress, createLegacyGroup;
 const row = (page, id) => page.locator('.clip-row[data-clip-id="' + id + '"]');
 const group = (page, id) => page.locator('.arr-group[data-group-id="' + id + '"]');
 const button = (item, key) => item.locator('[data-action="' + key + '"]');
@@ -60,6 +58,9 @@ async function join(name, url = base.href, pass = "") {
     // Forward authentication, incoming snapshots and media signaling intact.
     await page.routeWebSocket("**/socket", route => {
       const server = route.connectToServer();
+      createLegacyGroup = (name, clipIds = []) => server.send(JSON.stringify({
+        type: "edit_arrangement", op: "create", name, clipIds, arrangementVersion: current().arrangementVersion,
+      }));
       const completedAt = Date.now();
       reportProgress = (id, percent) => server.send(JSON.stringify({
         type: "cut_status", task: {id, completedAt, durationMs: 60000, stage: "analyzing", percent},
@@ -132,14 +133,17 @@ try {
   const emptyStage = await host.locator("#videoStage").boundingBox();
   const side = await host.locator("#queue").boundingBox();
   assert(side.x >= emptyStage.x + emptyStage.width, "queue should be on the right");
-  await host.click("#arrangeCreate");
-  assert.deepEqual(await host.locator("#videoStage").boundingBox(), emptyStage);
-  assert(await host.locator("#queue #arrangeEdit").isVisible());
-  assert.equal(await host.locator("dialog[open]").count(), 0);
-  await edit(host, "备选");
+  assert.equal(await host.locator("#arrangeCreate").count(), 0);
+  assert(await host.locator("#groupByDiscovery").isEnabled());
+  for (const page of [guest, third]) assert(await page.locator("#groupByDiscovery").isDisabled());
+  assert(clients.every(({state}) => !state.groupByDiscovery));
+  createLegacyGroup("备选");
   await synchronized("empty group", s => s.groups?.length === 1);
   const draftGroup = current().groups[0].id;
   await manage(third, draftGroup, "rename");
+  assert.deepEqual(await third.locator("#videoStage").boundingBox(), emptyStage);
+  assert(await third.locator("#queue #arrangeEdit").isVisible());
+  assert.equal(await third.locator("dialog[open]").count(), 0);
   holdRename = true;
   await edit(third, "保留输入");
   await until("in-flight submission", () => !!sendDelayedRename);
@@ -156,7 +160,6 @@ try {
   await edit(host);
   await synchronized("clear empty group", s => !s.groups.length);
   console.log("PASS server rejected a delayed competing edit without losing the draft");
-  const demo = await file("site/demo-apex-clip.mp4");
   const fixtures = await Promise.all(["A","B","C"].map(n => file("tests/fixtures/recordings-v1/" + n + ".mp4")));
   const start = Date.now();
   const registered = Promise.withResolvers(), resumeRegistration = Promise.withResolvers();
@@ -181,8 +184,8 @@ try {
   const files = i => {
     const timestamp = minute => "2026-11-13 20-" + minute + "-1" + i;
     return [
-      named(demo, timestamp(18)), named(fixtures[i], timestamp(32)),
-      named(demo, timestamp(47)), named(fixtures[i], "回顾 " + (i + 1)),
+      named(fixtures[1], timestamp(18)), named(fixtures[i], timestamp(32)),
+      named(fixtures[1], timestamp(47)), named(fixtures[i], "回顾 " + (i + 1)),
     ];
   };
   const initialBounds = await host.locator("#videoStage").boundingBox();
@@ -219,22 +222,51 @@ try {
   }
   for (const {page, state} of clients) {
     assert.equal(state.groups.length, 0);
-    assert(state.clips.every(c => !c.groupId && c.uploadWindow === state.clips[0].uploadWindow && c.uploadedAt >= c.uploadWindow));
-    assert.equal(await page.locator("#arrangeSuggestions").count(), 0);
-    await page.locator(".arr-group .group-name").filter({hasText: /上传/}).waitFor();
+    assert(state.clips.every(c => !c.groupId && !c.uploadWindow && c.uploadedAt > 0));
+    assert.equal(await page.locator("#arrangeSuggestions, .arr-group-head").count(), 0);
+    assert.deepEqual(await page.locator(".clip-row").evaluateAll(rows => rows.map(row => row.dataset.clipId)),
+      state.clips.map(c => c.id));
   }
-  await record(host, "upload-window");
+  await record(host, "flat-queue");
+  const manualOrder = current().clips.map(c => c.id);
+  const picked = manualOrder[4];
+  await row(host, picked).locator(".arr-check").press("Alt+ArrowUp");
+  await synchronized("flat keyboard reorder", s => s.clips[3].id === picked);
+  await manageClip(host, picked, "next");
+  await synchronized("set next before grouping", s => s.nextClip === picked);
+  const reordered = current().clips.map(c => c.id);
+  await row(host, picked).locator(".arr-check").check();
+  const beforeToggle = current().playback;
+  await host.click("#groupByDiscovery");
+  await synchronized("one room-wide setting", s => s.groupByDiscovery);
+  for (const {page, state} of clients) {
+    assert.deepEqual(await page.locator(".group-name").allTextContents(), ["手动添加"]);
+    assert.equal(await page.locator(".arr-group .arr-group").count(), 0);
+    assert.deepEqual(state.discoveryGroups, [{discoveredAt: 0, clipIds: reordered}]);
+    assert.deepEqual(state.playback, beforeToggle);
+    assert.equal(state.nextClip, picked);
+  }
+  assert(await row(host, picked).locator(".arr-check").isChecked());
   const windowToggle = host.locator(".arr-group-head [data-action=collapse]");
   await windowToggle.click();
   assert.equal(await host.locator(".clip-row:visible").count(), 0);
   assert.equal(await guest.locator(".clip-row:visible").count(), 12, "folding is local");
   await windowToggle.click();
+  await row(guest, picked).locator(".arr-check").press("Alt+ArrowDown");
+  await synchronized("grouped keyboard reorder", s => s.clips[4].id === picked);
+  await host.click("#groupByDiscovery");
+  await synchronized("turn grouping off", s => !s.groupByDiscovery);
+  assert(await row(host, picked).locator(".arr-check").isChecked());
+  assert.deepEqual(current().clips.map(c => c.id), manualOrder);
+  assert.equal(current().nextClip, picked);
+  await host.click("#arrangeClear");
+  await manageClip(host, picked, "next");
+  await synchronized("clear next", s => !s.nextClip);
+  console.log("PASS flat by default, only the host can switch all three views, selection and next kept");
   const createGroup = async (name, minute) => {
     const chosen = current().clips.filter(c => c.name.includes("20-" + minute + "-"));
     assert.equal(chosen.length, 3);
-    for (const c of chosen) await row(host, c.id).locator(".arr-check").check();
-    await host.click("#arrangeCreate");
-    await edit(host, name);
+    createLegacyGroup(name, chosen.map(c => c.id));
     await synchronized(name, s => s.groups.some(g => g.name === name &&
       chosen.every(item => s.clips.find(c => c.id === item.id).groupId === g.id)));
     return current().groups.find(g => g.name === name).id;
@@ -279,7 +311,7 @@ try {
     await third.click("#queueToggle");
     console.log("PASS local pending filter cleared as media arrived, grouping while transfers were queued");
   }
-  console.log("PASS 12 uploads across 3 users, 1 upload window, 2 manual groups, all media ready after", Date.now() - start, "ms");
+  console.log("PASS 12 uploads across 3 users, 2 legacy manual groups, all media ready after", Date.now() - start, "ms");
   const puts = transfers.filter(method => method === "PUT").length;
   const gets = transfers.filter(method => method === "GET").length;
   console.log("Initial transfers:", puts, "relay PUTs for", uploadPaths.size, "distinct chunks,", gets, "relay GETs");
@@ -306,8 +338,8 @@ try {
   const ids = current().clips.filter(c=>!c.groupId).slice(0,3).map(c=>c.id);
   for (const id of ids) await row(host, id).locator(".arr-check").check();
   assert(await host.locator("#arrangeStart").isHidden(), "batch selection should hide playback");
-  await host.click("#arrangeCreate");
-  await edit(host, "第五局 · 配合");
+  createLegacyGroup("第五局 · 配合", ids);
+  await host.click("#arrangeClear");
   await synchronized("create with selection", s => s.groups.length === 3 && s.clips.filter(c=>c.groupId).length === 9);
   const last = current().groups[2].id;
   await group(host, first).evaluate(el => el.scrollIntoView({block: "start"}));
@@ -335,10 +367,10 @@ try {
   for (const width of [1366, 805, 760, 390]) {
     await third.setViewportSize({width, height: 768});
     await record(third, "grouped-" + width);
-    assert(await third.locator("#arrangeCreate").evaluate(node => {
+    assert(await third.locator("#groupByDiscovery").evaluate(node => {
       const bounds = node.getBoundingClientRect();
       return node.contains(document.elementFromPoint(bounds.x + bounds.width / 2, bounds.y + bounds.height / 2));
-    }), "blocked create button at " + width);
+    }), "blocked grouping switch at " + width);
     assert(await third.locator("#queue").evaluate(node => [node,...node.querySelectorAll("#queueBody,.panel-head,.queue-foot")].every(el => el.scrollWidth <= el.clientWidth + 1)), "horizontal overflow at " + width);
     const player = await third.locator("#videoStage").boundingBox();
     const panel = await third.locator("#queue").boundingBox();
@@ -504,17 +536,26 @@ try {
   await manage(guest, first, "rename");
   await edit(guest,"第三局 · 最后一波");
   await synchronized("edit during playback",s=>s.playback.state==="playing" && s.groups[0].name==="第三局 · 最后一波");
+  await host.click("#queueToggle");
+  const inFlight = current().playback;
+  await host.click("#groupByDiscovery");
+  await synchronized("grouping during playback",s=>s.groupByDiscovery);
+  assert.deepEqual(current().playback, inFlight);
+  assert((await Promise.all(clients.map(c=>playing(c.page)))).every(Boolean));
   await host.click("#playToggle");
   await synchronized("explicit pause",s=>s.playback.state==="paused");
-  console.log("PASS explicit next clip consumed, shared playback continued during another member's edits");
-  // Rejoin the same seat, including manual groups and the upload window.
+  console.log("PASS explicit next clip consumed, shared playback continued during edits and grouping");
   clients[1].state = null;
   await guest.reload();
   await synchronized("reload",s=>s.groups.length===1 && s.clips.length===13 && s.members.every(m=>m.online));
   assert(await guest.locator("#queue").isVisible());
   await guest.locator(".clip-row").first().waitFor();
   assert.equal(await guest.locator(".clip-row").count(),13);
-  assert.match(await guest.locator('.arr-group[data-group-id=""] .group-name').innerText(), /上传/);
+  assert.deepEqual(await guest.locator(".group-name").allTextContents(), ["手动添加"]);
+  assert.equal(await guest.locator("#groupByDiscovery").getAttribute("aria-checked"), "true");
+  await host.click("#groupByDiscovery");
+  await synchronized("restore manual arrangement",s=>!s.groupByDiscovery);
+  assert.equal(await guest.locator('.arr-group[data-group-id=""] .group-name').innerText(), "未分组");
   assert.deepEqual(errors,[]);
   console.log("PASS rejoined with 13 clips, manual order and groups intact; no uncaught page errors");
 
@@ -531,8 +572,13 @@ try {
   });
   const top = await offset();
   assert(Math.abs(top + 12) <= 1);
-  await guest.click("#arrangeCreate");
-  await edit(guest, "稍后看");
+  await host.click("#groupByDiscovery");
+  await synchronized("preserve scroll on grouping",s=>s.groupByDiscovery);
+  assert(Math.abs(await offset() - top) <= 1, "grouping moved the reading position");
+  await host.click("#groupByDiscovery");
+  await synchronized("preserve scroll on ungrouping",s=>!s.groupByDiscovery);
+  assert(Math.abs(await offset() - top) <= 1, "ungrouping moved the reading position");
+  createLegacyGroup("稍后看");
   await host.locator(".group-name", {hasText: "稍后看"}).waitFor();
   assert(Math.abs(await offset() - top) <= 1, "remote edit moved the playlist");
   const lastClip = current().clips.at(-1).id;

@@ -10,6 +10,59 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
+func (r *room) bindPeer(m *member, p *peer) bool {
+	if !m.ingest && !r.reserveSeat(m) {
+		return false
+	}
+	if m.peer != nil {
+		r.clearLaser(m.ID)
+		m.peer.end(socketReplaced)
+	}
+	if r.host == m.ID {
+		r.hostUntil = time.Time{}
+	}
+	m.peer = p
+	m.everConnected = true
+	m.claimCode, m.claimAttempt = "", ""
+	r.resetTransfers(m)
+	return true
+}
+
+func (r *room) detachPeer(m *member, p *peer, now time.Time) bool {
+	if m.peer != p || r.session(m.token) != m {
+		return false
+	}
+	m.peer = nil
+	m.P2P = false
+	r.clearLaser(m.ID)
+	r.resetTransfers(m)
+	m.graceUntil = now.Add(reconnectGrace)
+	if r.host == m.ID {
+		r.hostUntil = now.Add(hostGrace)
+	}
+	if !m.ingest {
+		r.trimDisconnected()
+	}
+	return true
+}
+
+func (r *room) trimDisconnected() {
+	var oldest *member
+	count := 0
+	for _, m := range r.members {
+		if m.occupiesSeat() {
+			continue
+		}
+		count++
+		if m.ID != r.host && (oldest == nil || m.graceUntil.Before(oldest.graceUntil)) {
+			oldest = m
+		}
+	}
+	if count > maxDisconnected {
+		r.remove(oldest)
+	}
+}
+
 // Authenticate in the first frame so the bearer credential stays out of URLs.
 func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	// withCORS checks the exact scheme, hostname and port before upgrade.
@@ -48,12 +101,12 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		conn.Close(sessionEnded, "session expired")
 		return
 	}
-	if m.peer != nil {
-		r.clearLaser(m.ID)
-		m.peer.end(socketReplaced)
-	}
 	p := &peer{mediaDeltas: auth.MediaDeltas, legacy: !m.ingest && auth.P2P == nil, updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
-	m.peer = p
+	if !r.bindPeer(m, p) {
+		s.mu.Unlock()
+		conn.Close(roomFull, "room full")
+		return
+	}
 	if !m.ingest {
 		m.RetryP2P = auth.RetryP2P
 		m.P2P = auth.P2P != nil && *auth.P2P
@@ -61,9 +114,6 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	if !auth.ResumeCutTasks {
 		r.stopCuts(m.ID)
 	}
-	m.everConnected = true
-	m.claimCode, m.claimAttempt = "", ""
-	r.resetTransfers(m)
 	r.setUploadSources(m, auth.SourceClipIDs)
 	s.publishLocked(r, false)
 	for _, ing := range r.ingests {
@@ -75,12 +125,7 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	defer func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.rooms[r.id] == r && r.session(auth.Token) == m && m.peer == p {
-			m.peer = nil
-			m.P2P = false
-			r.clearLaser(m.ID)
-			r.resetTransfers(m)
-			m.graceUntil = s.now().Add(reconnectGrace)
+		if s.rooms[r.id] == r && r.detachPeer(m, p, s.now()) {
 			s.publishLocked(r, false)
 		}
 	}()

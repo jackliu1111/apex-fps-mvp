@@ -3,7 +3,9 @@ import assert from 'node:assert/strict';
 import { createBrowserConverter } from '../../../site/browser-export.mjs';
 import { createExportQueue } from '../../../site/export-queue.mjs';
 
-function mediaFixture({ hang = false, format = 'webm', executeError = null, probeDuration = async () => 5.02, queuedWrites = null, maxBufferedBytes, afterCloseError = null, onExecute = () => {}, maskWriteError = false } = {}) {
+function mediaFixture({ hang = false, format = 'webm', executeError = null, probeDuration = async () => 5.02,
+  queuedWrites = null, maxBufferedBytes, afterCloseError = null, onExecute = () => {}, maskWriteError = false,
+  discardAudio, discardVideo } = {}) {
   const selected = [], closed = [];
   const begun = Promise.withResolvers();
   const video = { id: 0, displayWidth: 1920, displayHeight: 1080 };
@@ -23,7 +25,10 @@ function mediaFixture({ hang = false, format = 'webm', executeError = null, prob
     Conversion: { async init(options) {
       for (const track of tracks) if (!options.audio(track).discard) selected.push(track.id);
       let writer;
-      return { isValid: true, discardedTracks: [],
+      const discardedTracks = [{ track: tracks[0], reason: 'discarded_by_user' }];
+      if (discardAudio) discardedTracks.push({ track: tracks[1], reason: discardAudio });
+      if (discardVideo) discardedTracks.push({ track: video, reason: discardVideo });
+      return { isValid: !(discardAudio && discardVideo), discardedTracks,
         async execute() {
           writer = options.output.target.writable.getWriter(); begun.resolve(); onExecute();
           if (hang) return new Promise(() => {});
@@ -137,6 +142,25 @@ test('MP4 uses its own file extension and avoids overwriting an existing MP4 fil
   assert.equal(disk.saved, true);
 });
 
+test('a missing MP4 encoder is distinguishable only after the incomplete file is removed', async () => {
+  const { convert, request } = mediaFixture({ format: 'mp4', discardAudio: 'no_encodable_target_codec' });
+  const { directory, files, removed } = directoryFixture();
+  request.source.directoryHandle = directory;
+  await assert.rejects(convert(request), { name: 'UnsupportedOutputCodecError' });
+  assert.deepEqual(removed, ['recording-01-unique.mp4']);
+  assert.equal(files.size, 0);
+});
+
+test('source decode and cleanup failures are not output codec errors', async () => {
+  const { convert, request } = mediaFixture({
+    format: 'mp4', discardAudio: 'no_encodable_target_codec', discardVideo: 'undecodable_source_codec',
+  });
+  await assert.rejects(convert(request), { name: 'Error' });
+  const missing = mediaFixture({ format: 'mp4', discardVideo: 'no_encodable_target_codec' });
+  const cleanupError = new Error('REMOVE_FAILED');
+  missing.request.source.directoryHandle = directoryFixture({ cleanupError }).directory;
+  await assert.rejects(missing.convert(missing.request), { name: 'Error', cleanupError });
+});
 
 test('cancellation when the file closes preserves the saved output', async () => {
   const { convert, request } = mediaFixture();

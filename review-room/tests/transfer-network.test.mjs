@@ -3,6 +3,22 @@ import assert from "node:assert/strict";
 import {createTrafficMeter, downloadRoute, downloadFocus} from "../web/transfer-network.mjs";
 import {formatBytes, memberTransfer, recipientProgress} from "../web/clip-status.mjs";
 import {createDownloadPipeline} from "../web/transfer.mjs";
+import {loadRateControl, rateControlBadge, saveRateControl} from "../web/rate-control.mjs";
+
+test("pausing one direction preserves both custom limits when the room reopens", () => {
+  const data = new Map([["review-room.rate-control", JSON.stringify({
+    pauseUpload: true, pauseAutoDownload: false, uploadRateMBps: 0.75, downloadRateMBps: 3.25,
+  })]]);
+  const storage = {getItem: key => data.get(key), setItem: (key, value) => data.set(key, value)};
+  const saved = loadRateControl(storage);
+  assert.equal(rateControlBadge(saved), "↓3.25MB/s · 暂停上传");
+  saveRateControl({...saved, pauseUpload: false, pauseAutoDownload: true}, storage);
+  const reopened = loadRateControl(storage);
+  assert.deepEqual(reopened, {
+    pauseUpload: false, pauseAutoDownload: true, uploadRateMBps: 0.75, downloadRateMBps: 3.25,
+  });
+  assert.equal(rateControlBadge(reopened), "暂停自动下载 · ↑0.75MB/s");
+});
 
 test("actual payload rates count each relay upload once and expire on idle", () => {
   let now = 0;

@@ -205,7 +205,7 @@ func TestConcurrentArrangementRejectsStaleAndInvalidEdits(t *testing.T) {
 	}
 }
 
-func TestNextAndUploadWindowSurviveReconnectAndExpireOnDelete(t *testing.T) {
+func TestNextSurvivesReconnectAndExpiresOnDelete(t *testing.T) {
 	f := setup(t, "")
 	host := f.create(t, "")
 	hws := f.connect(t, host)
@@ -218,7 +218,7 @@ func TestNextAndUploadWindowSurviveReconnectAndExpireOnDelete(t *testing.T) {
 	state := sendArrangementEdit(t, hws, 2, "next", map[string]any{"clipId": b.ID})
 	rejoined := f.connect(t, guest)
 	seen := readState(t, rejoined, host.Member, 2, 2)
-	if len(seen.Groups) != 0 || seen.Clips[1].UploadWindow != state.Clips[1].UploadWindow || seen.NextClip != b.ID {
+	if len(seen.Groups) != 0 || seen.Clips[1].ID != b.ID || seen.NextClip != b.ID {
 		t.Fatalf("reconnect lost arrangement: %+v", seen)
 	}
 	sendClipCommand(t, rejoined, map[string]any{"type": "delete_clip", "clipId": b.ID})

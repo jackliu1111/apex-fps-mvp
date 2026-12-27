@@ -96,10 +96,9 @@ export function mountRasterTheme({isInRoom, isPlaying, isOverlayActive} = {}) {
     if (modeToggleBtn) {
       const raster = uiMode === "raster";
       modeToggleBtn.setAttribute("aria-pressed", String(raster));
-      modeToggleBtn.title = raster ? "切换到经典清爽界面" : "切换到新版 RASTER 界面";
+      modeToggleBtn.title = raster ? "切换到经典界面" : "切换到像素界面";
       const label = modeToggleBtn.querySelector("span");
-      if (label) label.textContent = raster ? "经典版" : "新版界面";
-      else modeToggleBtn.textContent = raster ? "经典版" : "新版界面";
+      (label || modeToggleBtn).textContent = raster ? "经典界面" : "像素界面";
     }
     if (motionToggleBtn) {
       motionToggleBtn.hidden = uiMode !== "raster";
