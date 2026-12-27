@@ -306,7 +306,7 @@ func (s *server) cancelUpload(w http.ResponseWriter, req *http.Request) {
 			reject(w, 403, "仅可撤回本席位的手动选片")
 			return
 		}
-		if !c.manualPending || c.HasSource || c.CloudPurged {
+		if !c.awaitingManualSource || c.HasSource || c.CloudPurged {
 			s.mu.Unlock()
 			reject(w, 409, "片段已开始传输，请在复盘清单中查看")
 			return

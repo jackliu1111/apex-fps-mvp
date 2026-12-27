@@ -60,26 +60,26 @@ type publicClip struct {
 
 type clip struct {
 	publicClip
-	resumeTime     float64
-	resumeRate     float64
-	room           *room
-	source         netip.Addr
-	fingerprint    string
-	discoveredAt   int64
-	ingestOwner    string
-	manualPending  bool
-	committed      bool
-	activeRestorer string
-	file           *clipFile
-	openFiles      int
-	unlinked       bool
-	removing       bool
-	path           string
-	purgeAt        time.Time
-	paused         map[string]bool
-	deferred       map[string]bool
-	requests       map[string][]bool
-	writing        []bool // Each chunk can have only one writer. Completed chunks are immutable.
+	resumeTime           float64
+	resumeRate           float64
+	room                 *room
+	source               netip.Addr
+	fingerprint          string
+	discoveredAt         int64
+	ingestOwner          string
+	awaitingManualSource bool
+	committed            bool
+	activeRestorer       string
+	file                 *clipFile
+	openFiles            int
+	unlinked             bool
+	removing             bool
+	path                 string
+	purgeAt              time.Time
+	paused               map[string]bool
+	deferred             map[string]bool
+	requests             map[string][]bool
+	writing              []bool // Each chunk can have only one writer. Completed chunks are immutable.
 
 	// The POST must return an ID before the browser can confirm its File
 	// over the socket. This short wait never holds a global transfer slot.
@@ -254,7 +254,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	}
 	if retryable {
 		m.operations[input.OperationID] = id
-		c.manualPending = !m.ingest && input.AutoCut == nil
+		c.awaitingManualSource = !m.ingest && input.AutoCut == nil
 	}
 	r.active = s.now()
 	if !m.ingest {
@@ -367,7 +367,6 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusConflict, "该分片正在上传")
 		return
 	}
-	// A direct fallback or an evicted empty reservation needs a file on first PUT.
 	if c.file == nil {
 		gen := c.CloudGen
 		src := admissionSource(req)
@@ -413,7 +412,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 	}
 	c.writing[index] = true
 	c.announceUntil = time.Time{}
-	c.manualPending = false
+	c.awaitingManualSource = false
 	cf.openFiles++
 	lease := r.uploadFocus.lane(c.ID).begin()
 	s.mu.Unlock()
@@ -732,7 +731,7 @@ func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 		}
 		c.Progress[m.ID] = cmd.Progress
 		if cmd.Progress > 0 {
-			c.manualPending = false
+			c.awaitingManualSource = false
 		}
 		if cmd.Route == "" {
 			delete(c.Routes, m.ID)

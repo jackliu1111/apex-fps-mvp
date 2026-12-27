@@ -24,7 +24,7 @@ func (r *room) setUploadSources(m *member, ids []string) bool {
 			source := slices.Contains(ids, c.ID)
 			if source {
 				c.announceUntil = time.Time{}
-				c.manualPending = false
+				c.awaitingManualSource = false
 			}
 			if c.HasSource != source {
 				c.HasSource = source
@@ -165,7 +165,7 @@ func (s *server) restoreClipSource(w http.ResponseWriter, req *http.Request) {
 		c.activeRestorer = m.ID
 	}
 	c.HasSource = true
-	c.manualPending = false
+	c.awaitingManualSource = false
 	c.purgeAt = time.Time{}
 	clear(c.RelayNeeded)
 	r.active = s.now()

@@ -143,7 +143,6 @@ func TestManualCutAfterQuotaEviction(t *testing.T) {
 	fingerprint := testFingerprint(video)
 	for _, action := range []string{"cancel", "retry"} {
 		t.Run(action, func(t *testing.T) {
-			// Only two copies fit. The current clip is protected while viewers need it.
 			f := setupWithStorage(t, "", 5*size/2, time.Hour)
 			f.clock.Store(int64(time.Second))
 			host := f.create(t, "")
@@ -168,7 +167,7 @@ func TestManualCutAfterQuotaEviction(t *testing.T) {
 			}
 			active := addClip(t, f, host, size, "B.mp4")
 			clipRequest(t, f, "PUT", base+"/clips/"+active.ID+"/chunks/0", host.Token, video, 204)
-			register(fingerprint, 201) // Discard the response. Only the room has the new ID.
+			register(fingerprint, 201)
 			first := readArrangement(t, view, func(s snapshot) bool { return len(s.Clips) == 2 }).Clips[1]
 			f.clock.Add(int64(2 * time.Second))
 			other := addClip(t, f, peer, size, "B.mp4")

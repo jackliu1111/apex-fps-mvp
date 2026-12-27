@@ -292,9 +292,8 @@ func (s *server) purgeClipFile(c *clip, cf *clipFile, reason string) bool {
 		c.file = nil
 		c.path = ""
 		c.committed = c.committed || c.fullyUploaded()
-		if c.manualPending && !c.Recoverable {
-			// Only an empty reservation was evicted. The first PUT can
-			// allocate the new generation after the sender gets its ID.
+		retryableEmptyReservation := c.awaitingManualSource && !c.Recoverable
+		if retryableEmptyReservation {
 			c.CloudGen++
 		} else {
 			c.CloudPurged = true
