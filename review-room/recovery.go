@@ -17,9 +17,14 @@ func validFingerprint(value string) bool {
 	return err == nil
 }
 
-func (r *room) setUploadSources(m *member, ids []string) bool {
+// A live update may predate another clip's HTTP restore. Only reconnects
+// and legacy clients reconcile the entire source list.
+func (r *room) setUploadSources(m *member, ids []string, changedID string) bool {
 	changed := false
 	for _, c := range r.clips {
+		if changedID != "" && c.ID != changedID {
+			continue
+		}
 		if !c.CloudPurged && c.isSourceOwner(m) && (!c.Recoverable || c.activeRestorer != "") {
 			source := slices.Contains(ids, c.ID)
 			if source {

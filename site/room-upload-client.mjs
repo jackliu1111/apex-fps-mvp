@@ -136,6 +136,7 @@ export function createIngestConnection({
   const observed = new Set();
   const clipReady = new Map();
   const activeSourceIds = new Set();
+  const updateSource = clipId => send({ type: 'upload_sources', clipId, clipIds: [...activeSourceIds] });
   const waiters = new Set();
 
   function notifyWaiters() {
@@ -256,7 +257,7 @@ export function createIngestConnection({
       if (clip.cloudPurged || clip.recoverable) return this.restoreClip(clip.id, fingerprint, signal);
       clipReady.set(clip.id, [...clip.ready]);
       activeSourceIds.add(clip.id);
-      send({ type: 'upload_sources', clipIds: [...activeSourceIds] });
+      updateSource(clip.id);
       return clip;
     },
     async restoreClip(clipId, fingerprint, signal = new AbortController().signal) {
@@ -273,10 +274,10 @@ export function createIngestConnection({
         });
         clipReady.set(clip.id, [...clip.ready]);
         activeSourceIds.add(clip.id);
-        send({ type: 'upload_sources', clipIds: [...activeSourceIds] });
+        updateSource(clip.id);
         return clip;
       } catch (error) {
-        send({ type: 'upload_sources', clipIds: [...activeSourceIds] });
+        updateSource(clipId);
         throw error;
       }
     },
@@ -354,7 +355,7 @@ export function createIngestConnection({
         }
       } finally {
         activeSourceIds.delete(clip.id);
-        send({ type: 'upload_sources', clipIds: [...activeSourceIds] });
+        updateSource(clip.id);
       }
     },
     async cancelOperation(operationId) {
