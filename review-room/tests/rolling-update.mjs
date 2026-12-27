@@ -297,11 +297,22 @@ try {
   await page.locator("#applyUpdate:enabled").waitFor();
   assert(await page.locator("#updateWatch").isVisible());
   await shot(page, "ready");
+  const teammates = [first, second];
+  const notices = await Promise.all(teammates.map(c => c.page.evaluateHandle(() => {
+    const banner = document.querySelector("#presenceEvent"), messages = [];
+    const observer = new MutationObserver(() => {
+      if (banner.textContent.includes("房主")) messages.push(banner.textContent);
+    });
+    observer.observe(banner, {childList: true});
+    return {observer, messages};
+  })));
+  let duringUpdate;
   // Hold the new script beyond the normal disconnect window while the other two players stay.
   await page.route("**/room.js", async route => {
-    await until("host seat released", () => second.state.members.length === 2);
+    await until("host seat released", () => teammates.every(c => c.state.members.length === 2));
     await delay(5500);
-    console.log("Slow web update, other viewers", second.state.members.length, "host unchanged", second.state.host === before.host);
+    duringUpdate = teammates.map(c => [c.state.members.length, c.state.host === before.host]);
+    console.log("Slow web update, occupied seats and same host", duringUpdate);
     await route.continue();
   }, {times: 1});
   await Promise.all([page.waitForEvent("load"), page.click("#applyUpdate")]);
@@ -311,7 +322,16 @@ try {
     const video = document.getElementById("player");
     return video.paused && video.readyState >= 2 && !video.seeking && video.playbackRate === 1.5 && Math.abs(video.currentTime - t) < .01;
   }, before.playback.mediaTime);
+  assert.deepEqual(duringUpdate, [[2, true], [2, true]]);
   assert.equal(host.state.host, before.host);
+  for (const handle of notices) {
+    assert.deepEqual(await handle.evaluate(({observer, messages}) => {
+      observer.disconnect();
+      return messages;
+    }), [], "an intentional update must not announce a departure or a new arrival");
+    await handle.dispose();
+  }
+  console.log("PASS slow update released the seat and kept the host without extra teammate notices");
   assert.equal(host.state.activeClip, before.activeClip);
   assert.deepEqual(host.state.clips.map(c => c.id), order);
   assert.equal(host.state.nextClip, order[2]);

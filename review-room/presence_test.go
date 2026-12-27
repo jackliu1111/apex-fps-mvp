@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 )
@@ -50,15 +51,22 @@ func TestUpdatingHostReclaimsRoleButNotSeat(t *testing.T) {
 	if err := page.Close(4002, ""); err != nil {
 		t.Fatal(err)
 	}
-	readState(t, viewer, host.Member, 1, 1)
+	away := readState(t, viewer, host.Member, 1, 1)
+	if !slices.Equal(away.Updating, []string{host.Member}) {
+		t.Fatalf("missing update notice for the absent host: %v", away.Updating)
+	}
 	f.clock.Add(int64(6 * time.Second))
 	returned := f.connect(t, host)
 	readState(t, returned, host.Member, 2, 2)
-	readState(t, viewer, host.Member, 2, 2)
+	if state := readState(t, viewer, host.Member, 2, 2); len(state.Updating) != 0 {
+		t.Fatal("returning member still marked as updating")
+	}
 
 	// Closing this new page normally must not get a second update window.
 	returned.CloseNow()
-	readState(t, viewer, host.Member, 1, 1)
+	if state := readState(t, viewer, host.Member, 1, 1); len(state.Updating) != 0 {
+		t.Fatal("ordinary close inherited update intent")
+	}
 	f.clock.Add(int64(4 * time.Second))
 	readState(t, viewer, other.Member, 1, 1)
 }
@@ -96,8 +104,13 @@ func TestUpdateExpiresWithReconnectWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	readState(t, viewer, host.Member, 1, 1)
-	f.clock.Add(int64(30 * time.Second))
-	readState(t, viewer, other.Member, 1, 1)
+	f.clock.Add(int64(29 * time.Second))
+	f.join(t, host, "Waiting")
+	readState(t, viewer, host.Member, 1, 2)
+	f.clock.Add(int64(time.Second))
+	if state := readState(t, viewer, other.Member, 1, 2); len(state.Updating) != 0 {
+		t.Fatal("expired update still visible")
+	}
 	closed(t, f.connect(t, host), sessionEnded)
 }
 

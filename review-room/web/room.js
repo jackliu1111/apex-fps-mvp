@@ -7,7 +7,7 @@ import {mountPreview} from "./preview.mjs";
 import {motionEnabled} from "./flow.js";
 import {mountRasterTheme} from "./raster-theme.mjs";
 import {mountRoomLocalHelperUI} from "./room-local-helper-ui.mjs";
-import {mountRoomUpdates} from "./room-updates.mjs";
+import {mountRoomUpdates, updateWindowMs} from "./room-updates.mjs";
 
 const byId = id => document.getElementById(id);
 const entry = byId("entry"), room = byId("room"), status = byId("status"), notice = byId("notice");
@@ -33,7 +33,7 @@ directChoice.checked = supportsDirect;
 if (!supportsDirect) document.querySelector(".direct-info").textContent = "浏览器不支持直连，将使用服务器中转。";
 const storageKey = () => "review-room.session." + roomId;
 const keyName = "review-room.create-key";
-const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_FULL = 4003, CLOSE_EXPIRED = 4004;
+const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_UPDATE = 4002, CLOSE_FULL = 4003, CLOSE_EXPIRED = 4004;
 let socket, clips, timer, noticeTimer, retryDelay = 400, keyRequired = false, leaving = false;
 
 function readStorage(store, key) {
@@ -254,7 +254,7 @@ function reconcile(parent, next) {
   }
 }
 
-function renderMembers({members, host}) {
+function renderMembers({members, host, updating = []}) {
   const signature = JSON.stringify([host, members]);
   if (signature === lastRoster) return;
   const existing = !!lastRoster;
@@ -271,7 +271,7 @@ function renderMembers({members, host}) {
       if (![...memberRows.values()].some(row => row.name === name && row.online)) {
         announcePresence(name, "离开了房间");
       }
-    }, departureNoticeDelay));
+    }, updating.includes(id) ? updateWindowMs : departureNoticeDelay));
   }
   for (const member of members) {
     let row = memberRows.get(member.id);
@@ -367,7 +367,8 @@ window.addEventListener("pagehide", event => {
   if (event.persisted) disconnect();
   const old = socket;
   socket = null;
-  old?.close();
+  if (updates.reloading) old?.close(CLOSE_UPDATE);
+  else old?.close();
 });
 window.addEventListener("pageshow", event => {
   if (event.persisted && session && !leaving && !socket) connect();

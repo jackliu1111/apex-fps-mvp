@@ -22,13 +22,14 @@ func (r *room) bindPeer(m *member, p *peer) bool {
 		r.hostUntil = time.Time{}
 	}
 	m.peer = p
+	m.updating = false
 	m.everConnected = true
 	m.claimCode, m.claimAttempt = "", ""
 	r.resetTransfers(m)
 	return true
 }
 
-func (r *room) detachPeer(m *member, p *peer, now time.Time) bool {
+func (r *room) detachPeer(m *member, p *peer, now time.Time, updating bool) bool {
 	if m.peer != p || r.session(m.token) != m {
 		return false
 	}
@@ -37,8 +38,12 @@ func (r *room) detachPeer(m *member, p *peer, now time.Time) bool {
 	r.clearLaser(m.ID)
 	r.resetTransfers(m)
 	m.graceUntil = now.Add(reconnectGrace)
+	m.updating = updating && !m.ingest
 	if r.host == m.ID {
 		r.hostUntil = now.Add(hostGrace)
+		if m.updating {
+			r.hostUntil = m.graceUntil
+		}
 	}
 	if !m.ingest {
 		r.trimDisconnected()
@@ -103,6 +108,11 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 	}
 	p := &peer{mediaDeltas: auth.MediaDeltas, legacy: !m.ingest && auth.P2P == nil, updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
 	if !r.bindPeer(m, p) {
+		if m.updating && m.ID == r.host {
+			m.updating = false
+			r.host, r.hostUntil = "", time.Time{}
+			s.publishLocked(r, false)
+		}
 		s.mu.Unlock()
 		conn.Close(roomFull, "room full")
 		return
@@ -122,20 +132,21 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	s.mu.Unlock()
+	readCtx, stopRead := context.WithCancelCause(req.Context())
 	defer func() {
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		if s.rooms[r.id] == r && r.detachPeer(m, p, s.now()) {
+		updating := websocket.CloseStatus(context.Cause(readCtx)) == webUpdate
+		if s.rooms[r.id] == r && r.detachPeer(m, p, s.now(), updating) {
 			s.publishLocked(r, false)
 		}
 	}()
-	readCtx, stopRead := context.WithCancel(req.Context())
-	defer stopRead()
+	defer stopRead(nil)
 	go func() {
-		defer stopRead()
 		for {
 			var command roomCommand
 			if err := wsjson.Read(readCtx, conn, &command); err != nil {
+				stopRead(err)
 				return
 			}
 			s.command(r, m, p, command)

@@ -23,6 +23,7 @@ const (
 
 	socketReplaced websocket.StatusCode = 4000
 	sessionEnded   websocket.StatusCode = 4001
+	webUpdate      websocket.StatusCode = 4002
 	roomFull       websocket.StatusCode = 4003
 	roomExpired    websocket.StatusCode = 4004
 
@@ -37,6 +38,7 @@ type member struct {
 	everConnected           bool      // False while an admitted seat has not opened its first socket.
 	graceUntil              time.Time // Admission or reconnect deadline while there is no socket.
 	peer                    *peer
+	updating                bool
 	claimCode, claimAttempt string
 	claimUntil              time.Time
 	operations              map[string]string
@@ -138,6 +140,7 @@ type snapshot struct {
 	ActiveClip        string         `json:"activeClip"`
 	Playback          playbackState  `json:"playback"`
 	Host              string         `json:"host"`
+	Updating          []string       `json:"updating,omitempty"`
 	Members           []publicMember `json:"members"`
 }
 
@@ -332,6 +335,9 @@ func (r *room) snapshot() snapshot {
 	}
 	for _, m := range r.members {
 		if !m.occupiesSeat() {
+			if m.updating {
+				state.Updating = append(state.Updating, m.ID)
+			}
 			continue
 		}
 		pm := m.publicMember
