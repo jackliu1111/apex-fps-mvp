@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func revisionServer(t *testing.T) (*Server, string, string) {
@@ -172,5 +173,75 @@ func TestRoomCutRevisionWriteStaysInSelectedFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(b, rel)); !os.IsNotExist(err) {
 		t.Fatal("write followed a newer selection")
+	}
+}
+
+type revisionDelayedBody struct {
+	*strings.Reader
+	waiting chan struct{}
+	resume  chan struct{}
+}
+
+func (b *revisionDelayedBody) Read(dst []byte) (int, error) {
+	if b.waiting != nil {
+		close(b.waiting)
+		b.waiting = nil
+		<-b.resume
+	}
+	return b.Reader.Read(dst)
+}
+
+func TestRoomCutRevisionChangesWhileWaitingForPickerOrWriteBody(t *testing.T) {
+	for _, op := range []string{"pick-dir", "writes?cutRevision=0"} {
+		t.Run(op, func(t *testing.T) {
+			s, a, b := revisionServer(t)
+			waiting, resume := make(chan struct{}), make(chan struct{})
+			body := &revisionDelayedBody{Reader: strings.NewReader(`{"scope":"room-auto-cut","relPath":"ApexLocalCut/new.json"}`)}
+			if op == "pick-dir" {
+				s.pickDir = func(context.Context, string) (string, error) {
+					close(waiting)
+					<-resume
+					return a, nil
+				}
+			} else {
+				body.waiting, body.resume = waiting, resume
+			}
+			req := httptest.NewRequest("POST", "http://127.0.0.1:18794/local-api/"+op, body)
+			req.Header.Set("X-Helper-Token", "tok-143")
+			h := s.Handler()
+			rec := httptest.NewRecorder()
+			done := make(chan struct{})
+			go func() { h.ServeHTTP(rec, req); close(done) }()
+			select {
+			case <-waiting:
+			case <-done:
+				t.Fatal("operation did not reach its waiting point", rec.Code)
+			case <-time.After(5 * time.Second):
+				close(resume)
+				t.Fatal("no picker or body read")
+			}
+			choice := make(chan error, 1)
+			go func() { _, err := s.setScope(ScopeRoomAutoCut, b); choice <- err }()
+			select {
+			case err := <-choice:
+				close(resume)
+				<-done
+				if err != nil {
+					t.Fatal("pending request prevented a directory change", err)
+				}
+			case <-time.After(5 * time.Second):
+				close(resume)
+				<-done
+				t.Fatal("directory lock held across picker or request body")
+			}
+			if op == "pick-dir" {
+				assertRoomRevision(t, rec, 2)
+				if root, err := s.scopes.Get(ScopeRoomAutoCut); err != nil || root != a {
+					t.Fatal("picker response used another selection")
+				}
+			} else if rec.Code != 409 || !strings.Contains(rec.Body.String(), "room_folder_changed") {
+				t.Fatal("write was authorized against the directory selected before decoding the body", rec.Code)
+			}
+		})
 	}
 }
