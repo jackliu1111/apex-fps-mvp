@@ -285,7 +285,7 @@ func (r *room) session(token string) *member {
 }
 
 func (r *room) remove(m *member) {
-	r.stopCuts(m.ID)
+	r.cutTasks = slices.DeleteFunc(r.cutTasks, func(task cutTask) bool { return task.Member == m.ID })
 	r.clearLaser(m.ID)
 	r.resetTransfers(m)
 	if m.peer != nil {
@@ -320,8 +320,7 @@ func (r *room) publish() {
 func (r *room) snapshot() snapshot {
 	state := snapshot{
 		GroupByDiscovery: r.groupByDiscovery, DiscoveryGroups: r.discoveryGroups(),
-		CutTasks: slices.Clone(r.cutTasks),
-		Groups:   append([]clipGroup{}, r.groups...), ArrangementVersion: r.arrangementVersion,
+		Groups: append([]clipGroup{}, r.groups...), ArrangementVersion: r.arrangementVersion,
 		NextClip: r.nextClip, PreloadOrder: r.preloadOrder(),
 		StunURLs: append([]string{}, r.stunURLs...),
 		Host:     r.host, Members: make([]publicMember, 0, len(r.members)),
@@ -339,6 +338,11 @@ func (r *room) snapshot() snapshot {
 		pm.Online = m.peer != nil
 		pm.Pending = !m.everConnected
 		state.Members = append(state.Members, pm)
+	}
+	for _, task := range r.cutTasks {
+		if slices.ContainsFunc(state.Members, func(m publicMember) bool { return m.ID == task.Member }) {
+			state.CutTasks = append(state.CutTasks, task)
+		}
 	}
 	return state
 }

@@ -41,7 +41,7 @@ function isWindowsClient() {
 export function mountAutoCut(send, share, {session, shareWhole, localHelper = null, isWindows = isWindowsClient()} = {}) {
   const reports = new Map();
   const watchingBusy = () => initializing || Array.from(reports.values()).some(active);
-  const busy = () => manual.busy || Boolean(watchingBusy());
+  const busy = () => manual.busy || Boolean(watchingBusy()) || Array.from(reports.values()).some(task => task.stage === "retry");
   function warn(event) {
     event.preventDefault();
     event.returnValue = true;
@@ -180,7 +180,9 @@ export function mountAutoCut(send, share, {session, shareWhole, localHelper = nu
   }
   function stop(message = "已停止监听，已登记的片段继续传输") {
     rememberWatching(false);
-    for (const task of reports.values()) if (active(task)) report({...task, stage: "stopped"});
+    for (const task of reports.values()) {
+      if (active(task) || task.stage === "retry") report({...task, stage: "stopped", reason: ""});
+    }
     if (stopHelperSSE) {
       stopHelperSSE();
       stopHelperSSE = null;

@@ -96,8 +96,13 @@ func (r *room) reportCut(m *member, t cutTask) bool {
 func (r *room) stopCuts(member string) {
 	for i := range r.cutTasks {
 		task := &r.cutTasks[i]
-		if task.Member == member && (task.Stage == "queued" || task.Stage == "analyzing" || task.Stage == "cutting") {
+		if task.Member != member {
+			continue
+		}
+		switch task.Stage {
+		case "queued", "analyzing", "cutting", "retry":
 			task.Stage = "stopped"
+			task.Reason = ""
 		}
 	}
 }
