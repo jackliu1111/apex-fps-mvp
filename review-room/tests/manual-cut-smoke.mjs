@@ -171,6 +171,33 @@ try {
     const video = document.querySelector("#player");
     return video.readyState >= 2 && Math.abs(video.duration - 22) < 0.25;
   });
+  const received = await host.evaluate(async () => {
+    const MB = await import("/assets/vendor/mediabunny.mjs");
+    const blob = await (await fetch(document.querySelector("#player").currentSrc)).blob();
+    const input = new MB.Input({source: new MB.BlobSource(blob), formats: MB.ALL_FORMATS});
+    try {
+      const video = await input.getPrimaryVideoTrack(), audio = await input.getPrimaryAudioTrack();
+      const {averagePacketRate} = await video.computePacketStats();
+      let audible = false;
+      for await (const {buffer} of new MB.AudioBufferSink(audio).buffers(0, 1)) {
+        if (buffer.getChannelData(0).some(value => Math.abs(value) > 0.001)) {
+          audible = true;
+          break;
+        }
+      }
+      return {type: (await input.getFormat()).mimeType, codecs: [video.codec, audio.codec],
+        size: [video.displayWidth, video.displayHeight], averagePacketRate, audible};
+    } finally {
+      input.dispose();
+    }
+  });
+  const extension = registrations[0].name.split(".").at(-1);
+  assert.equal(received.type, "video/" + extension);
+  assert.deepEqual(received.codecs, {mp4: ["avc", "aac"], webm: ["vp8", "opus"]}[extension]);
+  assert.deepEqual(received.size, [320, 180]);
+  assert.ok(Math.abs(received.averagePacketRate - 30) < 0.25);
+  assert.ok(received.audible, "the receiving teammate must get decodable, non-silent audio");
+  console.log("PASS teammate received", received);
   assert.match(await page.innerText("#cutStatus"), /正在监听/);
   await page.click("#cutDialog [data-close]");
   await dropRecording(page, "#videoStage", file);

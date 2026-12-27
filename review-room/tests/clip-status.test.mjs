@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import {clipName} from "../web/auto-cut-files.mjs";
 import {
   clipDuration, displayClipName, formatBytes, measureRate, memberTransfer,
   rateLifetime, transferEstimate, uploadedBytes,
@@ -11,6 +12,13 @@ test("manual cuts show their range and keep repeated selections distinct", () =>
   assert.equal(displayClipName("选片__F10__01-02-03_01-03-04.mp4"), "选片 10 · 01:02:03–01:03:04");
   const original = "排位__F10__01-02-03_01-03-04.mp4";
   assert.equal(displayClipName(original), original);
+});
+
+test("WebM selections keep their container extension and the same room labels", () => {
+  const name = clipName("选片", 0, {start: 11.84, end: 33.84}, "webm");
+  assert.equal(name, "选片__F01__00-00-11_00-00-33.webm");
+  assert.equal(displayClipName(name), "选片 1 · 00:11–00:33");
+  assert.equal(displayClipName("选片__F01__00-00-11_00-00-33__v02.webm"), "选片 1 (2) · 00:11–00:33");
 });
 
 test("compact labels preserve extensions and real names while removing exported batch IDs", () => {
