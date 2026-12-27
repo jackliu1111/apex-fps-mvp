@@ -297,6 +297,13 @@ try {
   await page.locator("#applyUpdate:enabled").waitFor();
   assert(await page.locator("#updateWatch").isVisible());
   await shot(page, "ready");
+  // Hold the new script beyond the normal disconnect window while the other two players stay.
+  await page.route("**/room.js", async route => {
+    await until("host seat released", () => second.state.members.length === 2);
+    await delay(5500);
+    console.log("Slow web update, other viewers", second.state.members.length, "host unchanged", second.state.host === before.host);
+    await route.continue();
+  }, {times: 1});
   await Promise.all([page.waitForEvent("load"), page.click("#applyUpdate")]);
   await page.waitForSelector("#addClips:enabled");
   await until("same room, local media restored", () => ready(3));

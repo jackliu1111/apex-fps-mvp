@@ -40,6 +40,67 @@ func TestHostRefreshAndLateReturn(t *testing.T) {
 	readState(t, late, host.Member, 2, 3)
 }
 
+func TestUpdatingHostReclaimsRoleButNotSeat(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	page := f.connect(t, host)
+	other := f.join(t, host, "Other")
+	viewer := f.connect(t, other)
+	readState(t, viewer, host.Member, 2, 2)
+	if err := page.Close(4002, ""); err != nil {
+		t.Fatal(err)
+	}
+	readState(t, viewer, host.Member, 1, 1)
+	f.clock.Add(int64(6 * time.Second))
+	returned := f.connect(t, host)
+	readState(t, returned, host.Member, 2, 2)
+	readState(t, viewer, host.Member, 2, 2)
+
+	// Closing this new page normally must not get a second update window.
+	returned.CloseNow()
+	readState(t, viewer, host.Member, 1, 1)
+	f.clock.Add(int64(4 * time.Second))
+	readState(t, viewer, other.Member, 1, 1)
+}
+
+func TestUpdateDoesNotDisplaceAnotherMember(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	page := f.connect(t, host)
+	other := f.join(t, host, "Other")
+	viewer := f.connect(t, other)
+	for range 4 {
+		f.join(t, host, "Pending")
+	}
+	readState(t, viewer, host.Member, 2, 6)
+	if err := page.Close(4002, ""); err != nil {
+		t.Fatal(err)
+	}
+	readState(t, viewer, host.Member, 1, 5)
+	last := f.join(t, host, "Host")
+	replacement := f.connect(t, last)
+	closed(t, f.connect(t, host), roomFull)
+	readState(t, replacement, other.Member, 2, 6)
+	f.post(t, "/api/rooms/"+host.Room+"/leave", last.Token, nil, 204)
+	readState(t, f.connect(t, host), other.Member, 2, 6)
+}
+
+func TestUpdateExpiresWithReconnectWindow(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	page := f.connect(t, host)
+	other := f.join(t, host, "Other")
+	viewer := f.connect(t, other)
+	readState(t, viewer, host.Member, 2, 2)
+	if err := page.Close(4002, ""); err != nil {
+		t.Fatal(err)
+	}
+	readState(t, viewer, host.Member, 1, 1)
+	f.clock.Add(int64(30 * time.Second))
+	readState(t, viewer, other.Member, 1, 1)
+	closed(t, f.connect(t, host), sessionEnded)
+}
+
 func TestFullRoomRechecksReturningSeatAndColor(t *testing.T) {
 	f := setup(t, "")
 	host := f.create(t, "")
