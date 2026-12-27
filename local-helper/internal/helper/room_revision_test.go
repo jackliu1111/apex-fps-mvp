@@ -1,0 +1,176 @@
+package helper
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func revisionServer(t *testing.T) (*Server, string, string) {
+	t.Helper()
+	a, b := newOfflineTest(t), newOfflineTest(t)
+	a.add("same.mp4")
+	b.add("same.mp4")
+	b.add("private.mp4")
+	s, err := NewServer(Config{
+		Addr: "127.0.0.1:18794", Token: "tok-143", ConfigPath: a.config, RoomAutoCutDir: a.root,
+		PickDirFunc: func(context.Context, string) (string, error) { return b.root, nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	return s, a.root, b.root
+}
+
+func assertRoomRevision(t *testing.T, res *httptest.ResponseRecorder, want uint64) {
+	t.Helper()
+	var view struct {
+		Scopes map[string]struct {
+			Name     string
+			Revision *uint64
+		}
+	}
+	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &view) != nil {
+		t.Fatal("could not read helper scope snapshot", res.Code)
+	}
+	room := view.Scopes["roomAutoCut"]
+	if room.Name != "Recordings" || room.Revision == nil || *room.Revision != want {
+		t.Fatalf("room folder snapshot missing revision %d or selected name", want)
+	}
+	for key, scope := range view.Scopes {
+		if key != "roomAutoCut" && scope.Revision != nil {
+			t.Errorf("room revision appeared on %s", key)
+		}
+	}
+}
+
+func TestRoomCutRevisionSnapshots(t *testing.T) {
+	s, a, _ := revisionServer(t)
+	h := s.Handler()
+	assertRoomRevision(t, doReq(t, h, "GET", "/local-api/health", nil, nil), 0)
+	assertRoomRevision(t, doReq(t, h, "POST", "/local-api/pair/auto", nil, map[string]string{"X-Apex-Helper-Pair": "1", "X-Helper-Token": ""}), 0)
+	assertRoomRevision(t, doReq(t, h, "POST", "/local-api/pair/verify", nil, nil), 0)
+	assertRoomRevision(t, doReq(t, h, "POST", "/local-api/pick-dir", []byte(`{"scope":"room-auto-cut"}`), nil), 1)
+	body, _ := json.Marshal(map[string]string{"path": a})
+	assertRoomRevision(t, doReq(t, h, "POST", "/local-api/scopes/room-auto-cut", body, nil), 2)
+	assertRoomRevision(t, doReq(t, h, "GET", "/local-api/health", nil, nil), 2)
+	if r := doReq(t, h, "GET", "/local-api/health", nil, map[string]string{"X-Helper-Token": ""}); strings.Contains(r.Body.String(), "revision") {
+		t.Fatal("unauthenticated health exposed a directory revision")
+	}
+}
+
+func revisionRequest(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, "http://127.0.0.1:18794/local-api/"+path, strings.NewReader(body))
+	req.Header.Set("X-Helper-Token", "tok-143")
+	req.Header.Set("Origin", offlineTestOrigin)
+	if strings.HasPrefix(path, "watch?") {
+		ctx, cancel := context.WithCancel(req.Context())
+		cancel()
+		req = req.WithContext(ctx)
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func TestRoomCutRevisionGuardsEveryRoomOperation(t *testing.T) {
+	s, _, b := revisionServer(t)
+	h := s.Handler()
+	if _, err := s.setScope(ScopeRoomAutoCut, b); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureRoomAutoCutOutputDir(b); err != nil {
+		t.Fatal(err)
+	}
+	const rel = "ApexLocalCut/private.json"
+	private := filepath.Join(b, filepath.FromSlash(rel))
+	if err := os.WriteFile(private, []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	operations := []struct{ method, path, body string }{
+		{"POST", "room-auto-cut/open?cutRevision=", ""},
+		{"GET", "room-auto-cut/exists?path=" + rel + "&cutRevision=", ""},
+		{"GET", "files?scope=room-auto-cut&cutRevision=", ""},
+		{"GET", "watch?scope=room-auto-cut&cutRevision=", ""},
+		{"GET", "files/" + EncodeRelPathToken("same.mp4") + "?scope=room-auto-cut&cutRevision=", ""},
+		{"POST", "writes?cutRevision=", `{"scope":"room-auto-cut","relPath":"ApexLocalCut/room.json"}`},
+		{"DELETE", "files/" + EncodeRelPathToken(rel) + "?scope=room-auto-cut&cutRevision=", ""},
+	}
+	check := func(rev, want string) {
+		t.Helper()
+		for _, op := range operations {
+			rec := revisionRequest(h, op.method, op.path+rev, op.body)
+			var result apiError
+			if rec.Code != 409 || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.Code != want {
+				t.Errorf("%s %s expected 409 %s, got %d %s", op.method, op.path, want, rec.Code, result.Code)
+			}
+		}
+	}
+	check("0", "room_folder_changed")
+	if rec := revisionRequest(h, "GET", "files?scope=room-auto-cut&cutRevision=1", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), "private.mp4") {
+		t.Fatal("current room revision cannot read the chosen folder", rec.Code)
+	}
+	for _, rv := range []string{"", "junk", "1&cutRevision=1", "-1", "18446744073709551616"} {
+		if rec := revisionRequest(h, "GET", "files?scope=room-auto-cut&cutRevision="+rv, ""); rec.Code != 409 {
+			t.Errorf("invalid or repeated revision %q accepted", rv)
+		}
+	}
+	if err := s.startOffline(offlineTestOrigin, 1); err != nil {
+		t.Fatal(err)
+	}
+	check("1", "offline_watching")
+	if _, err := os.Stat(private); err != nil {
+		t.Fatal("stale delete affected the private folder", err)
+	}
+	if _, err := os.Stat(filepath.Join(b, "ApexLocalCut", "room.json")); !os.IsNotExist(err) {
+		t.Fatal("unexpected room output in private folder")
+	}
+	if files, _ := filepath.Glob(filepath.Join(b, "ApexLocalCut", ".apex-write-*")); len(files) != 0 {
+		t.Fatal("stale write left a staging file")
+	}
+}
+
+func TestRoomCutRevisionFailedSelectionKeepsOriginal(t *testing.T) {
+	s, a, b := revisionServer(t)
+	if err := os.Mkdir(s.scopes.configPath+".tmp", 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.setScope(ScopeRoomAutoCut, b); err == nil {
+		t.Fatal("unexpected settings write success")
+	}
+	if root, err := s.scopes.Get(ScopeRoomAutoCut); err != nil || root != a {
+		t.Fatal("a failed folder change redirected the old revision")
+	}
+}
+
+func TestRoomCutRevisionWriteStaysInSelectedFolder(t *testing.T) {
+	s, a, b := revisionServer(t)
+	h := s.Handler()
+	const rel = "ApexLocalCut/session.json"
+	rec := revisionRequest(h, "POST", "writes?cutRevision=0", `{"scope":"room-auto-cut","relPath":"ApexLocalCut/session.json"}`)
+	var session struct{ ID string }
+	if rec.Code != 201 || json.Unmarshal(rec.Body.Bytes(), &session) != nil || session.ID == "" {
+		t.Fatal("initial write refused", rec.Code)
+	}
+	if _, err := s.setScope(ScopeRoomAutoCut, b); err != nil {
+		t.Fatal(err)
+	}
+	if rec = revisionRequest(h, "PUT", "writes/"+session.ID+"?offset=0", "{}"); rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	if rec = revisionRequest(h, "POST", "writes/"+session.ID+"/commit", ""); rec.Code != 200 {
+		t.Fatal(rec.Code)
+	}
+	if raw, err := os.ReadFile(filepath.Join(a, rel)); err != nil || string(raw) != "{}" {
+		t.Fatal("original folder did not receive its own write", err)
+	}
+	if _, err := os.Stat(filepath.Join(b, rel)); !os.IsNotExist(err) {
+		t.Fatal("write followed a newer selection")
+	}
+}
