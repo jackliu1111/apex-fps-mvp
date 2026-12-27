@@ -56,8 +56,9 @@ for (const revision of [0, 7, undefined]) {
       close() {}
     }
     client.subscribeWatch(() => {}, {scope: 'room-auto-cut', cutRevision: root.cutRevision, EventSourceImpl: Events})();
+    client.subscribeWatch(() => {}, {scope: 'room-auto-cut', EventSourceImpl: Events})();
     assert.deepEqual(calls.map(c => c.path), [
-      'room-auto-cut/open', 'files', 'files/raw', 'room-auto-cut/exists', 'files/out', 'files/out', 'writes', 'watch',
+      'room-auto-cut/open', 'files', 'files/raw', 'room-auto-cut/exists', 'files/out', 'files/out', 'writes', 'watch', 'watch',
     ]);
     assert.deepEqual([...new Set(calls.map(c => c.rev))], [revision == null ? null : String(revision)]);
   });

@@ -44,15 +44,12 @@ func (s *Server) sameRoomFolder() bool {
 // Legacy pages can keep watching the initial folder. After any selection,
 // only a client that confirmed the current revision may open or list it.
 // Already saved clip descriptors remain readable through their own checks.
-func (s *Server) useRoomFolder(r *http.Request, forWatch bool) (func(), error) {
+func (s *Server) useRoomFolder(r *http.Request) (func(), error) {
 	values, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
 		return nil, errRoomFolderChanged
 	}
 	revisions, versioned := values["cutRevision"]
-	if !forWatch && !versioned {
-		return nil, nil
-	}
 	if !s.beginRoomWatch() {
 		if versioned {
 			return nil, errRoomFolderPrivate
@@ -73,20 +70,38 @@ func (s *Server) useRoomFolder(r *http.Request, forWatch bool) (func(), error) {
 
 func (s *Server) requestScope(r *http.Request, scope string) (string, error) {
 	if scope == ScopeRoomAutoCut {
-		release, err := s.useRoomFolder(r, false)
-		if err != nil {
-			return "", err
-		}
-		if release != nil {
+		if isSavedClipRead(r) {
+			s.cutMu.Lock()
+			defer s.cutMu.Unlock()
+			if !s.sameRoomFolder() {
+				return "", errRoomFolderChanged
+			}
+		} else {
+			release, err := s.useRoomFolder(r)
+			if err != nil {
+				return "", err
+			}
 			defer release()
 		}
 	}
 	return s.scopes.Get(scope)
 }
 
+func isSavedClipRead(r *http.Request) bool {
+	if r.Method != http.MethodGet || r.PathValue("token") == "" || r.URL.Query().Has("cutRevision") {
+		return false
+	}
+	rel, err := DecodeRelPathToken(r.PathValue("token"))
+	if err != nil || !isRoomVideo(rel) {
+		return false
+	}
+	_, err = ValidateRoomAutoCutOutputPath(rel)
+	return err == nil
+}
+
 func (s *Server) requestSnapshot(r *http.Request, scope string, broker *watchBroker) (WatchSnapshot, error) {
 	if scope == ScopeRoomAutoCut {
-		release, err := s.useRoomFolder(r, true)
+		release, err := s.useRoomFolder(r)
 		if err != nil {
 			return WatchSnapshot{}, err
 		}

@@ -1305,7 +1305,8 @@ export function createLocalHelperClient({
       return () => {};
     }
     const url = `${state.origin}/local-api/watch?scope=${encodeURIComponent(scope)}&token=${encodeURIComponent(state.token)}`;
-    const es = new EventSourceImpl(withCutRevision(url, cutRevision));
+    const revision = scope === 'room-auto-cut' ? cutRevision ?? state.scopes?.roomAutoCut?.revision : undefined;
+    const es = new EventSourceImpl(withCutRevision(url, revision));
     const forward = (eventName) => (ev) => {
       try {
         const data = JSON.parse(ev.data);

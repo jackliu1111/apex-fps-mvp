@@ -613,7 +613,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleWatchSSE(w http.ResponseWriter, r *http.Request) {
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
 	if scope == ScopeRoomAutoCut {
-		release, err := s.useRoomFolder(r, true)
+		release, err := s.useRoomFolder(r)
 		if err != nil {
 			writeMappedError(w, err)
 			return
@@ -724,13 +724,7 @@ func (s *Server) handleExportExists(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRoomAutoCutOpen(w http.ResponseWriter, r *http.Request) {
-	release, err := s.useRoomFolder(r, true)
-	if err != nil {
-		writeMappedError(w, err)
-		return
-	}
-	defer release()
-	scopeDir, err := s.scopes.Get(ScopeRoomAutoCut)
+	scopeDir, err := s.requestScope(r, ScopeRoomAutoCut)
 	if err != nil {
 		writeMappedError(w, err)
 		return
