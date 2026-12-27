@@ -179,6 +179,8 @@ type room struct {
 }
 
 type server struct {
+	slot, slotState          string
+	creating                 int
 	stunURLs                 []string
 	corsOrigins              []string
 	mu                       sync.Mutex // Serializes admission, presence changes and publication order.

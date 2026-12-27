@@ -110,7 +110,7 @@ func (s *server) createWorkspaceRoom(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusForbidden, "建房密钥错误")
 		return
 	}
-	roomID := randomID(12)
+	roomID := s.newRoomID()
 	if err := os.Mkdir(filepath.Join(s.root, roomID), 0700); err != nil {
 		reject(w, http.StatusInternalServerError, "无法创建房间临时目录")
 		return

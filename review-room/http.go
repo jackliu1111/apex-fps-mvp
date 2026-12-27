@@ -1,19 +1,13 @@
 package main
 
 import (
-	"crypto/sha256"
 	"embed"
-	"encoding/hex"
 	"encoding/json"
-	"io/fs"
 	"net/http"
 	"os"
-	"path"
 	"path/filepath"
 	"strings"
 	"unicode/utf8"
-
-	"github.com/jackliu1111/apex-fps-mvp/site"
 )
 
 //go:embed web/*
@@ -21,33 +15,12 @@ var assets embed.FS
 
 func (s *server) handler() http.Handler {
 	mux := http.NewServeMux()
-	files, err := fs.Sub(assets, "web")
-	if err != nil {
-		panic(err)
-	}
-	cut := http.FileServerFS(site.CutAssets)
-	mux.Handle("GET /cut/", http.StripPrefix("/cut", cut))
-	mux.Handle("GET /assets/", cut)
-	static := http.FileServerFS(files)
-	etags := embeddedETags(files)
-	mux.HandleFunc("GET /", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-cache")
-		name := strings.TrimPrefix(path.Clean("/"+r.URL.Path), "/")
-		if name == "" {
-			name = "index.html"
-		}
-		if name != "index.html" || r.URL.Path == "/" {
-			if tag, ok := etags[name]; ok {
-				w.Header().Set("ETag", tag)
-			}
-		}
-		static.ServeHTTP(w, r)
-	})
+	s.serveBuild(mux)
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, map[string]bool{"keyRequired": s.key != ""})
 	})
-	mux.HandleFunc("POST /api/rooms", s.createRoom)
-	mux.HandleFunc("POST /api/rooms/workspace", s.createWorkspaceRoom)
+	mux.HandleFunc("POST /api/rooms", s.onlyActive(s.createRoom))
+	mux.HandleFunc("POST /api/rooms/workspace", s.onlyActive(s.createWorkspaceRoom))
 	mux.HandleFunc("POST /api/rooms/{id}/join", s.joinRoom)
 	mux.HandleFunc("POST /api/rooms/{id}/ingest", s.joinWorkspaceIngest)
 	mux.HandleFunc("POST /api/rooms/{id}/handoff", s.claimHostHandoff)
@@ -61,23 +34,6 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("PUT /api/rooms/{id}/clips/{clip}/chunks/{index}", s.uploadChunk)
 	mux.HandleFunc("GET /api/rooms/{id}/clips/{clip}/chunks/{index}", s.downloadChunk)
 	return s.withCORS(mux)
-}
-
-func embeddedETags(files fs.FS) map[string]string {
-	etags := make(map[string]string)
-	_ = fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
-		if err != nil || d.IsDir() {
-			return err
-		}
-		data, err := fs.ReadFile(files, name)
-		if err != nil {
-			return err
-		}
-		sum := sha256.Sum256(data)
-		etags[name] = `"` + hex.EncodeToString(sum[:16]) + `"`
-		return nil
-	})
-	return etags
 }
 
 func reply(w http.ResponseWriter, status int, v any) {
@@ -150,7 +106,7 @@ func (s *server) createRoom(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusForbidden, "建房密钥错误")
 		return
 	}
-	roomID := randomID(12)
+	roomID := s.newRoomID()
 	if err := os.Mkdir(filepath.Join(s.root, roomID), 0700); err != nil {
 		reject(w, http.StatusInternalServerError, "无法创建房间临时目录")
 		return
