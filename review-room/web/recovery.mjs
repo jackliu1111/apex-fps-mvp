@@ -1,3 +1,5 @@
+import {displayClipName} from "./clip-status.mjs";
+
 export function recoveryOrder(clips, active, next) {
   const rank = id => id === active ? 0 : id === next ? 1 : 2;
   return [...clips].sort((a, b) => rank(a.id) - rank(b.id));
@@ -18,7 +20,7 @@ export function confirmRecovery(clips, {add = false, relay = true} = {}) {
     "只有你缺少这段录像。找回后可以直接继续看，无须上传。";
   document.getElementById("recoverNames").replaceChildren(...clips.map(clip => {
     const li = document.createElement("li");
-    li.textContent = clip.displayName || clip.name;
+    li.textContent = clip.displayName || displayClipName(clip.name);
     return li;
   }));
   document.getElementById("recoverAdd").hidden = !add;

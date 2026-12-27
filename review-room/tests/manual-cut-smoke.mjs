@@ -157,6 +157,12 @@ try {
     assert.ok(Math.abs(clip.duration - 22) < 0.25, "a manual share must not include the preceding keyframe interval");
     assert.equal(clip.autoCut, undefined);
     assert.equal(clip.preferDirect, direct);
+    const title = method === "picker" ? "选片 1 · 00:11–00:33" : "选片 1 (2) · 00:11–00:33";
+    for (const client of clients) {
+      const row = client.page.locator(".clip-row").nth(before);
+      assert.equal(await row.locator(".clip-name").textContent(), title);
+      assert((await row.locator(".clip-select").getAttribute("title")).includes(clip.name));
+    }
     assert.equal(await warns(page), false);
     assert.equal(admissions.length, 3);
     console.log("PASS", method, "selected range only", clip.duration, "s, 3/3 ready, 3 seats");

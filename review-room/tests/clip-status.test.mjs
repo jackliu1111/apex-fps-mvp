@@ -5,6 +5,14 @@ import {
   rateLifetime, transferEstimate, uploadedBytes,
 } from "../web/clip-status.mjs";
 
+test("manual cuts show their range and keep repeated selections distinct", () => {
+  assert.equal(displayClipName("选片__F01__00-00-11_00-00-33.mp4"), "选片 1 · 00:11–00:33");
+  assert.equal(displayClipName("选片__F01__00-00-11_00-00-33__v02.mp4"), "选片 1 (2) · 00:11–00:33");
+  assert.equal(displayClipName("选片__F10__01-02-03_01-03-04.mp4"), "选片 10 · 01:02:03–01:03:04");
+  const original = "排位__F10__01-02-03_01-03-04.mp4";
+  assert.equal(displayClipName(original), original);
+});
+
 test("compact labels preserve extensions and real names while removing exported batch IDs", () => {
   assert.equal(displayClipName("B-01-3e4fe7a9-5697-41ab-95f3-03683a935b7a.mp4"), "B-01.mp4");
   assert.equal(displayClipName("A.mkv"), "A.mkv");
