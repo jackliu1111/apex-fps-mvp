@@ -8,6 +8,7 @@ import {fileURLToPath} from "node:url";
 import {chromium} from "playwright-core";
 import {loopbackPort} from "./loopback-port.mjs";
 import {observeMedia} from "./observe-media.mjs";
+import {assertDeferredCut} from "./deferred-cut.mjs";
 
 const work = await mkdtemp(join(tmpdir(), "rolling-review-"));
 const bins = process.env.REVIEW_RELEASE_BINARIES || work;
@@ -80,6 +81,27 @@ async function shot(page, name) {
   if (screenshots) await page.screenshot({path: join(screenshots, name + ".jpg"), quality: 86});
 }
 
+async function checkNarrowScreens(page) {
+  const viewport = page.viewportSize();
+  for (const width of [350, 390, 800]) {
+    await page.setViewportSize({width, height: 780});
+    await shot(page, "room-" + width);
+    await showVersions(page, "web-B");
+    await shot(page, "versions-" + width);
+    const clipped = await page.evaluate(() => {
+      const ids = ["roomVersion", "versionDialog", "checkVersion", "applyUpdate"];
+      return ids.filter(id => {
+        const el = document.getElementById(id);
+        const r = el.getBoundingClientRect();
+        return r.left < 0 || r.right > innerWidth || r.width === 0 || el.scrollWidth > el.clientWidth + 1;
+      });
+    });
+    assert.deepEqual(clipped, [], "version controls clipped at " + width);
+    await page.click("#versionDialog [data-close]");
+  }
+  await page.setViewportSize(viewport);
+}
+
 try {
   if (!process.env.REVIEW_RELEASE_BINARIES) {
     for (const key of ["a", "b"]) {
@@ -139,6 +161,8 @@ try {
   await until("stalled transfer completes on A", () => ready(3));
   await page.click("#versionDialog [data-close]");
   console.log("PASS old room continues playback and relay transfers across cutover, update blocked during both");
+  await checkNarrowScreens(second.page);
+  await assertDeferredCut(second.page, recording("B"));
 
   await showVersions(first.page, "web-B");
   await first.page.click("#applyUpdate");
