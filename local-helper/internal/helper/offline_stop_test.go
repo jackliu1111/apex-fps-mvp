@@ -3,6 +3,7 @@ package helper
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -88,6 +89,15 @@ func TestOfflineStopMustRetryUntilSaved(t *testing.T) {
 			if s := h.queue.Status(other); !s.Locked || s.Enabled || len(s.Jobs) != 0 || s.Folder != "" || offlineStopPending(t, s) {
 				t.Fatal("other origin received private state", s)
 			}
+			server := &Server{cfg: Config{Token: "tok-143"}, offline: h.queue, scopes: h.scopes}
+			if server.beginRoomWatch() {
+				t.Fatal("room watch started before the local stop was saved")
+			}
+			res := doReq(t, http.HandlerFunc(server.handleOfflineCuts), "GET", "/local-api/offline-cuts", nil, map[string]string{"Origin": other})
+			var view offlineView
+			if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &view) != nil || !view.Locked || view.Folder != "" {
+				t.Fatal("offline API exposed the locked folder", res.Code, res.Body.String())
+			}
 			restore()
 			if err := retry(); err != nil {
 				t.Fatal(err)
@@ -95,6 +105,10 @@ func TestOfflineStopMustRetryUntilSaved(t *testing.T) {
 			if s := h.queue.TrayStatus(); s.Enabled || offlineStopPending(t, s) || s.Error != "" {
 				t.Fatal("retry did not persist stop", s)
 			}
+			if !server.beginRoomWatch() {
+				t.Fatal("room watch still blocked after a successful stop")
+			}
+			server.endRoomWatch()
 			h.launch(offlineNeverRun(t))
 			if s := h.queue.TrayStatus(); s.Enabled || offlineStopPending(t, s) || len(s.Jobs) != 1 || s.Jobs[0].Status != "review" {
 				t.Fatal("restart changed a revoked task", s)

@@ -14,7 +14,7 @@ var (
 func (q *offlineQueue) enabled() bool {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	return q.state.Enabled
+	return q.state.Enabled || q.diskEnabled
 }
 
 func (s *Server) beginRoomWatch() bool {
@@ -101,7 +101,7 @@ func (s *Server) handleOfflineCuts(w http.ResponseWriter, r *http.Request) {
 	s.cutMu.Lock()
 	view := offlineView{offlineStatus: s.offline.Status(origin), Available: available,
 		RoomWatching: s.roomWatches > 0, Revision: s.cutRevision}
-	if !view.Enabled {
+	if !view.Enabled && !view.Locked {
 		view.Folder = ""
 		if root, err := s.scopes.Get(ScopeRoomAutoCut); err == nil {
 			view.Folder = filepath.Base(root)

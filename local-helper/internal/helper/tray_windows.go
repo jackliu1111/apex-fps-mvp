@@ -297,7 +297,9 @@ func showTrayContextMenu(tr *trayRuntime) {
 	actions := appendUploadMenu(menu, tr.opts.Uploads)
 	if tr.opts.Offline != nil {
 		status := tr.opts.Offline.TrayStatus()
-		if status.Enabled {
+		if status.StopPending {
+			appendMenuItem(menu, mfString, cmdStopOffline, "重试停止本机剪辑")
+		} else if status.Enabled {
 			label := "本机剪辑 · 正在监听 " + status.Folder
 			for _, job := range status.Jobs {
 				if job.Status == "analyzing" || job.Status == "cutting" {
@@ -350,7 +352,7 @@ func showTrayContextMenu(tr *trayRuntime) {
 			go func() {
 				message := "已停止监听和剪辑，已保存成片会留在本机。"
 				if tr.opts.Offline.TrayStop() != nil {
-					message = "无法保存停止状态，请检查可用空间。"
+					message = "剪辑已暂停，停用设置没有保存。请检查目录权限或可用空间，再点「重试停止本机剪辑」。"
 				}
 				addOrUpdateTrayIcon(tr, nimModify, "本机剪辑", message)
 			}()
