@@ -51,17 +51,20 @@ async function drop(page, selector) {
   await cdp.detach();
 }
 
-async function stagedFiles(page) {
-  return page.evaluate(async () => {
+async function stagedFiles(page, details = false) {
+  return page.evaluate(async details => {
     const files = [];
     const root = await (await navigator.storage.getDirectory()).getDirectoryHandle("apex-review-manual-cuts");
     for await (const room of root.values()) {
       for await (const seat of room.values()) {
-        for await (const handle of seat.values()) files.push((await handle.getFile()).size);
+        for await (const handle of seat.values()) {
+          const {name, size, lastModified} = await handle.getFile();
+          files.push(details ? {name, size, lastModified} : size);
+        }
       }
     }
-    return files;
-  });
+    return details ? files.sort((a, b) => a.name.localeCompare(b.name)) : files;
+  }, details);
 }
 
 const warns = page => page.evaluate(() => !window.dispatchEvent(new Event("beforeunload", {cancelable: true})));
@@ -177,6 +180,20 @@ try {
 
   const sizes = registrations.slice(0, 2).map(clip => clip.size).sort();
   assert.deepEqual((await stagedFiles(page)).sort(), sizes);
+  let client, upstream, held, offline = false;
+  await page.routeWebSocket("**/socket", route => {
+    if (offline) return route.close({code: 4101});
+    client = route;
+    upstream = route.connectToServer();
+    upstream.onMessage(message => {
+      clients[1].state = observeMedia(clients[1].state, JSON.parse(message.toString()));
+      if (held) {
+        held.messages.push(message);
+        return held.received.resolve();
+      }
+      route.send(message);
+    });
+  });
   await page.reload();
   await page.locator("#autoCut").filter({hasText: "恢复监听"}).waitFor();
   await page.click("#autoCut");
@@ -199,6 +216,110 @@ try {
   assert.equal(registrations.length, 4);
   assert(registrations.at(-1).duration < 23);
   assert(clients.every(c => c.state.clips.length === 3));
+  console.log("PASS a rejected registration released only the rejected clip");
+
+  async function disconnectBeforeAcknowledgement(count, afterAuth = false) {
+    const requests = registrations.length;
+    const staged = await stagedFiles(page);
+    await page.route("**/api/rooms/*/clips", async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 201);
+      offline = true;
+      await Promise.all([client.close({code: 4101}), upstream.close({code: 4101})]);
+      await page.locator("#room.disconnected").waitFor();
+      if (afterAuth) {
+        held = {messages: [], received: Promise.withResolvers()};
+        offline = false;
+        await held.received.promise;
+      }
+      await route.fulfill({response});
+    }, {times: 1});
+    await pick(page);
+    await choices.first().check({timeout: 45000});
+    await confirm.click();
+    await status.filter({hasText: /已加入复盘清单|分享失败|重试/}).waitFor({timeout: 45000});
+    const after = await stagedFiles(page);
+    console.log("Socket closed before POST 201 acknowledgement", "staged before/after", staged.length,
+      after.length, "status", await status.innerText());
+    assert.equal(after.length, staged.length + 1, "a successful registration must survive socket disconnect");
+    assert.match(await status.innerText(), /已加入复盘清单/);
+    offline = false;
+    if (held) {
+      for (const message of held.messages) client.send(message);
+      held = null;
+    }
+    await page.locator("#room:not(.disconnected)").waitFor();
+    await ready(count);
+    assert.equal(registrations.length, requests + 1);
+    assert.equal(admissions.length, 3);
+    console.log("PASS socket reconnect", afterAuth ? "after auth" : "before auth", "one registration, 3/3 ready");
+  }
+  let published;
+  await page.route("**/api/rooms/*/clips", async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 201);
+    published = await response.json();
+    await route.abort("failed");
+  }, {times: 1});
+  await pick(page);
+  await choices.first().check({timeout: 45000});
+  await confirm.click();
+  await page.locator('#cutFileStatus[data-tone="error"]').waitFor({timeout: 45000});
+  await host.locator("#clipCount").filter({hasText: "4"}).waitFor();
+  const pending = await stagedFiles(page, true);
+  console.log("Dropped POST 201", published.id, "rows", clients[0].state.clips.length,
+    "staged before/after", sizes.length, pending.length, "status", await status.innerText());
+  assert.equal(pending.length, sizes.length + 1, "the room has a row, keep its only source until acknowledged");
+  assert(await warns(page));
+  assert(registrations.at(-1).operationId);
+  assert.equal(registrations.at(-1).autoCut, undefined);
+  assert.equal(registrations.at(-1).task, undefined);
+  await page.click("#cutDialog [data-close]");
+  await page.click("#autoCut");
+  const replay = page.waitForResponse("**/api/rooms/*/clips");
+  await confirm.filter({hasText: "重试"}).click();
+  const response = await replay;
+  assert.equal(response.status(), 200);
+  assert.equal((await response.json()).id, published.id);
+  assert.deepEqual(registrations.at(-1), registrations.at(-2));
+  await status.filter({hasText: /已加入复盘清单/}).waitFor();
+  assert.equal(await warns(page), false);
+  await ready(4);
+  assert.equal(registrations.length, 6);
+  assert.deepEqual(await stagedFiles(page, true), pending);
+  assert(clients.every(c => c.state.clips.at(-1).id === published.id));
+  console.log("PASS lost success response, one verified file, one row, 3/3 ready");
+  await disconnectBeforeAcknowledgement(5);
+
+  const kept = await stagedFiles(page, true);
+  await page.route("**/api/rooms/*/clips", async route => {
+    const response = await route.fetch();
+    assert.equal(response.status(), 201);
+    await route.abort("failed");
+  }, {times: 1});
+  await pick(page);
+  await choices.first().check({timeout: 45000});
+  await confirm.click();
+  await page.locator('#cutFileStatus[data-tone="error"]').waitFor({timeout: 45000});
+  await host.locator("#clipCount").filter({hasText: "6"}).waitFor();
+  assert.equal((await stagedFiles(page)).length, kept.length + 1);
+  const cancel = page.locator("#cutFileCancel");
+  await page.route("**/api/rooms/*/cancel-upload", async route => {
+    assert.equal(route.request().postDataJSON().operationId, registrations.at(-1).operationId);
+    assert.equal((await route.fetch()).status(), 200);
+    await route.abort("failed");
+  }, {times: 1});
+  await cancel.click();
+  await status.filter({hasText: "未确认撤回"}).waitFor({timeout: 5000});
+  assert.equal((await stagedFiles(page)).length, kept.length + 1);
+  await confirm.filter({hasText: "重试撤回"}).click();
+  await status.filter({hasText: "已撤回"}).waitFor();
+  await ready(5);
+  assert.deepEqual(await stagedFiles(page, true), kept);
+  assert.equal(await warns(page), false);
+  assert.deepEqual(await readFile(file), original);
+  console.log("PASS lost registration and cancellation responses, unsent row removed once");
+  await disconnectBeforeAcknowledgement(6, true);
   await page.click("#cutDialog [data-close]");
   await page.click("#leave");
   await page.locator("#name").waitFor();

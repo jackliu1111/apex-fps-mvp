@@ -4,7 +4,8 @@ const byId = id => document.getElementById(id);
 const percent = value => Math.floor(100 * value) + "%";
 const labels = {
   picking: "选取中", dropped: "待选择", analyzing: "分析中",
-  selecting: "待确认", cutting: "剪辑中", registering: "登记中",
+  selecting: "待确认", cutting: "剪辑中", registering: "登记中", retry: "待重试",
+  canceling: "撤回中", cancelRetry: "待撤回",
 };
 
 function clock(seconds) {
@@ -19,7 +20,7 @@ function failure(error) {
   return error.message || "请重试";
 }
 
-export function mountManualCut({session, share, shareWhole, onChange}) {
+export function mountManualCut({session, share, shareWhole, cancelShare, onChange}) {
   const dialog = byId("cutDialog"), drop = byId("cutFileDrop");
   const input = byId("cutFileInput"), pick = byId("cutFilePick"), whole = byId("cutShareWhole");
   const name = byId("cutFileName"), intro = byId("cutFileIntro"), status = byId("cutFileStatus");
@@ -37,6 +38,8 @@ export function mountManualCut({session, share, shareWhole, onChange}) {
   function setJob(next) {
     job = next;
     const selecting = job?.phase === "selecting";
+    const retry = job?.phase === "retry";
+    const cancelRetry = job?.phase === "cancelRetry";
     const dropped = job?.phase === "dropped";
     name.textContent = dropped ? job.files.map(file => file.name).join("、") : job?.file?.name || "";
     name.hidden = !name.textContent;
@@ -44,8 +47,12 @@ export function mountManualCut({session, share, shareWhole, onChange}) {
     pick.hidden = dropped ? job.files.length !== 1 : !!job;
     whole.hidden = !!job && !dropped;
     cancel.hidden = !job;
-    cancel.disabled = job?.phase === "registering";
-    choices.hidden = confirm.hidden = !selecting;
+    cancel.disabled = job?.phase === "registering" || job?.phase === "canceling";
+    cancel.textContent = cancelRetry ? "仅删除临时文件" : retry ? "撤回分享" : "取消";
+    choices.hidden = !selecting;
+    confirm.hidden = !selecting && !retry && !cancelRetry;
+    if (retry) confirm.textContent = "重试分享";
+    if (cancelRetry) confirm.textContent = "重试撤回";
     onChange();
   }
 
@@ -60,6 +67,7 @@ export function mountManualCut({session, share, shareWhole, onChange}) {
 
   function reset(text, tone) {
     job?.controller?.abort();
+    if (job?.pending) void discard(job.pending);
     closePreview();
     choices.replaceChildren();
     input.value = "";
@@ -123,32 +131,46 @@ export function mountManualCut({session, share, shareWhole, onChange}) {
     }
   }
 
+  async function discard({directory, artifact}) {
+    await directory.removeEntry(artifact.fileHandle.name).catch(() => {});
+  }
+
   async function submit() {
-    if (job?.phase !== "selecting") return;
-    const indices = selected();
+    if (job?.phase !== "selecting" && job?.phase !== "retry") return;
+    const indices = job.indices || selected();
     if (!indices.length) return;
     const {record, controller} = job, {signal} = controller;
+    let pending = job.pending;
     closePreview();
-    setJob({...job, phase: "cutting", added: 0});
     try {
-      const {trimSelection} = await import("./manual-cut-engine.mjs");
-      for (const [i, index] of indices.entries()) {
+      for (let i = job.added || 0; i < indices.length; i++) {
         signal.throwIfAborted();
-        if (i > 0) setJob({...job, phase: "cutting", added: i});
-        const progress = value => {
-          if (!signal.aborted) message("本机剪辑 " + (i + 1) + "/" + indices.length + " · " + percent(value));
-        };
-        progress(0);
-        const directory = await stage.directory();
-        const artifact = await trimSelection(record, index, directory, signal, progress);
+        const position = (i + 1) + "/" + indices.length;
+        if (!pending) {
+          setJob({...job, phase: "cutting", added: i});
+          const progress = value => {
+            if (!signal.aborted) message("本机剪辑 " + position + " · " + percent(value));
+          };
+          progress(0);
+          const {trimSelection} = await import("./manual-cut-engine.mjs");
+          const directory = await stage.directory();
+          const artifact = await trimSelection(record, indices[i], directory, signal, progress);
+          pending = {directory, artifact, operationId: crypto.randomUUID()};
+        }
         try {
           signal.throwIfAborted();
-          setJob({...job, phase: "registering"});
-          message("正在加入复盘清单 " + (i + 1) + "/" + indices.length);
-          const id = await share(artifact, {}, signal);
-          stage.keep(id, artifact.fileHandle);
+          setJob({...job, phase: "registering", pending: null});
+          message("正在加入复盘清单 " + position);
+          const id = await share(pending.artifact, {operationId: pending.operationId}, signal);
+          stage.keep(id, pending.artifact.fileHandle);
+          pending = null;
         } catch (error) {
-          await directory.removeEntry(artifact.fileHandle.name).catch(() => {});
+          // A missing POST response can leave the only copy of a published row in staging.
+          if (!signal.aborted && ![400, 401, 403, 404, 413, 507].includes(error.status)) {
+            setJob({...job, phase: "retry", indices, pending});
+            return message("尚未确认分享结果 " + position + "。重试会沿用这段选片。撤回将停止后续分享。", "error");
+          }
+          await discard(pending);
           throw error;
         }
       }
@@ -156,6 +178,24 @@ export function mountManualCut({session, share, shareWhole, onChange}) {
     } catch (error) {
       if (!signal.aborted) reset((job.added ? job.added + " 段已加入复盘清单。" : "") +
         "分享失败，未发送原录像。" + failure(error), "error");
+    }
+  }
+
+  async function withdraw() {
+    const {pending, controller} = job, {signal} = controller;
+    setJob({...job, phase: "canceling"});
+    message("正在撤回未传输的选片…");
+    try {
+      await cancelShare(pending.operationId, signal);
+      await discard(pending);
+      if (signal.aborted) return;
+      job.pending = null;
+      reset("已撤回本段，后续选片已停止分享。");
+    } catch (error) {
+      if (signal.aborted) return;
+      setJob({...job, phase: "cancelRetry"});
+      message("未确认撤回，临时文件已保留。" + (error.status ? error.message + "。" : "请重连后重试撤回。") +
+        "仅删除临时文件后，清单中可能仍有未传输的片段。", "error");
     }
   }
 
@@ -194,8 +234,12 @@ export function mountManualCut({session, share, shareWhole, onChange}) {
     if (files) shareWhole(files);
     else byId("addClips").click();
   };
-  confirm.onclick = submit;
-  cancel.onclick = () => reset(job?.added ? "已停止，已加入清单的片段继续传输。" : "已取消，未分享原录像。");
+  confirm.onclick = () => job?.phase === "cancelRetry" ? withdraw() : submit();
+  cancel.onclick = () => {
+    if (job?.phase === "retry") return withdraw();
+    if (job?.phase === "cancelRetry") return reset("若清单里仍有未传输的片段，请手动移除。");
+    reset(job?.added ? "已停止，已加入清单的片段继续传输。" : "已取消，未分享原录像。");
+  };
   dialog.onclose = () => {
     closePreview();
     if (job?.phase === "dropped") reset("");

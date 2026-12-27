@@ -1,7 +1,10 @@
 package main
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"os"
 	"reflect"
 	"slices"
 	"strings"
@@ -25,6 +28,109 @@ func TestAutoCutRegistrationRetry(t *testing.T) {
 		}
 		first = c
 	}
+}
+
+func TestManualCutRegistrationRetry(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	ws := f.connect(t, host)
+	guest := f.join(t, host, "Guest")
+	f.connect(t, guest)
+	readState(t, ws, host.Member, 2, 2)
+	post := func(actor admission, fingerprint string, status int) publicClip {
+		t.Helper()
+		fields := []byte(`{"operationId":"selection","fingerprint":"` + fingerprint + `","name":"selection.mp4","width":1920,"height":1080,"duration":10,"size":60}`)
+		data := clipRequest(t, f, "POST", "/api/rooms/"+host.Room+"/clips", actor.Token, fields, status)
+		var clip publicClip
+		if status < 400 && (json.Unmarshal(data, &clip) != nil || clip.ID == "" || clip.AutoCut != nil || clip.GroupID != "") {
+			t.Fatal(string(data))
+		}
+		return clip
+	}
+	key := strings.Repeat("a", 64)
+	first := post(host, key, 201)
+	f.clock.Add(int64(time.Second))
+	if retry := post(host, key, 200); retry.ID != first.ID || retry.UploadedAt != first.UploadedAt {
+		t.Fatal("a lost response changed the manual cut")
+	}
+	post(host, strings.Repeat("b", 64), 409)
+	post(host, "", 400)
+	other := post(guest, key, 201)
+	if other.ID == first.ID || other.Uploader != guest.Member {
+		t.Fatal("two seats shared a registration")
+	}
+	sendClipCommand(t, ws, map[string]any{"type": "delete_clip", "clipId": first.ID})
+	readClips(t, ws, func(s receivedClips) bool { return len(s.Clips) == 1 && s.Clips[0].ID == other.ID })
+	post(host, key, 404)
+}
+
+func TestManualCutCancellation(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	view := f.connect(t, host)
+	guest := f.join(t, host, "Guest")
+	owner := f.connect(t, guest)
+	readState(t, view, host.Member, 2, 2)
+	base := "/api/rooms/" + host.Room
+	video, err := os.ReadFile("../tests/fixtures/recordings-v1/B.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	digest := sha256.Sum256(video)
+	fingerprint := sha256.Sum256(digest[:])
+	register := func(op, extra string, status int) publicClip {
+		t.Helper()
+		fields := fmt.Appendf(nil, `{"operationId":%q,"fingerprint":"%x","name":"B.mp4","width":320,"height":180,"duration":60,"size":%d%s}`, op, fingerprint, len(video), extra)
+		data := clipRequest(t, f, "POST", base+"/clips", guest.Token, fields, status)
+		var clip publicClip
+		if status < 400 && (json.Unmarshal(data, &clip) != nil || clip.ID == "") {
+			t.Fatal(string(data))
+		}
+		return clip
+	}
+	cancel := func(actor admission, op string, status int) {
+		t.Helper()
+		fields := []byte(`{"operationId":"` + op + `","manualCut":true}`)
+		clipRequest(t, f, "POST", base+"/cancel-upload", actor.Token, fields, status)
+	}
+	cancel(guest, "early", 200)
+	register("early", "", 404)
+	first := register("lost", "", 201)
+	cancel(host, "lost", 200)
+	if replay := register("lost", "", 200); replay.ID != first.ID {
+		t.Fatal("the host canceled another seat's operation")
+	}
+	clipRequest(t, f, "POST", base+"/cancel-upload", guest.Token, []byte(`{"operationId":"lost"}`), 403)
+	cancel(guest, "lost", 200)
+	cancel(guest, "lost", 200)
+	register("lost", "", 404)
+	transfer := register("started", "", 201)
+	sendClipCommand(t, owner, map[string]any{"type": "upload_sources", "clipIds": []string{transfer.ID}})
+	readClips(t, view, func(s receivedClips) bool {
+		return len(s.Clips) == 1 && s.Clips[0].ID == transfer.ID && s.Clips[0].HasSource
+	})
+	cancel(guest, "started", 409)
+	clipRequest(t, f, "PUT", base+"/clips/"+transfer.ID+"/chunks/0", guest.Token, video, 204)
+	sendClipCommand(t, owner, map[string]any{"type": "upload_sources", "clipIds": []string{}})
+	readClips(t, view, func(s receivedClips) bool { return len(s.Clips) == 1 && s.Clips[0].Ready[0] && !s.Clips[0].HasSource })
+	cancel(guest, "started", 409)
+	register("started", "", 200)
+	register("watch", `,"autoCut":{"startMs":0,"endMs":60000}`, 201)
+	cancel(guest, "watch", 403)
+	register("watch", `,"autoCut":{"startMs":0,"endMs":60000}`, 200)
+	direct := register("direct", `,"preferDirect":true`, 201)
+	for _, source := range []bool{true, false} {
+		var ids []string
+		if source {
+			ids = []string{direct.ID}
+		}
+		sendClipCommand(t, owner, map[string]any{"type": "upload_sources", "clipIds": ids})
+		readClips(t, view, func(s receivedClips) bool {
+			return len(s.Clips) == 3 && s.Clips[2].ID == direct.ID && s.Clips[2].HasSource == source
+		})
+	}
+	cancel(guest, "direct", 409)
+	register("direct", `,"preferDirect":true`, 200)
 }
 
 func TestAutoCutKeepsPlaybackOffsetsWithoutMakingGroups(t *testing.T) {

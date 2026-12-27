@@ -24,6 +24,10 @@ func (r *room) setUploadSources(m *member, ids []string) bool {
 			source := slices.Contains(ids, c.ID)
 			if c.HasSource != source {
 				c.HasSource = source
+				if source {
+					// A later disconnect must not make an acknowledged cut cancellable again.
+					c.manualPending = false
+				}
 				if !source {
 					c.activeRestorer = ""
 				}

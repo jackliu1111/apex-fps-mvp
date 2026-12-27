@@ -761,9 +761,9 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   async function registerFile(file, {handle, signal, details, progress, offerRecovery = false}) {
-    const check = () => {
+    const check = (requireConnection = true) => {
       signal?.throwIfAborted();
-      if (!connected || disposed) throw Error("请在房间重连后重试");
+      if (disposed || (requireConnection && !connected)) throw Error("请在房间重连后重试");
     };
     check();
     const {metadata, warning} = await inspectVideo(file);
@@ -795,13 +795,26 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       signal, method: "POST", headers: {...headers, "Content-Type": "application/json"},
       body: JSON.stringify({...metadata, ...details, fingerprint, preferDirect: !!session.p2p}),
     });
-    check();
+    // A socket interruption cannot undo an acknowledged HTTP registration.
+    check(false);
+    if (!clip?.id) throw Error("未收到片段登记结果");
     const persistable = typeof handle?.toSerializableDescriptor === "function"
       ? handle.toSerializableDescriptor()
       : handle;
     if (persistable) void saveFileHandle(session.room, clip.id, persistable);
     attachSource(clip.id, file);
+    // The reconnect may have sent its source list and still be waiting for its first snapshot.
+    if (!connected) send({type: "upload_sources", clipIds: sourceIds()});
     return {clip, warning: warning ? file.name + " · 此视频可能需要软件解码，部分设备播放会卡顿" : ""};
+  }
+
+  async function cancelShare(operationId, signal) {
+    const result = await request(`/api/rooms/${session.room}/cancel-upload`, {
+      method: "POST", headers: {...headers, "Content-Type": "application/json"},
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+      body: JSON.stringify({operationId, manualCut: true}),
+    });
+    if (result?.completed !== false) throw Error("未确认撤回");
   }
 
   const autoCut = mountAutoCut(send, async (artifact, details, signal) => {
@@ -810,7 +823,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     const {clip, warning} = await registerFile(file, {handle: artifact.fileHandle, signal, details});
     if (warning) showNotice(warning);
     return clip.id;
-  }, {localHelper, session, shareWhole: addFiles});
+  }, {localHelper, session, shareWhole: addFiles, cancelShare});
 
   // Manual selections share one serial preflight queue.
   async function addFiles(files, isExample = false) {

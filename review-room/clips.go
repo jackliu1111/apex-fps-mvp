@@ -67,6 +67,7 @@ type clip struct {
 	fingerprint    string
 	discoveredAt   int64
 	ingestOwner    string
+	manualPending  bool
 	committed      bool
 	activeRestorer string
 	file           *clipFile
@@ -186,9 +187,9 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		metadata.PreferDirect = false
 	}
 	// A lost POST response must not duplicate a file or give it a new upload time.
-	retryable := input.OperationID != "" && (m.ingest || (input.AutoCut != nil && input.Fingerprint != ""))
+	retryable := input.OperationID != ""
 	if retryable {
-		if len(input.OperationID) > 80 {
+		if len(input.OperationID) > 80 || (!m.ingest && input.Fingerprint == "") {
 			s.mu.Unlock()
 			reject(w, 400, "无效操作")
 			return
@@ -253,6 +254,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	}
 	if retryable {
 		m.operations[input.OperationID] = id
+		c.manualPending = !m.ingest && input.AutoCut == nil
 	}
 	r.active = s.now()
 	if !m.ingest {
@@ -410,6 +412,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	c.writing[index] = true
+	c.manualPending = false
 	cf.openFiles++
 	lease := r.uploadFocus.lane(c.ID).begin()
 	s.mu.Unlock()
@@ -727,6 +730,9 @@ func (s *server) applyClipCommand(r *room, m *member, cmd roomCommand) string {
 			r.active = s.now()
 		}
 		c.Progress[m.ID] = cmd.Progress
+		if cmd.Progress > 0 {
+			c.manualPending = false
+		}
 		if cmd.Route == "" {
 			delete(c.Routes, m.ID)
 		} else {

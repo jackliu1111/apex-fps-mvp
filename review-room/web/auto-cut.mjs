@@ -38,7 +38,7 @@ function isWindowsClient() {
   }
 }
 
-export function mountAutoCut(send, share, {session, shareWhole, localHelper = null, isWindows = isWindowsClient()} = {}) {
+export function mountAutoCut(send, share, {session, shareWhole, cancelShare, localHelper = null, isWindows = isWindowsClient()} = {}) {
   const reports = new Map();
   const watchingBusy = () => initializing || Array.from(reports.values()).some(active);
   const busy = () => manual.busy || Boolean(watchingBusy()) || Array.from(reports.values()).some(task => task.stage === "retry");
@@ -72,7 +72,7 @@ export function mountAutoCut(send, share, {session, shareWhole, localHelper = nu
       else sessionStorage.removeItem(watchKey);
     } catch {}
   }
-  const manual = mountManualCut({session, share, shareWhole, onChange: refresh});
+  const manual = mountManualCut({session, share, shareWhole, cancelShare, onChange: refresh});
   const helperGate = byId("cutHelperGate");
   const helperRetryBtn = byId("cutHelperRetryBtn");
   const helperFeedback = byId("cutHelperFeedback");
