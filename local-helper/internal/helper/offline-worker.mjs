@@ -19,7 +19,7 @@ async function run() {
   try {
     const client = createLocalHelperClient({storage: null, locationObj: {protocol: location.protocol}});
     await client.connect({addr: location.host, token});
-    const root = client.createRoomAutoCutDirectoryHandle();
+    const root = client.createRoomAutoCutDirectoryHandle({localOnly: true});
     const item = await root.entries().next();
     const handle = item.value[1];
     const file = await handle.getFile();

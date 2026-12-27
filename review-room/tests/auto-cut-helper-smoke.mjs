@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import {execFileSync, spawn} from "node:child_process";
 import {once} from "node:events";
-import {chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat} from "node:fs/promises";
+import {chmod, copyFile, mkdir, mkdtemp, readFile, readdir, rm, stat, utimes} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createInterface} from "node:readline";
@@ -14,6 +14,39 @@ const dir = await mkdtemp(join(tmpdir(), "room-output-"));
 const recordings = join(dir, "Recordings");
 const output = join(recordings, "ApexLocalCut");
 const sample = new URL("../../site/demo-apex-clip.mp4", import.meta.url);
+
+async function checkClipReads(commits, fileReads, relPath, bytes) {
+  const outputs = await Promise.all(commits.map(response => response.json()));
+  const clip = outputs.find(output => output.scope === "room-auto-cut" && output.relPath === relPath);
+  assert.ok(clip?.token, "missing committed clip token");
+  const path = "/local-api/files/" + encodeURIComponent(clip.token);
+  let fullReads = 0, ranges = 0, rangeBytes = 0;
+  for (const response of fileReads) {
+    if (new URL(response.url()).pathname !== path) continue;
+    const request = response.request();
+    const range = request.headers().range;
+    const {responseBodySize} = await request.sizes();
+    if (range === undefined) {
+      assert.equal(response.status(), 200);
+      assert.equal(responseBodySize, bytes);
+      fullReads++;
+      continue;
+    }
+    const match = /^bytes=(\d+)-(\d+)$/.exec(range);
+    assert.ok(match, range);
+    const start = Number(match[1]), end = Number(match[2]);
+    assert.ok(start <= end && end < bytes, range);
+    assert.equal(response.status(), 206);
+    assert.equal(response.headers()["content-range"], `bytes ${start}-${end}/${bytes}`);
+    assert.equal(responseBodySize, end - start + 1);
+    ranges++;
+    rangeBytes += responseBodySize;
+  }
+  assert.equal(fullReads, 1, "only sharing should read the entire committed clip");
+  assert.ok(ranges > 0 && rangeBytes < bytes, `duration check read ${rangeBytes}/${bytes} bytes in ${ranges} ranges`);
+  console.log("PASS committed clip duration and sharing reads", {ranges, rangeBytes, fullReads, bytes});
+}
+
 let helper, browser, page;
 try {
   await mkdir(recordings);
@@ -29,11 +62,19 @@ try {
 
   browser = await chromium.launch({channel: "chrome"});
   page = await browser.newPage();
-  let conflict;
+  let conflict, changed, changeFolderOnShare = false;
   await page.route("**/local-api/**", async route => {
     const request = route.request();
     const endpoint = new URL(request.url());
     if (endpoint.origin !== origin) return route.abort();
+    if (changeFolderOnShare && request.method() === "GET" &&
+        endpoint.pathname.startsWith("/local-api/files/") && !request.headers().range) {
+      changeFolderOnShare = false;
+      return route.fulfill({
+        status: 409, headers: {"access-control-allow-origin": url.origin},
+        json: {code: "room_folder_changed"},
+      });
+    }
     if (request.method() === "POST" && endpoint.pathname === "/local-api/pick-dir") {
       return route.fulfill({
         headers: {"access-control-allow-origin": url.origin},
@@ -45,6 +86,13 @@ try {
       if (!conflict && /^ApexLocalCut\/\d{4}-\d{2}-\d{2}\/冲突\/manifest\.json$/.test(relPath)) {
         conflict = join(recordings, relPath);
         await mkdir(conflict);
+      }
+      if (!changed && /^ApexLocalCut\/\d{4}-\d{2}-\d{2}\/变动\/manifest\.json$/.test(relPath)) {
+        const match = join(recordings, relPath, "..");
+        const [name] = (await readdir(match)).filter(name => name.endsWith(".mp4"));
+        changed = join(match, name);
+        const saved = await stat(changed);
+        await utimes(changed, saved.atime, new Date(saved.mtimeMs - 60000));
       }
     }
     await route.continue();
@@ -101,9 +149,20 @@ try {
 
   const fileName = "排位.mp4";
   const original = join(recordings, fileName);
+  const commits = [], fileReads = [];
+  function observeCut(response) {
+    const endpoint = new URL(response.url());
+    if (endpoint.origin !== origin) return;
+    const method = response.request().method();
+    if (method === "POST" && /^\/local-api\/writes\/[^/]+\/commit$/.test(endpoint.pathname) && response.ok()) commits.push(response);
+    if (method === "GET" && endpoint.pathname.startsWith("/local-api/files/") &&
+        endpoint.searchParams.get("scope") === "room-auto-cut") fileReads.push(response);
+  }
+  page.on("response", observeCut);
   await copyFile(sample, original);
   await page.waitForFunction(() => document.querySelector("#cutTasks").textContent.includes("已交给复盘清单"),
     null, {timeout: 60000});
+  page.off("response", observeCut);
   const day = (await readdir(output)).find(name => /^\d{4}-\d{2}-\d{2}$/.test(name));
   assert.ok(day);
   const match = join(output, day, "排位");
@@ -119,11 +178,18 @@ try {
   assert.deepEqual((await readdir(match)).sort(), ["manifest.json", clip.name].sort());
   assert.ok((await readFile(original)).equals(await readFile(sample)));
   assert.equal(registrations, 1);
+  await checkClipReads(commits, fileReads, `ApexLocalCut/${day}/排位/${clip.name}`, clip.bytes);
   console.log("PASS helper preflight discarded, original unchanged, manifest and clip saved, shared", clip.name, clip.bytes);
+  await copyFile(sample, join(recordings, "变动.mp4"));
+  const stopped = page.locator("#cutTasks li").filter({hasText: "变动__F01"}).filter({hasText: "成片已更改"});
+  await stopped.waitFor({timeout: 60000});
+  assert.equal(await stopped.locator("button").count(), 0);
+  assert.equal((await stat(changed)).size, clip.bytes);
+  assert.equal(registrations, 1);
+  console.log("PASS changed clip retained on disk without sharing or a stale retry action");
   await copyFile(sample, join(recordings, "冲突.mp4"));
   await page.waitForFunction(() => document.querySelector("#cutTasks").textContent.includes("成片已保存 · 剪辑记录写入失败 · 未投递"),
     null, {timeout: 60000});
-  await page.click("#cutStop");
   assert.ok(conflict);
   assert.equal(registrations, 1);
   const saved = clip.name.replace(/^排位/, "冲突");
@@ -131,6 +197,17 @@ try {
   assert.deepEqual((await readdir(join(conflict, ".."))).sort(), ["manifest.json", saved].sort());
   assert.deepEqual(await readdir(conflict), []);
   console.log("PASS manifest conflict retained the clip, preserved the existing directory and skipped registration");
+  changeFolderOnShare = true;
+  await copyFile(sample, join(recordings, "重选.mp4"));
+  const reselect = page.locator("#cutStatus").filter({hasText: "目录已更改"});
+  await reselect.or(page.locator("#cutTasks button")).first().waitFor({timeout: 60000});
+  assert(await reselect.isVisible(), "an old directory handle cannot be retried");
+  assert.equal(changeFolderOnShare, false);
+  assert.equal(await page.locator("#cutTasks button").count(), 0);
+  assert(await page.isHidden("#cutResume"));
+  assert(await page.isVisible("#cutPick"));
+  assert.equal(registrations, 1);
+  console.log("PASS folder-change response during sharing stops the watcher and asks for a new selection");
   await page.click("#cutDialog [data-close]");
   await page.locator("#readyButton").filter({hasText: "1/1"}).waitFor();
   const reads = [];

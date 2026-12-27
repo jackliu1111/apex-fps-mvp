@@ -874,7 +874,9 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   const autoCut = mountAutoCut(send, async (artifact, details, signal) => {
     const file = await artifact.fileHandle.getFile();
-    if (file.size !== artifact.size || file.lastModified !== artifact.lastModified) throw Error("本地成片已更改");
+    if (file.size !== artifact.size || file.lastModified !== artifact.lastModified) {
+      throw Object.assign(Error("成片已更改，请先检查文件。"), {code: "saved_clip_changed"});
+    }
     const {clip, warning} = await registerFile(file, {handle: artifact.fileHandle, signal, details});
     if (warning) showNotice(warning);
     return clip.id;

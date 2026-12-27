@@ -687,7 +687,7 @@ export function createLocalHelperClient({
     };
   }
 
-  function makeRangeFile(entry, scope = 'watch', request = fetchImpl) {
+  function makeRangeFile(entry, scope = 'watch', request = fetchImpl, verify) {
     const size = Number(entry.size) || 0;
     const name = entry.name || entry.relPath || 'recording.mp4';
     const lower = name.toLowerCase();
@@ -720,12 +720,26 @@ export function createLocalHelperClient({
                 mode: 'cors',
                 cache: 'no-store',
                 headers: authHeaders({ Range: `bytes=${s}-${e - 1}` }),
+                signal: verify?.signal,
               },
             );
             if (res.status !== 206 && res.status !== 200) {
               let body = null;
-              try { body = await res.json(); } catch {}
+              if (!res.ok) {
+                try { body = await res.json(); } catch {}
+              }
               throw makeApiError(res.status, body, `Range read failed (${res.status})`);
+            }
+            if (verify) {
+              const expected = `bytes ${s}-${e - 1}/${size}`;
+              if (res.status !== 206 || res.headers.get('Content-Range') !== expected ||
+                  Number(res.headers.get('Content-Length')) !== e - s) {
+                await res.body?.cancel().catch(() => {});
+                throw new Error('无法核对成片，请检查文件是否完整。');
+              }
+              const data = await res.arrayBuffer();
+              if (data.byteLength !== e - s) throw new Error('成片读取不完整。');
+              return data;
             }
             return res.arrayBuffer();
           },
@@ -789,31 +803,55 @@ export function createLocalHelperClient({
     };
   }
 
-  function createRoomAutoCutDirectoryHandle() {
+  function createRoomAutoCutDirectoryHandle({ localOnly = false } = {}) {
     const scope = 'room-auto-cut';
     const committedTokens = new Map();
     const {origin, token} = state;
     const {name, revision} = state.scopes?.roomAutoCut || {};
     // Pin this live handle to the pairing and folder that the user confirmed.
     // Earlier helpers did not return a revision. Keep their URLs unchanged.
-    function request(url, init) {
+    function checkFolder() {
       if (state.status !== 'connected' || state.origin !== origin || state.token !== token ||
           state.scopes?.roomAutoCut?.revision !== revision) {
         throw makeApiError(409, {code: 'room_folder_changed'});
       }
+    }
+    function request(url, init) {
+      checkFolder();
       return fetchImpl(withCutRevision(url, revision), init);
     }
 
     function makeOutputFileHandle(relPath, fileName, initialMeta = null) {
-      let meta = initialMeta;
+      let committed, checkedCopy;
+      const metadata = () => committed || initialMeta || committedTokens.get(relPath);
       const isMarker = fileName === '.apex-local-cut-v1';
+      const readWhole = (entry, signal) => readFileFromDescriptor({
+        kind: 'local-helper', scope, token: entry.token, name: fileName, lastModified: entry.modTimeMs,
+      }, request, signal);
+      async function readCommittedVideo(read, signal) {
+        const saved = committed;
+        if (!saved?.token || !(saved.size > 0)) throw new Error('成片尚未写完。');
+        const check = async () => {
+          const current = await checkOutputExists(relPath, signal);
+          checkFolder();
+          if (committed !== saved || !current.exists || current.kind !== 'file' || current.token !== saved.token ||
+              current.size !== saved.size || current.modTimeMs !== saved.modTimeMs ||
+              (saved.roomUploadReady && !current.roomUploadReady)) {
+            throw makeApiError(409, {code: 'saved_clip_changed', error: '成片已更改，请先检查文件。'});
+          }
+        };
+        await check();
+        const result = await read(saved);
+        await check();
+        return result;
+      }
       return {
         kind: 'file',
         name: fileName,
         relPath,
         __isLocalHelper: true,
         toSerializableDescriptor() {
-          const cur = meta || committedTokens.get(relPath);
+          const cur = metadata();
           if (!cur?.token) return null;
           return {
             kind: 'local-helper',
@@ -830,17 +868,24 @@ export function createLocalHelperClient({
           if (isMarker) {
             return new File([''], fileName, { type: 'text/plain', lastModified: Date.now() });
           }
-          const cur = meta || committedTokens.get(relPath);
+          const cur = metadata();
           if (!cur?.token) {
             throw new DOMException('File not found', 'NotFoundError');
           }
-          return readFileFromDescriptor({
-            kind: 'local-helper',
-            scope,
-            token: cur.token,
-            name: fileName,
-            lastModified: cur.modTimeMs,
-          }, request);
+          if (!committed || !/\.(mp4|webm)$/i.test(fileName)) return readWhole(cur);
+          return readCommittedVideo(saved => checkedCopy || readWhole(saved));
+        },
+        async verifySavedVideo(measure, signal) {
+          return readCommittedVideo(async saved => {
+            if (localOnly || saved.roomUploadReady) {
+              return measure(makeRangeFile({ ...saved, name: fileName, relPath }, scope, request, { signal }));
+            }
+            const file = await readWhole(saved, signal);
+            if (file.size !== saved.size) throw new Error('成片读取不完整。');
+            const duration = await measure(file);
+            checkedCopy = file;
+            return duration;
+          }, signal);
         },
         async createWritable() {
           if (isMarker) {
@@ -905,8 +950,9 @@ export function createLocalHelperClient({
               if (!cm.ok || !cbody?.ok) {
                 throw makeApiError(cm.status, cbody, 'Failed to commit file.');
               }
-              meta = { token: cbody.token, size: cbody.size, modTimeMs: cbody.modTimeMs, roomUploadReady: cbody.roomUploadReady };
-              committedTokens.set(relPath, meta);
+              checkedCopy = null;
+              committed = { token: cbody.token, size: cbody.size, modTimeMs: cbody.modTimeMs, roomUploadReady: cbody.roomUploadReady };
+              committedTokens.set(relPath, committed);
             },
             async abort() {
               if (closed) return;
@@ -923,7 +969,7 @@ export function createLocalHelperClient({
       };
     }
 
-    async function checkOutputExists(relPath) {
+    async function checkOutputExists(relPath, signal) {
       const res = await request(
         `${state.origin}/local-api/room-auto-cut/exists?path=${encodeURIComponent(relPath)}`,
         {
@@ -931,6 +977,7 @@ export function createLocalHelperClient({
           mode: 'cors',
           cache: 'no-store',
           headers: authHeaders(),
+          signal,
         },
       );
       let body = null;
@@ -1040,7 +1087,7 @@ export function createLocalHelperClient({
     };
   }
 
-  async function readFileFromDescriptor(descriptor, request = fetchImpl) {
+  async function readFileFromDescriptor(descriptor, request = fetchImpl, signal) {
     if (!descriptor || descriptor.kind !== 'local-helper' || !descriptor.token) {
       throw new Error('Invalid local helper file descriptor.');
     }
@@ -1055,6 +1102,7 @@ export function createLocalHelperClient({
         mode: 'cors',
         cache: 'no-store',
         headers: authHeaders(),
+        signal,
       },
     );
     if (res.status === 404) {
