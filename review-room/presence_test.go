@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"slices"
 	"testing"
 	"time"
 )
@@ -38,6 +39,79 @@ func TestHostRefreshAndLateReturn(t *testing.T) {
 	closed(t, viewer, sessionEnded)
 	closed(t, f.connect(t, first), sessionEnded)
 	readState(t, late, host.Member, 2, 3)
+}
+
+func TestUpdatingHostReclaimsRoleButNotSeat(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	page := f.connect(t, host)
+	other := f.join(t, host, "Other")
+	viewer := f.connect(t, other)
+	readState(t, viewer, host.Member, 2, 2)
+	if err := page.Close(4002, ""); err != nil {
+		t.Fatal(err)
+	}
+	away := readState(t, viewer, host.Member, 1, 1)
+	if !slices.Equal(away.Updating, []string{host.Member}) {
+		t.Fatalf("missing update notice for the absent host: %v", away.Updating)
+	}
+	f.clock.Add(int64(6 * time.Second))
+	returned := f.connect(t, host)
+	readState(t, returned, host.Member, 2, 2)
+	if state := readState(t, viewer, host.Member, 2, 2); len(state.Updating) != 0 {
+		t.Fatal("returning member still marked as updating")
+	}
+
+	// Closing this new page normally must not get a second update window.
+	returned.CloseNow()
+	if state := readState(t, viewer, host.Member, 1, 1); len(state.Updating) != 0 {
+		t.Fatal("ordinary close inherited update intent")
+	}
+	f.clock.Add(int64(4 * time.Second))
+	readState(t, viewer, other.Member, 1, 1)
+}
+
+func TestUpdateDoesNotDisplaceAnotherMember(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	page := f.connect(t, host)
+	other := f.join(t, host, "Other")
+	viewer := f.connect(t, other)
+	for range 4 {
+		f.join(t, host, "Pending")
+	}
+	readState(t, viewer, host.Member, 2, 6)
+	if err := page.Close(4002, ""); err != nil {
+		t.Fatal(err)
+	}
+	readState(t, viewer, host.Member, 1, 5)
+	last := f.join(t, host, "Host")
+	replacement := f.connect(t, last)
+	closed(t, f.connect(t, host), roomFull)
+	readState(t, replacement, other.Member, 2, 6)
+	f.post(t, "/api/rooms/"+host.Room+"/leave", last.Token, nil, 204)
+	readState(t, f.connect(t, host), other.Member, 2, 6)
+}
+
+func TestUpdateExpiresWithReconnectWindow(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	page := f.connect(t, host)
+	other := f.join(t, host, "Other")
+	viewer := f.connect(t, other)
+	readState(t, viewer, host.Member, 2, 2)
+	if err := page.Close(4002, ""); err != nil {
+		t.Fatal(err)
+	}
+	readState(t, viewer, host.Member, 1, 1)
+	f.clock.Add(int64(29 * time.Second))
+	f.join(t, host, "Waiting")
+	readState(t, viewer, host.Member, 1, 2)
+	f.clock.Add(int64(time.Second))
+	if state := readState(t, viewer, other.Member, 1, 2); len(state.Updating) != 0 {
+		t.Fatal("expired update still visible")
+	}
+	closed(t, f.connect(t, host), sessionEnded)
 }
 
 func TestFullRoomRechecksReturningSeatAndColor(t *testing.T) {

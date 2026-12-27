@@ -1,5 +1,6 @@
 const byId = id => document.getElementById(id);
 const viewKey = room => "review-room.view." + room;
+export const updateWindowMs = 30_000;
 
 function label(id, value) {
   const node = byId(id);
@@ -104,7 +105,7 @@ export function mountRoomUpdates({getSession, loadSession, getClips, playback, h
     if (!session || !clips || !state || loadSession()?.token !== session.token) return false;
     try {
       sessionStorage.setItem(viewKey(session.room), JSON.stringify({
-        room: session.room, member: session.member, expires: Date.now() + 30_000, target,
+        room: session.room, member: session.member, expires: Date.now() + updateWindowMs, target,
         clip: state.clipId, time: state.mediaTime, rate: state.playbackRate,
         queueOpen: !byId("queue").hidden, queue: clips.captureQueueView(), watching: clips.autoCut.active,
       }));
@@ -218,5 +219,5 @@ export function mountRoomUpdates({getSession, loadSession, getClips, playback, h
   window.addEventListener("pagehide", event => {
     if (!event.persisted && !reloading) saveView();
   });
-  return {connected};
+  return {connected, get reloading() { return reloading; }};
 }
