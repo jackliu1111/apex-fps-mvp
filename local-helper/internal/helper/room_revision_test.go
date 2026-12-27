@@ -114,6 +114,22 @@ func TestRoomCutRevisionGuardsEveryRoomOperation(t *testing.T) {
 		}
 	}
 	check("0", "room_folder_changed")
+	for _, op := range operations {
+		path := strings.TrimSuffix(strings.TrimSuffix(op.path, "&cutRevision="), "?cutRevision=")
+		rec := revisionRequest(h, op.method, path, op.body)
+		if rec.Code != 409 || !strings.Contains(rec.Body.String(), "room_folder_changed") {
+			t.Errorf("legacy request reached a new folder: %s %s status %d", op.method, path, rec.Code)
+		}
+	}
+	const saved = "ApexLocalCut/done.mp4"
+	recording, err := os.ReadFile(filepath.Join(b, "same.mp4"))
+	if err != nil || os.WriteFile(filepath.Join(b, saved), recording, 0600) != nil {
+		t.Fatal("cannot prepare saved recording", err)
+	}
+	read := "files/" + EncodeRelPathToken(saved) + "?scope=room-auto-cut"
+	if got := revisionRequest(h, "GET", read, ""); got.Code != 200 || got.Body.Len() != len(recording) {
+		t.Fatal("could not restore a saved room clip", got.Code)
+	}
 	if rec := revisionRequest(h, "GET", "files?scope=room-auto-cut&cutRevision=1", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), "private.mp4") {
 		t.Fatal("current room revision cannot read the chosen folder", rec.Code)
 	}
