@@ -24,11 +24,12 @@ type offlineResult struct {
 type offlineWorker func(context.Context, offlineInput, func(stage string, percent int)) (offlineResult, error)
 
 type offlineStatus struct {
-	Enabled bool         `json:"enabled"`
-	Locked  bool         `json:"locked"`
-	Folder  string       `json:"folder,omitempty"`
-	Error   string       `json:"error,omitempty"`
-	Jobs    []offlineJob `json:"jobs,omitempty"`
+	Enabled     bool         `json:"enabled"`
+	StopPending bool         `json:"stopPending,omitempty"`
+	Locked      bool         `json:"locked"`
+	Folder      string       `json:"folder,omitempty"`
+	Error       string       `json:"error,omitempty"`
+	Jobs        []offlineJob `json:"jobs,omitempty"`
 }
 
 type offlineJob struct {
@@ -57,32 +58,36 @@ func (r *offlineRecord) input(origin, root string) offlineInput {
 type offlineState struct {
 	Enabled              bool
 	Origin, Root, RootID string
+	Grant, GrantID       string
 	Seen                 map[string]bool
 	Jobs                 []*offlineRecord
 }
 
 type offlineQueue struct {
-	mu         sync.Mutex
-	wg         sync.WaitGroup
-	scopes     *ScopeStore
-	broker     *watchBroker
-	run        offlineWorker
-	origins    []string
-	path       string
-	checkpoint os.FileInfo
-	state      offlineState
-	problem    string
-	ctx        context.Context
-	cancel     context.CancelFunc
-	wake       chan struct{}
-	closed     bool
+	mu          sync.Mutex
+	wg          sync.WaitGroup
+	scopes      *ScopeStore
+	broker      *watchBroker
+	run         offlineWorker
+	origins     []string
+	path        string
+	checkpoint  offlineCheckpoint
+	diskEnabled bool
+	grant       *os.File
+	state       offlineState
+	problem     string
+	ctx         context.Context
+	cancel      context.CancelFunc
+	wake        chan struct{}
+	closed      bool
 }
 
 var (
-	errOfflineOrigin    = errors.New("另一网站正在使用此目录，请从原网站管理")
-	errOfflineDirectory = errors.New("录像目录已改变或不可用，请重新授权")
-	errOfflineStorage   = errors.New("无法保存本机剪辑队列，请检查磁盘空间和写入权限")
-	errOfflineStopped   = errors.New("本机后台剪辑已停止")
+	errOfflineOrigin      = errors.New("另一网站正在使用此目录，请从原网站管理")
+	errOfflineDirectory   = errors.New("录像目录已改变或不可用，请重新授权")
+	errOfflineStorage     = errors.New("无法保存本机剪辑队列，请检查磁盘空间和写入权限")
+	errOfflineStopPending = errors.New("本次剪辑已停止，但停用设置未保存。重启助手前，请解除文件占用或恢复写入权限，再次点击停止")
+	errOfflineStopped     = errors.New("本机后台剪辑已停止")
 )
 
 const offlineReview = "可能已有成片，请先到 ApexLocalCut 检查，避免重复剪辑"
@@ -107,6 +112,12 @@ func (q *offlineQueue) Start(origin string) error {
 	}
 	if !AllowedOrigin(origin, q.origins) {
 		return errors.New("请从已配对的网站开启本机剪辑")
+	}
+	if !q.state.Enabled && q.diskEnabled {
+		if origin != q.state.Origin {
+			return errOfflineOrigin
+		}
+		return errOfflineStopPending
 	}
 	if q.state.Enabled {
 		if q.state.Origin != origin {
@@ -136,6 +147,11 @@ func (q *offlineQueue) Start(origin string) error {
 		q.stopLocked(errOfflineDirectory.Error())
 		return errOfflineDirectory
 	}
+	if !q.createGrant() {
+		q.state.Enabled = false
+		q.problem = errOfflineStorage.Error()
+		return errOfflineStorage
+	}
 	if err := q.saveLocked(); err != nil {
 		return err
 	}
@@ -157,7 +173,7 @@ func (q *offlineQueue) Stop(origin string) error {
 	if !AllowedOrigin(origin, q.origins) {
 		return errOfflineOrigin
 	}
-	if !q.state.Enabled {
+	if !q.state.Enabled && !q.diskEnabled {
 		return nil
 	}
 	if q.state.Origin != origin {
@@ -169,7 +185,7 @@ func (q *offlineQueue) Stop(origin string) error {
 func (q *offlineQueue) TrayStop() error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if !q.state.Enabled {
+	if !q.state.Enabled && !q.diskEnabled {
 		return nil
 	}
 	return q.stopLocked("")
@@ -180,6 +196,7 @@ func (q *offlineQueue) stopLocked(problem string) error {
 		q.cancel()
 	}
 	q.state.Enabled = false
+	q.revokeGrant()
 	q.problem = problem
 	q.interruptLocked(true)
 	return q.saveLocked()
@@ -238,8 +255,8 @@ func (q *offlineQueue) Status(origin string) offlineStatus {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if !AllowedOrigin(origin, q.origins) || q.state.Origin != "" && origin != q.state.Origin {
-		if q.state.Enabled {
-			return offlineStatus{Enabled: true, Locked: true, Error: errOfflineOrigin.Error()}
+		if q.state.Enabled || q.diskEnabled {
+			return offlineStatus{Enabled: q.state.Enabled, Locked: true, Error: errOfflineOrigin.Error()}
 		}
 		return offlineStatus{}
 	}
@@ -253,7 +270,7 @@ func (q *offlineQueue) TrayStatus() offlineStatus {
 }
 
 func (q *offlineQueue) statusLocked() offlineStatus {
-	s := offlineStatus{Enabled: q.state.Enabled}
+	s := offlineStatus{Enabled: q.state.Enabled, StopPending: !q.state.Enabled && q.diskEnabled}
 	if q.state.Root != "" {
 		s.Folder = filepath.Base(q.state.Root)
 	}
@@ -270,6 +287,10 @@ func (q *offlineQueue) Close() {
 		q.closed = true
 		if q.cancel != nil {
 			q.cancel()
+		}
+		if q.grant != nil {
+			q.grant.Close()
+			q.grant = nil
 		}
 		close(q.wake)
 	}

@@ -1,41 +1,139 @@
 package helper
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"io"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 )
 
 const maxOfflineStateBytes = 4 << 20
 
+// The enabled JSON and its one-byte grant must agree. The separate file is
+// opened before consent is saved so Stop can revoke it even when a directory
+// becomes read-only or Windows prevents replacing the JSON.
+var offlineGrantName = regexp.MustCompile(`^[.]offline-grant-[A-Za-z0-9_-]+$`)
+
+func (q *offlineQueue) createGrant() bool {
+	if q.path == "" || os.MkdirAll(filepath.Dir(q.path), 0700) != nil {
+		return false
+	}
+	f, err := os.CreateTemp(filepath.Dir(q.path), ".offline-grant-*")
+	if err != nil {
+		return false
+	}
+	q.grant = f
+	q.state.Grant = filepath.Base(f.Name())
+	q.state.GrantID = offlineFileID(f)
+	if _, err := f.WriteString("1"); err != nil || f.Sync() != nil || !q.validGrant(f) {
+		q.revokeGrant()
+		return false
+	}
+	return true
+}
+
+func (q *offlineQueue) validGrant(f *os.File) bool {
+	info, err := os.Lstat(f.Name())
+	if err != nil || !info.Mode().IsRegular() || info.Size() != 1 || q.state.GrantID == "" {
+		return false
+	}
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) || offlineFileID(f) != q.state.GrantID {
+		return false
+	}
+	var b [1]byte
+	_, err = f.ReadAt(b[:], 0)
+	return err == nil && b[0] == '1'
+}
+
+func (q *offlineQueue) restoreGrant() bool {
+	if !offlineGrantName.MatchString(q.state.Grant) {
+		return false
+	}
+	path := filepath.Join(filepath.Dir(q.path), q.state.Grant)
+	if info, err := os.Lstat(path); err != nil || !info.Mode().IsRegular() {
+		return false
+	}
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	if !q.validGrant(f) {
+		f.Close()
+		return false
+	}
+	q.grant = f
+	return true
+}
+
+func (q *offlineQueue) revokeGrant() {
+	f := q.grant
+	if f == nil {
+		return
+	}
+	q.grant = nil
+	if !q.validGrant(f) {
+		f.Close()
+		return
+	}
+	before, err := f.Stat()
+	if err != nil || f.Truncate(0) != nil || f.Sync() != nil {
+		f.Close()
+		return
+	}
+	f.Close()
+	// An empty grant can never authorize a restart. Remove only our own
+	// unchanged, empty file when its directory still permits cleanup.
+	if info, err := os.Lstat(f.Name()); err == nil && info.Mode().IsRegular() && info.Size() == 0 && os.SameFile(before, info) {
+		_ = os.Remove(f.Name())
+	}
+}
+
+type offlineCheckpoint struct {
+	id     string
+	digest [sha256.Size]byte
+}
+
+func readOfflineState(path string) ([]byte, offlineCheckpoint, error) {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, offlineCheckpoint{}, err
+	}
+	if !info.Mode().IsRegular() || info.Size() > maxOfflineStateBytes {
+		return nil, offlineCheckpoint{}, errOfflineStorage
+	}
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, offlineCheckpoint{}, err
+	}
+	defer f.Close()
+	opened, err := f.Stat()
+	if err != nil || !os.SameFile(info, opened) {
+		return nil, offlineCheckpoint{}, errOfflineStorage
+	}
+	raw, err := io.ReadAll(io.LimitReader(f, maxOfflineStateBytes+1))
+	id := offlineFileID(f)
+	if err != nil || len(raw) > maxOfflineStateBytes || id == "" {
+		return nil, offlineCheckpoint{}, errOfflineStorage
+	}
+	return raw, offlineCheckpoint{id: id, digest: sha256.Sum256(raw)}, nil
+}
+
 func (q *offlineQueue) load() {
 	if q.path == "" {
 		return
 	}
-	info, err := os.Lstat(q.path)
+	raw, checkpoint, err := readOfflineState(q.path)
 	if errors.Is(err, os.ErrNotExist) {
 		return
 	}
 	q.problem = "无法载入本机剪辑记录，请检查目录后重新开启"
-	if err != nil || !info.Mode().IsRegular() || info.Size() > maxOfflineStateBytes {
-		return
-	}
-	f, err := os.Open(q.path)
-	if err != nil {
-		return
-	}
-	opened, err := f.Stat()
-	if err != nil || !os.SameFile(info, opened) {
-		f.Close()
-		return
-	}
-	raw, err := io.ReadAll(io.LimitReader(f, maxOfflineStateBytes+1))
-	f.Close()
 	var state offlineState
-	if err != nil || len(raw) > maxOfflineStateBytes || json.Unmarshal(raw, &state) != nil ||
+	if err != nil || json.Unmarshal(raw, &state) != nil ||
 		!AllowedOrigin(state.Origin, q.origins) || state.Seen == nil || !filepath.IsAbs(state.Root) || state.RootID == "" {
 		return
 	}
@@ -72,10 +170,15 @@ func (q *offlineQueue) load() {
 			return
 		}
 	}
-	q.checkpoint = info
+	q.checkpoint = checkpoint
+	q.diskEnabled = state.Enabled
 	q.state = state
 	q.problem = ""
 	if !state.Enabled {
+		return
+	}
+	if !q.restoreGrant() {
+		q.stopLocked("上次本机剪辑授权已失效，请确认后重新开启")
 		return
 	}
 	if !q.currentRoot() || q.run == nil {
@@ -104,28 +207,26 @@ func (q *offlineQueue) saveLocked() error {
 		q.state.Jobs = slices.Delete(q.state.Jobs, oldest, oldest+1)
 	}
 	raw, err := json.Marshal(q.state)
-	if err == nil && len(raw) <= maxOfflineStateBytes && q.path != "" && saveOfflineState(q.path, raw) == nil {
-		q.checkpoint, _ = os.Lstat(q.path)
+	if err == nil && len(raw) <= maxOfflineStateBytes && q.path != "" && q.saveOfflineState(raw) == nil {
+		q.diskEnabled = q.state.Enabled
 		return nil
 	}
 	if q.cancel != nil {
 		q.cancel()
 	}
-	if current, err := os.Lstat(q.path); err == nil && current.Mode().IsRegular() && q.checkpoint != nil && os.SameFile(q.checkpoint, current) {
-		// If the disk is full, a stale enabled record must not grant access on restart.
-		_ = os.Remove(q.path)
-		q.checkpoint = nil
-	}
+	q.revokeGrant()
 	q.state.Enabled = false
 	q.interruptLocked(true)
+	if q.diskEnabled {
+		q.problem = errOfflineStopPending.Error()
+		return errOfflineStopPending
+	}
 	q.problem = errOfflineStorage.Error()
 	return errOfflineStorage
 }
 
-func saveOfflineState(path string, raw []byte) error {
-	if info, err := os.Lstat(path); err == nil && !info.Mode().IsRegular() {
-		return errOfflineStorage
-	}
+func (q *offlineQueue) saveOfflineState(raw []byte) error {
+	path := q.path
 	parent := filepath.Dir(path)
 	if err := os.MkdirAll(parent, 0700); err != nil {
 		return err
@@ -138,11 +239,20 @@ func saveOfflineState(path string, raw []byte) error {
 	if _, err = tmp.Write(raw); err == nil {
 		err = tmp.Sync()
 	}
+	id := offlineFileID(tmp)
 	if closeErr := tmp.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
 		return err
 	}
-	return atomicReplace(tmp.Name(), path)
+	_, previous, readErr := readOfflineState(path)
+	if id == "" || readErr != nil && !errors.Is(readErr, os.ErrNotExist) || previous != q.checkpoint {
+		return errOfflineStorage
+	}
+	if err := atomicReplace(tmp.Name(), path); err != nil {
+		return err
+	}
+	q.checkpoint = offlineCheckpoint{id: id, digest: sha256.Sum256(raw)}
+	return nil
 }
