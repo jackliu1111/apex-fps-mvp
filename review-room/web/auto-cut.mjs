@@ -1,3 +1,4 @@
+import {mountManualCut} from "./manual-cut.mjs";
 import {createWatchDirStore} from "/cut/watch-dir-store.mjs";
 
 const byId = id => document.getElementById(id);
@@ -39,9 +40,10 @@ function isWindowsClient() {
   }
 }
 
-export function mountAutoCut(send, share, {localHelper = null, isWindows = isWindowsClient()} = {}) {
+export function mountAutoCut(send, share, {session, shareWhole, localHelper = null, isWindows = isWindowsClient()} = {}) {
   const reports = new Map();
-  const busy = () => Array.from(reports.values()).some(active);
+  const watchingBusy = () => initializing || Array.from(reports.values()).some(active);
+  const busy = () => manual.busy || Boolean(watchingBusy());
   function warn(event) {
     event.preventDefault();
     event.returnValue = true;
@@ -57,13 +59,22 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
       timers.delete(task.id);
     }
     refresh();
-    if (busy()) window.addEventListener("beforeunload", warn);
-    else window.removeEventListener("beforeunload", warn);
     send({type: "cut_status", task: cutReport(task)});
   }
   const open = byId("autoCut"), dialog = byId("cutDialog"), pick = byId("cutPick");
   const resume = byId("cutResume"), end = byId("cutStop"), list = byId("cutTasks");
-  const drop = byId("cutDrop");
+  const drop = byId("cutDrop"), dismiss = byId("cutDismiss");
+  const watchKey = "room-cut-watch." + session.room + "." + session.member;
+  let needsResume = false;
+  try { needsResume = sessionStorage.getItem(watchKey) === "active"; } catch {}
+  function rememberWatching(enabled) {
+    needsResume = false;
+    try {
+      if (enabled) sessionStorage.setItem(watchKey, "active");
+      else sessionStorage.removeItem(watchKey);
+    } catch {}
+  }
+  const manual = mountManualCut({session, share, shareWhole, onChange: refresh});
   const helperGate = byId("cutHelperGate");
   const helperRetryBtn = byId("cutHelperRetryBtn");
   const helperFeedback = byId("cutHelperFeedback");
@@ -86,14 +97,16 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
     const running = task && task.stage !== "queued";
     const label = initializing || (task ? stages[task.stage] : "监听中");
     const clock = running || initializing ? " " + elapsed() : "";
-    const text = controller ? label + clock : "自动剪辑";
+    const text = manual.label || (controller ? label + clock : needsResume ? "恢复监听" : "自动剪辑");
     if (open.textContent !== text) open.textContent = text;
-    byId("cutTimer").textContent = clock ? text : "";
+    byId("cutTimer").textContent = clock ? label + clock : "";
     if (running && timers.has(task.id)) timers.get(task.id).textContent = "已用 " + elapsed();
   }
   function refresh() {
     paint();
-    if (controller && (initializing || busy())) {
+    if (busy()) window.addEventListener("beforeunload", warn);
+    else window.removeEventListener("beforeunload", warn);
+    if (controller && watchingBusy()) {
       tick ??= setInterval(paint, 1000);
     } else {
       clearInterval(tick);
@@ -156,6 +169,7 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
     }
     drop.hidden = gateActive || !!controller || !canDrop || helperConnected;
     end.hidden = !controller;
+    dismiss.hidden = !!controller || !needsResume;
     pick.hidden = gateActive || !!controller;
     pick.disabled = !helperConnected && !window.showDirectoryPicker;
     const canResume = !gateActive && !controller && (Boolean(saved) || Boolean(helperRoomName));
@@ -166,7 +180,8 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
     refresh();
     open.classList.toggle("watching", !!controller);
   }
-  function stop(message = "已停止监听和新增投递，已登记的片段继续传输") {
+  function stop(message = "已停止监听，已登记的片段继续传输") {
+    rememberWatching(false);
     for (const task of reports.values()) if (active(task)) report({...task, stage: "stopped"});
     if (stopHelperSSE) {
       stopHelperSSE();
@@ -244,6 +259,7 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
         }, {scope: "room-auto-cut"});
       }
       saved = root;
+      rememberWatching(true);
       if (!root.__isLocalHelper) void store.save(root);
     } catch (error) {
       if (controller === run) {
@@ -253,7 +269,7 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
     }
   }
   list.replaceChildren();
-  status("未开启");
+  status(needsResume ? "刷新后监听已暂停，请重新开启。暂停期间的录像可在上方单独剪辑。" : "未开启");
   render();
   void store.load().then(handle => { if (!disposed && !saved) { saved = handle; render(); } });
   if (localHelper?.subscribe) {
@@ -277,17 +293,19 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
     }
     render();
     dialog.showModal();
-    if (localHelper && !helperConnected && (isWindows || localHelper.hasPreviousConnection?.())) {
+    if (!helperConnected && localHelper?.hasPreviousConnection?.()) {
       void localHelper.autoConnect?.();
     }
   };
   drop.ondragover = event => {
+    event.stopPropagation();
     event.preventDefault();
     event.dataTransfer.dropEffect = "copy";
     drop.classList.add("dragging");
   };
   drop.ondragleave = () => drop.classList.remove("dragging");
   drop.ondrop = async event => {
+    event.stopPropagation();
     event.preventDefault();
     drop.classList.remove("dragging");
     if (controller || disposed) return;
@@ -297,6 +315,10 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
       // only on a subsequent click so the browser has fresh user activation.
       const handle = files.length === 1 && await files[0].getAsFileSystemHandle();
       if (disposed || controller) return;
+      if (handle?.kind === "file") {
+        const file = await handle.getFile();
+        if (!disposed && file.size) return manual.takeFile(file);
+      }
       if (handle?.kind !== "directory") return status("请只拖入一个录像目录");
       saved = handle;
       status("已选择 " + handle.name + "，请点击开启并允许读写");
@@ -336,6 +358,7 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
     start(saved);
   };
   end.onclick = () => stop();
+  dismiss.onclick = () => stop("未开启");
   return {
     sync(snapshot, restart) {
       showActivity(snapshot);
@@ -343,8 +366,10 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
     },
     get busy() { return busy(); },
     get active() { return !!controller; },
-    stop,
-    dispose() {
+    offer: manual.offer,
+    removeClip: manual.removeClip,
+    stop() { manual.stop(); stop(); },
+    dispose(remove = true) {
       disposed = true;
       unsubHelper?.();
       unsubHelper = null;
@@ -353,10 +378,11 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
       saved = null;
       list.replaceChildren();
       drop.ondragover = drop.ondragleave = drop.ondrop = null;
-      open.onclick = pick.onclick = resume.onclick = end.onclick = null;
+      open.onclick = pick.onclick = resume.onclick = end.onclick = dismiss.onclick = null;
       if (openHelperBtn) openHelperBtn.onclick = null;
       if (helperRetryBtn) helperRetryBtn.onclick = null;
       if (allowBrowserBtn) allowBrowserBtn.onclick = null;
+      return manual.dispose(remove);
     },
   };
 }

@@ -180,6 +180,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       reportedProgress.delete(id);
       failedUploads.delete(id);
       upload.removeSource(id);
+      void autoCut.removeClip(id);
       void removeFileHandle(session.room, id);
     },
   });
@@ -774,9 +775,10 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   const autoCut = mountAutoCut(send, async (artifact, details, signal) => {
     const file = await artifact.fileHandle.getFile();
     if (file.size !== artifact.size || file.lastModified !== artifact.lastModified) throw Error("本地成片已更改");
-    const {warning} = await registerFile(file, {handle: artifact.fileHandle, signal, details});
+    const {clip, warning} = await registerFile(file, {handle: artifact.fileHandle, signal, details});
     if (warning) showNotice(warning);
-  }, {localHelper});
+    return clip.id;
+  }, {localHelper, session, shareWhole: addFiles});
 
   // Manual selections share one serial preflight queue.
   async function addFiles(files, isExample = false) {
@@ -832,7 +834,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   function clearCheck() {
     emptyTitle.textContent = emptyCopy.title;
     emptyHint.textContent = emptyCopy.hint;
-    choose.querySelector("span").textContent = "上传录像";
+    choose.querySelector("span").textContent = "分享整段成片";
     drop.classList.remove("checking", "file-drop");
     addStatus.hidden = true;
     addStatus.textContent = "";
@@ -931,7 +933,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     } else {
       files.push(...event.dataTransfer.files);
     }
-    if (files.length) addFiles(files);
+    if (files.length && connected && !disposed) autoCut.offer(files);
   };
 
   if (!activeHelperCacheConfig() && (!navigator.storage?.getDirectory || !navigator.locks)) {
@@ -1023,7 +1025,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       const usedHelperCache = Boolean((workerBackendKey && workerBackendKey !== "opfs") || activeHelperCacheConfig());
       const viewer = cacheWatch?.viewer;
       unsubscribeHelper?.();
-      autoCut.dispose();
+      const cutsClosed = autoCut.dispose(remove);
       disposed = true;
       connected = false;
       pendingFiles.length = 0;
@@ -1044,6 +1046,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       byId("clipMessages").textContent = "";
       byId("clipMessages").hidden = true;
       await Promise.all([
+        cutsClosed,
         upload.close(),
         remove ? clearRoomHandles(session.room) : Promise.resolve(),
         stopWorker(remove).then(() => {

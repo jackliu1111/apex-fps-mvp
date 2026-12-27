@@ -30,8 +30,8 @@
   <div class="crew" id="crew" hidden>
     <div class="room-actions" role="group" aria-label="房间视频">
       <button id="queueToggle" aria-expanded="false" aria-controls="queue" title="展开复盘清单"><i data-icon="sidebar"></i>清单 <span id="queueCount">0</span></button>
-      <button type="button" id="addClips" title="选择本机录像分享给房间成员，支持多选" aria-label="上传录像"><i data-icon="upload"></i><span>上传<span class="wide-label">录像</span></span><span id="addStatus" hidden></span></button>
-      <button id="autoCut" type="button" aria-haspopup="dialog">自动剪辑</button>
+      <button type="button" id="addClips" title="将所选成片整段分享给房间成员，支持多选" aria-label="上传整段成片"><i data-icon="upload"></i><span>上传<span class="wide-label">整段</span></span><span id="addStatus" hidden></span></button>
+      <button id="autoCut" type="button" title="剪辑已有录像或监听后续录像" aria-haspopup="dialog">自动剪辑</button>
     </div>
     <button id="roster" class="subtle" aria-label="在线成员" title="查看成员" aria-haspopup="dialog">
       <span id="avatars" aria-hidden="true"></span><span id="count"></span><span id="routeAlert" hidden></span>
@@ -122,10 +122,11 @@
               <span class="avatar"><i data-icon="plus"></i></span>邀请
             </button>
           </div>
-          <h2 id="emptyTitle">拖入录像，开始复盘</h2>
-          <p id="emptyHint">MP4、MKV 或 WebM · 每段不超过 2 GB</p>
+          <h2 id="emptyTitle">拖入录像，选择分享方式</h2>
+          <p id="emptyHint">先在本机剪辑，或直接分享整段成片 · 每段不超过 2 GB</p>
           <div class="stage-actions">
-            <button id="chooseVideo" class="primary"><i data-icon="upload"></i><span>上传录像</span></button>
+            <button id="chooseCut" class="primary" aria-haspopup="dialog"><i data-icon="strip"></i>剪辑已有录像</button>
+            <button id="chooseVideo"><i data-icon="upload"></i><span>分享整段成片</span></button>
             <button id="addExample" title="把内置的 6.8 秒样片分享给房间成员"><i data-icon="film"></i>添加示例片段</button>
           </div>
         </div>
@@ -340,11 +341,26 @@
 </dialog>
 <dialog id="cutDialog" aria-labelledby="cutTitle">
   <div class="dialog-head"><h2 id="cutTitle">自动剪辑</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
-  <p>选择专用的 Apex 原片目录。开启后，新增或继续写入的录像（含子目录）会在本机分析，战斗片段自动分享给当前房间。队友会看到剪辑进度。房主开启分局时，同一份原录像的片段按监听首次确认写完的时间归入同一局。</p>
-  <p>兼容的 H.264 + AAC MP4 优先保留原画，可能多保留几帧或提前到上一关键帧。需要重编码时会显示原因。跳过历史录像和 highlights 目录。成片长期保存在所选目录下的 ApexLocalCut，原片保持不变。</p>
+  <section id="cutFileDrop" aria-label="剪辑已有录像">
+    <input id="cutFileInput" type="file" accept=".mp4,.webm,.mkv,.mov" hidden>
+    <strong id="cutFileName" hidden></strong>
+    <p id="cutFileIntro">拖入一份原录像，或点下方按钮选择。仅在本机分析，勾选并确认后才会分享给本房间。</p>
+    <p id="cutFileStatus" role="status" hidden></p>
+    <video id="cutFilePreview" aria-label="本机预览" controls muted playsinline hidden></video>
+    <div id="cutFileChoices" role="group" aria-label="选择分享范围"></div>
+    <div class="cut-actions">
+      <button id="cutFilePick" class="primary" type="button"><i data-icon="strip"></i>剪辑已有录像</button>
+      <button id="cutShareWhole" type="button">直接分享整段成片</button>
+      <button id="cutFileConfirm" class="primary" type="button" hidden>确认分享至本房间</button>
+      <button id="cutFileCancel" type="button" hidden>取消</button>
+    </div>
+  </section>
+  <h3 class="cut-watch-title">监听后续录像</h3>
+  <p>开启后，本机会自动剪辑并分享目录及子目录里新增或继续写入的录像，跳过历史录像和 highlights 目录。成片保存在录像监听目录下的 ApexLocalCut，原录像不变。房主开启分局后，同一份原录像的片段按首次确认写完的时间归到同一局。</p>
+  <p class="hint">原画剪辑可能从上一关键帧开始，选片前的画面也会分享给队友。队友可见录像完成时间、时长和剪辑进度。</p>
   <section id="cutHelperGate" class="cut-helper-gate" hidden>
-    <h3>Windows 开启自动剪辑需先运行本机磁盘助手</h3>
-    <p class="hint">Windows 浏览器直接写盘容易因文件锁导致剪辑报错或无法上传。只需下载并双击运行一次（无黑框，常驻右下角托盘），网页会自动连接，无需输入任何配对码。</p>
+    <h3>Windows 监听目录建议使用本机磁盘助手</h3>
+    <p class="hint">助手可减少浏览器写盘时的文件占用错误。下载并双击运行后，点击下方按钮检测，无需配对码。</p>
     <div class="cut-gate-steps">
       <div class="cut-gate-step">
         <span>请确认已下载并双击运行本机助手（右下角出现蓝色托盘图标）</span>
@@ -365,11 +381,12 @@
     <button type="button" id="cutOpenHelper" class="subtle">管理本机助手</button>
   </div>
   <div class="cut-state"><span id="cutStatus" role="status"></span><strong id="cutTimer" role="timer"></strong></div>
-  <div id="cutDrop" hidden>也可以将一个录像目录拖入这里，再点击开启</div>
+  <div id="cutDrop" hidden>将录像监听目录拖入这里，再点击开启</div>
   <div class="cut-actions">
     <button id="cutResume" class="primary" hidden></button>
-    <button id="cutPick" class="primary">选择目录并开启</button>
-    <button id="cutStop" hidden>停止自动剪辑</button>
+    <button id="cutPick">选择目录并开启</button>
+    <button id="cutDismiss" class="subtle" hidden>暂不恢复</button>
+    <button id="cutStop" hidden>停止监听</button>
   </div>
   <ul id="cutTasks"></ul>
 </dialog>

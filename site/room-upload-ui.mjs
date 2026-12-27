@@ -215,8 +215,9 @@ export function mountRoomUploadUI({
     const saved = getSource();
     const record = saved ? getRecord(saved.id) : null;
     const clip = getSelectedClip();
-    if (!saved || !record?.file || !clip || clip.provisional || clip.excluded || !(clip.end > clip.start)) {
-      notify(t('room_upload_select_clip_first'), 'warn');
+    if (!saved || !record?.file) return notify(t('room_upload_select_clip_first'), 'warn');
+    if (!clip || clip.provisional || clip.excluded || !(clip.end > clip.start)) {
+      openDialog();
       return;
     }
     const batch = buildBatchFor(saved, record, [clip]);
@@ -498,9 +499,10 @@ export function mountRoomUploadUI({
 
   function syncToolbarState({ hasFile, hasValidClip, hasAnyClip }) {
     if (mainBtn) {
-      mainBtn.disabled = !hasFile || !hasValidClip;
+      mainBtn.disabled = !hasFile || !hasAnyClip;
+      mainBtn.title = t(hasValidClip ? 'upload_to_room_title' : 'upload_to_room_menu_title');
       const label = mainBtn.querySelector('.btn-label') || mainBtn;
-      label.textContent = queue.target ? t('upload_to_room_quick') : t('upload_to_room');
+      label.textContent = hasValidClip && queue.target && !queue.target.expired ? t('upload_to_room_quick') : t('upload_to_room');
     }
     if (menuBtn) {
       menuBtn.disabled = !hasFile || !hasAnyClip;
