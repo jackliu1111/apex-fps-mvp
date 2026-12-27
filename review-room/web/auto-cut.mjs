@@ -5,6 +5,8 @@ const byId = id => document.getElementById(id);
 const stages = {queued: "等待分析", analyzing: "分析中", cutting: "剪辑中", done: "剪辑完成",
   retry: "登记失败 · 待重试", stopped: "已停止", failed: "处理失败", empty: "无战斗"};
 const active = task => ["queued", "analyzing", "cutting"].includes(task.stage);
+const finishing = task => task.stage === "cutting" && task.percent >= 100;
+const stageName = task => finishing(task) ? "准备分享" : stages[task.stage];
 
 function cutReport({discoveryMark, ...task}) {
   if (Number.isFinite(discoveryMark)) task.discoveryAgeMs = Math.round(performance.now() - discoveryMark);
@@ -19,8 +21,8 @@ function showActivity({members, cutTasks = []}) {
   box.hidden = !rows.length;
   const labels = rows.map(task => {
     const owner = members.find(m => m.id === task.member);
-    const stage = active(task) && !owner?.online ? "连接中断" : stages[task.stage];
-    const percent = active(task) && task.percent ? " " + task.percent + "%" : "";
+    const stage = active(task) && !owner?.online ? "连接中断" : stageName(task);
+    const percent = active(task) && task.percent && !finishing(task) ? " " + task.percent + "%" : "";
     const reason = (task.stage === "failed" || task.stage === "retry") && task.reason
       ? "（" + task.reason + "）" : "";
     return (owner?.name || "已离开") + "　" + stage + percent + reason;
@@ -80,7 +82,7 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
   function paint() {
     const task = Array.from(reports.values()).find(active);
     const running = task && task.stage !== "queued";
-    const label = initializing || (task ? stages[task.stage] : "监听中");
+    const label = initializing || (task ? stageName(task) : "监听中");
     const clock = running || initializing ? " " + elapsed() : "";
     const text = manual.label || (controller ? label + clock : needsResume ? "恢复监听" : "自动剪辑");
     if (open.textContent !== text) open.textContent = text;
@@ -139,10 +141,11 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
     controller?.abort();
     controller = null;
     watchingWithHelper = false;
-    for (const info of list.querySelectorAll("li span")) {
-      if (/^(分析中|剪辑 |校验成片|等待分析|读取音视频)/.test(info.textContent)) info.textContent = "已停止";
-      info.querySelector("button")?.remove();
+    for (const info of list.querySelectorAll("[data-busy]")) {
+      info.textContent = "已停止";
+      info.removeAttribute("data-busy");
     }
+    for (const button of list.querySelectorAll("button")) button.remove();
     status(message);
     render();
   }
@@ -156,7 +159,8 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
       row.append(duration);
     }
     list.prepend(row);
-    return (text, retry) => {
+    return (text, {busy = false, retry} = {}) => {
+      info.toggleAttribute("data-busy", busy);
       info.textContent = text;
       if (retry) {
         const button = document.createElement("button");
@@ -207,9 +211,9 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
       list.replaceChildren();
       const {startEngine} = await import("./auto-cut-engine.mjs");
       const engine = await startEngine({root, signal: run.signal, status, job, stop, report,
-        share: (artifact, details, signal) => share(artifact, {...details,
+        share: (artifact, details, signal, progress) => share(artifact, {...details,
           get task() { return cutReport(reports.get(details.autoCut.taskId)); },
-        }, signal),
+        }, signal, progress),
       });
       run.signal.throwIfAborted();
       if (root.__isLocalHelper && localHelper?.isConnected()) {

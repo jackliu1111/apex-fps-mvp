@@ -62,13 +62,22 @@ try {
 
   browser = await chromium.launch({channel: "chrome"});
   page = await browser.newPage();
-  let conflict, changed, changeFolderOnShare = false;
+  let conflict, changed, reading, changeFolderOnShare = false, holdRead;
+  const savedDirs = new Map();
   await page.route("**/local-api/**", async route => {
     const request = route.request();
     const endpoint = new URL(request.url());
     if (endpoint.origin !== origin) return route.abort();
-    if (changeFolderOnShare && request.method() === "GET" &&
-        endpoint.pathname.startsWith("/local-api/files/") && !request.headers().range) {
+    const wholeFile = request.method() === "GET" && endpoint.pathname.startsWith("/local-api/files/") &&
+      !request.headers().range;
+    if (holdRead && wholeFile) {
+      holdRead.resolve(route);
+      return;
+    }
+    if (!reading && wholeFile) {
+      reading = await page.innerText("#cutTasks");
+    }
+    if (changeFolderOnShare && wholeFile) {
       changeFolderOnShare = false;
       return route.fulfill({
         status: 409, headers: {"access-control-allow-origin": url.origin},
@@ -83,6 +92,8 @@ try {
     }
     if (request.method() === "POST" && endpoint.pathname === "/local-api/writes") {
       const {relPath} = request.postDataJSON();
+      const manifest = /^ApexLocalCut\/(\d{4}-\d{2}-\d{2}\/[^/]+)\/manifest\.json$/.exec(relPath);
+      if (manifest) savedDirs.set(manifest[1].split("/")[1], manifest[1]);
       if (!conflict && /^ApexLocalCut\/\d{4}-\d{2}-\d{2}\/冲突\/manifest\.json$/.test(relPath)) {
         conflict = join(recordings, relPath);
         await mkdir(conflict);
@@ -147,6 +158,27 @@ try {
     console.log("PASS blocked read-only output, resumed after restoring access");
   }
 
+  holdRead = Promise.withResolvers();
+  await copyFile(sample, join(recordings, "停止.mp4"));
+  await page.locator("#cutTasks li").filter({hasText: "停止__F01"}).waitFor({timeout: 60000});
+  const timeout = setTimeout(() => holdRead.reject(Error("missing full read")), 15000);
+  const held = await holdRead.promise.finally(() => clearTimeout(timeout));
+  holdRead = null;
+  assert.match(await page.innerText("#cutTimer"), /准备分享/);
+  await page.click("#cutStop");
+  await held.continue();
+  assert.equal((await held.request().response())?.status(), undefined, "stopping should cancel the pending full read");
+  assert.match(await page.innerText("#cutTasks"), /已停止/);
+  assert.doesNotMatch(await page.innerText("#cutTasks"), /正在读取|校验成片|正在加入|已交给/);
+  assert.equal(registrations, 0);
+  const savedDir = join(output, savedDirs.get("停止"));
+  const savedClip = JSON.parse(await readFile(join(savedDir, "manifest.json"), "utf8")).clips[0];
+  assert(savedClip.saved && savedClip.bytes > 0);
+  assert.equal((await stat(join(savedDir, savedClip.name))).size, savedClip.bytes);
+  console.log("PASS stopping while reading a saved clip cancelled the full read and skipped registration");
+  await page.click("#cutResume");
+  await page.locator("#cutStatus").filter({hasText: "正在监听"}).waitFor();
+
   const fileName = "排位.mp4";
   const original = join(recordings, fileName);
   const commits = [], fileReads = [];
@@ -159,13 +191,32 @@ try {
         endpoint.searchParams.get("scope") === "room-auto-cut") fileReads.push(response);
   }
   page.on("response", observeCut);
+  const stages = await page.locator("#cutTasks").evaluateHandle(list => {
+    const labels = new Set();
+    const observer = new MutationObserver(() => {
+      for (const label of list.querySelectorAll("span")) labels.add(label.textContent);
+    });
+    observer.observe(list, {subtree: true, childList: true, characterData: true});
+    return {labels, observer};
+  });
   await copyFile(sample, original);
   await page.waitForFunction(() => document.querySelector("#cutTasks").textContent.includes("已交给复盘清单"),
     null, {timeout: 60000});
   page.off("response", observeCut);
-  const day = (await readdir(output)).find(name => /^\d{4}-\d{2}-\d{2}$/.test(name));
-  assert.ok(day);
-  const match = join(output, day, "排位");
+  const labels = await stages.evaluate(({labels, observer}) => {
+    observer.disconnect();
+    return [...labels];
+  });
+  await stages.dispose();
+  assert.match(reading, /读取成片.*[0-9.]+ MB/);
+  assert.match(reading, /第 1\/1 段已保存/);
+  assert.doesNotMatch(reading, /100%|已交给复盘清单/);
+  const readIndex = labels.findIndex(text => text.startsWith("正在读取成片"));
+  const checkIndex = labels.findIndex(text => /^校验成片 · [1-9]\d?(?:\.\d+)?%$/.test(text));
+  const addIndex = labels.indexOf("正在加入复盘清单");
+  assert(readIndex >= 0 && readIndex < checkIndex && checkIndex < addIndex, labels.join("\n"));
+  console.log("PASS saved output shows reading, verification progress and registration in order");
+  const match = join(output, savedDirs.get("排位"));
   const manifest = JSON.parse(await readFile(join(match, "manifest.json"), "utf8"));
   assert.equal(manifest.source, fileName);
   assert.equal(manifest.clips.length, 1);
@@ -178,7 +229,7 @@ try {
   assert.deepEqual((await readdir(match)).sort(), ["manifest.json", clip.name].sort());
   assert.ok((await readFile(original)).equals(await readFile(sample)));
   assert.equal(registrations, 1);
-  await checkClipReads(commits, fileReads, `ApexLocalCut/${day}/排位/${clip.name}`, clip.bytes);
+  await checkClipReads(commits, fileReads, `ApexLocalCut/${savedDirs.get("排位")}/${clip.name}`, clip.bytes);
   console.log("PASS helper preflight discarded, original unchanged, manifest and clip saved, shared", clip.name, clip.bytes);
   await copyFile(sample, join(recordings, "变动.mp4"));
   const stopped = page.locator("#cutTasks li").filter({hasText: "变动__F01"}).filter({hasText: "成片已更改"});

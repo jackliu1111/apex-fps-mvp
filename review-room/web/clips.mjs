@@ -872,12 +872,15 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     if (result?.completed !== false) throw Error("未确认撤回");
   }
 
-  const autoCut = mountAutoCut(send, async (artifact, details, signal) => {
-    const file = await artifact.fileHandle.getFile();
+  const autoCut = mountAutoCut(send, async (artifact, details, signal, progress) => {
+    const handle = artifact.fileHandle;
+    const file = await (handle.__isLocalHelper ? handle.getFile(signal) : handle.getFile());
+    signal.throwIfAborted();
     if (file.size !== artifact.size || file.lastModified !== artifact.lastModified) {
       throw Object.assign(Error("成片已更改，请先检查文件。"), {code: "saved_clip_changed"});
     }
-    const {clip, warning} = await registerFile(file, {handle: artifact.fileHandle, signal, details});
+    progress?.(0);
+    const {clip, warning} = await registerFile(file, {handle, signal, details, progress});
     if (warning) showNotice(warning);
     return clip.id;
   }, {localHelper, session, shareWhole: addFiles, cancelShare});
