@@ -12,7 +12,8 @@ const address = new URL(process.argv[2]);
 assert(["localhost", "127.0.0.1", "[::1]"].includes(address.hostname));
 const fixture = fileURLToPath(new URL("../../tests/fixtures/recordings-v1/B.mp4", import.meta.url));
 const profile = await mkdtemp(join(tmpdir(), "presence-rejoin-"));
-const browser = await chromium.launch({channel:"chrome"});
+const channel = process.env.REVIEW_BROWSER_CHANNEL || "chrome";
+const peers = [];
 const options = {reducedMotion:"reduce", viewport:{width:1440, height:900}};
 const errors = [];
 let context;
@@ -31,8 +32,14 @@ function observe(page) {
 }
 
 async function openProfile() {
-  context = await chromium.launchPersistentContext(profile, {channel:"chrome", ...options});
+  context = await chromium.launchPersistentContext(profile, {channel, ...options});
   return observe(context.pages()[0]);
+}
+
+async function openPeer() {
+  const browser = await chromium.launch({channel});
+  peers.push(browser);
+  return observe(await browser.newPage(options));
 }
 
 async function enter({page}, name, url = address.origin, pass) {
@@ -68,8 +75,8 @@ try {
   await returning.page.reload();
   await roster(returning, 1);
   assert.equal(returning.state.host, host.member);
-  const first = observe(await browser.newPage(options));
-  const second = observe(await browser.newPage(options));
+  const first = await openPeer();
+  const second = await openPeer();
   await enter(first, "小北", invite, host.pass);
   await enter(second, "小陈", invite, host.pass);
   await roster(first, 3);
@@ -90,6 +97,20 @@ try {
   await first.page.keyboard.press("Escape");
   console.log("PASS lone host and trio reload preserve host identity; switching tabs keeps three seats");
 
+  const views = [first, second];
+  await returning.page.click("#playToggle");
+  const playing = await Promise.all(views.map(async ({page}) => {
+    await page.waitForFunction(() => {
+      const player = document.querySelector("#player");
+      return !player.paused && player.currentTime > 0.25;
+    });
+    return page.evaluateHandle(() => {
+      const player = document.querySelector("#player");
+      const state = {player, time: player.currentTime, row: document.querySelector(".clip-row"), reloads: []};
+      for (const type of ["loadstart", "emptied"]) player.addEventListener(type, () => state.reloads.push(type));
+      return state;
+    });
+  }));
   const downloads = [];
   for (let attempt = 1; attempt <= 5; attempt++) {
     if (attempt === 1) await context.close();
@@ -115,6 +136,18 @@ try {
       document.querySelector("#player").videoWidth > 0);
     context.off("request", watch);
     assert.deepEqual(downloads, [], "Closing Chrome must not force a second download");
+    if (attempt === 1) {
+      for (const state of playing) {
+        const result = await state.evaluate(({player, time, row, reloads}) => ({
+          sameRow: row === document.querySelector(".clip-row"),
+          advancing: player === document.querySelector("#player") && !player.paused && player.currentTime > time,
+          reloads,
+        }));
+        assert.deepEqual(result, {sameRow: true, advancing: true, reloads: []});
+      }
+      await first.page.click("#playToggle");
+      console.log("PASS", channel, "three browser processes, both teammates kept playing the same row without reloading");
+    }
     console.log("PASS same-profile close and rejoin", attempt, "occupied 2 then 3, cached video ready without download");
   }
 
@@ -256,6 +289,6 @@ try {
   console.log("PASS leave clears tab credentials and hands over immediately");
 } finally {
   await context?.close();
-  await browser.close();
-  await rm(profile, {recursive:true, force:true});
+  await Promise.all(peers.map(browser => browser.close()));
+  await rm(profile, {recursive:true, force:true, maxRetries:5});
 }

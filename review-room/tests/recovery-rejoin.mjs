@@ -9,7 +9,7 @@ const base = new URL(process.argv[2]);
 assert.equal(base.hostname, "127.0.0.1");
 const direct = process.argv.includes("--direct");
 const loseBoth = process.argv.includes("--lose-both");
-const browser = await chromium.launch({channel: "chrome"});
+const browsers = [];
 const errors = [], transfers = [], reloads = [];
 const online = state => state.members.filter(m => m.online);
 const ready = state => state.clips.filter(c => online(state).every(m => c.progress[m.id] === 1));
@@ -25,7 +25,11 @@ async function until(label, predicate) {
 }
 
 async function enter(name, invitation, context) {
-  context ??= await browser.newContext({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});
+  if (!context) {
+    const browser = await chromium.launch({channel: process.env.REVIEW_BROWSER_CHANNEL || "chrome"});
+    browsers.push(browser);
+    context = await browser.newContext({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});
+  }
   const page = await context.newPage();
   const client = {page, context};
   page.setDefaultTimeout(15000);
@@ -262,5 +266,5 @@ try {
   console.log("PASS", direct ? "direct" : "relay", "room, reselect one, cancel and confirm three, 12 originals ready, no peer reload",
     loseBoth ? "after a second sender took over" : lost ? "after one lost reply" : "");
 } finally {
-  await browser.close();
+  await Promise.all(browsers.map(browser => browser.close()));
 }
