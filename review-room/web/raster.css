@@ -222,6 +222,11 @@ html[data-ui="raster"].motion-on .reveal-text.is-shown {
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
   }
+
+  html[data-ui="raster"] .topbar,
+  html[data-ui="raster"] .topbar * {
+    transition-duration: 0s !important;
+  }
 }
 
 /* ==========================================================================
@@ -314,19 +319,6 @@ html[data-ui="raster"] .topbar {
   html[data-ui="raster"] .topbar {
     padding: 0 8px;
     gap: 4px;
-  }
-  html[data-ui="raster"] #roster,
-  html[data-ui="raster"] #inviteButton,
-  html[data-ui="raster"] #leave,
-  html[data-ui="raster"] body[data-surface="ink"] .room-actions button {
-    padding: 4px 6px;
-  }
-}
-
-@media (max-width: 360px) {
-  html[data-ui="raster"] #roster,
-  html[data-ui="raster"] #leave {
-    padding: 4px;
   }
 }
 
@@ -541,6 +533,26 @@ html[data-ui="raster"] #inviteButton {
 html[data-ui="raster"] #leave {
   min-height: 32px;
   padding: 4px 8px;
+}
+
+@media (max-width: 540px) {
+  html[data-ui="raster"] body[data-surface="ink"] .room-actions {
+    gap: 3px;
+  }
+
+  html[data-ui="raster"] #roster,
+  html[data-ui="raster"] #inviteButton,
+  html[data-ui="raster"] #leave,
+  html[data-ui="raster"] body[data-surface="ink"] .room-actions button {
+    padding: 4px 6px;
+  }
+}
+
+@media (max-width: 360px) {
+  html[data-ui="raster"] #roster,
+  html[data-ui="raster"] #leave {
+    padding: 4px;
+  }
 }
 
 html[data-ui="raster"] #routeAlert {

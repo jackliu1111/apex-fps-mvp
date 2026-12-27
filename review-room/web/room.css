@@ -252,6 +252,7 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 .helper-cache-result {font-size:13px;color:var(--green)}
 @media(max-width:720px) {
   .topbar:has(#crew:not([hidden])) #localHelperToggleText {display:none}
+  .topbar:has(#crew:not([hidden])) #localHelperToggle {min-width:32px;min-height:34px}
   .topbar:has(#crew:not([hidden])) #localHelperToggle .icon {width:18px;height:18px}
 }
 @media(max-width:580px) {
@@ -260,6 +261,7 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 }
 @media(max-width:460px) {
   .topbar:has(#crew:not([hidden])) .brand {display:none}
+  .topbar #crew {flex:1;margin:0;justify-content:space-between}
   #localHelperDialog {padding:16px}
   .helper-row,.helper-actions {column-gap:8px}
 }
