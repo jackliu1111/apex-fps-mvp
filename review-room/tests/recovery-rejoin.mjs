@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
+import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 import {chromium} from "playwright-core";
 import {observeMedia} from "./observe-media.mjs";
@@ -165,13 +166,24 @@ try {
   assert.deepEqual(ids(ready(returning.state)), others);
   assert.deepEqual(await readCache(returning, others), cached, "A cached file was lost or rewritten");
   assert.deepEqual(transfers, [], "Rejoin issued a transfer before consent");
+  await returning.page.locator("#recoverCurrent").waitFor();
+  assert.equal(await returning.page.textContent("#pendingLabel"), "待找回");
+  assert.equal(await returning.page.textContent("#pendingCount"), "4");
+  assert.match(await returning.page.textContent("#recoverHelp"), /Bravo.*Charlie|Charlie.*Bravo/);
+  assert(!await returning.page.isVisible("#receiveETA"), "Missing file is not an active transfer");
+  if (process.env.REVIEW_SMOKE_SCREENSHOTS) {
+    await returning.page.screenshot({path: join(process.env.REVIEW_SMOKE_SCREENSHOTS, "missing.jpg")});
+    await b.page.screenshot({path: join(process.env.REVIEW_SMOKE_SCREENSHOTS, "holder.jpg")});
+  }
   for (const {page, position: prior} of peers) {
     assert.deepEqual(await position(page, anchor), prior, "Rejoin moved the queue");
     assert(await page.isEnabled("#playToggle"), "Missing source blocked a ready member");
+    assert.equal(await page.getAttribute("#playToggle", "aria-label"), "已就绪的成员先播");
   }
   console.log("PASS 8 cached clips reused, no transfers, queue anchor", b.position, "retained");
   await b.page.check("#waitForAll input");
   assert(await b.page.isDisabled("#playToggle"));
+  assert.equal(await b.page.getAttribute("#playToggle", "aria-label"), "播放");
   await b.page.uncheck("#waitForAll input");
   await b.page.click("#playToggle");
   await Promise.all(peers.map(({page}) => page.waitForFunction(() => {
@@ -179,6 +191,9 @@ try {
     return !video.paused && video.currentTime > 0.25;
   })));
   const {page} = returning;
+  const [chooser] = await Promise.all([page.waitForEvent("filechooser"), page.click("#recoverCurrent")]);
+  assert.equal(await chooser.element().evaluate(el => el.closest(".clip-row").dataset.clipId), own[0]);
+  await chooser.setFiles([]);
   await page.setInputFiles("#clipPicker", original);
   await page.click("#recoverDialog #recoverConfirm");
   await until("local original restored without a new row", () => group.every(({state}) =>
@@ -207,6 +222,7 @@ try {
     return !video.hidden && !video.paused && video.currentTime > 0.25;
   });
   assert.deepEqual(reloads, []);
+  for (const client of group) assert.equal(await client.page.textContent("#pendingCount"), "0");
   assert.deepEqual(errors, []);
   console.log("PASS", direct ? "direct" : "relay", "room, reselect one, cancel and confirm three, 12 originals ready, no peer reload");
 } finally {

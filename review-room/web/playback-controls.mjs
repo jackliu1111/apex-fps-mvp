@@ -111,7 +111,10 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     const ready = byId("readyButton");
     ready.textContent = connected ? (onlineMembers.length - pending.length) + "/" + onlineMembers.length + " 媒体就绪" : "正在重连";
     ready.classList.toggle("pending", !!pending.length || !connected);
-    const label = playing ? "暂停" : "播放";
+    const playable = localClip() === clip.id;
+    const missing = waiting && playable && (clip.interrupted || clip.cloudPurged);
+    playReady = missing && !requireAll.checked;
+    const label = playing ? "暂停" : playReady ? "已就绪的成员先播" : "播放";
     if (playToggle.getAttribute("aria-label") !== label) {
       playToggle.setAttribute("aria-label", label);
       icon(playToggle, playing ? "pause" : "play");
@@ -119,9 +122,6 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     byId("previousClip").disabled = !previousClip || !connected;
     byId("nextClip").disabled = !nextClip || !connected;
     byId("stepBack").disabled = byId("stepForward").disabled = playing || !connected;
-    const playable = localClip() === clip.id;
-    const missing = waiting && playable && (clip.interrupted || clip.cloudPurged);
-    playReady = missing && !requireAll.checked;
     playToggle.disabled = !connected || (waiting && !playReady);
     playToggle.title = playReady ? "已就绪的队友先播，其他人就绪后跟进" : label;
     waitForAll.hidden = !missing;

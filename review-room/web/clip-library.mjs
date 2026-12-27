@@ -21,7 +21,7 @@ function attribute(el, name, value) {
   if (el.getAttribute(name) !== value) el.setAttribute(name, value);
 }
 
-function createRow(clip, send, resumeUpload, restoreCloud) {
+function createRow(clip, send, resumeUpload, restoreCloud, needsPermission, refresh) {
   const {id} = clip;
   const row = node("li", "clip-row");
   row.dataset.clipId = id;
@@ -61,11 +61,22 @@ function createRow(clip, send, resumeUpload, restoreCloud) {
   picker.type = "file";
   picker.accept = ".mp4,.webm,.mkv";
   picker.hidden = true;
-  resume.onclick = () => picker.click();
   const rate = node("span", "clip-rate");
   const bar = node("span", "transfer-bar");
   const parts = {row, name, select, details, canvas, owner, info, resume, restore, bar, rate,
     check, badge, more, next, remove, up, down, checking: false, restoring: false};
+  resume.onclick = async () => {
+    if (needsPermission.has(id)) {
+      parts.checking = resume.disabled = true;
+      const found = await resumeUpload(id);
+      parts.checking = false;
+      if (!row.isConnected) return;
+      refresh();
+      if (found || resume.disabled || resume.hidden) return;
+      if (!navigator.userActivation?.isActive) return;
+    }
+    picker.click();
+  };
   restore.onclick = async () => {
     if (restore.disabled || parts.restoring || !row.isConnected) return;
     parts.restoring = restore.disabled = true;
@@ -123,7 +134,7 @@ function meter(parts, bytes, size, label) {
   text(parts.rate, label);
 }
 
-export function createClipLibrary({session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, showNotice, resumeUpload, restoreCloud, removeClip}) {
+export function createClipLibrary({session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, showNotice, resumeUpload, restoreCloud, removeClip, needsPermission}) {
   const list = byId("clipList");
   const body = byId("queueBody");
   const members = byId("readinessMembers");
@@ -134,6 +145,8 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
   const thumbnails = createThumbnails();
   const filters = byId("clipFilters");
   const recover = byId("recoverCopies");
+  const recoverCurrent = byId("recoverCurrent");
+  recoverCurrent.onclick = () => rows.get(snapshot?.activeClip)?.resume.click();
   const hasCopy = id => localFiles.has(id) || cachedFiles.has(id);
   let recovering = false;
   let copies = [];
@@ -218,6 +231,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
     text(recover, recovering ? "校验中" : "补传 " + copies.length);
     recover.title = "用本机副本帮队友补齐 " + copies.length + " 段";
     const pendingTab = byId("pendingCount").parentElement;
+    text(byId("pendingLabel"), missing && missing === pending ? "待找回" : "待就绪");
     pendingTab.title = missing ? `本机缺少 ${missing} 段，可重选原文件，或请有副本的队友补传` : "查看还未全员就绪的片段";
     const now = performance.now();
     const nextRates = new Map();
@@ -246,7 +260,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       const owner = clip.uploader === session.member;
       let parts = rows.get(id);
       if (!parts) {
-        parts = createRow(clip, send, resumeUpload, restoreCloud);
+        parts = createRow(clip, send, resumeUpload, restoreCloud, needsPermission, () => render(snapshot, available));
         rows.set(id, parts);
       }
       const {row, select, info, remove, resume, restore, canvas} = parts;
@@ -294,10 +308,16 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       if (select.getAttribute("aria-pressed") !== String(active)) select.setAttribute("aria-pressed", String(active));
       const canResume = missingCopy && !hasCopy(id);
       const canRestore = hasCopy(id) && needsCopy(clip, others);
-      attribute(resume, "aria-label", "重选原文件「" + title + "」");
+      if (!parts.checking) text(resume, needsPermission.has(id) ? "授权" : "重选");
+      attribute(resume, "title", needsPermission.has(id) ? "重新授权读取已选文件" : "重选原文件，找回此片段");
+      attribute(resume, "aria-label", (needsPermission.has(id) ? "授权读取" : "重选原文件") + "「" + title + "」");
       attribute(restore, "aria-label", "通过服务器补传「" + title + "」");
       if (resume.hidden !== !canResume) resume.hidden = !canResume;
       if (resume.disabled !== (!connected || parts.checking)) resume.disabled = !connected || parts.checking;
+      if (active) {
+        text(recoverCurrent, needsPermission.has(id) ? "授权读取原文件" : "重选原文件");
+        recoverCurrent.disabled = !canResume || resume.disabled;
+      }
       if (restore.hidden !== !canRestore) restore.hidden = !canRestore;
       if (restore.disabled !== (!connected || parts.restoring || recovering)) restore.disabled = !connected || parts.restoring || recovering;
       if (select.disabled !== !connected) select.disabled = !connected;
@@ -384,6 +404,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
     close() {
       clearTimeout(expiry);
       available = false;
+      recoverCurrent.onclick = null;
       recover.onclick = null;
       recover.hidden = true;
       filters.onclick = null;

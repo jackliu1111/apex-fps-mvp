@@ -134,6 +134,10 @@
         <div id="mediaStatus" hidden>
           <div class="receive-heading"><strong id="receiveStage"></strong><b id="receivePercent"></b></div>
           <p id="receiveSource"></p>
+          <div id="recoverPrompt" hidden>
+            <p id="recoverHelp"></p>
+            <button type="button" id="recoverCurrent" class="primary">重选原文件</button>
+          </div>
           <div class="receive-track">
             <progress id="receiveMeter" aria-label="已接收" max="1" value="0"></progress>
             <canvas id="flow" aria-hidden="true" hidden></canvas>
@@ -219,7 +223,7 @@
         <div id="clipFilters" role="group" aria-label="筛选复盘清单" hidden>
           <button data-filter="all" aria-pressed="true">全部</button>
           <button data-filter="mine" aria-pressed="false">我分享的 <span id="mineCount"></span></button>
-          <button data-filter="pending" aria-pressed="false">待就绪 <span id="pendingCount"></span></button>
+          <button data-filter="pending" aria-pressed="false"><span id="pendingLabel">待就绪</span> <span id="pendingCount"></span></button>
           <button id="recoverCopies" aria-haspopup="dialog" hidden></button>
         </div>
         <form id="arrangeEdit" aria-labelledby="arrangeEditTitle" hidden>
@@ -293,7 +297,7 @@
     <dt>新房服务</dt><dd id="latestServiceVersion"></dd>
     <dt>本地助手</dt><dd id="helperVersion"></dd>
   </dl>
-  <p class="hint">原标签页直接刷新即可接回仍在线的房间。关闭页面会释放席位。助手需要单独更新。</p>
+  <p class="hint">更新网页不用先退房。先完成剪辑和传片，再在原标签页刷新。关闭页面会释放席位。助手需单独更新。</p>
   <p id="updateWatch" hidden>更新会暂停目录监听。回房后请点「恢复监听」。</p>
   <p id="updateOutcome" role="status"></p>
   <div class="version-actions">

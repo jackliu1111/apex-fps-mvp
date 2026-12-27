@@ -143,6 +143,7 @@ try {
   await showVersions(first.page, "web-B");
   await first.page.click("#applyUpdate");
   await first.page.locator("#updateOutcome").filter({hasText: "重新选择原文件"}).waitFor();
+  assert(await first.page.isDisabled("#applyUpdate"));
   assert.equal(await first.page.innerText("#loadedVersion"), "web-A");
   await first.page.click("#versionDialog [data-close]");
   await page.locator("#playbackSeek").click();
@@ -193,11 +194,28 @@ try {
   const newer = await open("新房主");
   await showVersions(newer.page, "web-B");
   assert.equal(await newer.page.innerText("#roomServiceVersion"), "srv-B");
+  await until("relay cache purged", () => host.state.clips.every(c => c.cloudPurged));
   const late = await open("后来加入", invite, pass);
   await showVersions(late.page, "web-B");
   assert.equal(await late.page.innerText("#roomServiceVersion"), "srv-A");
   await until("four on A", () => host.state.members.length === 4);
   await late.page.click("#versionDialog [data-close]");
+  await late.page.locator(`.clip-row[data-clip-id="${order[0]}"] .resume-picker`).setInputFiles(recording("B"));
+  await late.page.waitForFunction(() => {
+    const video = document.getElementById("player");
+    return !video.hidden && video.readyState >= 2;
+  });
+  control("activate", "a");
+  await showVersions(late.page, "web-A");
+  await late.page.click("#applyUpdate");
+  await late.page.waitForFunction(() => !document.querySelector("#applyUpdate").disabled ||
+    document.querySelector("#updateOutcome").textContent.includes("重新选择原文件"));
+  assert.match(await late.page.textContent("#updateOutcome"), /重新选择原文件/);
+  assert(await late.page.isDisabled("#applyUpdate"));
+  assert.equal(await late.page.getAttribute('meta[name="review-web"]', "content"), "web-B");
+  await late.page.click("#versionDialog [data-close]");
+  console.log("PASS rollback did not discard a reselected original available only to the current page");
+  control("activate", "b");
   for (const person of [late, second, first, host]) {
     await person.page.click("#leave");
     await person.page.waitForSelector("#name");

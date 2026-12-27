@@ -1,6 +1,11 @@
 const byId = id => document.getElementById(id);
 const viewKey = room => "review-room.view." + room;
 
+function label(id, value) {
+  const node = byId(id);
+  if (node.textContent !== value) node.textContent = value;
+}
+
 export function updatePlan(page, latest, current, blocked = "") {
   if (!page || !latest?.web || !current?.service || !current.protocol || !latest.protocol) {
     return {kind: "unknown", message: "暂时无法确认版本。可以继续复盘，稍后再检查。"};
@@ -38,7 +43,8 @@ export function mountRoomUpdates({getSession, loadSession, getClips, playback, h
   const check = byId("checkVersion");
   const apply = byId("applyUpdate");
   let latest, current, checking, refreshing = false, reloading = false, monitor;
-  let lastRoom = "", outcome = "";
+  let lastMember, outcome = "", unsafe = false;
+  let pendingView;
   byId("loadedVersion").textContent = page || "未知";
 
   function blocker() {
@@ -51,22 +57,21 @@ export function mountRoomUpdates({getSession, loadSession, getClips, playback, h
   function render() {
     const plan = updatePlan(page, latest, current, blocker());
     const pending = plan.kind === "available" || plan.kind === "busy";
-    const label = pending ? "有更新" : plan.kind === "pinned" ? "服务已更新" : "版本";
-    if (button.textContent !== label) button.textContent = label;
+    label("roomVersion", pending ? "有更新" : "版本");
     button.classList.toggle("has-update", pending);
-    button.title = plan.message;
+    if (button.title !== plan.message) button.title = plan.message;
     if (!dialog.open) return;
     const helperState = helper.getState();
-    byId("roomServiceVersion").textContent = current?.service || "未知";
-    byId("latestWebVersion").textContent = latest?.web || "未知";
-    byId("latestServiceVersion").textContent = latest?.service || "未知";
-    byId("helperVersion").textContent = helperState.status === "connected" ? helperState.version || "已连接，版本未知" : "未连接";
-    byId("updateStatus").textContent = checking ? "正在检查版本…" : plan.message;
-    byId("updateOutcome").textContent = outcome;
+    label("roomServiceVersion", current?.service || "未知");
+    label("latestWebVersion", latest?.web || "未知");
+    label("latestServiceVersion", latest?.service || "未知");
+    label("helperVersion", helperState.status === "connected" ? helperState.version || "已连接，版本未知" : "未连接");
+    label("updateStatus", checking ? "正在检查版本…" : unsafe && pending ? "有新版网页，暂时无法安全更新。" : plan.message);
+    label("updateOutcome", outcome);
     byId("updateWatch").hidden = !pending || !getClips()?.autoCut.active;
     check.disabled = !!checking || refreshing;
     apply.hidden = !pending;
-    apply.disabled = plan.kind !== "available" || check.disabled;
+    apply.disabled = plan.kind !== "available" || check.disabled || unsafe;
   }
 
   async function refresh() {
@@ -108,12 +113,34 @@ export function mountRoomUpdates({getSession, loadSession, getClips, playback, h
     }
   }
 
+  const player = byId("player");
+  function finishResume() {
+    const session = getSession();
+    if (!pendingView || pendingView.member !== session?.member || pendingView.room !== session?.room) return;
+    const state = playback.current;
+    if (!state) return;
+    if (page === pendingView.target && state.clipId) {
+      if (getClips()?.readyClip !== state.clipId || player.readyState < 2 || player.seeking) return;
+      if (state.state === "paused" && (Math.abs(player.currentTime - state.mediaTime) > 0.05 ||
+          player.playbackRate !== state.playbackRate)) return;
+    }
+    outcome = resumeMessage(pendingView, page, state);
+    pendingView = null;
+    render();
+    showNotice(outcome);
+  }
+  for (const event of ["loadeddata", "seeked", "playing", "ratechange", "canplay"]) {
+    player.addEventListener(event, finishResume);
+  }
+
   function connected() {
     const session = getSession();
     const clips = getClips();
-    if (lastRoom !== session.room) {
+    if (lastMember !== session.member) {
       latest = current = undefined;
-      lastRoom = session.room;
+      lastMember = session.member;
+      pendingView = null;
+      unsafe = false;
       outcome = "";
     }
     void refresh();
@@ -127,8 +154,9 @@ export function mountRoomUpdates({getSession, loadSession, getClips, playback, h
     setQueue(view.queueOpen);
     clips.restoreQueueView(view.queue);
     if (view.target) {
-      outcome = resumeMessage(view, page, playback.current);
-      showNotice(outcome);
+      pendingView = view;
+      outcome = "已返回原房，等待本机片段就绪。";
+      finishResume();
     }
   }
 
@@ -142,12 +170,15 @@ export function mountRoomUpdates({getSession, loadSession, getClips, playback, h
       await refresh();
       if (clips !== getClips() || !dialog.open || target !== latest?.web ||
           updatePlan(page, latest, current, blocker()).kind !== "available") return;
-      if (!await clips.canRecoverSources()) {
+      const recoverable = await clips.canRecoverSources().catch(() => false);
+      if (clips !== getClips() || !dialog.open || blocker() || target !== latest?.web) return;
+      if (!recoverable) {
+        unsafe = true;
         outcome = "本机有片段需要重新选择原文件。请在本房结束后更新。";
         return;
       }
-      if (clips !== getClips() || !dialog.open || blocker()) return;
       if (!saveView(target)) {
+        unsafe = true;
         outcome = "无法保留当前席位或勾选，请在本房结束后更新。";
         return;
       }
@@ -164,8 +195,18 @@ export function mountRoomUpdates({getSession, loadSession, getClips, playback, h
     void refresh();
     monitor = setInterval(render, 500);
   };
-  dialog.addEventListener("close", () => clearInterval(monitor));
-  check.onclick = refresh;
+  function resetSafetyCheck() {
+    if (unsafe) outcome = "";
+    unsafe = false;
+  }
+  dialog.addEventListener("close", () => {
+    clearInterval(monitor);
+    resetSafetyCheck();
+  });
+  check.onclick = () => {
+    resetSafetyCheck();
+    void refresh();
+  };
   apply.onclick = applyUpdate;
   const checkVisible = () => {
     if (!document.hidden && getSession() && getClips()) void refresh();

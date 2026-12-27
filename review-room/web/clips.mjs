@@ -26,7 +26,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   const validating = new Map();
   const checkLocal = localChecks(() => state?.activeClip);
   const checkingHandles = new Set();
-  const verifiedHandles = new Set();
+  const restoredOriginals = new Set();
+  const needsPermission = new Map();
   const discarded = new Set();
   let handlesLoaded = false;
   const mediaProgress = new Map();
@@ -153,11 +154,20 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   const library = createClipLibrary({
     session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, showNotice,
+    needsPermission,
     async resumeUpload(id, file) {
       try {
+        if (!file) {
+          const handle = needsPermission.get(id);
+          needsPermission.delete(id);
+          file = await readHandle(handle, true);
+          if (!file) return false;
+        }
         await restoreSource(id, file);
+        return true;
       } catch (error) {
         if (!disposed) showNotice(error.message);
+        return false;
       }
     },
     async restoreCloud(id, fallbackFile) {
@@ -173,7 +183,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       cachedFiles.delete(id);
       arrivals.delete(id);
       validating.delete(id);
-      verifiedHandles.delete(id);
+      restoredOriginals.delete(id);
+      needsPermission.delete(id);
       checkingHandles.delete(id);
       discarded.delete(id);
       mediaProgress.delete(id);
@@ -278,19 +289,34 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     const peer = state.members.find(m => m.id === (clip.sender || clip.uploader));
     const recent = sample && performance.now() - sample.at < 3000;
     const pausedAuto = rateControl.state.pauseAutoDownload && !manualPullIds.has(id);
+    const missing = connected && !check && !checkingHandles.has(id) && !loadingExample &&
+      (clip.cloudPurged || (clip.interrupted && !recent && !complete));
     const stage = !connected ? "等待重连" : loadingExample && id === session.exampleClip ? "正在载入示例片段" :
       check?.failed ? "本机副本校验或解码失败，请重试" :
       checkingHandles.has(id) || check?.reused ? "正在校验本机副本" :
-      clip.cloudPurged ? "中转缓存已清理，等待持有副本的队友补传" :
+      missing ? (clip.cloudPurged ? "中转缓存已清理，请找回这段录像" : "传输中断，请找回这段录像") :
       pausedAuto ? "已暂停自动下载（游戏中免打扰）" :
       blocked ? "本地空间不足，请清理后重试" : complete ? "正在完成缓存" :
-      clip.interrupted && !recent ? "分享者已断开，可重选原文件或请有副本的队友补传" :
       route === "connecting" ? "正在尝试 P2P 直连" :
       route === "direct" ? "正在通过 P2P 直连接收" :
       (id === state.downloadFocus || state.parallelDownloads?.includes(id)) ? "正在通过服务器中转接收" : "等待传输";
     status.dataset.received = received;
     if (byId("receiveStage").textContent !== stage) byId("receiveStage").textContent = stage;
-    byId("receiveSource").textContent = (peer?.name || clip.uploaderName || "已离房") + " · " + (clip.displayName || clip.name);
+    const who = missing ? "原分享者 " + (clip.uploaderName || "已离房") : peer?.name || clip.uploaderName || "已离房";
+    const detail = who + " · " + (clip.displayName || clip.name);
+    if (byId("receiveSource").textContent !== detail) byId("receiveSource").textContent = detail;
+    status.classList.toggle("is-missing", !!missing);
+    byId("recoverPrompt").hidden = !missing;
+    if (missing) {
+      const holders = state.members.filter(m => m.online && m.id !== session.member && clip.progress[m.id] === 1);
+      const help = holders.length ? "可以请 " + holders.map(m => m.name).join("、") +
+        " 在清单里点「补传」，也可以从这台电脑找回。" : "目前没有在线队友持有完整副本。请从这台电脑找回。";
+      if (byId("recoverHelp").textContent !== help) byId("recoverHelp").textContent = help;
+      byId("retryCache").hidden = true;
+      clearTimeout(etaTimer);
+      updateFlow("");
+      return;
+    }
     byId("receiveMeter").value = received / size;
     updateFlow(connected && !blocked && !pausedAuto && !check?.failed ? id : "", received, cached, size);
     byId("receivePercent").textContent = percent(received, size);
@@ -545,7 +571,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     });
     // A completed clip stays playable through OPFS if its uploader reloads.
     const localIds = state.clips.filter(clip =>
-      localFiles.has(clip.id) || checkingHandles.has(clip.id) || verifiedHandles.has(clip.id) ||
+      localFiles.has(clip.id) || checkingHandles.has(clip.id) || restoredOriginals.has(clip.id) ||
       (clip.sender === session.member && !clip.recoverable && !clip.cloudPurged && !clip.ready.every(Boolean))
     ).map(clip => clip.id);
     receiving = downloadFocus(state, clips, mediaProgress, receiving);
@@ -608,13 +634,18 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       if (!checkingHandles.has(id)) continue;
       void checkLocal(id, async () => {
         if (disposed || !checkingHandles.has(id) || localFiles.has(id)) return;
-        const file = await readHandle(handles.get(id));
+        const handle = handles.get(id);
+        if (handle?.kind === "file" && await handle.queryPermission?.({mode: "read"}) === "prompt") {
+          needsPermission.set(id, handle);
+          return;
+        }
+        const file = await readHandle(handle);
         if (!file || file.size !== size) return;
         await verifyCopy(id, await fingerprintVideo(file));
         await inspectVideo(file);
         const clip = state?.clips.find(item => item.id === id);
         if (!clip || disposed || localFiles.has(id)) return;
-        verifiedHandles.add(id);
+        restoredOriginals.add(id);
         if (clip.sender === session.member && !clip.recoverable && !clip.cloudPurged && !clip.ready.every(Boolean)) {
           attachSource(id, file);
         } else {
@@ -665,10 +696,12 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     } else {
       await inspectVideo(file);
       if (disposed || !state.clips.some(item => item.id === id)) return;
+      restoredOriginals.add(id);
       cachedFiles.set(id, file);
       validating.delete(id);
       postProgress(id, 1);
       setPlayer();
+      planDownloads();
       library.render(state, connected);
     }
     return "recover";
@@ -753,7 +786,6 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         if (action === "add") break;
         if (action === "recover" && handle) {
           await saveFileHandle(session.room, existing.id, handle);
-          verifiedHandles.add(existing.id);
         }
         return {clip: existing};
       }
@@ -971,6 +1003,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
           }
         }
         if (selfCompleted) planUploads();
+        if (message.progress[state.activeClip] && !readyClip) setPlayer();
       } else if (message.type === "chunk_ready") {
         const clip = state.clips.find(c => c.id === message.clipId);
         if (clip?.ready[message.index] !== false) return;
@@ -1004,10 +1037,11 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     },
     async canRecoverSources() {
       const handles = await loadRoomHandles(session.room);
-      for (const [id, file] of localFiles) {
-        if (cachedFiles.has(id) || id === session.exampleClip) continue;
+      for (const id of new Set([...localFiles.keys(), ...restoredOriginals])) {
+        if (id === session.exampleClip || (cachedFiles.has(id) && !restoredOriginals.has(id))) continue;
+        const file = localFiles.get(id) || cachedFiles.get(id);
         const saved = await readHandle(handles.get(id));
-        if (!saved || saved.size !== file.size || saved.lastModified !== file.lastModified) return false;
+        if (!file || !saved || saved.size !== file.size || saved.lastModified !== file.lastModified) return false;
       }
       return true;
     },
