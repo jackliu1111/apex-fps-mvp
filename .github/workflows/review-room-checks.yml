@@ -97,7 +97,7 @@ jobs:
             $url = "http://$env:REVIEW_ROOM_ADDR"
             curl.exe --retry 10 --retry-connrefused --retry-delay 1 -fsS "$url/api/config"
             if ($LASTEXITCODE -ne 0 -or $server.HasExited) { throw "Review room failed to start" }
-            foreach ($scenario in 'presence-rejoin', 'recovery-rejoin', 'cache-smoke') {
+            foreach ($scenario in 'presence-rejoin', 'recovery-rejoin', 'cache-smoke', 'auto-cut-smoke') {
               Write-Host "Testing $scenario"
               node "tests/$scenario.mjs" "$url"
               if ($LASTEXITCODE -ne 0) { throw "$scenario failed with exit code $LASTEXITCODE" }

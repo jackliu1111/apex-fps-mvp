@@ -8,7 +8,7 @@ import {observeMedia} from "./observe-media.mjs";
 const url = new URL(process.argv[2]);
 assert.equal(url.hostname, "127.0.0.1");
 const source = await readFile(new URL("../../tests/fixtures/recordings-v1/B.mp4", import.meta.url));
-const browser = await chromium.launch({channel:"chrome"});
+const browser = await chromium.launch({channel: process.env.REVIEW_BROWSER_CHANNEL || "chrome"});
 const clients = [];
 async function join(name, address, pass) {
   const page = await browser.newPage();
@@ -69,8 +69,29 @@ async function run(page, name) {
   console.log(clip);
 
 }
+async function checkWatchEntry(page) {
+  await page.click("#autoCut");
+  const dialog = page.locator("#cutDialog");
+  assert(await page.locator("#cutPick").isVisible(), "the folder picker should be available without choosing a tool");
+  assert(await page.locator("#cutDrop").isVisible());
+  assert.match(await dialog.innerText(), /自动剪辑并分享给本房间/);
+  assert.match(await dialog.innerText(), /选片前的画面/);
+  if (process.platform === "win32") {
+    await page.click("#cutOpenHelper");
+    await page.locator("#localHelperDialog[open]").waitFor();
+    assert(await page.locator("#localHelperConnect").isVisible());
+    assert(await page.locator("#localHelperDownload").isVisible());
+    await page.keyboard.press("Escape");
+    await page.locator("#localHelperDialog").waitFor({state: "hidden"});
+    assert(await dialog.isVisible());
+    assert(await page.locator("#cutOpenHelper:focus").count());
+    console.log("PASS Windows opens the assistant optionally and returns to the directory picker");
+  }
+  await page.click("#cutDialog [data-close]");
+}
 try {
   const a = await join("Jack",url.href);
+  await checkWatchEntry(a);
   await a.click("#inviteButton");
   const b = await join("队友",await a.inputValue("#invite"),await a.inputValue("#sharePass"));
   await a.click("#inviteDialog [data-close]");
