@@ -1,4 +1,4 @@
-import {createCutStaging} from "./manual-cut-staging.mjs";
+import {createCutStaging, stageSelection} from "./manual-cut-staging.mjs";
 import {formatBytes} from "./clip-status.mjs";
 
 const byId = id => document.getElementById(id);
@@ -229,7 +229,7 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
           const {trimSelection} = await import("./manual-cut-engine.mjs");
           const directory = await stage.directory();
           const artifact = await trimSelection(record, batch[i], directory, signal, progress);
-          pending = {directory, artifact, operationId: crypto.randomUUID()};
+          pending = await stageSelection(directory, artifact);
         }
         try {
           signal.throwIfAborted();
@@ -253,6 +253,11 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
     } catch (error) {
       if (signal.aborted) return;
       const added = job.added ? job.added + " 段已加入复盘清单。" : "";
+      if (job.phase === "cutting" && error.code === "clip_too_large") {
+        const number = batch[job.added].index + 1;
+        resumeSelection(batch.slice(0, job.added));
+        return message(added + "第 " + number + " 段超过 2 GB。请恢复原范围或取消勾选后再分享。", "error");
+      }
       if (job.phase === "cutting" && error.name === "QuotaExceededError") {
         resumeSelection(batch.slice(0, job.added));
         return message(added + "浏览器暂存空间不足。已保留勾选，腾出空间后再点「确认分享」。", "error");

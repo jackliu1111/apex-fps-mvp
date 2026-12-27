@@ -148,11 +148,17 @@ export async function videoTrackInfo(file, type) {
   }
 }
 
+export function checkClipSize(file) {
+  if (file.size > 2_000_000_000) {
+    throw Object.assign(new Error("单个复盘片段不能超过 2 GB"), {code: "clip_too_large"});
+  }
+}
+
 export async function inspectVideo(file) {
   const type = mediaType(file.name);
   if (!type) throw new Error("支持 .mp4、.webm 和 .mkv 原画文件");
   if (!file.size) throw new Error("视频文件为空");
-  if (file.size > 2_000_000_000) throw new Error("单个复盘片段不能超过 2 GB");
+  checkClipSize(file);
 
   const player = document.createElement("video");
   player.preload = "auto";

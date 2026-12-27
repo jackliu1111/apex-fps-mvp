@@ -1,4 +1,15 @@
 import {loadFileHandle} from "./handle-store.mjs";
+import {checkClipSize} from "./media-preflight.mjs";
+
+export async function stageSelection(directory, artifact) {
+  try {
+    checkClipSize(artifact);
+    return {directory, artifact, operationId: crypto.randomUUID()};
+  } catch (error) {
+    await directory.removeEntry(artifact.fileHandle.name).catch(() => {});
+    throw error;
+  }
+}
 
 const namespace = "apex-review-manual-cuts";
 const retention = 10 * 60 * 1000;

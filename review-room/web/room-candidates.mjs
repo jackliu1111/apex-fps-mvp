@@ -4,11 +4,14 @@ const searchSeconds = 10;
 const extraSeconds = 15;
 const minExplosionScore = 0.05;
 const minSignalSeconds = 0.2;
+// A frame index converted to seconds and back can land just above an integer.
+const roundingTolerance = 1e-9;
 
 function hasExplosionSignal({grenadeScores, frameSeconds, scoreFrames, audioOffset = 0}, start, end) {
   if (!grenadeScores) return false;
-  const first = Math.max(0, Math.ceil((start - audioOffset) / frameSeconds));
-  const limit = Math.min(scoreFrames, Math.ceil((end - audioOffset) / frameSeconds));
+  const frameAt = time => Math.ceil((time - audioOffset) / frameSeconds - roundingTolerance);
+  const first = Math.max(0, frameAt(start));
+  const limit = Math.min(scoreFrames, frameAt(end));
   let consecutive = 0;
   for (let i = first; i < limit; i++) {
     consecutive = grenadeScores[i] > minExplosionScore ? consecutive + 1 : 0;
@@ -21,7 +24,8 @@ export function roomCandidates(record) {
   const clips = [];
   for (const {start, end} of record.candidates) {
     const last = clips.at(-1);
-    if (last && start - last.end <= mergeGapSeconds && end - last.start <= maxExtendedSeconds) {
+    if (last && start - last.end <= mergeGapSeconds + roundingTolerance &&
+        end - last.start <= maxExtendedSeconds + roundingTolerance) {
       last.end = end;
     } else clips.push({start, end});
   }

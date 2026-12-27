@@ -18,6 +18,17 @@ test("nearby exchanges stay together without joining distant fights or recording
   assert.deepEqual(first.candidates, [range(5, 20), range(45, 56), range(81.04, 98)]);
 });
 
+test("frame conversion keeps the inclusive gap, duration and five-frame blast boundaries", () => {
+  const frame = i => i * 0.04;
+  const gap = [range(1, frame(254) + 5), range(frame(1129) - 5, 68)];
+  assert.deepEqual(roomCandidates(recording(gap)), [range(1, 68)]);
+  const span = [range(frame(265) - 5, frame(1015) + 5), range(frame(1715) - 5, frame(2265) + 5)];
+  assert.deepEqual(roomCandidates(recording(span)), [range(span[0].start, span[1].end)]);
+  const record = recording([range(frame(230) - 5, frame(280) + 5)]);
+  record.grenadeScores.fill(0.1, 405, 410);
+  assert.deepEqual(roomCandidates(record), [range(record.candidates[0].start, record.candidates[0].end + 15)]);
+});
+
 test("a chain stops at 90 seconds and a longer original candidate stays whole", () => {
   const record = recording([range(2, 30), range(45, 70), range(80, 92), range(105, 120), range(140, 247)], 250);
   record.grenadeScores.fill(0.25);
