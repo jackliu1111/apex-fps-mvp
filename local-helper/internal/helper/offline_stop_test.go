@@ -165,3 +165,116 @@ func TestOfflineStopReadOnlyConfigDirectory(t *testing.T) {
 		t.Fatal("stale record resumed after directory became writable", s)
 	}
 }
+
+func TestOfflineStopPreservesEditedOrReplacedFiles(t *testing.T) {
+	for _, mode := range []string{"edit-queue", "replace-queue", "edit-grant", "replace-grant"} {
+		t.Run(mode, func(t *testing.T) {
+			h := newOfflineTest(t)
+			h.launch(offlineNeverRun(t))
+			h.start()
+			grant := strings.HasSuffix(mode, "grant")
+			replace := strings.HasPrefix(mode, "replace")
+			path := h.config + ".offline.json"
+			if grant {
+				files, err := filepath.Glob(filepath.Join(filepath.Dir(h.config), ".offline-grant-*"))
+				if err != nil || len(files) != 1 {
+					t.Fatalf("expected one consent file, got %v, %v", files, err)
+				}
+				path = files[0]
+			}
+			before, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			changed := append([]byte(nil), before...)
+			if replace {
+				if grant {
+					// Windows does not permit moving a held consent file.
+					h.close()
+				}
+				if err := os.Rename(path, path+".original"); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				changed[len(changed)-1] = 'x'
+			}
+			if err := os.WriteFile(path, changed, 0600); err != nil {
+				t.Fatal(err)
+			}
+			current, err := os.Stat(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if grant && replace {
+				h.launch(offlineNeverRun(t))
+				if h.queue.TrayStatus().Enabled {
+					t.Fatal("a replacement carrying the same marker bytes restored consent")
+				}
+			} else {
+				err := h.queue.TrayStop()
+				if grant && err != nil {
+					t.Fatal(err)
+				}
+				if !grant && (err == nil || !offlineStopPending(t, h.queue.TrayStatus())) {
+					t.Fatal("unexpected checkpoint was silently replaced")
+				}
+			}
+			after, err := os.Stat(path)
+			if err != nil || !os.SameFile(current, after) {
+				t.Fatal("user file was removed or replaced", err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil || string(data) != string(changed) {
+				t.Fatal("user file contents changed", err)
+			}
+			if !grant {
+				if replace {
+					if err := os.Remove(path); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Rename(path+".original", path); err != nil {
+						t.Fatal(err)
+					}
+				} else if err := os.WriteFile(path, before, 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := h.queue.TrayStop(); err != nil {
+					t.Fatal("restoring the original checkpoint did not allow a retry", err)
+				}
+			}
+		})
+	}
+}
+
+func TestOfflineStopWindowsOpenCheckpoint(t *testing.T) {
+	if runtime.GOOS != "windows" {
+		t.Skip("requires native Windows file sharing")
+	}
+	h := newOfflineTest(t)
+	h.launch(offlineNeverRun(t))
+	h.start()
+	path := h.config + ".offline.json"
+	lock, err := os.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path, path+".probe"); err == nil {
+		lock.Close()
+		if err := os.Rename(path+".probe", path); err != nil {
+			t.Fatal(err)
+		}
+		t.Skip("this runtime permits delete sharing with os.Open")
+	}
+	err = h.queue.Stop(offlineTestOrigin)
+	lock.Close()
+	if err == nil || !offlineStopPending(t, h.queue.TrayStatus()) {
+		t.Fatal("locked checkpoint did not leave a retryable stop")
+	}
+	if err := h.queue.TrayStop(); err != nil {
+		t.Fatal(err)
+	}
+	h.launch(offlineNeverRun(t))
+	if h.queue.TrayStatus().Enabled {
+		t.Fatal("revoked authorization returned after a Windows lock")
+	}
+}
