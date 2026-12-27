@@ -2,8 +2,24 @@ export const DEFAULT_HELPER_ADDR = '127.0.0.1:18794';
 export const DEFAULT_HELPER_CANDIDATES = ['127.0.0.1:18794', '127.0.0.1:18795', '127.0.0.1:18796'];
 export const DEFAULT_STORAGE_KEY = 'apex-local-cut.local-helper.v1';
 export const HELPER_RELEASES_URL = 'https://github.com/jackliu1111/apex-fps-mvp/releases';
+export const HELPER_VERSION = '0.6.0';
+
+export function helperDownload(platform = globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform) {
+  const mac = /^mac/i.test(platform || '');
+  const file = mac ? 'Apex-Local-Helper-macOS-arm64.zip' : 'Apex-Local-Helper-Windows-x64.exe';
+  return {
+    mac,
+    url: `${HELPER_RELEASES_URL}/download/local-helper-v${HELPER_VERSION}/${file}`,
+  };
+}
 
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
+
+function withCutRevision(url, revision) {
+  if (revision == null) return url;
+  if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('请重新连接桌面助手并确认录像目录。');
+  return url + (url.includes('?') ? '&' : '?') + 'cutRevision=' + revision;
+}
 
 function getDefaultStorage() {
   try {
@@ -469,7 +485,9 @@ export function createLocalHelperClient({
 
   function makeApiError(status, body, fallback) {
     const code = body?.code || '';
-    const err = new Error(body?.error || fallback || `HTTP ${status}`);
+    const reason = code === 'room_folder_changed' ? '录像目录已更改，请点「选择目录并开启」重新确认。' :
+      code === 'offline_watching' ? '要自动分享，请先在桌面助手里停止本机剪辑。' : body?.error;
+    const err = new Error(reason || fallback || `HTTP ${status}`);
     err.status = status;
     err.code = code;
     if (code === 'dir_not_writable' || code === 'scope_not_configured' || code === 'scope_read_only') {
@@ -669,7 +687,7 @@ export function createLocalHelperClient({
     };
   }
 
-  function makeRangeFile(entry, scope = 'watch') {
+  function makeRangeFile(entry, scope = 'watch', request = fetchImpl) {
     const size = Number(entry.size) || 0;
     const name = entry.name || entry.relPath || 'recording.mp4';
     const lower = name.toLowerCase();
@@ -695,7 +713,7 @@ export function createLocalHelperClient({
           size: Math.max(0, e - s),
           async arrayBuffer() {
             if (e <= s) return new ArrayBuffer(0);
-            const res = await fetchImpl(
+            const res = await request(
               `${state.origin}/local-api/files/${encodeURIComponent(token)}?scope=${encodeURIComponent(scope)}`,
               {
                 method: 'GET',
@@ -716,11 +734,11 @@ export function createLocalHelperClient({
     };
   }
 
-  async function listFiles(scope = 'watch') {
+  async function listFiles(scope = 'watch', request = fetchImpl) {
     if (state.status !== 'connected') {
       throw makeApiError(409, { code: 'scope_not_configured', error: 'Local helper is not connected.' });
     }
-    const res = await fetchImpl(`${state.origin}/local-api/files?scope=${encodeURIComponent(scope)}`, {
+    const res = await request(`${state.origin}/local-api/files?scope=${encodeURIComponent(scope)}`, {
       method: 'GET',
       mode: 'cors',
       cache: 'no-store',
@@ -774,6 +792,17 @@ export function createLocalHelperClient({
   function createRoomAutoCutDirectoryHandle() {
     const scope = 'room-auto-cut';
     const committedTokens = new Map();
+    const {origin, token} = state;
+    const {name, revision} = state.scopes?.roomAutoCut || {};
+    // Pin this live handle to the pairing and folder that the user confirmed.
+    // Earlier helpers did not return a revision. Keep their URLs unchanged.
+    function request(url, init) {
+      if (state.status !== 'connected' || state.origin !== origin || state.token !== token ||
+          state.scopes?.roomAutoCut?.revision !== revision) {
+        throw makeApiError(409, {code: 'room_folder_changed'});
+      }
+      return fetchImpl(withCutRevision(url, revision), init);
+    }
 
     function makeOutputFileHandle(relPath, fileName, initialMeta = null) {
       let meta = initialMeta;
@@ -790,6 +819,7 @@ export function createLocalHelperClient({
             kind: 'local-helper',
             scope,
             token: cur.token,
+            ...(cur.roomUploadReady && { roomUploadReady: true }),
             relPath,
             name: fileName,
             size: cur.size,
@@ -810,7 +840,7 @@ export function createLocalHelperClient({
             token: cur.token,
             name: fileName,
             lastModified: cur.modTimeMs,
-          });
+          }, request);
         },
         async createWritable() {
           if (isMarker) {
@@ -819,7 +849,7 @@ export function createLocalHelperClient({
           if (state.status !== 'connected') {
             throw makeApiError(409, { code: 'scope_not_configured', error: 'Local helper is not connected.' });
           }
-          const cr = await fetchImpl(`${state.origin}/local-api/writes`, {
+          const cr = await request(`${state.origin}/local-api/writes`, {
             method: 'POST',
             mode: 'cors',
             cache: 'no-store',
@@ -875,7 +905,7 @@ export function createLocalHelperClient({
               if (!cm.ok || !cbody?.ok) {
                 throw makeApiError(cm.status, cbody, 'Failed to commit file.');
               }
-              meta = { token: cbody.token, size: cbody.size, modTimeMs: cbody.modTimeMs };
+              meta = { token: cbody.token, size: cbody.size, modTimeMs: cbody.modTimeMs, roomUploadReady: cbody.roomUploadReady };
               committedTokens.set(relPath, meta);
             },
             async abort() {
@@ -894,7 +924,7 @@ export function createLocalHelperClient({
     }
 
     async function checkOutputExists(relPath) {
-      const res = await fetchImpl(
+      const res = await request(
         `${state.origin}/local-api/room-auto-cut/exists?path=${encodeURIComponent(relPath)}`,
         {
           method: 'GET',
@@ -937,7 +967,7 @@ export function createLocalHelperClient({
             if (!info.exists || info.kind !== 'file') {
               throw new DOMException('File not found', 'NotFoundError');
             }
-            const existingMeta = { token: info.token, size: info.size, modTimeMs: info.modTimeMs };
+            const existingMeta = { token: info.token, size: info.size, modTimeMs: info.modTimeMs, roomUploadReady: info.roomUploadReady };
             committedTokens.set(fileRel, existingMeta);
             return makeOutputFileHandle(fileRel, fileName, existingMeta);
           }
@@ -948,7 +978,7 @@ export function createLocalHelperClient({
           const entry = committedTokens.get(fileRel);
           if (!entry?.token) return;
           committedTokens.delete(fileRel);
-          await fetchImpl(`${state.origin}/local-api/files/${encodeURIComponent(entry.token)}?scope=${scope}`, {
+          await request(`${state.origin}/local-api/files/${encodeURIComponent(entry.token)}?scope=${scope}`, {
             method: 'DELETE',
             mode: 'cors',
             cache: 'no-store',
@@ -961,9 +991,8 @@ export function createLocalHelperClient({
     return {
       kind: 'directory',
       __isLocalHelper: true,
-      get name() {
-        return state.scopes?.roomAutoCut?.name || 'Local Helper';
-      },
+      name: name || 'Local Helper',
+      cutRevision: revision,
       async queryPermission() {
         return state.status === 'connected' && state.scopes?.roomAutoCut?.configured ? 'granted' : 'prompt';
       },
@@ -974,7 +1003,7 @@ export function createLocalHelperClient({
         if (dirName !== 'ApexLocalCut') {
           throw new DOMException('Directory not found', 'NotFoundError');
         }
-        const res = await fetchImpl(`${state.origin}/local-api/room-auto-cut/open`, {
+        const res = await request(`${state.origin}/local-api/room-auto-cut/open`, {
           method: 'POST',
           mode: 'cors',
           cache: 'no-store',
@@ -991,11 +1020,11 @@ export function createLocalHelperClient({
         return makeOutputSubdir('ApexLocalCut');
       },
       async *entries() {
-        const items = await listFiles(scope);
+        const items = await listFiles(scope, request);
         for (const item of items) {
           if (!item.ready) continue;
           const key = item.relPath || item.name;
-          const fileObj = makeRangeFile(item, scope);
+          const fileObj = makeRangeFile(item, scope, request);
           yield [key, {
             kind: 'file',
             name: item.name,
@@ -1011,7 +1040,7 @@ export function createLocalHelperClient({
     };
   }
 
-  async function readFileFromDescriptor(descriptor) {
+  async function readFileFromDescriptor(descriptor, request = fetchImpl) {
     if (!descriptor || descriptor.kind !== 'local-helper' || !descriptor.token) {
       throw new Error('Invalid local helper file descriptor.');
     }
@@ -1019,7 +1048,7 @@ export function createLocalHelperClient({
       throw makeApiError(409, { code: 'scope_not_configured', error: 'Local helper is not connected.' });
     }
     const scope = descriptor.scope || 'room-auto-cut';
-    const res = await fetchImpl(
+    const res = await request(
       `${state.origin}/local-api/files/${encodeURIComponent(descriptor.token)}?scope=${encodeURIComponent(scope)}`,
       {
         method: 'GET',
@@ -1204,15 +1233,55 @@ export function createLocalHelperClient({
     return { viewer, close: () => stream.close() };
   }
 
+  async function taskRequest(path, payload) {
+    const offline = path === 'offline-cuts';
+    if (state.status !== 'connected' || !state.capabilities.includes(offline ? 'offline-cut' : 'room-upload')) {
+      throw new Error(offline ? '请先连接支持本机剪辑的桌面助手。' : '请先连接支持后台上传的桌面助手。');
+    }
+    const res = await fetchImpl(`${state.origin}/local-api/${path}`, {
+      method: payload ? 'POST' : 'GET', mode: 'cors', cache: 'no-store', redirect: 'error',
+      headers: authHeaders(payload ? { 'Content-Type': 'application/json' } : {}),
+      signal: AbortSignal.timeout(12000),
+      body: payload ? JSON.stringify(payload) : undefined,
+    });
+    const body = await res.json().catch(() => null);
+    if (!res.ok || !body) throw makeApiError(res.status, body, offline ? '无法读取本机剪辑任务。' : '无法读取后台上传任务。');
+    return body;
+  }
+
+  async function getRoomUploads() {
+    const { jobs } = await taskRequest('room-uploads');
+    if (!Array.isArray(jobs)) throw new Error('无法读取后台上传任务。');
+    return jobs;
+  }
+
+  async function controlRoomUpload(id, action) {
+    if (!/^[a-zA-Z0-9_-]+$/.test(id) || !['pause', 'resume', 'cancel'].includes(action)) {
+      throw new Error('无法更改这个任务。');
+    }
+    return taskRequest('room-uploads/' + id, { action });
+  }
+
+  async function controlOfflineCuts(action, { id, revision } = {}) {
+    if (action === 'start' && Number.isSafeInteger(revision) && revision >= 0) {
+      return taskRequest('offline-cuts', { action, revision });
+    }
+    if (action === 'stop') return taskRequest('offline-cuts', { action });
+    if (action === 'retry' && typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)) {
+      return taskRequest('offline-cuts', { action, id });
+    }
+    throw new Error('请重新打开桌面助手，确认剪辑任务。');
+  }
+
   async function clearIdleCache() {
     if (!getRoomCacheConfig() || !state.capabilities.includes('room-cache-lifetime')) {
-      throw new Error('请连接支持清理缓存的新版磁盘助手。');
+      throw new Error('请先连接新版桌面助手再清理缓存。');
     }
     const res = await fetchImpl(`${state.origin}/local-api/cache/idle`, {
       method: 'DELETE', mode: 'cors', cache: 'no-store', headers: authHeaders(),
     });
     const body = await res.json().catch(() => null);
-    if (!res.ok || !body?.ok) throw makeApiError(res.status, body, '无法清理缓存，请重新检测磁盘助手。');
+    if (!res.ok || !body?.ok) throw makeApiError(res.status, body, '无法清理缓存，请重新连接桌面助手。');
     return body;
   }
 
@@ -1231,12 +1300,13 @@ export function createLocalHelperClient({
     try { return await res.json(); } catch { return { ok: true }; }
   }
 
-  function subscribeWatch(onEvent, { scope = 'watch', EventSourceImpl = globalThis.EventSource } = {}) {
+  function subscribeWatch(onEvent, { scope = 'watch', cutRevision, EventSourceImpl = globalThis.EventSource } = {}) {
     if (state.status !== 'connected' || typeof EventSourceImpl !== 'function') {
       return () => {};
     }
     const url = `${state.origin}/local-api/watch?scope=${encodeURIComponent(scope)}&token=${encodeURIComponent(state.token)}`;
-    const es = new EventSourceImpl(url);
+    const revision = scope === 'room-auto-cut' ? cutRevision ?? state.scopes?.roomAutoCut?.revision : undefined;
+    const es = new EventSourceImpl(withCutRevision(url, revision));
     const forward = (eventName) => (ev) => {
       try {
         const data = JSON.parse(ev.data);
@@ -1285,6 +1355,11 @@ export function createLocalHelperClient({
     readCachedClipFile,
     removeCachedClip,
     watchRoomCache,
+    startRoomUpload: payload => taskRequest('room-uploads', payload),
+    getRoomUploads,
+    controlRoomUpload,
+    getOfflineCuts: () => taskRequest('offline-cuts'),
+    controlOfflineCuts,
     clearIdleCache,
     clearRoomCache,
     subscribeWatch,

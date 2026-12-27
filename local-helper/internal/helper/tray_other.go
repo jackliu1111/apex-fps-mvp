@@ -1,4 +1,4 @@
-//go:build !windows
+//go:build !windows && (!darwin || !cgo || !desktop_menu)
 
 package helper
 
@@ -9,7 +9,7 @@ func TryActivateExistingInstance() (bool, func()) {
 	return false, func() {}
 }
 
-// RunTray waits until ctx is cancelled on non-Windows platforms.
+// RunTray waits until ctx is cancelled in builds without a native menu.
 func RunTray(ctx context.Context, _ TrayOptions) error {
 	<-ctx.Done()
 	return nil

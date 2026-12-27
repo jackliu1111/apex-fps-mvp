@@ -8,6 +8,8 @@ import (
 
 var (
 	errInvalidScope        = errors.New("invalid directory scope")
+	errRoomFolderChanged   = errors.New("录像目录已更改，请刷新复盘页并重新确认目录")
+	errRoomFolderPrivate   = errors.New("该目录正在用于本机剪辑，请先在桌面助手中停止")
 	errScopeUnset          = errors.New("directory scope is not configured")
 	errScopeReadOnly       = errors.New("directory scope is read-only")
 	errForeignOutputDir    = errors.New("ApexLocalCut directory exists without managed marker")
@@ -41,6 +43,10 @@ func writeMappedError(w http.ResponseWriter, err error) {
 
 func mapError(err error) (int, string, string) {
 	switch {
+	case errors.Is(err, errRoomFolderChanged):
+		return http.StatusConflict, "room_folder_changed", err.Error()
+	case errors.Is(err, errRoomFolderPrivate):
+		return http.StatusConflict, "offline_watching", err.Error()
 	case errors.Is(err, errRoomWatching), errors.Is(err, errOfflineWatching):
 		return http.StatusConflict, "watch_in_use", err.Error()
 	case err == nil:
