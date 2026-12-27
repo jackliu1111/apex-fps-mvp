@@ -2,6 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
+import { registerHooks } from 'node:module';
+import { createLocalHelperClient } from '../../site/local-helper-client.mjs';
 import { fileURLToPath } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -85,4 +87,63 @@ test('review-room/web top-level filenames do not collide with site/ on single-or
   const roomEntries = fs.readdirSync(path.join(root, 'review-room/web'));
   const collisions = roomEntries.filter((name) => name !== 'index.html' && siteEntries.has(name));
   assert.deepEqual(collisions, [], `single-origin filename collisions: ${collisions.join(', ')}`);
+});
+
+test('the desktop assistant waits for a first click, explains blocked access, and protects active clips', async t => {
+  const hooks = registerHooks({
+    resolve(specifier, context, resolve) {
+      if (specifier === '/cut/local-helper-client.mjs') return resolve('../../site/local-helper-client.mjs', context);
+      return resolve(specifier, context);
+    },
+  });
+  t.after(() => hooks.deregister());
+  const {mountRoomLocalHelperUI} = await import('../web/room-local-helper-ui.mjs');
+  const html = fs.readFileSync(path.join(root, 'review-room/web/index.html'), 'utf8');
+  const ui = Object.fromEntries([...html.matchAll(/id="(localHelper\w+|browserCache\w+)"/g)]
+    .map(([, id]) => [id, {dataset: {}}]));
+  ui.localHelperDialog.showModal = () => { ui.localHelperDialog.open = true; };
+  ui.localHelperCacheLimit.options = [{value: '8589934592'}];
+  globalThis.document = {getElementById: id => ui[id]};
+  t.after(() => { delete globalThis.document; });
+
+  const requests = [];
+  let running = false;
+  const client = createLocalHelperClient({
+    storage: null, locationObj: {protocol: 'https:'},
+    async fetchImpl(url) {
+      const path = new URL(url).pathname;
+      requests.push(path);
+      if (!running) throw new TypeError('Failed to fetch');
+      if (path === '/local-api/pair/auto') return Response.json({
+        ok: true, authenticated: true, token: 'test', version: '0.5.0',
+        capabilities: ['room-cache', 'room-cache-lifetime'], scopes: {roomCache: {configured: true, name: '录像'}},
+      });
+      if (path === '/local-api/cache/stats') return Response.json({
+        ok: true, configured: true, maxBytes: 8589934592, usedBytes: 1024, clipCount: 1, activeClips: 1,
+      });
+      return Response.json({ok: false}, {status: 503});
+    },
+  });
+  mountRoomLocalHelperUI({client});
+  await ui.localHelperToggle.onclick();
+  assert.deepEqual(requests, []);
+  assert.equal(ui.localHelperConnect.textContent, '连接助手');
+  assert.equal(ui.localHelperLnaGuide.hidden, true);
+  assert.equal(ui.localHelperCacheSection.hidden, true);
+  await ui.localHelperConnect.onclick();
+  assert.equal(ui.localHelperLnaGuide.hidden, false);
+  assert.equal(ui.localHelperConnect.textContent, '重新连接');
+
+  running = true;
+  await ui.localHelperConnect.onclick();
+  assert.equal(ui.localHelperLnaGuide.hidden, true);
+  assert.equal(ui.localHelperCacheSection.hidden, false);
+  assert.equal(ui.localHelperStatus.textContent, '已连接 · v0.5.0');
+  assert.match(ui.localHelperCacheDir.textContent, /录像.*ApexRoomCache/);
+  assert.equal(ui.localHelperClearCache.disabled, true);
+  assert.match(ui.localHelperCacheStats.textContent, /使用中 1 段/);
+  ui.localHelperCacheLimit.value = '2147483648';
+  await ui.localHelperCacheLimit.onchange();
+  assert.equal(ui.localHelperCacheLimit.value, '8589934592');
+  assert.equal(ui.localHelperCacheResult.dataset.error, 'true');
 });

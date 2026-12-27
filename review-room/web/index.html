@@ -41,8 +41,11 @@
     <button id="inviteButton" aria-label="邀请队友" class="invite" aria-haspopup="dialog"><i data-icon="invite"></i><span>邀请队友</span></button>
     <button id="leave" class="subtle" aria-label="离开房间" title="离开房间"><i data-icon="leave"></i><span>离开</span></button>
   </div>
-  <div class="ui-controls" role="group" aria-label="缓存与界面设置">
-    <button type="button" id="localHelperToggle" class="subtle helper-toggle" data-helper-state="disconnected" aria-haspopup="dialog" hidden title="查看和清理本机复盘缓存"><span class="helper-dot" aria-hidden="true"></span><span id="localHelperToggleText">复盘缓存</span></button>
+  <div class="ui-controls" role="group" aria-label="桌面助手与界面设置">
+    <button type="button" id="localHelperToggle" class="subtle" data-helper-state="disconnected" aria-haspopup="dialog" aria-controls="localHelperDialog" aria-label="桌面助手" hidden title="连接桌面助手或清理缓存">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M12 17v3m-4 0h8"/></svg>
+      <span id="localHelperToggleText">桌面助手</span>
+    </button>
     <button type="button" id="rasterMotionToggle" class="subtle raster-only" aria-pressed="true" hidden>动效: 开</button>
     <button type="button" id="uiModeToggle" class="subtle" aria-pressed="false" title="切换界面风格"><span>像素界面</span></button>
   </div>
@@ -296,9 +299,9 @@
     <dt>最新网页</dt><dd id="latestWebVersion"></dd>
     <dt>本房服务</dt><dd id="roomServiceVersion"></dd>
     <dt>新房服务</dt><dd id="latestServiceVersion"></dd>
-    <dt>本地助手</dt><dd id="helperVersion"></dd>
+    <dt>桌面助手</dt><dd id="helperVersion"></dd>
   </dl>
-  <p class="hint">更新网页不用先退房。有更新时，暂停播放并完成剪辑和传片，再点「更新并返回原房」。助手需单独更新。</p>
+  <p class="hint">更新网页不用先退房。有更新时，暂停播放并完成剪辑和传片，再点「更新并返回原房」。桌面助手需单独更新。</p>
   <p id="updateWatch" hidden>更新会暂停监听。回房后点「恢复监听」，核对录像目录，再点「开启」。</p>
   <p id="updateOutcome" role="status"></p>
   <div class="version-actions">
@@ -435,56 +438,55 @@
   <div class="confirm-row"><button data-close autofocus>取消</button><button id="confirmClear" class="primary">清空全部</button></div>
 </dialog>
 <dialog id="localHelperDialog" aria-labelledby="localHelperTitle">
-  <div class="dialog-head"><h2 id="localHelperTitle">复盘缓存</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
-  <p class="hint">只清理本机闲置副本，保留原录像、成片和房间清单。</p>
-  <section class="helper-cache-section">
-    <h3>浏览器缓存</h3>
-    <div class="helper-cache-row">
-      <span id="browserCacheStats" class="helper-cache-stats" role="status">正在检查当前站点…</span>
-      <button type="button" id="browserCacheClear" disabled>清空浏览器缓存</button>
+  <div class="dialog-head"><h2 id="localHelperTitle">桌面助手</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
+  <p id="localHelperIntro" class="hint">不装助手也能复盘。想自选缓存目录或在后台监听录像，先下载并运行助手。</p>
+  <div class="helper-row">
+    <span id="localHelperStatus" role="status">未连接</span>
+    <div class="helper-actions">
+      <a id="localHelperDownload" class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer">下载 Windows 版<i data-icon="external"></i></a>
+      <button type="button" id="localHelperConnect" class="primary">连接助手</button>
+      <button type="button" id="localHelperDisconnect" class="subtle" hidden>断开连接</button>
+    </div>
+  </div>
+  <p id="localHelperFeedback" class="helper-feedback" role="status" hidden></p>
+  <p id="localHelperLnaGuide" class="hint" hidden>如果之前点了「阻止」，请打开地址栏左侧的网站设置，允许「本地网络访问」后重试。</p>
+  <section id="localHelperCacheSection" class="helper-cache-section" aria-labelledby="diskCacheTitle" hidden>
+    <div class="helper-row">
+      <div class="helper-copy">
+        <h3 id="diskCacheTitle">助手缓存</h3>
+        <p id="localHelperCacheDir" class="hint"></p>
+      </div>
+      <button type="button" id="localHelperPickCache">选择目录</button>
+    </div>
+    <p id="localHelperCacheStats" class="hint" role="status"></p>
+    <div class="helper-row" id="localHelperCacheControls" hidden>
+      <label class="helper-cache-limit">缓存上限
+        <select id="localHelperCacheLimit">
+          <option value="2147483648">2 GB</option>
+          <option value="4294967296">4 GB</option>
+          <option value="8589934592">8 GB</option>
+          <option value="17179869184">16 GB</option>
+          <option value="34359738368">32 GB</option>
+        </select>
+      </label>
+      <button type="button" id="localHelperClearCache" aria-label="清理闲置缓存（桌面助手）" hidden disabled>清理闲置缓存</button>
+    </div>
+    <p id="localHelperCacheHint" class="hint" hidden></p>
+    <details id="localHelperRetention" class="hint" hidden>
+      <summary>什么时候自动清理？</summary>
+      <p>点「离开」后立即清理，其他标签页还在用的房间会保留。直接关页后保留 10 分钟。没有离房记录的旧缓存闲置 24 小时后清理。助手退出期间到期的缓存，下次启动时清理。超过容量上限也会触发清理。</p>
+    </details>
+    <p id="localHelperCacheResult" class="helper-cache-result" role="status" hidden></p>
+  </section>
+  <section class="helper-cache-section" aria-labelledby="browserCacheTitle">
+    <div class="helper-row">
+      <div class="helper-copy">
+        <h3 id="browserCacheTitle">浏览器缓存</h3>
+        <p id="browserCacheStats" class="hint" role="status">正在计算可清理的空间…</p>
+      </div>
+      <button type="button" id="browserCacheClear" aria-label="清理闲置缓存（浏览器）" disabled>清理闲置缓存</button>
     </div>
     <p id="browserCacheResult" class="helper-cache-result" role="status" hidden></p>
-  </section>
-  <section class="helper-cache-section">
-    <h3>本机磁盘助手</h3>
-    <div class="helper-status-line">
-      <span id="localHelperBadge" class="helper-badge" data-state="disconnected" role="status" aria-live="polite">未连接</span>
-      <a class="helper-download-link" href="https://github.com/jackliu1111/apex-fps-mvp/releases" target="_blank" rel="noopener noreferrer">下载 Windows 助手</a>
-    </div>
-    <p id="localHelperFeedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
-    <details id="localHelperLnaGuide" class="helper-lna-guide">
-      <summary>首次连接弹出浏览器权限提示？</summary>
-      <ol>
-        <li>启动电脑上的磁盘助手，等托盘出现图标后，在下方检测助手。</li>
-        <li>首次连接时浏览器左上角会询问「允许访问此设备上的其他应用和服务」，点一次「允许」即可长期记住。</li>
-        <li>若之前误点了「阻止」，点击地址栏左侧的站点设置图标，将「本地网络访问」改为「允许」后重试。</li>
-      </ol>
-    </details>
-    <div id="localHelperCacheSection" hidden>
-      <p id="localHelperCacheHint" class="hint"></p>
-      <div class="helper-cache-row">
-        <span id="localHelperCacheDir" class="helper-cache-dir">未选择目录，默认使用浏览器缓存</span>
-        <button type="button" id="localHelperPickCache">选择缓存目录</button>
-      </div>
-      <div class="helper-cache-row">
-        <label class="helper-cache-limit">缓存上限
-          <select id="localHelperCacheLimit" aria-label="复盘缓存容量上限">
-            <option value="2147483648">2 GB</option>
-            <option value="4294967296">4 GB</option>
-            <option value="8589934592" selected>8 GB</option>
-            <option value="17179869184">16 GB</option>
-            <option value="34359738368">32 GB</option>
-          </select>
-        </label>
-        <button type="button" id="localHelperClearCache" hidden disabled>清空磁盘缓存</button>
-      </div>
-      <span id="localHelperCacheStats" class="helper-cache-stats" role="status"></span>
-      <p id="localHelperCacheResult" class="helper-cache-result" role="status" hidden></p>
-    </div>
-    <div class="helper-actions">
-      <button type="button" id="localHelperDisconnect" hidden>断开连接</button>
-      <button type="button" id="localHelperConnect" class="primary">重新检测</button>
-    </div>
   </section>
 </dialog>
 <dialog id="shortcutDialog" aria-labelledby="keysTitle">

@@ -55,7 +55,7 @@ html[data-ui="classic"] #uiModeToggle:hover {
 }
 
 @media (max-width: 460px) {
-  .topbar:has(#crew:not([hidden])) .ui-controls {
+  .topbar:has(#crew:not([hidden])) #uiModeToggle {
     display: none !important;
   }
 }
