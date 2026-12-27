@@ -4,7 +4,7 @@ import {createPeerTransport} from "./peer-transport.mjs";
 import {downloadFocus, downloadRoute, mountNetwork} from "./transfer-network.mjs";
 import {createUploadClient} from "./upload-client.mjs";
 import {mountRateControl} from "./rate-control.mjs";
-import {saveFileHandle, loadFileHandle, loadRoomHandles, removeFileHandle, clearRoomHandles} from "./handle-store.mjs";
+import {saveFileHandle, loadFileHandle, loadRoomHandles, readSavedFile, removeFileHandle, clearRoomHandles} from "./handle-store.mjs";
 import {confirmRecovery, localChecks, needsCopy, recoveryOrder} from "./recovery.mjs";
 import {createClipLibrary} from "./clip-library.mjs";
 import {fingerprintVideo} from "./file-fingerprint.mjs";
@@ -633,9 +633,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         if (!disposed) rememberSourceOrigin();
         return file;
       }
-      let permission = await handle.queryPermission?.({mode: "read"});
-      if (prompt && permission !== "granted") permission = await handle.requestPermission?.({mode: "read"});
-      return permission === "granted" ? await handle.getFile() : null;
+      return (await readSavedFile(handle, {prompt})).file;
     } catch {
       return null;
     }
@@ -654,18 +652,21 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     if (connected) planDownloads();
     for (const {id, size} of clips) {
       if (!checkingHandles.has(id)) continue;
+      const handle = handles.get(id);
+      const access = handle?.kind === "file" ? readSavedFile(handle) : null;
       void checkLocal(id, async () => {
         if (disposed || !checkingHandles.has(id) || localFiles.has(id)) return;
-        const handle = handles.get(id);
         if (handle?.kind === "local-helper" && !localHelper?.isConnected()) {
           waitingForHelper.add(id);
           return;
         }
-        if (handle?.kind === "file" && await handle.queryPermission?.({mode: "read"}) === "prompt") {
+        const saved = await access;
+        if (disposed || !checkingHandles.has(id)) return;
+        if (saved?.needsPermission) {
           needsPermission.set(id, handle);
           return;
         }
-        const file = await readHandle(handle);
+        const file = saved ? saved.file : await readHandle(handle);
         if (!file || file.size !== size) return;
         await verifyCopy(id, await fingerprintVideo(file));
         await inspectVideo(file);

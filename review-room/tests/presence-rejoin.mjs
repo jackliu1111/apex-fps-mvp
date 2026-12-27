@@ -3,7 +3,10 @@ import {mkdtemp, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {fileURLToPath} from "node:url";
+import {setTimeout as delay} from "node:timers/promises";
 import {chromium} from "playwright-core";
+import {dropRecording} from "./drop-recording.mjs";
+import {observeMedia} from "./observe-media.mjs";
 
 const address = new URL(process.argv[2]);
 assert(["localhost", "127.0.0.1", "[::1]"].includes(address.hostname));
@@ -21,7 +24,7 @@ function observe(page) {
   page.on("websocket", ws => {
     ws.on("framereceived", ({payload}) => {
       const data = JSON.parse(payload.toString());
-      if (Array.isArray(data.members)) view.state = data;
+      view.state = observeMedia(view.state, data);
     });
   });
   return view;
@@ -194,6 +197,49 @@ try {
   const released = await fetch(path + "/leave", {method:"POST", headers:{Authorization:"Bearer " + pending.token}});
   assert.equal(released.status, 204);
   console.log("PASS dropped connection resumes in a free color after an intervening admission");
+
+  const original = fileURLToPath(new URL("../../tests/fixtures/recordings-v1/C.mp4", import.meta.url));
+  await dropRecording(returning.page, "#videoStage", original);
+  await returning.page.click("#cutShareWhole");
+  await returning.page.locator(".clip-row").filter({hasText: "C.mp4"}).locator(".clip-select").click();
+  const deadline = Date.now() + 45000;
+  while (!first.state.clips?.find(clip => clip.name === "C.mp4" && clip.cloudPurged)) {
+    if (Date.now() > deadline) {
+      console.error("Clips", first.state.clips.map(c => [c.name, c.preferDirect, c.cloudPurged, c.ready, Object.values(c.progress)]));
+      throw Error("Expected automatic relay eviction after all three viewers were ready");
+    }
+    await delay(100);
+  }
+  await context.close();
+  await roster(first, 2);
+  returning = await openProfile();
+  const requests = [];
+  context.on("request", req => {
+    if (req.url().includes("/chunks/") || req.url().endsWith("/restore")) requests.push(req.method());
+  });
+  await enter(returning, "阿明", invite, host.pass);
+  const page = returning.page;
+  await page.waitForFunction(() => document.querySelector("#player").videoWidth ||
+    document.querySelector("#recoverCurrent").getClientRects().length, null, {timeout: 8000});
+  if (!await page.isVisible("#player")) {
+    assert.match(await page.innerText("#recoverCurrent"), /授权读取原文件|重选原文件/);
+    assert(!await page.isVisible("#receiveETA"));
+    if (process.env.REVIEW_SMOKE_SCREENSHOTS) {
+      await page.screenshot({path: join(process.env.REVIEW_SMOKE_SCREENSHOTS, "native.jpg")});
+    }
+    if (await page.innerText("#recoverCurrent") === "重选原文件") {
+      const [picker] = await Promise.all([page.waitForEvent("filechooser"), page.click("#recoverCurrent")]);
+      await picker.setFiles(original);
+    } else {
+      await page.setInputFiles("#clipPicker", original);
+      await page.click("#recoverConfirm");
+    }
+  }
+  await page.waitForFunction(() => document.querySelector("#player").videoWidth > 0 &&
+    document.querySelectorAll(".clip-info.is-ready").length === 2);
+  assert.equal(await page.locator(".clip-row").count(), 2);
+  assert.deepEqual(requests, []);
+  console.log("PASS browser restart with a native file handle recovers both clips locally, no stuck permission check");
 
   await returning.page.click("#leave");
   await returning.page.waitForSelector("#entry");

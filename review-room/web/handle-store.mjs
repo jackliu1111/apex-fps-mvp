@@ -22,6 +22,25 @@ function openDB() {
 
 const keyFor = (roomId, clipId) => `${roomId}:${clipId}`;
 
+export async function readSavedFile(handle, {prompt = false, timeoutMs = 2000} = {}) {
+  let timer;
+  try {
+    if (prompt && await handle.requestPermission({mode: "read"}) !== "granted") return {};
+    const expired = new Promise(resolve => { timer = setTimeout(resolve, timeoutMs); });
+    if (!prompt) {
+      const access = await Promise.race([handle.queryPermission({mode: "read"}), expired]);
+      if (access === "prompt") return {needsPermission: true};
+      if (access !== "granted") return {};
+    }
+    const file = await Promise.race([handle.getFile(), expired]);
+    return file ? {file} : {};
+  } catch {
+    return {};
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 export async function saveFileHandle(roomId, clipId, handle) {
   if (!roomId || !clipId || !handle) return;
   const db = await openDB();

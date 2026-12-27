@@ -1,6 +1,32 @@
 import assert from "node:assert/strict";
 import {test} from "node:test";
 import {localChecks, needsCopy, recoveryOrder} from "../web/recovery.mjs";
+import {readSavedFile} from "../web/handle-store.mjs";
+
+test("a stalled file permission or metadata read yields to reselection without permission prompts", async () => {
+  const silent = () => new Promise(() => {});
+  let requests = 0;
+  const ask = () => { requests++; };
+  const permission = {queryPermission: silent, requestPermission: ask};
+  const metadata = {queryPermission: async () => "granted", requestPermission: ask, getFile: silent};
+  for (const handle of [permission, metadata]) assert.deepEqual(await readSavedFile(handle, {timeoutMs: 10}), {});
+  assert.equal(requests, 0);
+});
+
+test("only a user gesture requests a saved file, without waiting for a second permission query", async () => {
+  let requests = 0;
+  const file = {name: "B.mp4"};
+  const handle = {
+    queryPermission: async () => "prompt",
+    requestPermission: async () => { requests++; return "granted"; },
+    getFile: async () => file,
+  };
+  assert.deepEqual(await readSavedFile(handle), {needsPermission: true});
+  assert.equal(requests, 0);
+  handle.queryPermission = () => assert.fail("a passive check would lose the user gesture");
+  assert.deepEqual(await readSavedFile(handle, {prompt: true}), {file});
+  assert.equal(requests, 1);
+});
 
 test("restore only when a live viewer is missing an interrupted or purged clip", () => {
   const clip = {progress: {a: 1, b: 0.7}};

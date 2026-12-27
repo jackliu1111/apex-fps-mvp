@@ -4,6 +4,7 @@ import {join as joinPath} from "node:path";
 import {fileURLToPath} from "node:url";
 import {setTimeout as delay} from "node:timers/promises";
 import {chromium} from "playwright-core";
+import {dropRecording} from "./drop-recording.mjs";
 import {observeMedia} from "./observe-media.mjs";
 
 const url = new URL(process.argv[2]);
@@ -43,20 +44,6 @@ async function join(name, address, pass) {
   await page.click("#submit");
   await page.locator("#addClips:enabled").waitFor();
   return page;
-}
-
-async function drop(page, selector) {
-  const cdp = await page.context().newCDPSession(page);
-  const target = page.locator(selector);
-  await target.scrollIntoViewIfNeeded();
-  const box = await target.boundingBox();
-  for (const type of ["dragEnter", "dragOver", "drop"]) {
-    await cdp.send("Input.dispatchDragEvent", {
-      type, x: box.x + box.width / 2, y: box.y + box.height / 2,
-      data: {items: [], files: [file], dragOperationsMask: 1},
-    });
-  }
-  await cdp.detach();
 }
 
 async function stagedFiles(page, details = false) {
@@ -116,7 +103,7 @@ try {
     await route.fulfill({status: 503});
   }, {times: 1});
   const reading = page.waitForRequest("**/assets/efficientsed/model.json");
-  await drop(page, "#cutFileDrop");
+  await dropRecording(page, "#cutFileDrop", file);
   await reading;
   assert(await warns(page));
   failed.resolve();
@@ -127,7 +114,7 @@ try {
   await pick(page, noCombat);
   await status.filter({hasText: /没有发现候选片段/}).waitFor({timeout: 45000});
   assert.equal(await warns(page), false);
-  await drop(page, "#cutDrop");
+  await dropRecording(page, "#cutDrop", file);
   await choices.first().waitFor({timeout: 45000});
   await page.click("#cutFileCancel");
   assert.equal(await warns(page), false);
@@ -144,7 +131,7 @@ try {
       });
       await page.click("#cutPick");
       await page.locator("#cutStatus").filter({hasText: /正在监听/}).waitFor();
-      await drop(page, "#cutFileDrop");
+      await dropRecording(page, "#cutFileDrop", file);
     }
     await choices.first().waitFor({timeout: 45000});
     assert.equal(await choices.count(), 1);
@@ -180,7 +167,7 @@ try {
   });
   assert.match(await page.innerText("#cutStatus"), /正在监听/);
   await page.click("#cutDialog [data-close]");
-  await drop(page, "#videoStage");
+  await dropRecording(page, "#videoStage", file);
   await page.locator("#cutShareWhole").waitFor();
   assert.equal(registrations.length, 2, "dropping a source onto the player needs an explicit choice");
   await page.click("#cutShareWhole");
