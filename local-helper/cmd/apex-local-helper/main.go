@@ -136,6 +136,7 @@ func main() {
 			Tooltip: "Apex 桌面助手（运行中）",
 			Cache:   srv.RoomCache(),
 			Uploads: srv.RoomUploads(),
+			Offline: srv.OfflineCuts(),
 			OnPickCacheDir: func() (string, error) {
 				name, cancelled, err := srv.PickDirectory(ctx, helper.ScopeRoomCache, "")
 				if cancelled || err != nil {

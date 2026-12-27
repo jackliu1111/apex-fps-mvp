@@ -55,6 +55,7 @@ const (
 	cmdOpenWorkspace = 1003
 	cmdQuit          = 1004
 	cmdClearCache    = 1005
+	cmdStopOffline   = 1006
 	cmdUploadBase    = 2000
 )
 
@@ -263,7 +264,7 @@ func showCacheDialog(hwnd uintptr, rc *RoomCache) {
 	path, stats := rc.root, rc.statsLocked()
 	rc.mu.Unlock()
 	if !stats.Configured {
-		message("尚未启用磁盘缓存，或目录不可用。浏览器缓存请在复盘首页的「复盘缓存」中清理。", info)
+		message("还没选择缓存目录，或目录不可用。清理浏览器缓存请前往复盘首页的「桌面助手」。", info)
 		return
 	}
 	text := fmt.Sprintf("%s\n\n共 %d 段（%.1f MB），其中 %d 段正在使用。\n", path, stats.ClipCount, float64(stats.UsedBytes)/(1<<20), stats.ActiveClips)
@@ -294,10 +295,24 @@ func showTrayContextMenu(tr *trayRuntime) {
 	defer procDestroyMenu.Call(menu)
 
 	actions := appendUploadMenu(menu, tr.opts.Uploads)
+	if tr.opts.Offline != nil {
+		status := tr.opts.Offline.TrayStatus()
+		if status.Enabled {
+			label := "本机剪辑 · 正在监听 " + status.Folder
+			for _, job := range status.Jobs {
+				if job.Status == "analyzing" || job.Status == "cutting" {
+					label = fmt.Sprintf("本机剪辑 · %s · %d%%", job.Name, job.Percent)
+					break
+				}
+			}
+			appendMenuItem(menu, mfDisabled, 0, label)
+			appendMenuItem(menu, mfString, cmdStopOffline, "停止本机剪辑")
+		}
+	}
 	appendMenuItem(menu, mfString, cmdPickCache, "选择复盘缓存目录…")
 	appendMenuItem(menu, mfString, cmdClearCache, "查看并清理复盘缓存…")
-	appendMenuItem(menu, mfString, cmdOpenRoom, "打开联机复盘房（高速节点）")
-	appendMenuItem(menu, mfString, cmdOpenWorkspace, "打开本地选片（高速节点）")
+	appendMenuItem(menu, mfString, cmdOpenRoom, "打开复盘房")
+	appendMenuItem(menu, mfString, cmdOpenWorkspace, "打开本地选片")
 	appendMenuItem(menu, mfSeparator, 0, "")
 	quitLabel := "退出桌面助手"
 	if len(actions) > 0 {
@@ -330,6 +345,16 @@ func showTrayContextMenu(tr *trayRuntime) {
 		return
 	}
 	switch cmd {
+	case cmdStopOffline:
+		if tr.opts.Offline != nil {
+			go func() {
+				message := "已停止监听和剪辑，已保存成片会留在本机。"
+				if tr.opts.Offline.TrayStop() != nil {
+					message = "无法保存停止状态，请检查可用空间。"
+				}
+				addOrUpdateTrayIcon(tr, nimModify, "本机剪辑", message)
+			}()
+		}
 	case cmdPickCache:
 		if tr.opts.OnPickCacheDir != nil {
 			go func() {

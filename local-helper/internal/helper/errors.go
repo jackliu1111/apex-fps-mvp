@@ -7,23 +7,23 @@ import (
 )
 
 var (
-	errInvalidScope    = errors.New("invalid directory scope")
-	errScopeUnset      = errors.New("directory scope is not configured")
+	errInvalidScope        = errors.New("invalid directory scope")
+	errScopeUnset          = errors.New("directory scope is not configured")
 	errScopeReadOnly       = errors.New("directory scope is read-only")
 	errForeignOutputDir    = errors.New("ApexLocalCut directory exists without managed marker")
 	errOutsideOutputSubdir = errors.New("writes in room-auto-cut scope must stay inside ApexLocalCut")
 	errInvalidDir          = errors.New("path is not a valid directory")
-	errInvalidName     = errors.New("invalid file name")
-	errPathEscape      = errors.New("path escapes configured directory")
-	errNotRegular      = errors.New("not a regular file")
-	errLocked          = errors.New("file is locked by another process")
-	errWriteNotFound    = errors.New("write session not found")
-	errWriteClosed      = errors.New("write session already closed")
-	errPickerCancelled  = errors.New("directory picker cancelled")
-	errInvalidCacheID   = errors.New("invalid room or clip identifier")
-	errInvalidChunk     = errors.New("invalid cache chunk index or payload size")
-	errCacheQuota       = errors.New("room cache capacity exceeded")
-	errCacheNotComplete = errors.New("cached clip is not yet complete")
+	errInvalidName         = errors.New("invalid file name")
+	errPathEscape          = errors.New("path escapes configured directory")
+	errNotRegular          = errors.New("not a regular file")
+	errLocked              = errors.New("file is locked by another process")
+	errWriteNotFound       = errors.New("write session not found")
+	errWriteClosed         = errors.New("write session already closed")
+	errPickerCancelled     = errors.New("directory picker cancelled")
+	errInvalidCacheID      = errors.New("invalid room or clip identifier")
+	errInvalidChunk        = errors.New("invalid cache chunk index or payload size")
+	errCacheQuota          = errors.New("room cache capacity exceeded")
+	errCacheNotComplete    = errors.New("cached clip is not yet complete")
 )
 
 type apiError struct {
@@ -41,6 +41,8 @@ func writeMappedError(w http.ResponseWriter, err error) {
 
 func mapError(err error) (int, string, string) {
 	switch {
+	case errors.Is(err, errRoomWatching), errors.Is(err, errOfflineWatching):
+		return http.StatusConflict, "watch_in_use", err.Error()
 	case err == nil:
 		return http.StatusOK, "", ""
 	case errors.Is(err, errInvalidScope):
