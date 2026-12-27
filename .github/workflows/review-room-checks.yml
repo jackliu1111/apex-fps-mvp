@@ -28,6 +28,11 @@ jobs:
           cache: npm
       - run: go vet ./...
       - run: go test -race ./...
+      - name: Test desktop helper queue and recording folders
+        working-directory: local-helper
+        run: |
+          go vet ./...
+          go test -race ./...
       - run: node --test tests/*.test.mjs
       - run: npm ci --ignore-scripts --no-audit
         working-directory: .
@@ -83,6 +88,9 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci --ignore-scripts --no-audit
+      - name: Test Windows file handles, protected upload storage and watcher
+        working-directory: local-helper
+        run: go test ./...
       - name: Test browser exit, playback, clip recovery and idle cache cleanup
         working-directory: review-room
         shell: pwsh
