@@ -56,8 +56,13 @@ async function enter(name, invitation, context) {
     const match = new URL(request.url()).pathname.match(/\/clips\/([^/]+)\/(chunks|restore)(?:\/\d+)?$/);
     if (match) transfers.push({id: match[1], op: match[2], method: request.method(), name});
   }
-  context.on("request", recordTransfer);
-  page.once("close", () => context.off("request", recordTransfer));
+  page.on("request", request => {
+    if (request.method() === "POST") recordTransfer(request);
+  });
+  await page.route("**/chunks/*", route => {
+    recordTransfer(route.request());
+    return route.continue();
+  });
   await page.goto(invitation ? new URL(invitation.invite, base).href : base.href);
   await page.fill("#name", name);
   if (invitation) await page.fill("#pass", invitation.pass);
