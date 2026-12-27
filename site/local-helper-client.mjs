@@ -344,11 +344,14 @@ export function createLocalHelperClient({
       errorDetail: '',
     });
 
-    const perAttemptTimeout = Math.min(timeoutMs, 1500);
+    const pairing = readStoredPairing(storage, storageKey);
+    const pairedOrigin = pairing?.everConnected ? pairing.origin : null;
+    let pairedTimedOut = false;
     let lastErrCode = locationObj?.protocol === 'https:' ? 'lna_blocked_or_not_running' : 'unreachable';
     let lastErrDetail = '';
 
     for (const origin of origins) {
+      const perAttemptTimeout = origin === pairedOrigin ? timeoutMs : Math.min(timeoutMs, 1500);
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       const timer = controller ? setTimeout(() => controller.abort(), perAttemptTimeout) : null;
       try {
@@ -361,6 +364,7 @@ export function createLocalHelperClient({
         });
         let body = null;
         try { body = await res.json(); } catch {}
+        if (res.ok) controller?.signal.throwIfAborted();
 
         if (res.status === 403) {
           setState({
@@ -400,7 +404,9 @@ export function createLocalHelperClient({
         lastErrCode = 'http_error';
         lastErrDetail = body?.error || `HTTP ${res.status}`;
       } catch (error) {
+        if (pairedTimedOut) continue;
         const aborted = error?.name === 'AbortError' || controller?.signal?.aborted;
+        pairedTimedOut = aborted && origin === pairedOrigin;
         lastErrCode = aborted
           ? 'timeout'
           : locationObj?.protocol === 'https:'
