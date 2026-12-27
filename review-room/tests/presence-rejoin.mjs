@@ -21,6 +21,18 @@ let context;
 function observe(page) {
   page.setDefaultTimeout(22000);
   page.on("pageerror", error => errors.push(error.message));
+  page.on("response", response => {
+    if (response.request().resourceType() !== "script") return;
+    const type = response.headers()["content-type"];
+    if (!response.ok() || !/javascript|ecmascript/i.test(type)) {
+      console.error("Room script", new URL(response.url()).pathname, response.status(), type);
+    }
+  });
+  page.on("requestfailed", request => {
+    if (request.resourceType() === "script") {
+      console.error("Room script", new URL(request.url()).pathname, request.failure()?.errorText);
+    }
+  });
   const view = {page};
   page.on("websocket", ws => {
     ws.on("framereceived", ({payload}) => {
@@ -44,7 +56,12 @@ async function openPeer() {
 
 async function enter({page}, name, url = address.origin, pass) {
   await page.goto(url);
-  await page.fill("#name", name);
+  try {
+    await page.fill("#name", name);
+  } catch (error) {
+    console.error("Entry did not open", await page.locator("#status").textContent({timeout: 1000}).catch(() => null), errors);
+    throw error;
+  }
   if (pass) await page.fill("#pass", pass);
   else if (await page.isVisible("#key")) await page.fill("#key", process.env.REVIEW_SMOKE_CREATE_KEY || "");
   await page.uncheck("#directEnabled");
