@@ -46,8 +46,6 @@ func (r *room) detachPeer(m *member, p *peer, now time.Time) bool {
 	return true
 }
 
-// Repeated close/join cycles must not grow the room without bound. Protect
-// the current host through the short refresh window.
 func (r *room) trimDisconnected() {
 	var oldest *member
 	count := 0

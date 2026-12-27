@@ -180,21 +180,20 @@ func (r *room) editArrangement(cmd roomCommand) string {
 }
 
 const discoveryTolerance = 90 * time.Second
+const noDiscoveryTime int64 = 0
 
 type discoveryGroup struct {
 	DiscoveredAt int64    `json:"discoveredAt"`
 	ClipIDs      []string `json:"clipIds"`
 }
 
-// Partition discovery times, then read the queue in its original order. A
-// late upload can join an earlier game without moving a single playback slot.
 func (r *room) discoveryGroups() []discoveryGroup {
 	if !r.groupByDiscovery {
 		return nil
 	}
 	var times []int64
 	for _, c := range r.clips {
-		if c.discoveredAt > 0 {
+		if c.discoveredAt > noDiscoveryTime {
 			times = append(times, c.discoveredAt)
 		}
 	}
@@ -208,8 +207,8 @@ func (r *room) discoveryGroups() []discoveryGroup {
 		index[at] = len(groups) - 1
 	}
 	if len(times) < len(r.clips) {
-		index[0] = len(groups)
-		groups = append(groups, discoveryGroup{}) // Manually added or no watcher record.
+		index[noDiscoveryTime] = len(groups)
+		groups = append(groups, discoveryGroup{})
 	}
 	for _, c := range r.clips {
 		group := &groups[index[c.discoveredAt]]

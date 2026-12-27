@@ -146,7 +146,6 @@ export async function startEngine({root, signal, status, job, share, stop, repor
   }
 
   function enqueue(item) {
-    // onReady fires only after the watcher probes and rechecks the finished file.
     const discoveryMark = performance.now();
     const now = Date.now(), modified = item.file.lastModified;
     const completedAt = modified <= now && now - modified <= 90000 ? modified : now;

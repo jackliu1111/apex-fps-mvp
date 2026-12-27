@@ -180,8 +180,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       reportedProgress.delete(id);
       failedUploads.delete(id);
       upload.removeSource(id);
-      void autoCut.removeClip(id);
-      void removeFileHandle(session.room, id);
+      void autoCut.removeClip(id).finally(() => removeFileHandle(session.room, id));
     },
   });
 

@@ -6,8 +6,6 @@ const stages = {queued: "等待分析", analyzing: "分析中", cutting: "剪辑
   retry: "登记失败 · 待重试", stopped: "已停止", failed: "处理失败", empty: "无战斗"};
 const active = task => ["queued", "analyzing", "cutting"].includes(task.stage);
 
-// Recompute elapsed time on reconnect and HTTP retry without exposing the
-// browser's clock. Only the watcher supplies a discovery mark.
 function cutReport({discoveryMark, ...task}) {
   if (Number.isFinite(discoveryMark)) task.discoveryAgeMs = Math.round(performance.now() - discoveryMark);
   return task;

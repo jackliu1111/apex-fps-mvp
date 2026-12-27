@@ -10,8 +10,6 @@ export function discoveryName(group, index) {
   return group.discoveredAt ? "第 " + (index + 1) + " 局" : "手动添加";
 }
 
-// The server supplies ordered clip IDs for the whole room. View sections
-// never become editable group IDs or replace the shared playback queue.
 export function arrangementSections({groups = [], clips, groupByDiscovery, discoveryGroups = []}) {
   if (groupByDiscovery) {
     const byId = new Map(clips.map(clip => [clip.id, clip]));
@@ -22,7 +20,6 @@ export function arrangementSections({groups = [], clips, groupByDiscovery, disco
   }
   if (!groups.length) return clips.length ? [{id: "", clips}] : [];
 
-  // Preserve a manual arrangement created by a previous client.
   const sections = groups.map(group => ({...group, clips: []}));
   const loose = {id: "", name: "未分组", clips: []};
   const byId = new Map(sections.map(section => [section.id, section]));

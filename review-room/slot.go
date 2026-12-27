@@ -26,13 +26,11 @@ func (s *server) newRoomID() string {
 	return id
 }
 
-func (s *server) onlyActive(next http.HandlerFunc) http.HandlerFunc {
+func (s *server) trackCreationOnActiveSlot(next http.HandlerFunc) http.HandlerFunc {
 	if s.slot == "" {
 		return next
 	}
 	return func(w http.ResponseWriter, r *http.Request) {
-		// Count before reading the selector. A drain check after cutover
-		// must see creates already routed here but still reading the body.
 		s.mu.Lock()
 		s.creating++
 		s.mu.Unlock()

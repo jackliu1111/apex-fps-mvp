@@ -1,4 +1,3 @@
-// Only use the checked-in real-recording fixture and an isolated loopback room.
 import assert from "node:assert/strict";
 import {readFile} from "node:fs/promises";
 import {fileURLToPath} from "node:url";
@@ -127,7 +126,6 @@ try {
     const before = registrations.length;
     if (method === "picker") await pick(page);
     else {
-      // An isolated OPFS directory substitutes only for the native directory prompt.
       await page.evaluate(() => {
         window.showDirectoryPicker = async () =>
           (await navigator.storage.getDirectory()).getDirectoryHandle("Recordings", {create: true});

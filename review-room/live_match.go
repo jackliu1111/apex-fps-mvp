@@ -20,15 +20,13 @@ type cutTask struct {
 	Reason       string `json:"reason,omitempty"`
 }
 
-// Translate the watcher's monotonic elapsed time to the room clock. A first
-// report may arrive after a reconnect. Never trust wall time or file mtime.
 type cutReport struct {
 	cutTask
 	DiscoveryAgeMs *int64 `json:"discoveryAgeMs"`
 }
 
-func (report cutReport) at(now time.Time) cutTask {
-	report.DiscoveredAt = 0
+func (report cutReport) onRoomClock(now time.Time) cutTask {
+	report.DiscoveredAt = noDiscoveryTime
 	if age := report.DiscoveryAgeMs; age != nil && *age >= 0 && *age <= idleTimeout.Milliseconds() {
 		report.DiscoveredAt = now.UnixMilli() - *age
 	}

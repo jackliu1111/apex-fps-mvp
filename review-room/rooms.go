@@ -44,7 +44,6 @@ type member struct {
 	claimedBy               string
 }
 
-// Only a new admission reserves a seat while waiting for a socket.
 func (m *member) occupiesSeat() bool {
 	return !m.ingest && (!m.everConnected || m.peer != nil)
 }

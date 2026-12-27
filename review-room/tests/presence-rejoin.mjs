@@ -1,5 +1,3 @@
-// Run on a fresh loopback room server. The returning tab has its own Chrome
-// profile, so the first close takes down the process as well as the page.
 import assert from "node:assert/strict";
 import {mkdtemp, rm} from "node:fs/promises";
 import {tmpdir} from "node:os";
@@ -115,7 +113,6 @@ try {
   await remove.click();
   await first.page.click("#arrangeCancel");
   const current = await identity(returning);
-  // Delay the real refresh between the old socket closing and new authentication.
   const gate = Promise.withResolvers();
   await returning.page.route("**/room.js", async route => { await gate.promise; await route.continue(); }, {times:1});
   const reload = returning.page.reload();

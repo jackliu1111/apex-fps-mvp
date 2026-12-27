@@ -25,8 +25,6 @@ export async function analyzeRecording(file, signal, progress) {
   }
 }
 
-// Like the workspace, re-encode from the selected start instead of copying the
-// preceding keyframe interval. Only this temporary file may enter the room.
 const convert = createBrowserConverter({MB, outputName: ({index, clip}) => clipName("选片", index, clip)});
 
 export async function trimSelection(record, index, directoryHandle, signal, onProgress) {

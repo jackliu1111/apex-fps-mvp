@@ -5,8 +5,6 @@ const retention = 10 * 60 * 1000;
 const key = room => namespace + "/" + room;
 const expiry = room => key(room) + "/expires-at";
 
-// A confirmed cut is also the sender's media source. Keep it through a reload
-// without ever persisting the selected original. Other tabs may still read it.
 export function createCutStaging({room, member}) {
   const handles = new Map();
   let root, current, held, release, heartbeat, error;
@@ -48,6 +46,12 @@ export function createCutStaging({room, member}) {
   }
   const ready = open().catch(cause => { error = cause; });
 
+  async function stagedPath(handle) {
+    if (!current || handle?.kind !== "file") return null;
+    const path = await current.resolve(handle);
+    return path?.length === 2 ? path : null;
+  }
+
   return {
     async directory() {
       await ready;
@@ -62,10 +66,8 @@ export function createCutStaging({room, member}) {
         const handle = handles.get(id) || await loadFileHandle(room, id);
         handles.delete(id);
         await ready;
-        // Only remove our OPFS export. A saved handle can also point to an
-        // original selected by the user or a permanent watcher export.
-        const path = handle?.kind === "file" && await current?.resolve(handle);
-        if (path?.length === 2) await (await current.getDirectoryHandle(path[0])).removeEntry(path[1]);
+        const path = await stagedPath(handle);
+        if (path) await (await current.getDirectoryHandle(path[0])).removeEntry(path[1]);
       } catch {}
     },
     async dispose(remove) {

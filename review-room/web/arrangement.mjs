@@ -438,7 +438,6 @@ export function mountArrangement({send, rows, showNotice, canRemove, self}) {
     if (!zone || (drag.groupId && (!zone.dataset.groupId || zone.dataset.groupId === drag.groupId)) ||
         (zone.dataset.clipId && drag.ids.includes(zone.dataset.clipId))) return;
     if (state.groupByDiscovery) {
-      // Moving clips can change play order but never their discovery times.
       const section = state.discoveryGroups.find(group => group.clipIds.includes(zone.dataset.clipId));
       if (!section || !drag.ids.every(id => section.clipIds.includes(id))) return;
     }

@@ -1,5 +1,3 @@
-// Three independent Chrome sessions. Neither filenames nor upload timestamps
-// may split a flat queue. Existing manual arrangements remain editable.
 import assert from "node:assert/strict";
 import {readFile, mkdir} from "node:fs/promises";
 import {setTimeout as delay} from "node:timers/promises";
@@ -60,8 +58,6 @@ async function join(name, url = base.href, pass = "") {
     // Forward authentication, incoming snapshots and media signaling intact.
     await page.routeWebSocket("**/socket", route => {
       const server = route.connectToServer();
-      // Exercise old clients' manual groups through the normal room protocol.
-      // New rooms no longer offer a button to create them.
       createLegacyGroup = (name, clipIds = []) => server.send(JSON.stringify({
         type: "edit_arrangement", op: "create", name, clipIds, arrangementVersion: current().arrangementVersion,
       }));
@@ -549,7 +545,6 @@ try {
   await host.click("#playToggle");
   await synchronized("explicit pause",s=>s.playback.state==="paused");
   console.log("PASS explicit next clip consumed, shared playback continued during edits and grouping");
-  // Rejoin the same seat while the single-level discovery view is active.
   clients[1].state = null;
   await guest.reload();
   await synchronized("reload",s=>s.groups.length===1 && s.clips.length===13 && s.members.every(m=>m.online));

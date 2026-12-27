@@ -19,8 +19,8 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("GET /api/config", func(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusOK, map[string]bool{"keyRequired": s.key != ""})
 	})
-	mux.HandleFunc("POST /api/rooms", s.onlyActive(s.createRoom))
-	mux.HandleFunc("POST /api/rooms/workspace", s.onlyActive(s.createWorkspaceRoom))
+	mux.HandleFunc("POST /api/rooms", s.trackCreationOnActiveSlot(s.createRoom))
+	mux.HandleFunc("POST /api/rooms/workspace", s.trackCreationOnActiveSlot(s.createWorkspaceRoom))
 	mux.HandleFunc("POST /api/rooms/{id}/join", s.joinRoom)
 	mux.HandleFunc("POST /api/rooms/{id}/ingest", s.joinWorkspaceIngest)
 	mux.HandleFunc("POST /api/rooms/{id}/handoff", s.claimHostHandoff)

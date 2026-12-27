@@ -112,8 +112,6 @@ func TestRoomDiscoveryViewAcrossMidnightAndDelayedRegistration(t *testing.T) {
 		t.Fatal("a new room must be flat")
 	}
 
-	// The same task ID belongs to three different recorders. Their local
-	// clocks disagree, and a refreshed progress report must not move a source.
 	queued := map[string]any{"id": "same", "stage": "queued", "durationMs": 900000, "discoveryAgeMs": 0,
 		"completedAt": start.Add(8 * time.Hour).UnixMilli(), "discoveredAt": 1}
 	sendClipCommand(t, hws, map[string]any{"type": "cut_status", "task": queued})
@@ -163,8 +161,6 @@ func TestRoomDiscoveryViewAcrossMidnightAndDelayedRegistration(t *testing.T) {
 	manual := post(host, 155, "", nil)
 	a1 := post(host, 360, "same", 0)
 	legacy := post(b, 370, "legacy", nil)
-	// A recovered HTTP request arrives before any socket report. Its source
-	// was discovered exactly 90 seconds from the first, not 470 seconds.
 	d := post(host, 470, "reconnected", 380000)
 	bad := post(c, 471, "bad", -1)
 	state = readArrangement(t, hws, func(s snapshot) bool { return len(s.Clips) == 7 })

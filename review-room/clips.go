@@ -261,7 +261,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 			// HTTP can overtake the first WebSocket update after a reconnect.
 			task := r.cutTask(m.ID, cut.TaskID)
 			if task == nil && cut.TaskID == input.Task.ID {
-				r.reportCut(m, input.Task.at(r.active))
+				r.reportCut(m, input.Task.onRoomClock(r.active))
 				task = r.cutTask(m.ID, cut.TaskID)
 			}
 			if task != nil {
@@ -595,7 +595,7 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 	now := s.now()
 	switch cmd.Type {
 	case "cut_status":
-		if r.reportCut(m, cmd.Task.at(now)) {
+		if r.reportCut(m, cmd.Task.onRoomClock(now)) {
 			r.broadcast(r.snapshot())
 		}
 		return
