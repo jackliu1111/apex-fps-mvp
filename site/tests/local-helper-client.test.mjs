@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import {
+  DEFAULT_STORAGE_KEY,
   normalizeHelperOrigin,
   parseHelperFragment,
   createLocalHelperClient,
@@ -647,6 +648,51 @@ test('autoConnect pairs automatically via POST /local-api/pair/auto without manu
   } finally {
     await new Promise((resolve) => server.close(resolve));
   }
+});
+
+const rememberedOrigin = 'http://127.0.0.1:27981';
+const otherOrigin = 'http://localhost:18795';
+
+function delayedPairing(t, { listeningAt, delayMs, timeoutMs }) {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const storage = createMemoryStorage();
+  storage.setItem(DEFAULT_STORAGE_KEY, JSON.stringify({ origin: rememberedOrigin, everConnected: true }));
+  const attempts = [];
+  const client = createLocalHelperClient({
+    storage,
+    timeoutMs,
+    fetchImpl: async (url, { signal }) => {
+      const origin = new URL(url).origin;
+      attempts.push(origin);
+      if (origin !== listeningAt) throw new TypeError('Failed to fetch');
+      t.mock.timers.tick(delayMs);
+      signal.throwIfAborted();
+      return Response.json({ ok: true, authenticated: true, token: 'renewed' });
+    },
+  });
+  return { client, attempts };
+}
+
+test('autoConnect waits for a slow remembered helper before trying other ports', async (t) => {
+  const { client, attempts } = delayedPairing(t, { listeningAt: rememberedOrigin, delayMs: 2000 });
+  const result = await client.autoConnect();
+  assert.equal(result.status, 'connected');
+  assert.equal(result.token, 'renewed');
+  assert.deepEqual(attempts, [rememberedOrigin]);
+});
+
+test('autoConnect keeps a remembered helper timeout when later ports are closed', async (t) => {
+  const { client, attempts } = delayedPairing(t, { listeningAt: rememberedOrigin, delayMs: 900, timeoutMs: 900 });
+  const result = await client.autoConnect({ candidates: [rememberedOrigin, otherOrigin] });
+  assert.equal(result.errorCode, 'timeout');
+  assert.deepEqual(attempts, [rememberedOrigin, otherOrigin]);
+});
+
+test('autoConnect limits discovery to explicit loopback candidates and 1.5 seconds per new port', async (t) => {
+  const { client, attempts } = delayedPairing(t, { listeningAt: otherOrigin, delayMs: 1500 });
+  const result = await client.autoConnect({ candidates: ['https://example.org:8443', otherOrigin] });
+  assert.equal(result.errorCode, 'timeout');
+  assert.deepEqual(attempts, [otherOrigin]);
 });
 
 test('cache lifetime uses distinct viewers, authenticated cleanup and preserves legacy helpers', async () => {
