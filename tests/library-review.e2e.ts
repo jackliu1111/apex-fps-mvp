@@ -27,7 +27,10 @@ test('import-corrupt-isolation: deduplicate A.mp4, isolate a broken file and rem
     await files.setInputFiles([recording, invalid]);
     await expect(failed).toHaveCount(1);
     await expect(failed).toContainText('corrupt-sample.mp4');
-    const badge = browser.locator('#queue .library-status-badge[data-phase="failed"]');
+    await expect(failed).toHaveAttribute('title', 'corrupt-sample.mp4');
+    const badge = browser.locator('#queue .file[data-status="failed"] .library-status-badge');
+    await expect(badge).toHaveAttribute('data-status', 'failed');
+    await expect(badge).toHaveAttribute('data-phase', 'failed');
     await expect(badge).toBeVisible();
     await expect(badge).toHaveAttribute('title', /\S/);
     await expect(rows).toHaveCount(2);

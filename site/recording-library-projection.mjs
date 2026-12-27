@@ -219,7 +219,7 @@ function buildItem({
       sizeBytes: size,
       sizeText: formatFileSize(size),
       status,
-      phase: effectiveAnalysisPhase(rawStatus, phase),
+      phase: status === 'failed' ? 'failed' : effectiveAnalysisPhase(rawStatus, phase),
       error: typeof error === 'string' && error.trim() ? error.trim() : null,
       progressPercent: percent,
       candidateCount: Math.max(0, Math.floor(Number(candidateCount) || 0)),
