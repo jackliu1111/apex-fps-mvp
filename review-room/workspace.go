@@ -313,7 +313,7 @@ func (s *server) cancelUpload(w http.ResponseWriter, req *http.Request) {
 		}
 	}
 	if c != nil && !c.committed && !c.fullyUploaded() {
-		s.deleteClipsLocked(r, m, m.peer, roomCommand{Type: "delete_clip", ClipID: id})
+		s.deleteClipsAndUnlock(r, m, m.peer, roomCommand{Type: "delete_clip", ClipID: id})
 		s.mu.Lock()
 		c = r.clip(id)
 	}

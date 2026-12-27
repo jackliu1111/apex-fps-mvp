@@ -410,11 +410,10 @@ func (s *server) deleteClip(r *room, m *member, p *peer, id string) {
 // through intermediate clips that are also about to disappear.
 func (s *server) deleteClips(r *room, m *member, p *peer, cmd roomCommand) {
 	s.mu.Lock()
-	s.deleteClipsLocked(r, m, p, cmd)
+	s.deleteClipsAndUnlock(r, m, p, cmd)
 }
 
-// Takes ownership of s.mu so cancellation can check eligibility and reserve deletion atomically.
-func (s *server) deleteClipsLocked(r *room, m *member, p *peer, cmd roomCommand) {
+func (s *server) deleteClipsAndUnlock(r *room, m *member, p *peer, cmd roomCommand) {
 	if s.rooms[r.id] != r || m.peer != p || r.session(m.token) != m {
 		s.mu.Unlock()
 		return

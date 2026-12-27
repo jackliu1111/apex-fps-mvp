@@ -165,8 +165,8 @@ export function mountManualCut({session, share, shareWhole, cancelShare, onChang
           stage.keep(id, pending.artifact.fileHandle);
           pending = null;
         } catch (error) {
-          // A missing POST response can leave the only copy of a published row in staging.
-          if (!signal.aborted && ![400, 401, 403, 404, 413, 507].includes(error.status)) {
+          const registrationRejected = [400, 401, 403, 404, 413, 507].includes(error.status);
+          if (!signal.aborted && !registrationRejected) {
             setJob({...job, phase: "retry", indices, pending});
             return message("尚未确认分享结果 " + position + "。重试会沿用这段选片。撤回将停止后续分享。", "error");
           }
