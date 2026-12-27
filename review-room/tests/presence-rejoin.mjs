@@ -97,6 +97,15 @@ try {
   await enter(first, "小北", invite, host.pass);
   await enter(second, "小陈", invite, host.pass);
   await roster(first, 3);
+  const notices = await first.page.evaluateHandle(() => {
+    const event = document.querySelector("#presenceEvent");
+    const messages = [];
+    const observer = new MutationObserver(() => {
+      if (event.textContent.includes("阿明")) messages.push(event.textContent);
+    });
+    observer.observe(event, {childList: true});
+    return {observer, messages};
+  });
   const refreshStart = Date.now();
   await returning.page.reload();
   await roster(returning, 3);
@@ -108,6 +117,11 @@ try {
   await second.page.setInputFiles("#clipPicker", fixture);
   await first.page.waitForFunction(() => document.querySelector("#readyButton").textContent.includes("3/3"));
   await roster(first, 3);
+  assert.deepEqual(await notices.evaluate(({observer, messages}) => {
+    observer.disconnect();
+    return messages;
+  }), [], "a teammate refreshing the room should not trigger departure or arrival notices");
+  await notices.dispose();
   await returning.page.bringToFront();
   const more = first.page.locator('.clip-row [data-action="more"]');
   const remove = first.page.locator('.clip-row [data-action="delete"]');
@@ -301,6 +315,7 @@ try {
   await first.page.click("#leave");
   await roster(second, 1);
   assert.equal(second.state.host, (await identity(second)).member);
+  await second.page.locator("#presenceEvent").filter({hasText: "小北 离开了房间"}).waitFor();
   await second.page.click("#leave");
   await second.page.waitForSelector("#entry");
   assert.deepEqual(errors, []);
