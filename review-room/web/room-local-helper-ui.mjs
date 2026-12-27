@@ -13,7 +13,7 @@ const connectionErrors = {
   unsupported: "这个浏览器无法连接助手，请用 Chrome 或 Edge。",
 };
 
-export function renderHelperConnection(state, button, feedback) {
+function renderHelperConnection(state, button, feedback) {
   const connecting = state.status === "connecting";
   const failed = state.status === "error" || state.status === "auth_required";
   button.disabled = connecting;
@@ -33,10 +33,8 @@ export function mountRoomLocalHelperUI({client = createLocalHelperClient(), onNo
   const connectBtn = byId("localHelperConnect");
   const disconnectBtn = byId("localHelperDisconnect");
   const download = byId("localHelperDownload");
-  for (const link of [download, byId("cutHelperDownload")]) {
-    link.href = `${HELPER_RELEASES_URL}/download/local-helper-v${windowsVersion}/Apex-Local-Helper-Windows-x64.exe`;
-    link.title = `下载桌面助手 v${windowsVersion}（Windows x64）`;
-  }
+  download.href = `${HELPER_RELEASES_URL}/download/local-helper-v${windowsVersion}/Apex-Local-Helper-Windows-x64.exe`;
+  download.title = `下载桌面助手 v${windowsVersion}（Windows x64）`;
   const status = byId("localHelperStatus");
   const intro = byId("localHelperIntro");
   const feedback = byId("localHelperFeedback");

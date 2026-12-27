@@ -1,5 +1,4 @@
 import {mountManualCut} from "./manual-cut.mjs";
-import {renderHelperConnection} from "./room-local-helper-ui.mjs";
 import {createWatchDirStore} from "/cut/watch-dir-store.mjs";
 
 const byId = id => document.getElementById(id);
@@ -74,16 +73,12 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
     } catch {}
   }
   const manual = mountManualCut({session, share, shareWhole, cancelShare, onChange: refresh});
-  const helperGate = byId("cutHelperGate");
-  const helperRetryBtn = byId("cutHelperRetryBtn");
-  const helperFeedback = byId("cutHelperFeedback");
-  const allowBrowserBtn = byId("cutAllowBrowser");
-  const helperNotice = byId("cutHelperNotice");
   const helperNoticeText = byId("cutHelperNoticeText");
   const openHelperBtn = byId("cutOpenHelper");
   const canDrop = typeof window.DataTransferItem?.prototype.getAsFileSystemHandle === "function";
   const store = createWatchDirStore({dbName: "room-cut-preferences"});
-  let saved, controller, stopHelperSSE = null, unsubHelper = null, disposed = false, bypassHelperGate = false;
+  let saved, controller, stopHelperSSE = null, unsubHelper = null, disposed = false;
+  let watchingWithHelper = false;
   const timers = new Map();
   let started, tick, initializing;
   function elapsed() {
@@ -122,22 +117,17 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
     const helperRoomName = helperConnected && helperState?.scopes?.roomAutoCut?.configured
       ? helperState.scopes.roomAutoCut.name
       : "";
-    const gateActive = Boolean(isWindows && localHelper && !helperConnected && !controller && !bypassHelperGate);
-
-    helperGate.hidden = !gateActive;
-    if (gateActive) renderHelperConnection(helperState, helperRetryBtn, helperFeedback);
-    helperNotice.hidden = gateActive;
-    helperNoticeText.textContent = helperConnected
-      ? "桌面助手已连接。"
-      : "用浏览器监听时，请把复盘页留在前台。";
-    openHelperBtn.hidden = !helperConnected;
-    drop.hidden = gateActive || !!controller || !canDrop || helperConnected;
+    helperNoticeText.textContent = (controller ? watchingWithHelper : helperConnected)
+      ? "助手已连接。监听时请保持复盘页打开。"
+      : "用浏览器监听时，请保持复盘页在前台。";
+    openHelperBtn.hidden = !localHelper || (!isWindows && !helperConnected);
+    drop.hidden = !!controller || !canDrop || helperConnected;
     end.hidden = !controller;
     dismiss.hidden = !!controller || !needsResume;
-    pick.hidden = gateActive || !!controller;
+    pick.hidden = !!controller;
     pick.disabled = !helperConnected && !window.showDirectoryPicker;
-    const canResume = !gateActive && !controller && (Boolean(saved) || Boolean(helperRoomName));
-    resume.hidden = !canResume;
+    const savedBrowserFolder = saved && !saved.__isLocalHelper;
+    resume.hidden = !!controller || (!savedBrowserFolder && !helperRoomName);
     resume.textContent = helperRoomName && (!saved || saved.__isLocalHelper)
       ? "开启 · " + helperRoomName + "（桌面助手）"
       : "开启 · " + (saved?.name || "");
@@ -155,6 +145,7 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
     }
     controller?.abort();
     controller = null;
+    watchingWithHelper = false;
     for (const info of list.querySelectorAll("li span")) {
       if (/^(分析中|剪辑 |校验成片|等待分析|读取音视频)/.test(info.textContent)) info.textContent = "已停止";
       info.querySelector("button")?.remove();
@@ -183,14 +174,9 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
     };
   }
   async function authorize(previous) {
-    if (localHelper?.isConnected()) {
-      if (previous?.__isLocalHelper && localHelper.getState().scopes?.roomAutoCut?.configured) {
-        return localHelper.createRoomAutoCutDirectoryHandle();
-      }
-      if (!previous) {
-        await localHelper.pickDirectory("room-auto-cut");
-        return localHelper.createRoomAutoCutDirectoryHandle();
-      }
+    if (watchingWithHelper) {
+      if (!previous) await localHelper.pickDirectory("room-auto-cut");
+      return localHelper.createRoomAutoCutDirectoryHandle();
     }
     const mode = "readwrite";
     if (!previous) return window.showDirectoryPicker({mode, id: "room-recordings"});
@@ -200,6 +186,7 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
   async function start(previous) {
     if (controller || disposed) return;
     const run = controller = new AbortController();
+    watchingWithHelper = previous ? Boolean(previous.__isLocalHelper) : Boolean(localHelper?.isConnected());
     started = performance.now();
     status("等待目录授权", "待授权");
     try {
@@ -241,14 +228,13 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
   if (localHelper?.subscribe) {
     unsubHelper = localHelper.subscribe(state => {
       if (disposed) return;
-      if (state.status !== "connected" && controller && saved?.__isLocalHelper) {
+      if (state.status !== "connected" && watchingWithHelper) {
         stop("桌面助手已断开，已停止监听");
       }
       render();
     });
   }
   open.onclick = () => {
-    bypassHelperGate = false;
     const helperConnected = Boolean(localHelper?.isConnected());
     if (!helperConnected && !window.showDirectoryPicker) {
       if (!controller) status(canDrop ? "请拖入录像目录" : "请使用桌面 Chrome 或 Edge，通过 HTTPS 或 localhost 打开");
@@ -292,18 +278,8 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
       if (!disposed && !controller) status("无法读取拖入的目录，请重新选择");
     }
   };
-  function showWatchOptions(useBrowser) {
-    bypassHelperGate = useBrowser;
-    render();
-    if (dialog.open) (resume.hidden ? pick : resume).focus();
-  }
-  helperRetryBtn.onclick = async () => {
-    const next = await localHelper.autoConnect();
-    if (!disposed && next.status === "connected") showWatchOptions(false);
-  };
-  allowBrowserBtn.onclick = () => showWatchOptions(true);
   openHelperBtn.onclick = () => {
-    dialog.close();
+    byId("cutFilePreview").pause();
     byId("localHelperToggle").click();
   };
   pick.onclick = () => start(null);
@@ -337,8 +313,6 @@ export function mountAutoCut(send, share, {session, shareWhole, cancelShare, loc
       drop.ondragover = drop.ondragleave = drop.ondrop = null;
       open.onclick = pick.onclick = resume.onclick = end.onclick = dismiss.onclick = null;
       openHelperBtn.onclick = null;
-      helperRetryBtn.onclick = null;
-      allowBrowserBtn.onclick = null;
       return manual.dispose(remove);
     },
   };

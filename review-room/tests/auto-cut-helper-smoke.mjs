@@ -134,6 +134,18 @@ try {
   assert(!reads.includes("relay"));
   assert.equal(registrations, 1);
   console.log("PASS reload with helper only for auto-cut and browser cache retained the local source");
+  await page.click("#autoCut");
+  await page.click("#cutResume");
+  await page.locator("#cutStatus").filter({hasText: "正在监听"}).waitFor();
+  assert.match(await page.innerText("#cutHelperNoticeText"), /助手已连接/);
+  await page.click("#cutOpenHelper");
+  await page.click("#localHelperDisconnect");
+  await page.locator("#localHelperDialog").waitFor({state: "hidden"});
+  await page.locator("#cutStatus").filter({hasText: "已停止监听"}).waitFor();
+  assert.ok(await page.isVisible("#cutPick"));
+  assert.ok(await page.isHidden("#cutResume"));
+  assert.equal(registrations, 1);
+  console.log("PASS disconnect stopped the helper watch and offered a browser directory, no stale resume");
 } catch (error) {
   if (page && !page.isClosed()) console.error(await page.locator("#cutDialog").textContent({timeout: 1000}).catch(() => ""));
   throw error;

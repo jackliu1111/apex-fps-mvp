@@ -230,13 +230,18 @@
 #cutFileChoices>div { display:flex; align-items:center; gap:8px; margin-top:8px; padding:5px 8px; background:var(--panel); border-radius:8px; }
 #cutFileChoices label { display:flex; flex:1; align-items:center; gap:8px; margin:0; font-size:13px; cursor:pointer; }
 #cutFileChoices input { margin:0; width:16px; height:16px; flex:none; accent-color:var(--accent); }
-.cut-watch-title { margin:18px 0 5px; font-size:15px; }
+.cut-watch-heading { margin:20px 0 6px; display:flex; align-items:baseline; gap:4px 12px; flex-wrap:wrap; font-size:13px; }
+.cut-watch-heading h3 { margin:0; font-size:15px; }
+#cutStatus { color:var(--muted); }
 #cutDialog .hint { margin-top:4px; font-size:13px; }
 #cutTimer { white-space:nowrap; font-variant-numeric:tabular-nums; }
-.cut-state { display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap; border-left:3px solid currentColor; padding:9px 12px; background:var(--control); font-weight:600; }
-#cutDrop { margin-top:12px; padding:16px; text-align:center; font-size:14px; border:1px dashed currentColor; border-radius:8px; }
+#cutDrop { flex:1 0 12em; padding:10px 8px; text-align:center; font-size:13px; color:var(--muted); border:1px dashed currentColor; border-radius:8px; }
 #cutDrop.dragging { background:var(--control); border-style:solid; }
+.cut-watch-info { font-size:13px; color:var(--muted); }
+.cut-watch-info summary { cursor:pointer; width:fit-content; }
+#cutDialog .cut-watch-info p { margin:6px 0 0; font-size:13px; }
 .cut-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
+.cut-folders { margin-top:10px; }
 .cut-actions button { max-width:100%; white-space:normal; }
 #cutTasks { padding:0; margin:12px 0 0; max-height:36vh; overflow:auto; list-style:none; }
 #cutTasks li { display:grid; gap:4px; border-top:1px solid var(--line); padding:10px 0; font-size:13px; }
