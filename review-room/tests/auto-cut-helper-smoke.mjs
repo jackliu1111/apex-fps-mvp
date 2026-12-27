@@ -46,7 +46,7 @@ try {
     await route.continue();
   });
   await page.addInitScript(({key, origin}) => {
-    localStorage.setItem(key, JSON.stringify({origin, everConnected: true}));
+    if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({origin, everConnected: true}));
   }, {key: DEFAULT_STORAGE_KEY, origin});
   const writes = [];
   let registrations = 0;
@@ -60,7 +60,7 @@ try {
     }
   });
   await page.goto(url.href);
-  await page.uncheck("#directEnabled");
+  await page.setChecked("#directEnabled", process.argv.includes("--direct"));
   await page.fill("#name", "本机测试");
   await page.click("#submit");
   await page.waitForSelector("#room");
@@ -118,6 +118,24 @@ try {
   assert.deepEqual((await readdir(join(conflict, ".."))).sort(), ["manifest.json", saved].sort());
   assert.deepEqual(await readdir(conflict), []);
   console.log("PASS manifest conflict retained the clip, preserved the existing directory and skipped registration");
+  await page.click("#cutDialog [data-close]");
+  await page.locator("#readyButton").filter({hasText: "1/1"}).waitFor();
+  const reads = [];
+  page.on("request", req => {
+    if (req.method() !== "GET") return;
+    const path = new URL(req.url()).pathname;
+    if (path.includes("/chunks/")) reads.push("relay");
+    if (path.startsWith("/local-api/files/")) reads.push("helper");
+  });
+  await page.reload();
+  await page.locator("#addClips:enabled").waitFor();
+  await page.locator('#localHelperToggle[data-helper-state="connected"]').waitFor({timeout: 6000});
+  await page.locator("#readyButton").filter({hasText: "1/1"}).waitFor({timeout: 10000});
+  await page.waitForFunction(() => !document.querySelector("#player").hidden && document.querySelector("#player").readyState >= 2);
+  assert(reads.includes("helper"));
+  assert(!reads.includes("relay"));
+  assert.equal(registrations, 1);
+  console.log("PASS reload with helper only for auto-cut and browser cache retained the local source");
 } catch (error) {
   if (page && !page.isClosed()) console.error(await page.locator("#cutDialog").textContent({timeout: 1000}).catch(() => ""));
   throw error;

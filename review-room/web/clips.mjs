@@ -28,6 +28,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   const checkingHandles = new Set();
   const restoredOriginals = new Set();
   const needsPermission = new Map();
+  const waitingForHelper = new Set();
   const discarded = new Set();
   let handlesLoaded = false;
   const mediaProgress = new Map();
@@ -186,6 +187,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       restoredOriginals.delete(id);
       needsPermission.delete(id);
       checkingHandles.delete(id);
+      waitingForHelper.delete(id);
       discarded.delete(id);
       mediaProgress.delete(id);
       reportedProgress.delete(id);
@@ -542,13 +544,21 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   // This runs after the server restores the same authenticated room seat.
   // Resume its known helper only. Never discover ports or pair on page load.
   const savedHelper = localHelper?.getState?.();
-  if (session.cacheOrigin && savedHelper?.origin === session.cacheOrigin &&
+  if (savedHelper?.origin && [session.cacheOrigin, session.sourceOrigin].includes(savedHelper.origin) &&
       savedHelper.status === "paired_pending" && !savedHelper.fromFragment && localHelper.hasPreviousConnection()) {
     void localHelper.connect();
   }
 
+  function retryWaitingHelper() {
+    if (!connected || disposed || !waitingForHelper.size || !localHelper?.isConnected()) return;
+    const waiting = state.clips.filter(c => waitingForHelper.has(c.id) && !localFiles.has(c.id) && !cachedFiles.has(c.id));
+    waitingForHelper.clear();
+    void recoverHandles(waiting);
+  }
+
   const unsubscribeHelper = localHelper?.subscribe?.(() => {
     void syncCacheBackend();
+    retryWaitingHelper();
   }) || null;
 
   function hasActiveRelayUpload() {
@@ -598,18 +608,30 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     validating.delete(id);
     localFiles.set(id, file);
     upload.attachSource(id, file);
-    if (connected) send({type: "upload_sources", clipIds: sourceIds()});
+    send({type: "upload_sources", clipIds: sourceIds()});
     postProgress(id, 1);
     if (state.clips.some(clip => clip.id === id)) library.render(state, connected);
     planUploads();
     setPlayer();
   }
 
+  function rememberSourceOrigin() {
+    const origin = localHelper.getState().origin;
+    if (session.sourceOrigin !== origin) {
+      session.sourceOrigin = origin;
+      saveSession();
+    }
+    return origin;
+  }
+
   async function readHandle(handle, prompt = false) {
     if (!handle) return null;
     try {
       if (handle.kind === "local-helper") {
-        return localHelper?.isConnected() ? await localHelper.readFileFromDescriptor(handle) : null;
+        if (!localHelper?.isConnected() || (handle.origin && handle.origin !== localHelper.getState().origin)) return null;
+        const file = await localHelper.readFileFromDescriptor(handle);
+        if (!disposed) rememberSourceOrigin();
+        return file;
       }
       let permission = await handle.queryPermission?.({mode: "read"});
       if (prompt && permission !== "granted") permission = await handle.requestPermission?.({mode: "read"});
@@ -619,9 +641,9 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     }
   }
 
-  async function recoverHandles() {
+  async function recoverHandles(candidates = state.clips) {
     handlesLoaded = true;
-    const clips = recoveryOrder(state.clips, state.activeClip, state.nextClip);
+    const clips = recoveryOrder(candidates, state.activeClip, state.nextClip);
     if (!clips.length) return;
     for (const {id} of clips) checkingHandles.add(id);
     const handles = await loadRoomHandles(session.room);
@@ -635,6 +657,10 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       void checkLocal(id, async () => {
         if (disposed || !checkingHandles.has(id) || localFiles.has(id)) return;
         const handle = handles.get(id);
+        if (handle?.kind === "local-helper" && !localHelper?.isConnected()) {
+          waitingForHelper.add(id);
+          return;
+        }
         if (handle?.kind === "file" && await handle.queryPermission?.({mode: "read"}) === "prompt") {
           needsPermission.set(id, handle);
           return;
@@ -772,9 +798,9 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   async function registerFile(file, {handle, signal, details, progress, offerRecovery = false}) {
-    const check = (requireConnection = true) => {
+    const check = () => {
       signal?.throwIfAborted();
-      if (disposed || (requireConnection && !connected)) throw Error("请在房间重连后重试");
+      if (disposed || !connected) throw Error("请在房间重连后重试");
     };
     check();
     const {metadata, warning} = await inspectVideo(file);
@@ -806,16 +832,15 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       signal, method: "POST", headers: {...headers, "Content-Type": "application/json"},
       body: JSON.stringify({...metadata, ...details, fingerprint, preferDirect: !!session.p2p}),
     });
-    // A socket interruption cannot undo an acknowledged HTTP registration.
-    check(false);
+    signal?.throwIfAborted();
+    if (disposed) throw Error("已离开房间");
     if (!clip?.id) throw Error("未收到片段登记结果");
     const persistable = typeof handle?.toSerializableDescriptor === "function"
       ? handle.toSerializableDescriptor()
       : handle;
+    if (persistable?.kind === "local-helper") persistable.origin = rememberSourceOrigin();
     if (persistable) void saveFileHandle(session.room, clip.id, persistable);
     attachSource(clip.id, file);
-    // The reconnect may have sent its source list and still be waiting for its first snapshot.
-    if (!connected) send({type: "upload_sources", clipIds: sourceIds()});
     return {clip, warning: warning ? file.name + " · 此视频可能需要软件解码，部分设备播放会卡顿" : ""};
   }
 
@@ -1089,6 +1114,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       refreshRoutes();
       if (restart) {
         upload.resume();
+        retryWaitingHelper();
         worker?.postMessage({type: "resume"});
       }
     },
