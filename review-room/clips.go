@@ -275,7 +275,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	if m.ingest {
 		r.extendHandoff(r.active)
 	}
-	if !c.HasSource && !c.PreferDirect {
+	if !c.HasSource {
 		c.announceUntil = r.active.Add(sourceGrace)
 	}
 	if r.activeClip == "" {

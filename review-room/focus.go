@@ -194,7 +194,7 @@ func (r *room) wanted(lane *transferFocus, now time.Time, eligible func(*clip) b
 			// POST responses can arrive out of order. Do not start another
 			// member's upload only to immediately cancel it when this earlier
 			// source is announced. Keep any existing useful work running.
-			if lane == &r.uploadFocus && !c.removing && now.Before(c.announceUntil) {
+			if lane == &r.uploadFocus && !c.PreferDirect && !c.removing && now.Before(c.announceUntil) {
 				if current := r.clip(lane.id); current != nil && eligible(current) {
 					return focusTarget{room: r, clip: current.ID, drain: lane.draining}
 				}

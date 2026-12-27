@@ -728,7 +728,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     add.style.setProperty("--checked", percent + "%");
   }
 
-  async function registerFile(file, {handle, signal, details, progress}) {
+  async function registerFile(file, {handle, signal, details, progress, offerRecovery = false}) {
     const check = () => {
       signal?.throwIfAborted();
       if (!connected || disposed) throw Error("请在房间重连后重试");
@@ -737,9 +737,10 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     const {metadata, warning} = await inspectVideo(file);
     const fingerprint = await fingerprintVideo(file, bytes => { check(); progress?.(bytes); });
     check();
-    if (details.uploadBatch && !details.autoCut) {
+    if (offerRecovery) {
       const online = state.members.filter(m => m.online);
-      const matches = state.clips.filter(c => c.size === file.size && needsCopy(c, online));
+      const matches = state.clips.filter(c => c.size === file.size && needsCopy(c, online) &&
+        (!localFiles.has(c.id) || failedUploads.has(c.id) || c.cloudPurged));
       matches.sort((a, b) => Number(b.name === file.name) - Number(a.name === file.name));
       for (const existing of matches) {
         try {
@@ -804,6 +805,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
           let lastPercent = -1;
           const {clip, warning} = await registerFile(file, {
             handle: pendingHandles.get(file),
+            offerRecovery: !isExample,
             progress(bytes) {
               const percent = Math.floor(bytes * 100 / file.size);
               if (lastPercent === percent) return;

@@ -85,6 +85,9 @@ func TestConcurrentRegistrationsAwaitEarlierSource(t *testing.T) {
 			later := addClip(t, f, second, 4, "later.mp4")
 			state := readArrangement(t, view, func(s snapshot) bool { return len(s.Clips) == 2 })
 			if outcome == "direct" {
+				if state.Clips[0].Interrupted {
+					t.Fatal("a new direct registration was offered for recovery before its source could be announced")
+				}
 				if state.UploadFocus != later.ID {
 					t.Fatal("waiting for a direct source blocked an unrelated relay upload")
 				}
