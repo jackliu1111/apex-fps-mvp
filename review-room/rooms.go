@@ -119,11 +119,13 @@ func (r *room) publishProgress(c *clip) {
 }
 
 type snapshot struct {
-	CutTasks           []cutTask   `json:"cutTasks,omitempty"`
-	Groups             []clipGroup `json:"groups"`
-	ArrangementVersion uint64      `json:"arrangementVersion"`
-	NextClip           string      `json:"nextClip"`
-	PreloadOrder       []string    `json:"preloadOrder"`
+	GroupByDiscovery   bool             `json:"groupByDiscovery"`
+	DiscoveryGroups    []discoveryGroup `json:"discoveryGroups,omitempty"`
+	CutTasks           []cutTask        `json:"cutTasks,omitempty"`
+	Groups             []clipGroup      `json:"groups"`
+	ArrangementVersion uint64           `json:"arrangementVersion"`
+	NextClip           string           `json:"nextClip"`
+	PreloadOrder       []string         `json:"preloadOrder"`
 
 	StunURLs          []string       `json:"stunUrls"`
 	Strokes           []brushStroke  `json:"strokes"`
@@ -153,6 +155,7 @@ type publicMember struct {
 }
 
 type room struct {
+	groupByDiscovery           bool
 	cutTasks                   []cutTask
 	stunURLs                   []string
 	id, pass, host             string
@@ -315,6 +318,7 @@ func (r *room) publish() {
 
 func (r *room) snapshot() snapshot {
 	state := snapshot{
+		GroupByDiscovery: r.groupByDiscovery, DiscoveryGroups: r.discoveryGroups(),
 		CutTasks: slices.Clone(r.cutTasks),
 		Groups:   append([]clipGroup{}, r.groups...), ArrangementVersion: r.arrangementVersion,
 		NextClip: r.nextClip, PreloadOrder: r.preloadOrder(),

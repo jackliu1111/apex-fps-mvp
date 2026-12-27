@@ -179,47 +179,41 @@ func (r *room) editArrangement(cmd roomCommand) string {
 	return ""
 }
 
-const uploadWindow = 5 * time.Minute
+const discoveryTolerance = 90 * time.Second
 
-// Time headings are a view of the ungrouped queue, never editable group IDs.
-// Use the room clock at registration. All files from one picker selection or
-// one recording task keep their first window, even after a long export.
-func (r *room) addUpload(c *clip, memberID, selection string, now time.Time) {
-	c.UploadedAt = now.UnixMilli()
-	if c.AutoCut != nil && c.AutoCut.TaskID != "" {
-		c.uploadBatch = memberID + "/cut/" + c.AutoCut.TaskID
-	} else if selection != "" && len(selection) <= 64 {
-		c.uploadBatch = memberID + "/files/" + selection
-	}
-	var latest, batch *clip
-	for _, old := range r.clips {
-		if old.removing {
-			continue
-		}
-		if latest == nil || old.UploadWindow > latest.UploadWindow {
-			latest = old
-		}
-		if c.uploadBatch != "" && old.uploadBatch == c.uploadBatch {
-			batch = old
-		}
-	}
-	c.UploadWindow = c.UploadedAt
-	if batch != nil {
-		c.UploadWindow = batch.UploadWindow
-	} else if latest != nil && c.UploadedAt >= latest.UploadWindow && c.UploadedAt-latest.UploadWindow < uploadWindow.Milliseconds() {
-		c.UploadWindow = latest.UploadWindow
-	}
+type discoveryGroup struct {
+	DiscoveredAt int64    `json:"discoveredAt"`
+	ClipIDs      []string `json:"clipIds"`
+}
 
-	// A delayed file may arrive after another window has started. Insert
-	// beside its batch without reordering existing rows or joining a hand-
-	// edited group. Ordinary registrations always append.
-	if batch != nil && c.UploadWindow != latest.UploadWindow {
-		for i := len(r.clips) - 1; i >= 0; i-- {
-			if old := r.clips[i]; old.GroupID == "" && old.UploadWindow == c.UploadWindow {
-				r.clips = slices.Insert(r.clips, i+1, c)
-				return
-			}
+// Partition discovery times, then read the queue in its original order. A
+// late upload can join an earlier game without moving a single playback slot.
+func (r *room) discoveryGroups() []discoveryGroup {
+	if !r.groupByDiscovery {
+		return nil
+	}
+	var times []int64
+	for _, c := range r.clips {
+		if c.discoveredAt > 0 {
+			times = append(times, c.discoveredAt)
 		}
 	}
-	r.clips = append(r.clips, c)
+	slices.Sort(times)
+	var groups []discoveryGroup
+	index := make(map[int64]int, len(times))
+	for _, at := range times {
+		if len(groups) == 0 || at-groups[len(groups)-1].DiscoveredAt > discoveryTolerance.Milliseconds() {
+			groups = append(groups, discoveryGroup{DiscoveredAt: at})
+		}
+		index[at] = len(groups) - 1
+	}
+	if len(times) < len(r.clips) {
+		index[0] = len(groups)
+		groups = append(groups, discoveryGroup{}) // Manually added or no watcher record.
+	}
+	for _, c := range r.clips {
+		group := &groups[index[c.discoveredAt]]
+		group.ClipIDs = append(group.ClipIDs, c.ID)
+	}
+	return groups
 }

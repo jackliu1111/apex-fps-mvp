@@ -781,10 +781,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   // Manual selections share one serial preflight queue.
   async function addFiles(files, isExample = false) {
     if (!connected || disposed || !files.length) return;
-    // A picker action remains a single batch while the serial preflight
-    // checks each file. A second selection has an independent start time.
-    const uploadBatch = Array.from(crypto.getRandomValues(new Uint32Array(4))).join("-");
-    for (const file of files) pendingFiles.push({file, uploadBatch});
+    for (const file of files) pendingFiles.push(file);
     if (checking) {
       showCheck(checking.file, checking.index, checking.percent);
       return;
@@ -798,13 +795,13 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     drop.classList.add("checking");
     try {
       while (pendingFiles.length && connected && !disposed) {
-        const {file, uploadBatch} = pendingFiles.shift();
+        const file = pendingFiles.shift();
         showCheck(file, ++index);
         feedback.hidden = false;
         try {
           let lastPercent = -1;
           const {clip, warning} = await registerFile(file, {
-            handle: pendingHandles.get(file), details: {uploadBatch},
+            handle: pendingHandles.get(file),
             progress(bytes) {
               const percent = Math.floor(bytes * 100 / file.size);
               if (lastPercent === percent) return;
@@ -956,6 +953,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   return {
     autoCut,
+    captureQueueView: library.captureQueueView,
+    restoreQueueView: library.restoreQueueView,
     onMessage(message) {
       if (!connected || !state) return;
       if (message.type === "arrangement_result") return library.editResult(message);

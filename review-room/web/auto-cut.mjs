@@ -5,6 +5,13 @@ const stages = {queued: "等待分析", analyzing: "分析中", cutting: "剪辑
   retry: "登记失败 · 待重试", stopped: "已停止", failed: "处理失败", empty: "无战斗"};
 const active = task => ["queued", "analyzing", "cutting"].includes(task.stage);
 
+// Recompute elapsed time on reconnect and HTTP retry without exposing the
+// browser's clock. Only the watcher supplies a discovery mark.
+function cutReport({discoveryMark, ...task}) {
+  if (Number.isFinite(discoveryMark)) task.discoveryAgeMs = Math.round(performance.now() - discoveryMark);
+  return task;
+}
+
 function showActivity({members, cutTasks = []}) {
   const box = byId("cutActivity");
   // Keep progress independent of queue order and of any game numbering.
@@ -52,7 +59,7 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
     refresh();
     if (busy()) window.addEventListener("beforeunload", warn);
     else window.removeEventListener("beforeunload", warn);
-    send({type: "cut_status", task});
+    send({type: "cut_status", task: cutReport(task)});
   }
   const open = byId("autoCut"), dialog = byId("cutDialog"), pick = byId("cutPick");
   const resume = byId("cutResume"), end = byId("cutStop"), list = byId("cutTasks");
@@ -224,7 +231,9 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
       list.replaceChildren();
       const {startEngine} = await import("./auto-cut-engine.mjs");
       const engine = await startEngine({root, signal: run.signal, status, job, stop, report,
-        share: (artifact, details, signal) => share(artifact, {...details, task: reports.get(details.autoCut.taskId)}, signal),
+        share: (artifact, details, signal) => share(artifact, {...details,
+          get task() { return cutReport(reports.get(details.autoCut.taskId)); },
+        }, signal),
       });
       run.signal.throwIfAborted();
       if (root.__isLocalHelper && localHelper?.isConnected()) {
@@ -330,7 +339,7 @@ export function mountAutoCut(send, share, {localHelper = null, isWindows = isWin
   return {
     sync(snapshot, restart) {
       showActivity(snapshot);
-      if (restart) for (const task of reports.values()) send({type: "cut_status", task});
+      if (restart) for (const task of reports.values()) send({type: "cut_status", task: cutReport(task)});
     },
     get busy() { return busy(); },
     get active() { return !!controller; },

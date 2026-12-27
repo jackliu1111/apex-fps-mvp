@@ -146,7 +146,8 @@ export async function startEngine({root, signal, status, job, share, stop, repor
   }
 
   function enqueue(item) {
-    // Freeze the clock before the queue, model download or export can introduce delay.
+    // onReady fires only after the watcher probes and rechecks the finished file.
+    const discoveryMark = performance.now();
     const now = Date.now(), modified = item.file.lastModified;
     const completedAt = modified <= now && now - modified <= 90000 ? modified : now;
     const durationMs = Math.round(item.meta.duration * 1000);
@@ -158,6 +159,7 @@ export async function startEngine({root, signal, status, job, share, stop, repor
         report({
           id,
           completedAt,
+          discoveryMark,
           durationMs,
           stage,
           percent: Math.min(100, Math.floor(percent / 10) * 10),

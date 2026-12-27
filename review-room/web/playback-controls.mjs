@@ -2,7 +2,7 @@ import {createPlaybackSync, formatTime} from "./playback.mjs";
 
 import {icon} from "./icons.mjs";
 import {displayClipName} from "./clip-status.mjs";
-import {nextInQueue} from "./arrangement-model.mjs";
+import {discoveryName, nextInQueue} from "./arrangement-model.mjs";
 import {mountFilmstrip} from "./filmstrip.mjs";
 import {mountViewing} from "./viewing.mjs";
 
@@ -252,11 +252,14 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       const selection = snapshot.clips[index];
       previousClip = snapshot.clips[index - 1];
       nextClip = nextInQueue(snapshot);
-      const group = snapshot.groups?.find(g => g.id === selection?.groupId);
+      const discovery = snapshot.discoveryGroups?.findIndex(group => group.clipIds.includes(selection?.id));
+      const groupName = snapshot.groupByDiscovery && discovery >= 0
+        ? discoveryName(snapshot.discoveryGroups[discovery], discovery)
+        : snapshot.groups?.find(g => g.id === selection?.groupId)?.name;
       const owner = snapshot.members.find(m => m.id === selection?.uploader);
       const groupLabel = byId("activeGroup"), ownerLabel = byId("activeOwner");
-      groupLabel.textContent = groupLabel.title = group?.name || "";
-      groupLabel.hidden = !group;
+      groupLabel.textContent = groupLabel.title = groupName || "";
+      groupLabel.hidden = !groupName;
       ownerLabel.textContent = ownerLabel.title = owner?.name || selection?.uploaderName || "";
       ownerLabel.hidden = !ownerLabel.textContent;
       if (owner) ownerLabel.style.setProperty("--member-color", owner.color);

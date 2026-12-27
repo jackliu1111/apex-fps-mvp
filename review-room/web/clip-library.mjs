@@ -1,7 +1,7 @@
 import {percent, clipDuration, displayClipName, formatBytes, measureRate, memberTransfer, rateLifetime, recipientProgress, transferEstimate, uploadedBytes} from "./clip-status.mjs";
 import {createThumbnails} from "./clip-thumbnails.mjs";
 import {mountArrangement, clipActions} from "./arrangement.mjs";
-import {filterQueue, formatUploadTime, nextInQueue} from "./arrangement-model.mjs";
+import {canSortQueue, filterQueue, formatTime, nextInQueue} from "./arrangement-model.mjs";
 import {confirmRecovery, needsCopy, recoveryOrder} from "./recovery.mjs";
 
 const byId = id => document.getElementById(id);
@@ -28,7 +28,7 @@ function createRow(clip, send, resumeUpload, restoreCloud) {
   const {check, more, menu, next, remove, up, down} = clipActions(clip);
   const select = node("button", "clip-select");
   select.type = "button";
-  const details = [clip.name, formatBytes(clip.size), formatUploadTime(clip.uploadedAt, true)].filter(Boolean).join(" · ");
+  const details = [clip.name, formatBytes(clip.size), clip.uploadedAt && formatTime(clip.uploadedAt) + " 上传"].filter(Boolean).join(" · ");
   select.onclick = () => {
     if (select.getAttribute("aria-pressed") !== "true") send({type: "select_clip", clipId: id});
   };
@@ -130,7 +130,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
   const rows = new Map(), people = new Map();
   let snapshot, expiry, available, filter = "all";
   const canRemove = clip => session.member === snapshot.host || session.member === clip.uploader;
-  const arrangement = mountArrangement({send, rows, showNotice, canRemove});
+  const arrangement = mountArrangement({send, rows, showNotice, canRemove, self: session.member});
   const thumbnails = createThumbnails();
   const filters = byId("clipFilters");
   const recover = byId("recoverCopies");
@@ -171,24 +171,29 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
     if (!body.scrollTop) return;
     const bounds = body.getBoundingClientRect();
     for (const row of list.querySelectorAll(".clip-row")) {
-      if (!visible.has(row.dataset.clipId)) continue;
+      if (visible && !visible.has(row.dataset.clipId)) continue;
       const rect = row.getBoundingClientRect();
       if (rect.top >= bounds.bottom) break;
-      if (rect.bottom > bounds.top) return () => {
-        const next = row.getBoundingClientRect();
-        if (next.height) body.scrollTop += next.top - rect.top;
-      };
+      if (rect.bottom > bounds.top) return {id: row.dataset.clipId, offset: rect.top - bounds.top};
     }
   }
 
+  function restoreReadingPosition(anchor) {
+    if (!anchor || !Number.isFinite(anchor.offset)) return;
+    const rect = rows.get(anchor.id)?.row.getBoundingClientRect();
+    if (rect?.height) body.scrollTop += rect.top - body.getBoundingClientRect().top - anchor.offset;
+  }
+
   function render(state, connected) {
-    const relayout = snapshot?.arrangementVersion !== state.arrangementVersion;
+    const relayout = snapshot?.arrangementVersion !== state.arrangementVersion || snapshot?.groupByDiscovery !== state.groupByDiscovery;
     snapshot = state;
     available = connected;
     if (!state.clips.length) filter = "all";
     const {visible, mine, pending} = filterQueue(state, session.member, filter);
-    const restorePosition = relayout && readingPosition(visible);
-    const canSort = connected && filter === "all";
+    const anchor = relayout && readingPosition(visible);
+    const canSort = connected && canSortQueue(state, filter);
+    const first = new Set(state.discoveryGroups?.map(group => group.clipIds[0]));
+    const last = new Set(state.discoveryGroups?.map(group => group.clipIds.at(-1)));
     filters.hidden = !state.clips.length;
     text(byId("mineCount"), String(mine));
     text(byId("pendingCount"), String(pending));
@@ -256,8 +261,8 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       text(parts.badge, active ? "当前" : next === clip ? "下一段" : "");
       text(parts.next, state.nextClip === id ? "取消指定" : "设为下一段");
       parts.next.hidden = active;
-      parts.up.disabled = !canSort || index === 0;
-      parts.down.disabled = !canSort || index === state.clips.length - 1;
+      parts.up.disabled = !canSort || index === 0 || first.has(id);
+      parts.down.disabled = !canSort || index === state.clips.length - 1 || last.has(id);
       parts.more.disabled = parts.check.disabled = !connected;
       thumbnails.add(canvas, localFiles.get(id) || cachedFiles.get(id));
       text(parts.owner, owner ? "我" : uploader?.name || clip.uploaderName || "已离房");
@@ -353,7 +358,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       }
     }
     rates = nextRates;
-    if (restorePosition) restorePosition();
+    restoreReadingPosition(anchor);
     clearTimeout(expiry);
     if (deadline !== Infinity) expiry = setTimeout(() => render(state, connected), deadline - now + 1);
   }
@@ -361,6 +366,17 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
   return {
     render,
     editResult: arrangement.editResult,
+    captureQueueView() {
+      return {...arrangement.captureView(), filter, anchor: readingPosition(), scrollTop: body.scrollTop};
+    },
+    restoreQueueView(view) {
+      if (!snapshot || !view) return;
+      filter = ["all", "mine", "pending"].includes(view.filter) ? view.filter : "all";
+      render(snapshot, available);
+      arrangement.restoreView(view);
+      if (Number.isFinite(view.scrollTop)) body.scrollTop = view.scrollTop;
+      restoreReadingPosition(view.anchor);
+    },
     cancelPreview(id) {
       const parts = rows.get(id);
       if (parts) thumbnails.cancel(parts.canvas);

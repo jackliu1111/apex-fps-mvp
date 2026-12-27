@@ -1,35 +1,37 @@
-export function formatUploadTime(at, precise = false) {
+export function formatTime(at) {
   if (!Number.isFinite(at)) return "";
   const date = new Date(at);
   const pad = n => String(n).padStart(2, "0");
   return pad(date.getMonth() + 1) + "/" + pad(date.getDate()) + " " +
-    pad(date.getHours()) + ":" + pad(date.getMinutes()) + (precise ? ":" + pad(date.getSeconds()) : "") + " 上传";
+    pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds());
 }
 
-// Only manual groups have a groupId. Time headings partition the rest in
-// playback order. A manual move can split a window into non-contiguous runs.
-export function arrangementSections({groups, clips}) {
-  const sections = (groups || []).map(group => ({...group, clips: []}));
-  const byId = new Map(sections.map(section => [section.id, section]));
-  const seen = new Set();
-  let loose;
-  for (const clip of clips) {
-    const group = byId.get(clip.groupId);
-    if (group) {
-      group.clips.push(clip);
-      continue;
-    }
-    const at = clip.uploadWindow;
-    if (!loose || loose.at !== at) {
-      const key = "upload:" + at + (seen.has(at) ? ":" + clip.id : "");
-      loose = {id: "", key, at, name: formatUploadTime(at) || "未分组", clips: []};
-      seen.add(at);
-      sections.push(loose);
-    }
-    loose.clips.push(clip);
+export function discoveryName(group, index) {
+  return group.discoveredAt ? "第 " + (index + 1) + " 局" : "手动添加";
+}
+
+// The server supplies ordered clip IDs for the whole room. View sections
+// never become editable group IDs or replace the shared playback queue.
+export function arrangementSections({groups = [], clips, groupByDiscovery, discoveryGroups = []}) {
+  if (groupByDiscovery) {
+    const byId = new Map(clips.map(clip => [clip.id, clip]));
+    return discoveryGroups.map((group, i) => ({
+      id: "", key: "discovery:" + group.discoveredAt, discoveredAt: group.discoveredAt,
+      name: discoveryName(group, i), clips: group.clipIds.map(id => byId.get(id)),
+    }));
   }
-  if (!loose) sections.push({id: "", name: "未分组", clips: []});
-  return sections;
+  if (!groups.length) return clips.length ? [{id: "", clips}] : [];
+
+  // Preserve a manual arrangement created by a previous client.
+  const sections = groups.map(group => ({...group, clips: []}));
+  const loose = {id: "", name: "未分组", clips: []};
+  const byId = new Map(sections.map(section => [section.id, section]));
+  for (const clip of clips) (byId.get(clip.groupId) || loose).clips.push(clip);
+  return [...sections, loose];
+}
+
+export function canSortQueue(state, filter) {
+  return filter === "all" && !(state.groupByDiscovery && state.groups?.length);
 }
 
 export function nextInQueue({clips, activeClip, nextClip}) {
@@ -58,13 +60,6 @@ export function editStillApplies(before, after, change) {
     const clip = before.clips.find(c => c.id === change.clipId);
     return !!clip && after.clips.some(c => c.id === clip.id && c.displayName === clip.displayName);
   }
-  if (change.op === "create") {
-    const selected = new Set(change.clipIds);
-    const previous = before.clips.filter(c => selected.has(c.id));
-    const current = after.clips.filter(c => selected.has(c.id));
-    return previous.length === selected.size && current.length === selected.size &&
-      previous.every((clip, i) => current[i].id === clip.id && current[i].groupId === clip.groupId);
-  }
   return false;
 }
 
@@ -90,6 +85,14 @@ function destination(items, id, move) {
 }
 
 export function moveOne(state, id, move) {
+  if (state.groupByDiscovery) {
+    const section = state.discoveryGroups.find(group => group.clipIds.includes(id));
+    if (!section || state.groups?.length) return null;
+    const {clipIds} = section;
+    const target = typeof move === "number" ? clipIds[clipIds.indexOf(id) + move] : move;
+    if (!clipIds.includes(target)) return null;
+    move = target;
+  }
   const dest = destination(state.clips, id, move);
   if (!dest) return null;
   const {target, before} = dest;

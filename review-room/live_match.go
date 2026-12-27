@@ -3,19 +3,36 @@ package main
 import (
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 )
 
 // One report per source recording. Routes, local paths and filenames never
 // enter this channel. The server owns the seat. Progress never assigns groups.
 type cutTask struct {
-	ID          string `json:"id"`
-	Member      string `json:"member"`
-	CompletedAt int64  `json:"completedAt"`
-	Duration    int64  `json:"durationMs"`
-	Stage       string `json:"stage"`
-	Percent     int    `json:"percent"`
-	Reason      string `json:"reason,omitempty"`
+	ID           string `json:"id"`
+	Member       string `json:"member"`
+	DiscoveredAt int64  `json:"discoveredAt,omitempty"`
+	CompletedAt  int64  `json:"completedAt"`
+	Duration     int64  `json:"durationMs"`
+	Stage        string `json:"stage"`
+	Percent      int    `json:"percent"`
+	Reason       string `json:"reason,omitempty"`
+}
+
+// Translate the watcher's monotonic elapsed time to the room clock. A first
+// report may arrive after a reconnect. Never trust wall time or file mtime.
+type cutReport struct {
+	cutTask
+	DiscoveryAgeMs *int64 `json:"discoveryAgeMs"`
+}
+
+func (report cutReport) at(now time.Time) cutTask {
+	report.DiscoveredAt = 0
+	if age := report.DiscoveryAgeMs; age != nil && *age >= 0 && *age <= idleTimeout.Milliseconds() {
+		report.DiscoveredAt = now.UnixMilli() - *age
+	}
+	return report.cutTask
 }
 
 var (

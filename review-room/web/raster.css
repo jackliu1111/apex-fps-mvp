@@ -1238,18 +1238,19 @@ html[data-ui="raster"] #clipCount {
   color: var(--muted);
 }
 
-html[data-ui="raster"] #arrangeCreate {
+html[data-ui="raster"] #groupByDiscovery {
   background: transparent;
   color: var(--r-paper);
   border: 1px solid var(--line);
 }
 
-html[data-ui="raster"] #arrangeCreate:hover:not(:disabled) {
+html[data-ui="raster"] #groupByDiscovery:hover:not(:disabled) {
   background: var(--r-sodium);
   color: var(--r-ink);
   border-color: var(--r-sodium);
 }
 
+html[data-ui="raster"] #groupByDiscovery[aria-checked="true"],
 html[data-ui="raster"] #arrangeCompact[aria-pressed="true"] {
   background: var(--r-sodium);
   color: var(--r-ink);

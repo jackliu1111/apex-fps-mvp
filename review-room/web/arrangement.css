@@ -5,9 +5,15 @@
 .panel-head h2 {font-size:15px;letter-spacing:.02em;white-space:nowrap;margin-right:auto}
 #clipCount {color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums;margin-left:4px;font-weight:500}
 .panel-head button,.queue-menu button {font-size:12px;min-height:30px}
-#arrangeCreate {padding:4px 8px;gap:3px;border-color:transparent;background:var(--control);color:var(--text);border-radius:9px}
-#arrangeCreate:hover {background:var(--hover)}
-#arrangeCreate .icon {width:15px;height:15px}
+#groupByDiscovery {padding:4px 7px;gap:5px;white-space:nowrap;border-color:transparent;background:var(--control);color:var(--text);border-radius:9px}
+#groupByDiscovery:hover:enabled {background:var(--hover)}
+#groupByDiscovery[aria-checked=true] {color:var(--accent);background:var(--wash)}
+#groupByDiscovery:disabled {opacity:.8}
+#groupByDiscovery small {font-size:10px}
+.group-state {font-weight:650}
+@container (width < 325px) {
+  .group-method {display:none}
+}
 #arrangeCompact[aria-pressed=true] {color:var(--accent);background:var(--wash)}
 #arrangeCompact .icon,#queueClose .icon {width:16px;height:16px}
 #queueBody {flex:1;overflow:auto;min-height:0;overscroll-behavior:contain;padding:3px 10px 10px;scroll-padding:8px}

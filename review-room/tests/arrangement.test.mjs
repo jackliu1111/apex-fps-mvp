@@ -12,7 +12,7 @@ test("ordered sections keep empty groups, distinct ungrouped bucket and each cli
     ["首战", ["a", "b"]], ["决赛圈", ["c"]], ["待整理", []], ["未分组", ["d", "e"]],
   ]);
   assert.equal(Object.hasOwn(groups[0], "clips"), false);
-  assert.deepEqual(arrangementSections({clips: []}), [{id: "", name: "未分组", clips: []}]);
+  assert.deepEqual(arrangementSections({clips: []}), []);
 });
 
 test("explicit next overrides list position and never drifts to a deleted or current clip", () => {
@@ -68,15 +68,9 @@ test("an editor survives unrelated uploads and never overwrites a remote rename"
   }
 });
 
-test("new groups can be named during uploads, but structural edits require deliberate review", () => {
+test("an upload while merging or dissolving a legacy group requires deliberate review", () => {
   const before = {...state, arrangementVersion: 3};
   const appended = {...state, arrangementVersion: 4, clips: [...clips, {id: "new"}]};
-  const moved = {...appended, clips: [{id: "d", groupId: "two"}, {id: "e"}]};
-  const create = {op: "create", clipIds: ["d", "e"]};
-  assert.equal(editStillApplies(before, appended, create), true);
-  assert.equal(editStillApplies(before, moved, create), false);
-  assert.equal(editStillApplies(before, {...appended, clips: [clips[4], clips[3]]}, create), false);
-  assert.equal(editStillApplies(before, {...appended, clips: []}, create), false);
   assert.equal(editStillApplies(before, appended, {op: "merge", groupId: "one"}), false);
   assert.equal(editStillApplies(before, appended, {op: "dissolve", groupId: "one"}), false);
 });
@@ -112,24 +106,43 @@ test("local filters retain hidden clips and playback without treating an offline
   assert.deepEqual(room, before);
 });
 
-test("upload headings keep each member's clips in queue order and never create groups", () => {
-  const first = new Date(2026, 11, 26, 11, 59, 55).getTime(), second = first + 310000;
+test("flat rooms never infer headings from filenames, upload times or old window metadata", () => {
   const items = [
-    {id: "a", uploader: "me", uploadWindow: first, name: "2026-01-01 00-01-00.mp4"},
-    {id: "b", uploader: "me", uploadWindow: first, autoCut: {startMs: 500000}},
-    {id: "c", uploader: "peer", uploadWindow: first, autoCut: {startMs: 0}},
-    {id: "d", uploader: "peer", uploadWindow: second, autoCut: {startMs: 0}},
+    {id: "a", uploader: "me", uploadWindow: 123, name: "2026-01-01 00-01-00.mp4"},
+    {id: "b", uploader: "me", uploadWindow: 123, autoCut: {startMs: 500000}},
+    {id: "c", uploader: "peer", uploadWindow: 321, autoCut: {startMs: 0}},
   ];
   const sections = arrangementSections({clips: items, groups: []});
-  assert.deepEqual(sections.map(s => s.name), ["12/26 11:59 上传", "12/26 12:05 上传"]);
-  assert.deepEqual(sections.map(s => s.clips.map(c => c.id)), [["a", "b", "c"], ["d"]]);
-  assert.equal(sections[0].id, "");
-  assert.notEqual(sections[0].key, sections[1].key);
-  assert(items.every(c => !c.groupId));
-  assert.equal(moveClips({clips: items}, ["b"], sections[1].key), null);
-  const manual = [{...items[2], groupId:"one"}, items[1], items[3], items[0]];
-  const rearranged = arrangementSections({clips: manual, groups: [groups[0]]});
-  assert.equal(rearranged[0].name, "首战");
-  assert.deepEqual(rearranged.flatMap(s => s.clips), manual);
-  assert.equal(new Set(rearranged.map(s => s.key ?? s.id)).size, 4);
+  assert.equal(sections.length, 1);
+  assert(!sections[0].name);
+  assert.deepEqual(sections[0].clips, items);
+});
+
+test("discovery view uses only the room's single level of sections and leaves manual order and next intact", () => {
+  const snapshot = {...state, groupByDiscovery: true, nextClip: "e", discoveryGroups: [
+    {discoveredAt: 1798329590000, clipIds: ["a", "c", "d"]},
+    {discoveredAt: 1798329730000, clipIds: ["b"]},
+    {discoveredAt: 0, clipIds: ["e"]},
+  ]};
+  const before = structuredClone(snapshot);
+  const sections = arrangementSections(snapshot);
+  assert.deepEqual(sections.map(s => s.clips.map(c => c.id)), [["a", "c", "d"], ["b"], ["e"]]);
+  assert.match(sections[0].name, /第 1 局/);
+  assert.match(sections[1].name, /第 2 局/);
+  assert.equal(sections[2].name, "手动添加");
+  assert.equal(new Set(sections.map(s => s.key)).size, 3);
+  assert(sections.every(s => !s.id));
+  assert.equal(nextInQueue(snapshot).id, "e");
+  assert.deepEqual(snapshot, before);
+  assert.deepEqual(arrangementSections({...snapshot, groupByDiscovery: false}).flatMap(s => s.clips), clips);
+});
+
+test("grouped keyboard moves respect the visible section without reassigning discovery", () => {
+  const state = {clips: ["a","b","c","d"].map(id => ({id})), groups: [], groupByDiscovery: true,
+    discoveryGroups: [{clipIds: ["a", "c"]}, {clipIds: ["b", "d"]}]};
+  assert.deepEqual(moveOne(state, "a", 1), {op: "move", groupId: "", clipIds: ["a"], beforeId: "d"});
+  assert.deepEqual(moveOne(state, "c", -1), {op: "move", groupId: "", clipIds: ["c"], beforeId: "a"});
+  assert.equal(moveOne(state, "b", -1), null);
+  assert.equal(moveOne(state, "c", 1), null);
+  assert.equal(moveOne(state, "a", "b"), null);
 });

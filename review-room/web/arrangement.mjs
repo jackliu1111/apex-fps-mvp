@@ -1,4 +1,4 @@
-import {arrangementSections, editStillApplies, moveClips, moveGroup, moveOne} from "./arrangement-model.mjs";
+import {arrangementSections, canSortQueue, editStillApplies, formatTime, moveClips, moveGroup, moveOne} from "./arrangement-model.mjs";
 import {clipDuration, displayClipName} from "./clip-status.mjs";
 import {icon} from "./icons.mjs";
 
@@ -86,13 +86,18 @@ export function clipActions(clip) {
 }
 
 function sectionView(section, index, groupCount) {
+  const list = node("ol", "group-clips");
+  if (!section.name) {
+    list.dataset.groupId = "";
+    return {group: list, list, ...section};
+  }
   const group = node("section", "arr-group");
   group.dataset.groupId = section.id;
   group.dataset.sectionKey = section.key ?? section.id;
   const heading = node("div", "arr-group-head");
   const name = node("h3", "");
   const toggle = action("collapse", "", section.name);
-  if (Number.isFinite(section.at)) toggle.title = "从首次上传起，5 分钟内各成员的上传显示在一起";
+  if (section.discoveredAt) toggle.title = formatTime(section.discoveredAt) + " 首次发现 · 局内保留播放队列顺序";
   const chevron = node("span", "chevron");
   icon(chevron, "chevron");
   const count = node("span", "arr-count"), summary = node("span", "group-summary");
@@ -116,7 +121,6 @@ function sectionView(section, index, groupCount) {
   const body = node("div", "group-body");
   body.id = "group-body-" + index;
   toggle.setAttribute("aria-controls", body.id);
-  const list = node("ol", "group-clips");
   body.append(list);
   if (!section.clips.length) {
     body.append(node("div", "arr-empty", section.id ? "将片段拖到这里" : "拖入新录像或移回片段"));
@@ -133,10 +137,10 @@ function groupOptions(select, groups) {
 
 // One keyed row per recording. Media updates never recreate rows or interrupt
 // a drag, an open group, a name being typed, or the shared player's clock.
-export function mountArrangement({send, rows, showNotice, canRemove}) {
+export function mountArrangement({send, rows, showNotice, canRemove, self}) {
   const panel = byId("clipPanel"), groups = byId("clipList"), editor = byId("arrangeEdit");
   const name = byId("arrangeName"), target = byId("arrangeTarget"), mergeTarget = byId("arrangeMergeTarget");
-  const create = byId("arrangeCreate"), start = byId("arrangeStart");
+  const grouping = byId("groupByDiscovery"), start = byId("arrangeStart");
   const remove = byId("arrangeDelete");
   const selected = new Set(), collapsed = new Set(), sections = new Map();
   const controller = new AbortController();
@@ -154,12 +158,13 @@ export function mountArrangement({send, rows, showNotice, canRemove}) {
   }
 
   function canSort() {
-    return connected && filter === "all" && !edit;
+    return connected && canSortQueue(state, filter) && !edit;
   }
 
   function updateSections() {
     for (const section of sections.values()) {
       const {id, index, clips, group, toggle, heading, body, summary, more, up, down} = section;
+      if (!toggle) continue;
       const shown = filter === "all" ? clips : clips.filter(c => visible.has(c.id));
       group.hidden = filter !== "all" && !shown.length;
       const folded = collapsed.has(section.key ?? id);
@@ -189,8 +194,7 @@ export function mountArrangement({send, rows, showNotice, canRemove}) {
     text(byId("arrangeClear").querySelector("span"), "已选 " + selected.size + " 段");
     byId("arrangeBatch").hidden = !selected.size || !!edit;
     byId("arrangeAll").disabled = !connected || selected.size === visible.size;
-    create.title = selected.size ? "将已选片段添加到新分组" : "新建空分组";
-    target.hidden = byId("arrangeMove").hidden = !state.groups.length;
+    target.hidden = byId("arrangeMove").hidden = state.groupByDiscovery || !state.groups.length;
     byId("arrangeMove").disabled = !connected || !moveClips(state, selection(), target.value);
     const allowed = state.clips.every(c => !selected.has(c.id) || canRemove(c));
     remove.disabled = !connected || !allowed || !selected.size;
@@ -208,9 +212,18 @@ export function mountArrangement({send, rows, showNotice, canRemove}) {
     updateSelection();
   }
 
+  function updateGrouping() {
+    grouping.hidden = typeof state.groupByDiscovery !== "boolean";
+    grouping.disabled = !!edit || !connected || self !== state.host;
+    grouping.setAttribute("aria-checked", String(!!state.groupByDiscovery));
+    text(grouping.querySelector(".group-state"), state.groupByDiscovery ? "开" : "关");
+    grouping.title = (self === state.host ? "全房共用" : "仅房主可切换") +
+      " · 按发现时间分局（试验） · 从每局首次发现起算 90 秒，不改变播放顺序";
+  }
+
   function updateEditor() {
     editor.hidden = !edit;
-    create.disabled = !!edit || !connected;
+    updateGrouping();
     byId("clipFilters").inert = byId("queueBody").inert = !!edit;
     updateSelection();
   }
@@ -222,7 +235,7 @@ export function mountArrangement({send, rows, showNotice, canRemove}) {
     mergeTarget.replaceChildren();
     updateEditor();
     if (editor.contains(document.activeElement) || document.activeElement === document.body) {
-      (trigger?.isConnected ? trigger : create).focus({preventScroll: true});
+      (trigger?.isConnected ? trigger : byId("arrangeCompact")).focus({preventScroll: true});
     }
   }
 
@@ -241,7 +254,7 @@ export function mountArrangement({send, rows, showNotice, canRemove}) {
       if (!name.hidden && editor.contains(document.activeElement)) name.focus();
       return;
     }
-    if (edit.change.op === "create" || edit.change.op === "delete_batch") selected.clear();
+    if (edit.change.op === "delete_batch") selected.clear();
     closeEditor();
   }
 
@@ -307,8 +320,9 @@ export function mountArrangement({send, rows, showNotice, canRemove}) {
     submit({...change, editId: edit.id});
   });
 
-  listen(create, "click", () => openEdit({op: "create", clipIds: selection()}, "新建分组",
-    selected.size ? "将已选的 " + selected.size + " 个片段按清单顺序移入新分组。" : "可在上传前建组，随后拖入片段。", ""));
+  listen(grouping, "click", () => {
+    if (connected && self === state.host) send({type: "set_discovery_grouping", groupByDiscovery: !state.groupByDiscovery});
+  });
   listen(byId("arrangeCompact"), "click", event => {
     event.currentTarget.setAttribute("aria-pressed", String(panel.classList.toggle("is-compact")));
   });
@@ -423,9 +437,11 @@ export function mountArrangement({send, rows, showNotice, canRemove}) {
     dropZone = zone;
     if (!zone || (drag.groupId && (!zone.dataset.groupId || zone.dataset.groupId === drag.groupId)) ||
         (zone.dataset.clipId && drag.ids.includes(zone.dataset.clipId))) return;
-    // A timestamp can't accept members. Only individual rows, manual groups
-    // and the empty ungrouped area provide a meaningful destination.
-    if (!zone.dataset.groupId && zone.dataset.sectionKey) return;
+    if (state.groupByDiscovery) {
+      // Moving clips can change play order but never their discovery times.
+      const section = state.discoveryGroups.find(group => group.clipIds.includes(zone.dataset.clipId));
+      if (!section || !drag.ids.every(id => section.clipIds.includes(id))) return;
+    }
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
     if (drag.groupId) {
@@ -473,7 +489,7 @@ export function mountArrangement({send, rows, showNotice, canRemove}) {
     for (const id of collapsed) if (!sections.has(id)) collapsed.delete(id);
     groupOptions(target, [...state.groups, {id: "", name: "未分组"}]);
     groups.replaceChildren(...Array.from(sections.values(), section => section.group));
-    const empty = !state.clips.length && !state.groups.length;
+    const empty = !order.length;
     groups.hidden = empty;
     byId("queueEmpty").hidden = !empty;
     if (previous && focused.isConnected) focused.focus({preventScroll: true});
@@ -488,7 +504,8 @@ export function mountArrangement({send, rows, showNotice, canRemove}) {
   function render(snapshot, online, localFilter, visibleIds) {
     // Progress ticks change readiness, but only a queue revision, user
     // action, or a change in visibility needs to reapply selection/folding.
-    const updateGroups = layoutVersion !== snapshot.arrangementVersion || state?.activeClip !== snapshot.activeClip ||
+    const relayout = layoutVersion !== snapshot.arrangementVersion || state?.groupByDiscovery !== snapshot.groupByDiscovery;
+    const updateGroups = relayout || state?.activeClip !== snapshot.activeClip ||
       state?.host !== snapshot.host || connected !== online || filter !== localFilter || visible?.size !== visibleIds.size ||
       (localFilter !== "all" && [...visibleIds].some(id => !visible.has(id)));
     state = snapshot;
@@ -496,13 +513,12 @@ export function mountArrangement({send, rows, showNotice, canRemove}) {
     filter = localFilter;
     visible = visibleIds;
     if (!online && edit?.id) editResult({editId: edit.id, error: "连接中断，请重连后核对最新编排。"});
-    if (layoutVersion !== state.arrangementVersion) layout();
+    if (relayout) layout();
     for (const id of selected) if (!rows.has(id) || (!edit && !visible.has(id))) selected.delete(id);
     const members = state.members.filter(m => m.online);
     const total = state.clips.reduce((duration, clip) => duration + clip.duration, 0);
-    const count = state.groups.length ? state.groups.length + " 组" : sections.size + " 批";
-    text(byId("arrangeStats"), connected ? count + " · " + clipDuration(total) : "正在重连");
-    create.disabled = !connected || !!edit;
+    text(byId("arrangeStats"), connected ? state.clips.length + " 段 · " + clipDuration(total) : "正在重连");
+    if (updateGroups) updateGrouping();
     const first = state.clips[0];
     panel.querySelector(".queue-foot").hidden = !first;
     if (first) {
@@ -516,6 +532,18 @@ export function mountArrangement({send, rows, showNotice, canRemove}) {
 
   return {
     render, editResult, clearSelection,
+    captureView() {
+      return {selected: [...selected], collapsed: [...collapsed], compact: panel.classList.contains("is-compact")};
+    },
+    restoreView(view) {
+      selected.clear();
+      collapsed.clear();
+      if (Array.isArray(view.selected)) for (const id of view.selected) if (visible.has(id)) selected.add(id);
+      if (Array.isArray(view.collapsed)) for (const key of view.collapsed) if (sections.has(key)) collapsed.add(key);
+      panel.classList.toggle("is-compact", !!view.compact);
+      byId("arrangeCompact").setAttribute("aria-pressed", String(!!view.compact));
+      updateSelection();
+    },
     close() {
       controller.abort();
       endDrag();

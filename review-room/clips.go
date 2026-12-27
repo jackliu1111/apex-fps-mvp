@@ -36,11 +36,10 @@ type clipMetadata struct {
 
 type publicClip struct {
 	clipMetadata
-	AutoCut      *cutRange `json:"autoCut,omitempty"`
-	GroupID      string    `json:"groupId,omitempty"`
-	DisplayName  string    `json:"displayName,omitempty"`
-	UploadedAt   int64     `json:"uploadedAt"`
-	UploadWindow int64     `json:"uploadWindow"`
+	AutoCut     *cutRange `json:"autoCut,omitempty"`
+	GroupID     string    `json:"groupId,omitempty"`
+	DisplayName string    `json:"displayName,omitempty"`
+	UploadedAt  int64     `json:"uploadedAt"`
 
 	ID           string             `json:"id"`
 	Sender       string             `json:"sender"`
@@ -66,7 +65,7 @@ type clip struct {
 	room           *room
 	source         netip.Addr
 	fingerprint    string
-	uploadBatch    string
+	discoveredAt   int64
 	ingestOwner    string
 	committed      bool
 	activeRestorer string
@@ -158,9 +157,8 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		clipMetadata
 		OperationID string
 		Fingerprint string
-		UploadBatch string
 		AutoCut     *cutRange
-		Task        cutTask
+		Task        cutReport
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&input) != nil ||
 		(input.Fingerprint != "" && !validFingerprint(input.Fingerprint)) {
@@ -256,15 +254,23 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	if retryable {
 		m.operations[input.OperationID] = id
 	}
-	if !m.ingest {
-		// HTTP can overtake the first WebSocket update after a reconnect.
-		if cut := input.AutoCut; cut != nil && cut.TaskID != "" && cut.TaskID == input.Task.ID && r.cutTask(m.ID, cut.TaskID) == nil {
-			r.reportCut(m, input.Task)
-		}
-		c.describeCut(input.AutoCut)
-	}
 	r.active = s.now()
-	r.addUpload(c, m.ID, input.UploadBatch, r.active)
+	if !m.ingest {
+		c.describeCut(input.AutoCut)
+		if cut := c.AutoCut; cut != nil && cut.TaskID != "" {
+			// HTTP can overtake the first WebSocket update after a reconnect.
+			task := r.cutTask(m.ID, cut.TaskID)
+			if task == nil && cut.TaskID == input.Task.ID {
+				r.reportCut(m, input.Task.at(r.active))
+				task = r.cutTask(m.ID, cut.TaskID)
+			}
+			if task != nil {
+				c.discoveredAt = task.DiscoveredAt
+			}
+		}
+	}
+	c.UploadedAt = r.active.UnixMilli()
+	r.clips = append(r.clips, c)
 	r.arrangementVersion++
 	if m.ingest {
 		r.extendHandoff(r.active)
@@ -526,7 +532,8 @@ type chunkReady struct {
 }
 
 type roomCommand struct {
-	Task               cutTask
+	Task               cutReport
+	GroupByDiscovery   *bool
 	EditID             uint64
 	Op                 string
 	ArrangementVersion *uint64
@@ -588,7 +595,18 @@ func (s *server) command(r *room, m *member, p *peer, cmd roomCommand) {
 	now := s.now()
 	switch cmd.Type {
 	case "cut_status":
-		if r.reportCut(m, cmd.Task) {
+		if r.reportCut(m, cmd.Task.at(now)) {
+			r.broadcast(r.snapshot())
+		}
+		return
+	case "set_discovery_grouping":
+		if r.host != m.ID || cmd.GroupByDiscovery == nil {
+			p.send(commandError{Type: "error", Error: "仅房主可切换按发现时间分局"})
+			return
+		}
+		if r.groupByDiscovery != *cmd.GroupByDiscovery {
+			r.groupByDiscovery = *cmd.GroupByDiscovery
+			r.active = now
 			r.broadcast(r.snapshot())
 		}
 		return

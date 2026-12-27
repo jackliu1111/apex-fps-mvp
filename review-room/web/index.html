@@ -208,7 +208,9 @@
         <div class="panel-head">
           <h2 id="queueTitle">复盘清单 <span id="clipCount">0</span></h2>
           <input type="file" id="clipPicker" multiple accept=".mp4,.webm,.mkv" hidden>
-          <button id="arrangeCreate" title="新建分组"><i data-icon="plus"></i>新建组</button>
+          <button id="groupByDiscovery" role="switch" aria-label="按发现时间分局（试验）" aria-checked="false" disabled>
+            <span><span class="group-method">按发现时间</span>分局</span><small>试验</small><span class="group-state">关</span>
+          </button>
           <button id="arrangeCompact" class="subtle" aria-label="紧凑列表" aria-pressed="false" title="紧凑列表"><i data-icon="compact"></i></button>
           <button id="queueClose" class="subtle" aria-label="收起复盘清单" title="收起复盘清单"><i data-icon="x"></i></button>
         </div>
@@ -235,7 +237,7 @@
           <div class="arr-welcome" id="queueEmpty">
             <i data-icon="groups"></i>
             <h3>还没有录像</h3>
-            <p>所有人都能添加录像。清单按上传时间分栏，也可以手动建组和排序。</p>
+            <p>所有人都能添加录像、调整顺序。房主可开启按发现时间分局。</p>
           </div>
           <p id="filterEmpty" hidden></p>
         </div>
@@ -338,7 +340,7 @@
 </dialog>
 <dialog id="cutDialog" aria-labelledby="cutTitle">
   <div class="dialog-head"><h2 id="cutTitle">自动剪辑</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>
-  <p>选择专用的 Apex 原片目录。开启后，新增或继续写入的录像（含子目录）会在本机分析，战斗片段自动分享给当前房间。队友会看到录像完成时间、时长和剪辑进度。同一份原片的成片按首次上传时间显示在一起。</p>
+  <p>选择专用的 Apex 原片目录。开启后，新增或继续写入的录像（含子目录）会在本机分析，战斗片段自动分享给当前房间。队友会看到剪辑进度。房主开启分局时，同一份原录像的片段按监听首次确认写完的时间归入同一局。</p>
   <p>兼容的 H.264 + AAC MP4 优先保留原画，可能多保留几帧或提前到上一关键帧。需要重编码时会显示原因。跳过历史录像和 highlights 目录。成片长期保存在所选目录下的 ApexLocalCut，原片保持不变。</p>
   <section id="cutHelperGate" class="cut-helper-gate" hidden>
     <h3>Windows 开启自动剪辑需先运行本机磁盘助手</h3>
