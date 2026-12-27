@@ -44,8 +44,9 @@ type Config struct {
 
 // ScopeStatus reports whether a directory scope is configured without exposing raw paths.
 type ScopeStatus struct {
-	Configured bool   `json:"configured"`
-	Name       string `json:"name,omitempty"`
+	Configured bool    `json:"configured"`
+	Name       string  `json:"name,omitempty"`
+	Revision   *uint64 `json:"revision,omitempty"`
 }
 
 // HealthResponse is returned by GET /local-api/health.
@@ -355,7 +356,7 @@ func (s *Server) handleAutoPair(w http.ResponseWriter, r *http.Request) {
 		"authenticated": true,
 		"token":         s.Token(),
 		"capabilities":  s.capabilities(),
-		"scopes":        s.scopes.StatusMap(),
+		"scopes":        s.scopeSnapshot(),
 	})
 }
 
@@ -368,8 +369,20 @@ func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
 
 // PickDirectory invokes the native folder picker for scope and persists the choice.
 func (s *Server) PickDirectory(ctx context.Context, scope, prompt string) (string, bool, error) {
+	choice, cancelled, err := s.pickScope(ctx, scope, prompt)
+	return choice.Name, cancelled, err
+}
+
+type scopeChoice struct {
+	OK     bool                   `json:"ok"`
+	Scope  string                 `json:"scope"`
+	Name   string                 `json:"name"`
+	Scopes map[string]ScopeStatus `json:"scopes"`
+}
+
+func (s *Server) pickScope(ctx context.Context, scope, prompt string) (scopeChoice, bool, error) {
 	if !ValidateScope(scope) {
-		return "", false, errInvalidScope
+		return scopeChoice{}, false, errInvalidScope
 	}
 	if strings.TrimSpace(prompt) == "" {
 		switch scope {
@@ -386,41 +399,59 @@ func (s *Server) PickDirectory(ctx context.Context, scope, prompt string) (strin
 	selected, err := s.pickDir(ctx, prompt)
 	if err != nil {
 		if errors.Is(err, errPickerCancelled) {
-			return "", true, nil
+			return scopeChoice{}, true, nil
 		}
-		return "", false, err
+		return scopeChoice{}, false, err
 	}
-	if scope == ScopeRoomCache {
-		if err := s.cache.SetRoot(selected); err != nil {
-			return "", false, err
-		}
-	}
-	resolved, err := s.setScope(scope, selected)
-	if err != nil {
-		return "", false, err
-	}
-	return filepath.Base(resolved), false, nil
+	choice, err := s.setScope(scope, selected)
+	return choice, false, err
 }
 
-func (s *Server) setScope(scope, path string) (string, error) {
+func (s *Server) scopeSnapshot() map[string]ScopeStatus {
+	s.cutMu.Lock()
+	defer s.cutMu.Unlock()
+	return s.scopeSnapshotLocked()
+}
+
+func (s *Server) scopeSnapshotLocked() map[string]ScopeStatus {
+	scopes := s.scopes.StatusMap()
+	if room := scopes["roomAutoCut"]; room.Configured {
+		revision := s.cutRevision
+		room.Revision = &revision
+		scopes["roomAutoCut"] = room
+	}
+	return scopes
+}
+
+func (s *Server) setScope(scope, path string) (scopeChoice, error) {
+	if scope == ScopeRoomCache {
+		if err := s.cache.SetRoot(path); err != nil {
+			return scopeChoice{}, err
+		}
+	}
 	if scope == ScopeRoomAutoCut {
 		s.cutMu.Lock()
 		defer s.cutMu.Unlock()
 		if s.roomWatches > 0 {
-			return "", errRoomWatching
+			return scopeChoice{}, errRoomWatching
 		}
 		if s.offline != nil && s.offline.enabled() {
-			return "", errOfflineWatching
+			return scopeChoice{}, errOfflineWatching
 		}
 	}
 	resolved, err := s.scopes.Set(scope, path)
-	if err == nil {
-		if scope == ScopeRoomAutoCut {
-			s.cutRevision++
-		}
-		s.scopeChanged(scope, resolved)
+	if err != nil {
+		return scopeChoice{}, err
 	}
-	return resolved, err
+	s.scopeChanged(scope, resolved)
+	choice := scopeChoice{OK: true, Scope: scope, Name: filepath.Base(resolved)}
+	if scope == ScopeRoomAutoCut {
+		s.cutRevision++
+		choice.Scopes = s.scopeSnapshotLocked()
+	} else {
+		choice.Scopes = s.scopeSnapshot()
+	}
+	return choice, nil
 }
 
 func (s *Server) scopeChanged(scope, resolved string) {
@@ -449,7 +480,7 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		Capabilities:  s.capabilities(),
 	}
 	if authed {
-		resp.Scopes = s.scopes.StatusMap()
+		resp.Scopes = s.scopeSnapshot()
 	}
 	writeJSON(w, http.StatusOK, resp)
 }
@@ -463,7 +494,7 @@ func (s *Server) handlePairVerify(w http.ResponseWriter, r *http.Request) {
 		AuthRequired:  true,
 		Authenticated: true,
 		Capabilities:  s.capabilities(),
-		Scopes:        s.scopes.StatusMap(),
+		Scopes:        s.scopeSnapshot(),
 	})
 }
 
@@ -479,7 +510,7 @@ func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = ScopeExport
 	}
-	name, cancelled, err := s.PickDirectory(r.Context(), scope, strings.TrimSpace(body.Prompt))
+	choice, cancelled, err := s.pickScope(r.Context(), scope, strings.TrimSpace(body.Prompt))
 	if err != nil {
 		writeMappedError(w, err)
 		return
@@ -488,12 +519,7 @@ func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusOK, map[string]any{"ok": false, "cancelled": true, "scope": scope})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":     true,
-		"scope":  scope,
-		"name":   name,
-		"scopes": s.scopes.StatusMap(),
-	})
+	writeJSON(w, http.StatusOK, choice)
 }
 
 func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
@@ -509,31 +535,16 @@ func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, apiError{OK: false, Code: "invalid_json", Error: "invalid request body"})
 		return
 	}
-	if scope == ScopeRoomCache {
-		if err := s.cache.SetRoot(body.Path); err != nil {
-			writeMappedError(w, err)
-			return
-		}
-	}
-	resolved, err := s.setScope(scope, body.Path)
+	choice, err := s.setScope(scope, body.Path)
 	if err != nil {
 		writeMappedError(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":     true,
-		"scope":  scope,
-		"name":   filepath.Base(resolved),
-		"scopes": s.scopes.StatusMap(),
-	})
+	writeJSON(w, http.StatusOK, choice)
 }
 
 func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
-	if scope == ScopeRoomAutoCut && s.offline != nil && s.offline.enabled() {
-		writeMappedError(w, errOfflineWatching)
-		return
-	}
 	if scope == "" {
 		scope = ScopeWatch
 	}
@@ -542,11 +553,11 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if b, ok := s.watchers[scope]; ok {
-		if _, err := s.scopes.Get(scope); err != nil {
+		snap, err := s.requestSnapshot(r, scope, b)
+		if err != nil {
 			writeMappedError(w, err)
 			return
 		}
-		snap := b.Snapshot()
 		writeJSON(w, http.StatusOK, map[string]any{
 			"ok":    true,
 			"scope": snap.Scope,
@@ -555,7 +566,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 		})
 		return
 	}
-	scopeDir, err := s.scopes.Get(scope)
+	scopeDir, err := s.requestScope(r, scope)
 	if err != nil {
 		writeMappedError(w, err)
 		return
@@ -597,11 +608,12 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleWatchSSE(w http.ResponseWriter, r *http.Request) {
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
 	if scope == ScopeRoomAutoCut {
-		if !s.beginRoomWatch() {
-			writeMappedError(w, errOfflineWatching)
+		release, err := s.useRoomFolder(r, true)
+		if err != nil {
+			writeMappedError(w, err)
 			return
 		}
-		defer s.endRoomWatch()
+		defer release()
 	}
 	if scope == "" {
 		scope = ScopeWatch
@@ -704,7 +716,7 @@ func (s *Server) handleExportExists(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleRoomAutoCutOpen(w http.ResponseWriter, r *http.Request) {
-	scopeDir, err := s.scopes.Get(ScopeRoomAutoCut)
+	scopeDir, err := s.requestScope(r, ScopeRoomAutoCut)
 	if err != nil {
 		writeMappedError(w, err)
 		return
@@ -723,7 +735,7 @@ func (s *Server) handleRoomAutoCutExists(w http.ResponseWriter, r *http.Request)
 		writeMappedError(w, err)
 		return
 	}
-	scopeDir, err := s.scopes.Get(ScopeRoomAutoCut)
+	scopeDir, err := s.requestScope(r, ScopeRoomAutoCut)
 	if err != nil {
 		writeMappedError(w, err)
 		return
@@ -799,7 +811,7 @@ func (s *Server) handleCreateWrite(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, errScopeReadOnly)
 		return
 	}
-	scopeDir, err := s.scopes.Get(scope)
+	scopeDir, err := s.requestScope(r, scope)
 	if err != nil {
 		writeMappedError(w, err)
 		return
@@ -875,7 +887,7 @@ func (s *Server) handleReadFile(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, errInvalidScope)
 		return
 	}
-	scopeDir, err := s.scopes.Get(scope)
+	scopeDir, err := s.requestScope(r, scope)
 	if err != nil {
 		writeMappedError(w, err)
 		return
@@ -1042,7 +1054,7 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, errScopeReadOnly)
 		return
 	}
-	scopeDir, err := s.scopes.Get(scope)
+	scopeDir, err := s.requestScope(r, scope)
 	if err != nil {
 		writeMappedError(w, err)
 		return

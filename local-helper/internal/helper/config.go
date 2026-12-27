@@ -168,8 +168,14 @@ func (s *ScopeStore) Set(scope, rawPath string) (string, error) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	previous, configured := s.dirs[scope]
 	s.dirs[scope] = resolved
 	if err := s.persistLocked(); err != nil {
+		if configured {
+			s.dirs[scope] = previous
+		} else {
+			delete(s.dirs, scope)
+		}
 		return "", err
 	}
 	return resolved, nil
