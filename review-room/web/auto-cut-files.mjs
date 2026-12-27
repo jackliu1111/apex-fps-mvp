@@ -17,8 +17,8 @@ export function stem(name) {
   return text.slice(0, read).replace(/[. ]+$/, "") || "Recording";
 }
 
-export function clipName(name, index, clip) {
-  return stem(name) + "__F" + pad(index + 1) + "__" + clock(clip.start) + "_" + clock(clip.end) + ".mp4";
+export function clipName(name, index, clip, format = "mp4") {
+  return stem(name) + "__F" + pad(index + 1) + "__" + clock(clip.start) + "_" + clock(clip.end) + "." + format;
 }
 
 export function clipProblem(result) {

@@ -1,7 +1,7 @@
 import {chunkRange} from "./transfer.mjs";
 
 export function displayClipName(name) {
-  const selection = /^选片__F(\d{2,})__(\d{2,}-[0-5]\d-[0-5]\d)_(\d{2,}-[0-5]\d-[0-5]\d)(?:__v(\d{2,}))?\.mp4$/.exec(name);
+  const selection = /^选片__F(\d{2,})__(\d{2,}-[0-5]\d-[0-5]\d)_(\d{2,}-[0-5]\d-[0-5]\d)(?:__v(\d{2,}))?\.(?:mp4|webm)$/.exec(name);
   if (selection) {
     const [, index, start, end, copy] = selection;
     const clock = value => value.replace(/^00-/, "").replaceAll("-", ":");

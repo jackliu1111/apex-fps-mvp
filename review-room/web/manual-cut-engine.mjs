@@ -1,6 +1,6 @@
 import * as MB from "/assets/vendor/mediabunny.mjs";
 import {createBrowserAnalysis} from "/cut/browser-analysis.mjs";
-import {createBrowserConverter} from "/cut/browser-export.mjs";
+import {createBrowserConverter, UnsupportedOutputCodecError} from "/cut/browser-export.mjs";
 import {clipName} from "./auto-cut-files.mjs";
 
 export async function analyzeRecording(file, signal, progress) {
@@ -25,14 +25,18 @@ export async function analyzeRecording(file, signal, progress) {
   }
 }
 
-const convert = createBrowserConverter({MB, outputName: ({index, clip}) => clipName("选片", index, clip)});
+const convert = createBrowserConverter({MB, outputName: ({index, clip, format}) => clipName("选片", index, clip, format)});
 
 export async function trimSelection(record, index, directoryHandle, signal, onProgress) {
   const clip = record.candidates[index];
-  const result = await convert({
-    batch: {audio: {trackIndex: record.outputAudioTrackIndex}},
+  const encode = format => convert({
+    batch: {audio: {trackIndex: record.outputAudioTrackIndex}, output: {format}},
     source: {file: record.file, origin: record.origin, directoryHandle},
     clip, index, signal, onProgress,
+  });
+  const result = await encode("mp4").catch(error => {
+    if (!(error instanceof UnsupportedOutputCodecError)) throw error;
+    return encode("webm");
   });
   try {
     signal.throwIfAborted();
