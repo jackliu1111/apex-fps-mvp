@@ -1,5 +1,7 @@
 # 联机复盘房
 
+想和队友分享新录像里的战斗片段，可以先看[复盘房自动剪辑使用指南](../docs/review/room-auto-cut-guide.md)。
+
 在 `review-room/` 运行以下命令，然后打开 <http://localhost:8080>。构建需要 Go 1.24.3 或更新版本。页面、Worker 与静音解锁采样均嵌入二进制。使用桌面 Chrome 或 Edge，浏览器在 localhost 和 HTTPS 上可以使用 OPFS。
 
 ```sh
