@@ -708,10 +708,21 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   async function relayCopy(id, file, fingerprint) {
-    await request(`${base}/${id}/restore`, {
+    const claim = () => request(`${base}/${id}/restore`, {
       method: "POST", headers: {...headers, "Content-Type": "application/json"},
-      body: JSON.stringify({fingerprint}),
+      body: JSON.stringify({fingerprint}), signal: AbortSignal.timeout(10000),
     });
+    try {
+      await claim();
+    } catch (error) {
+      if (disposed || !connected || (error.status && ![502, 503, 504].includes(error.status))) throw error;
+      try {
+        await claim();
+      } catch {
+        if (!disposed && connected) send({type: "upload_sources", clipIds: sourceIds()});
+        throw Error("补传未确认，请稍后重试，或请其他队友补传。");
+      }
+    }
     if (!disposed && state.clips.some(item => item.id === id)) {
       attachSource(id, file);
       showNotice("已开始通过服务器中转补传");

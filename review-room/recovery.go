@@ -22,12 +22,12 @@ func (r *room) setUploadSources(m *member, ids []string) bool {
 	for _, c := range r.clips {
 		if !c.CloudPurged && c.isSourceOwner(m) && (!c.Recoverable || c.activeRestorer != "") {
 			source := slices.Contains(ids, c.ID)
+			if source {
+				c.announceUntil = time.Time{}
+				c.manualPending = false
+			}
 			if c.HasSource != source {
 				c.HasSource = source
-				if source {
-					// A later disconnect must not make an acknowledged cut cancellable again.
-					c.manualPending = false
-				}
 				if !source {
 					c.activeRestorer = ""
 				}
@@ -160,9 +160,12 @@ func (s *server) restoreClipSource(w http.ResponseWriter, req *http.Request) {
 	c.PurgeReason = ""
 	c.PreferDirect = false
 	c.Recoverable = true
-	c.activeRestorer = m.ID
+	if c.activeRestorer == "" {
+		c.announceUntil = s.now().Add(reconnectGrace)
+		c.activeRestorer = m.ID
+	}
 	c.HasSource = true
-	c.announceUntil = time.Time{}
+	c.manualPending = false
 	c.purgeAt = time.Time{}
 	clear(c.RelayNeeded)
 	r.active = s.now()

@@ -8,6 +8,7 @@ import {observeMedia} from "./observe-media.mjs";
 const base = new URL(process.argv[2]);
 assert.equal(base.hostname, "127.0.0.1");
 const direct = process.argv.includes("--direct");
+const loseBoth = process.argv.includes("--lose-both");
 const browser = await chromium.launch({channel: "chrome"});
 const errors = [], transfers = [], reloads = [];
 const online = state => state.members.filter(m => m.online);
@@ -203,17 +204,46 @@ try {
   await b.page.click('#recoverDialog button[value="cancel"]');
   await b.page.click("#recoverCopies");
   assert.deepEqual(transfers, [], "Reselection or cancellation shared data");
+  let lost;
+  if (direct || loseBoth) {
+    await b.page.route("**/" + own.at(-1) + "/restore", async route => {
+      const response = await route.fetch();
+      assert.equal(response.status(), 200);
+      lost = (await response.json()).id;
+      await route.abort("failed");
+    }, {times: loseBoth ? 2 : 1});
+  }
   await b.page.click("#recoverConfirm");
-  await until("three members ready for all original clips", () => group.every(({state}) => ready(state).length === 12));
+  if (loseBoth) {
+    await until("two transfers and a released claim", () => lost && ready(b.state).length === 11 &&
+      b.state.clips.find(clip => clip.id === lost)?.interrupted);
+    await c.page.locator("#recoverCopies:enabled").filter({hasText: "补传 1"}).click();
+    await c.page.click("#recoverConfirm");
+  }
+  await until("three members ready for all original clips", () => group.every(({state}) => ready(state).length === 12))
+    .catch(async error => {
+      console.error("Lost reply", lost, "ready", ready(b.state).length, "retry visible", await b.page.isVisible("#recoverCopies"),
+        "waiting", b.state.clips.filter(c => c.id === lost).map(c => [c.hasSource, c.interrupted, c.ready]));
+      throw error;
+    });
+  if (direct || loseBoth) assert(lost, "expected a lost success response for recovery");
   for (const {state} of group) {
     assert.deepEqual(ids(online(state)).sort(), expected);
     assert.deepEqual(ids(state.clips), order);
     assert.equal(state.activeClip, own[0]);
   }
   const missing = own.slice(1).sort();
-  for (const [op, name, method] of [["restore", "Bravo", "POST"], ["chunks", "Bravo", "PUT"], ["chunks", "Alpha", "GET"]]) {
+  const retried = lost ? [...missing, lost].sort() : missing;
+  const backup = loseBoth ? [lost] : [];
+  for (const [op, name, method, expectedRequests] of [
+    ["restore", "Bravo", "POST", retried],
+    ["chunks", "Bravo", "PUT", missing.filter(id => !backup.includes(id))],
+    ["restore", "Charlie", "POST", backup],
+    ["chunks", "Charlie", "PUT", backup],
+    ["chunks", "Alpha", "GET", missing],
+  ]) {
     assert.deepEqual(transfers.filter(t => t.op === op && t.name === name && t.method === method)
-      .map(t => t.id).sort(), missing, "Unexpected " + method + " " + op);
+      .map(t => t.id).sort(), expectedRequests, "Unexpected " + method + " " + op);
   }
   assert(transfers.every(t => missing.includes(t.id)), "Transferred an already available clip");
   for (const {page, position: prior} of peers) assert.deepEqual(await position(page, anchor), prior);
@@ -224,7 +254,8 @@ try {
   assert.deepEqual(reloads, []);
   for (const client of group) assert.equal(await client.page.textContent("#pendingCount"), "0");
   assert.deepEqual(errors, []);
-  console.log("PASS", direct ? "direct" : "relay", "room, reselect one, cancel and confirm three, 12 originals ready, no peer reload");
+  console.log("PASS", direct ? "direct" : "relay", "room, reselect one, cancel and confirm three, 12 originals ready, no peer reload",
+    loseBoth ? "after a second sender took over" : lost ? "after one lost reply" : "");
 } finally {
   await browser.close();
 }

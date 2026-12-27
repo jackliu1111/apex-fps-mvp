@@ -412,6 +412,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	c.writing[index] = true
+	c.announceUntil = time.Time{}
 	c.manualPending = false
 	cf.openFiles++
 	lease := r.uploadFocus.lane(c.ID).begin()

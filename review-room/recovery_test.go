@@ -60,10 +60,17 @@ func TestAnotherMemberCanVerifyAndRestoreInterruptedClip(t *testing.T) {
 				t.Fatalf("restored copy changed the queue or did not hand over the relay: %+v", restored)
 			}
 			other := f.join(t, peer, "Viewer")
-			f.connect(t, other)
+			backup := f.connect(t, other)
 			clipRequest(t, f, http.MethodPost, path+"/restore", other.Token, source, 409)
-			clipRequest(t, f, http.MethodPut, path+"/chunks/0", peer.Token, []byte("last123"), 204)
-			if data := clipRequest(t, f, http.MethodGet, path+"/chunks/0", other.Token, nil, 200); string(data) != "last123" {
+			f.clock.Add(int64(reconnectGrace + time.Second))
+			clipRequest(t, f, http.MethodPost, path+"/restore", other.Token, source, 200)
+			sendClipCommand(t, backup, map[string]any{"type": "upload_sources", "clipIds": []string{c.ID}})
+			sendClipCommand(t, backup, map[string]any{"type": "ping"})
+			readPlayback(t, backup, func(msg playbackMessage) bool { return msg.Type == "pong" })
+			f.clock.Add(int64(reconnectGrace + time.Second))
+			clipRequest(t, f, http.MethodPost, path+"/restore", peer.Token, source, 409)
+			clipRequest(t, f, http.MethodPut, path+"/chunks/0", other.Token, []byte("last123"), 204)
+			if data := clipRequest(t, f, http.MethodGet, path+"/chunks/0", peer.Token, nil, 200); string(data) != "last123" {
 				t.Fatal("restored clip unavailable")
 			}
 		})
