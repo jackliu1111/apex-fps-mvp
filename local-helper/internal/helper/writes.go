@@ -34,13 +34,16 @@ type writeSession struct {
 
 // CommitResult summarizes a committed output file.
 type CommitResult struct {
-	OK        bool   `json:"ok"`
-	Scope     string `json:"scope"`
-	RelPath   string `json:"relPath"`
-	Name      string `json:"name"`
-	Size      int64  `json:"size"`
-	Token     string `json:"token"`
-	ModTimeMs int64  `json:"modTimeMs"`
+	RoomUploadReady bool `json:"roomUploadReady,omitempty"`
+	root            string
+	info            os.FileInfo
+	OK              bool   `json:"ok"`
+	Scope           string `json:"scope"`
+	RelPath         string `json:"relPath"`
+	Name            string `json:"name"`
+	Size            int64  `json:"size"`
+	Token           string `json:"token"`
+	ModTimeMs       int64  `json:"modTimeMs"`
 }
 
 type writeManager struct {
@@ -202,6 +205,8 @@ func (m *writeManager) Commit(id string) (CommitResult, error) {
 		tok = EncodeRelPathToken(cleanRel)
 	}
 	return CommitResult{
+		root:      s.scopeDir,
+		info:      info,
 		OK:        true,
 		Scope:     s.scope,
 		RelPath:   cleanRel,

@@ -122,6 +122,9 @@ var windowsReservedNames = map[string]struct{}{
 // ValidateFileName rejects path traversal, separators, control characters,
 // trailing dots/spaces, and Windows reserved device names.
 func ValidateFileName(name string) error {
+	if strings.HasPrefix(strings.ToLower(name), uploadPrivatePrefix) {
+		return errInvalidName
+	}
 	if name == "" || name == "." || name == ".." {
 		return errors.New("file name is empty or relative")
 	}

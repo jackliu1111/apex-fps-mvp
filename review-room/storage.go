@@ -194,7 +194,7 @@ func (r *room) isActivelyWatched(c *clip) bool {
 }
 
 func (r *room) allMembersReady(c *clip) bool {
-	if len(r.members) < 2 || c.removing || c.CloudPurged || c.file == nil || c.file.unlinked || c.file.deleting || c.file.openFiles > 0 {
+	if len(r.members) < 2 || c.assisted() || c.removing || c.CloudPurged || c.file == nil || c.file.unlinked || c.file.deleting || c.file.openFiles > 0 {
 		return false
 	}
 	for _, m := range r.members {
@@ -259,7 +259,7 @@ func (s *server) nextEvictVictimLocked(excludeClip *clip, preferRoom *room, pref
 			continue
 		}
 		for _, c := range rm.clips {
-			if c == excludeClip || c.removing || c.CloudPurged || c.file == nil || c.file.unlinked || c.file.deleting || c.file.openFiles > 0 {
+			if c == excludeClip || c.assisted() || c.removing || c.CloudPurged || c.file == nil || c.file.unlinked || c.file.deleting || c.file.openFiles > 0 {
 				continue
 			}
 			if !needGlobal && !needRoom && needSource && c.file.source != preferSource {
@@ -292,6 +292,9 @@ func (s *server) purgeClipFile(c *clip, cf *clipFile, reason string) bool {
 		c.file = nil
 		c.path = ""
 		c.committed = c.committed || c.fullyUploaded()
+		if c.handoff != nil && c.handoff.state != uploadComplete {
+			c.revokeHandoff()
+		}
 		retryableEmptyReservation := c.awaitingManualSource && !c.Recoverable
 		if retryableEmptyReservation {
 			c.CloudGen++

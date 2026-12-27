@@ -33,6 +33,13 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/rooms/{id}/clips/{clip}/restore", s.restoreClipSource)
 	mux.HandleFunc("PUT /api/rooms/{id}/clips/{clip}/chunks/{index}", s.uploadChunk)
 	mux.HandleFunc("GET /api/rooms/{id}/clips/{clip}/chunks/{index}", s.downloadChunk)
+	const handoff = "/api/rooms/{id}/clips/{clip}/handoff"
+	mux.HandleFunc("POST "+handoff, s.issueUploadTicket)
+	mux.HandleFunc("POST "+handoff+"/claim", s.claimUpload)
+	mux.HandleFunc("GET "+handoff, s.uploadStatus)
+	mux.HandleFunc("PUT "+handoff+"/chunks/{index}", s.uploadAssistantChunk)
+	mux.HandleFunc("POST "+handoff+"/pause", s.pauseUpload)
+	mux.HandleFunc("DELETE "+handoff, s.cancelHandoff)
 	return s.withCORS(mux)
 }
 

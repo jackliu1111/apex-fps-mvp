@@ -161,6 +161,7 @@ func (s *server) restoreClipSource(w http.ResponseWriter, req *http.Request) {
 			return
 		}
 	}
+	c.handoff = nil
 	c.CloudPurged = false
 	c.PurgeReason = ""
 	c.PreferDirect = false

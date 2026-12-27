@@ -85,8 +85,8 @@ func main() {
 			"workspaceUrl": helper.DefaultWorkspaceURL,
 		})
 	} else {
-		fmt.Printf("Apex Local Disk Helper v%s (Scheme %s)\n", helper.Version, helper.Scheme)
-		fmt.Printf("已在后台运行 (%s)。直接回到网页点击「自动剪辑」或导出即可自动连接，无需配对码。\n", actualAddr)
+		fmt.Printf("Apex Desktop Helper v%s (Scheme %s)\n", helper.Version, helper.Scheme)
+		fmt.Printf("已在后台运行 (%s)。请在复盘房的「桌面助手」中连接。\n", actualAddr)
 	}
 
 	httpServer := &http.Server{
@@ -133,8 +133,9 @@ func main() {
 
 	if useTray {
 		_ = helper.RunTray(ctx, helper.TrayOptions{
-			Tooltip: "Apex 本机磁盘助手（运行中）",
+			Tooltip: "Apex 桌面助手（运行中）",
 			Cache:   srv.RoomCache(),
+			Uploads: srv.RoomUploads(),
 			OnPickCacheDir: func() (string, error) {
 				name, cancelled, err := srv.PickDirectory(ctx, helper.ScopeRoomCache, "")
 				if cancelled || err != nil {

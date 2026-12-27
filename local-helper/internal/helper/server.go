@@ -19,7 +19,7 @@ import (
 const (
 	DefaultAddr = "127.0.0.1:18794"
 	Scheme      = "A"
-	Version     = "0.5.0"
+	Version     = "0.6.0"
 )
 
 // Config controls how a local helper HTTP server listens and authenticates requests.
@@ -68,6 +68,7 @@ type Server struct {
 	scopes     *ScopeStore
 	writes     *writeManager
 	cache      *RoomCache
+	uploads    *uploadQueue
 	watchers   map[string]*watchBroker
 	pickDir    func(ctx context.Context, prompt string) (string, error)
 }
@@ -150,6 +151,7 @@ func NewServer(cfg Config) (*Server, error) {
 		scopes:     scopes,
 		writes:     newWriteManager(cfg.ReplaceFunc),
 		cache:      roomCache,
+		uploads:    newUploadQueue(scopes, cfg.ReplaceFunc),
 		watchers:   watchers,
 		pickDir:    pickFn,
 	}, nil
@@ -157,6 +159,9 @@ func NewServer(cfg Config) (*Server, error) {
 
 // Close releases active resources and removes any uncommitted write temp files.
 func (s *Server) Close() {
+	if s.uploads != nil {
+		s.uploads.close()
+	}
 	for _, b := range s.watchers {
 		b.Close()
 	}
@@ -226,6 +231,9 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /local-api/export/exists", s.requireAuth(s.handleExportExists))
 	mux.HandleFunc("POST /local-api/room-auto-cut/open", s.requireAuth(s.handleRoomAutoCutOpen))
 	mux.HandleFunc("GET /local-api/room-auto-cut/exists", s.requireAuth(s.handleRoomAutoCutExists))
+	mux.HandleFunc("POST /local-api/room-uploads", s.handleRoomUploads)
+	mux.HandleFunc("GET /local-api/room-uploads", s.handleRoomUploads)
+	mux.HandleFunc("POST /local-api/room-uploads/{id}", s.handleRoomUploads)
 	mux.HandleFunc("POST /local-api/writes", s.requireAuth(s.handleCreateWrite))
 	mux.HandleFunc("PUT /local-api/writes/{id}", s.requireAuth(s.handleWriteChunk))
 	mux.HandleFunc("POST /local-api/writes/{id}/commit", s.requireAuth(s.handleCommitWrite))
@@ -304,7 +312,11 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) capabilities() []string {
-	return []string{"pair-health", "auto-pair", "pick-dir", "export-write", "watch-sse", "range-read", "room-auto-cut", "room-cache", "room-cache-lifetime"}
+	capabilities := []string{"pair-health", "auto-pair", "pick-dir", "export-write", "watch-sse", "range-read", "room-auto-cut", "room-cache", "room-cache-lifetime"}
+	if s.uploads != nil {
+		capabilities = append(capabilities, "room-upload")
+	}
+	return capabilities
 }
 
 // handleAutoPair issues the active session token automatically to strictly
@@ -371,12 +383,19 @@ func (s *Server) PickDirectory(ctx context.Context, scope, prompt string) (strin
 	if err != nil {
 		return "", false, err
 	}
+	s.scopeChanged(scope, resolved)
+	return filepath.Base(resolved), false, nil
+}
+
+func (s *Server) scopeChanged(scope, resolved string) {
+	if scope == ScopeRoomAutoCut && s.uploads != nil {
+		s.uploads.scopeChanged(resolved)
+	}
 	if scope == ScopeExport {
 		SweepStaleTemps(resolved)
 	} else if b, ok := s.watchers[scope]; ok {
 		b.SetDir(resolved)
 	}
-	return filepath.Base(resolved), false, nil
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
@@ -458,11 +477,7 @@ func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
-	if scope == ScopeExport {
-		SweepStaleTemps(resolved)
-	} else if b, ok := s.watchers[scope]; ok {
-		b.SetDir(resolved)
-	}
+	s.scopeChanged(scope, resolved)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
 		"scope":  scope,
@@ -495,11 +510,7 @@ func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
 		writeMappedError(w, err)
 		return
 	}
-	if scope == ScopeExport {
-		SweepStaleTemps(resolved)
-	} else if b, ok := s.watchers[scope]; ok {
-		b.SetDir(resolved)
-	}
+	s.scopeChanged(scope, resolved)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"ok":     true,
 		"scope":  scope,
@@ -724,15 +735,25 @@ func (s *Server) handleRoomAutoCutExists(w http.ResponseWriter, r *http.Request)
 	if linfo.IsDir() {
 		kind = "directory"
 	}
+	roomUploadReady := false
+	if s.uploads != nil && kind == "file" && isRoomVideo(filepath.Base(target)) && validUploadOrigin(r.Header.Get("Origin")) {
+		record := uploadRecord{Root: scopeDir, Origin: r.Header.Get("Origin")}
+		record.FileToken, record.Size, record.Name = EncodeRelPathToken(cleanRel), linfo.Size(), filepath.Base(target)
+		if f, err := s.uploads.openFile(record); err == nil {
+			roomUploadReady = true
+			f.Close()
+		}
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":        true,
-		"exists":    true,
-		"kind":      kind,
-		"relPath":   cleanRel,
-		"name":      filepath.Base(target),
-		"size":      linfo.Size(),
-		"modTimeMs": linfo.ModTime().UnixMilli(),
-		"token":     EncodeRelPathToken(cleanRel),
+		"roomUploadReady": roomUploadReady,
+		"ok":              true,
+		"exists":          true,
+		"kind":            kind,
+		"relPath":         cleanRel,
+		"name":            filepath.Base(target),
+		"size":            linfo.Size(),
+		"modTimeMs":       linfo.ModTime().UnixMilli(),
+		"token":           EncodeRelPathToken(cleanRel),
 	})
 }
 
@@ -809,6 +830,9 @@ func (s *Server) handleCommitWrite(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		writeMappedError(w, err)
 		return
+	}
+	if s.uploads != nil && res.Scope == ScopeRoomAutoCut && isRoomVideo(res.Name) {
+		res.RoomUploadReady = s.uploads.markCommit(r.Header.Get("Origin"), res)
 	}
 	writeJSON(w, http.StatusOK, res)
 }

@@ -6,6 +6,8 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"sort"
+	"strings"
 	"sync"
 	"syscall"
 	"unsafe"
@@ -32,6 +34,8 @@ const (
 	nifInfo    = 0x00000010
 
 	mfString    = 0x00000000
+	mfPopup     = 0x00000010
+	mfDisabled  = 0x00000003
 	mfSeparator = 0x00000800
 
 	tpmRightButton = 0x0002
@@ -51,6 +55,7 @@ const (
 	cmdOpenWorkspace = 1003
 	cmdQuit          = 1004
 	cmdClearCache    = 1005
+	cmdUploadBase    = 2000
 )
 
 var (
@@ -215,7 +220,7 @@ func addOrUpdateTrayIcon(tr *trayRuntime, msg uint32, balloonTitle, balloonBody 
 	nid.hIcon = tr.icon
 	tip := tr.opts.Tooltip
 	if tip == "" {
-		tip = "Apex 本机磁盘助手（运行中）"
+		tip = "Apex 桌面助手（运行中）"
 	}
 	copyUTF16Fixed(nid.szTip[:], tip)
 	if balloonBody != "" {
@@ -235,13 +240,11 @@ func removeTrayIcon(hwnd uintptr) {
 }
 
 func appendMenuItem(menu uintptr, flags uint32, id uintptr, label string) {
-	var ptr uintptr
+	var ptr *uint16
 	if label != "" {
-		if u16, err := syscall.UTF16PtrFromString(label); err == nil {
-			ptr = uintptr(unsafe.Pointer(u16))
-		}
+		ptr, _ = syscall.UTF16PtrFromString(strings.ReplaceAll(label, "&", "&&"))
 	}
-	_, _, _ = procAppendMenuW.Call(menu, uintptr(flags), id, ptr)
+	procAppendMenuW.Call(menu, uintptr(flags), id, uintptr(unsafe.Pointer(ptr)))
 }
 
 func showCacheDialog(hwnd uintptr, rc *RoomCache) {
@@ -290,12 +293,17 @@ func showTrayContextMenu(tr *trayRuntime) {
 	}
 	defer procDestroyMenu.Call(menu)
 
+	actions := appendUploadMenu(menu, tr.opts.Uploads)
 	appendMenuItem(menu, mfString, cmdPickCache, "选择复盘缓存目录…")
 	appendMenuItem(menu, mfString, cmdClearCache, "查看并清理复盘缓存…")
 	appendMenuItem(menu, mfString, cmdOpenRoom, "打开联机复盘房（高速节点）")
 	appendMenuItem(menu, mfString, cmdOpenWorkspace, "打开本地选片（高速节点）")
 	appendMenuItem(menu, mfSeparator, 0, "")
-	appendMenuItem(menu, mfString, cmdQuit, "退出本机磁盘助手")
+	quitLabel := "退出桌面助手"
+	if len(actions) > 0 {
+		quitLabel += "（再次启动后尝试续传）"
+	}
+	appendMenuItem(menu, mfString, cmdQuit, quitLabel)
 
 	var pt winPoint
 	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -309,13 +317,25 @@ func showTrayContextMenu(tr *trayRuntime) {
 		tr.hwnd,
 		0,
 	)
+	if cmd >= cmdUploadBase && cmd < cmdUploadBase+uintptr(len(actions)) {
+		item := actions[cmd-cmdUploadBase]
+		go func() {
+			job, code := tr.opts.Uploads.action("", item.id, item.action)
+			if code >= 400 {
+				addOrUpdateTrayIcon(tr, nimModify, "后台上传", "操作未完成，请重新查看任务状态和磁盘空间。")
+				return
+			}
+			addOrUpdateTrayIcon(tr, nimModify, "后台上传", job.trayLabel())
+		}()
+		return
+	}
 	switch cmd {
 	case cmdPickCache:
 		if tr.opts.OnPickCacheDir != nil {
 			go func() {
 				name, err := tr.opts.OnPickCacheDir()
 				if err == nil && name != "" {
-					addOrUpdateTrayIcon(tr, nimModify, "Apex 本机磁盘助手", "复盘缓存目录已设置为："+name)
+					addOrUpdateTrayIcon(tr, nimModify, "Apex 桌面助手", "复盘缓存目录已设置为："+name)
 				}
 			}()
 		}
@@ -360,7 +380,7 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmWakeNotify:
 		if tr != nil {
-			addOrUpdateTrayIcon(tr, nimModify, "Apex 本机磁盘助手运行中", "已在后台自动就绪，回到网页点击「自动剪辑」即可直接使用。")
+			addOrUpdateTrayIcon(tr, nimModify, "Apex 桌面助手运行中", "右键托盘图标可以查看或暂停后台上传。")
 		}
 		return 0
 	case wmClose:
@@ -441,7 +461,7 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 		}
 	}()
 
-	addOrUpdateTrayIcon(tr, nimAdd, "Apex 本机磁盘助手已就绪", "已在后台静默运行。回到网页点击「自动剪辑」或导出即可自动连接。")
+	addOrUpdateTrayIcon(tr, nimAdd, "Apex 桌面助手已就绪", "请在复盘房的「桌面助手」中连接。右键托盘图标可查看后台上传。")
 
 	go func() {
 		<-ctx.Done()
@@ -458,4 +478,46 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 		_, _, _ = procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
 	return nil
+}
+
+func appendUploadMenu(menu uintptr, q *uploadQueue) []trayUploadAction {
+	if q == nil {
+		return nil
+	}
+	jobs := q.list("")
+	if len(jobs) == 0 {
+		appendMenuItem(menu, mfDisabled, 0, "暂无后台上传")
+		return nil
+	}
+	uploads, _, _ := procCreatePopupMenu.Call()
+	if uploads == 0 {
+		return nil
+	}
+	sort.SliceStable(jobs, func(i, j int) bool { return !jobs[i].State.terminal() && jobs[j].State.terminal() })
+	var actions []trayUploadAction
+	active := 0
+	for _, job := range jobs {
+		options := job.trayActions()
+		if len(options) == 0 && job.Error == "" {
+			appendMenuItem(uploads, mfDisabled, 0, job.trayLabel())
+			continue
+		}
+		sub, _, _ := procCreatePopupMenu.Call()
+		if sub == 0 {
+			continue
+		}
+		if len(options) > 0 {
+			active++
+		}
+		appendMenuItem(uploads, mfPopup, sub, job.trayLabel())
+		if job.Error != "" {
+			appendMenuItem(sub, mfDisabled, 0, job.Error)
+		}
+		for _, option := range options {
+			appendMenuItem(sub, mfString, cmdUploadBase+uintptr(len(actions)), option.label)
+			actions = append(actions, option)
+		}
+	}
+	appendMenuItem(menu, mfPopup, uploads, fmt.Sprintf("后台上传（%d 段未完成）", active))
+	return actions
 }

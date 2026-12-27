@@ -32,7 +32,15 @@ func (r *room) hasLiveHandoff(now time.Time) bool {
 }
 
 func (r *room) shouldDestroy(now time.Time) bool {
-	return len(r.members) == 0 && len(r.ingests) == 0 && !r.hasLiveHandoff(now)
+	if len(r.members) != 0 || len(r.ingests) != 0 || r.hasLiveHandoff(now) {
+		return false
+	}
+	for _, c := range r.clips {
+		if h := c.handoff; h != nil && !h.expired(now) && (c.assisted() || now.Before(h.receiptUntil)) {
+			return false
+		}
+	}
+	return true
 }
 
 func (r *room) extendHandoff(now time.Time) {
@@ -65,7 +73,7 @@ func (c *clip) ownedBy(m *member) bool {
 }
 
 func (c *clip) isSourceOwner(m *member) bool {
-	if m == nil {
+	if m == nil || c.assisted() {
 		return false
 	}
 	if c.activeRestorer != "" {
@@ -78,6 +86,9 @@ func (c *clip) isSourceOwner(m *member) bool {
 }
 
 func (c *clip) laneOwner() string {
+	if c.assisted() {
+		return "helper-" + c.Uploader
+	}
 	if c.activeRestorer != "" {
 		return c.activeRestorer
 	}
