@@ -32,7 +32,7 @@ directChoice.checked = supportsDirect;
 if (!supportsDirect) document.querySelector(".direct-info").textContent = "浏览器不支持直连，将使用服务器中转。";
 const storageKey = () => "review-room.session." + roomId;
 const keyName = "review-room.create-key";
-const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_EXPIRED = 4004;
+const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_FULL = 4003, CLOSE_EXPIRED = 4004;
 let socket, clips, timer, noticeTimer, retryDelay = 400, keyRequired = false, leaving = false;
 
 function readStorage(store, key) {
@@ -246,7 +246,7 @@ function renderMembers({members, host}) {
   }
   for (const member of members) {
     let row = memberRows.get(member.id);
-    if (!row) {
+    if (!row || row.color !== member.color) {
       const avatar = document.createElement("span");
       avatar.className = "avatar";
       avatar.style.setProperty("--member-color", member.color);
@@ -271,7 +271,7 @@ function renderMembers({members, host}) {
       name.textContent = member.name;
       const role = document.createElement("small");
       seat.append(avatar.cloneNode(true), name, role);
-      row = {li, label, media, route, retry, name:member.name, avatar:avatar.cloneNode(true), seat, role};
+      row = {li, label, media, route, retry, name:member.name, color:member.color, avatar:avatar.cloneNode(true), seat, role};
       memberRows.set(member.id, row);
     }
     if (member.online) {
@@ -333,6 +333,26 @@ const laser = mountLaser({
   onActiveChange: active => { laserActive = active; syncStageBanner(); },
 });
 
+function disconnect() {
+  clips?.stop();
+  playback.disconnect();
+  brush.disconnect();
+  laser.disconnect();
+}
+
+// Closing a page releases its socket, while a refresh keeps the tab's token.
+// Switching tabs only changes visibility and must leave the socket alone.
+window.addEventListener("pagehide", event => {
+  clearTimeout(timer);
+  if (event.persisted) disconnect();
+  const old = socket;
+  socket = null;
+  old?.close();
+});
+window.addEventListener("pageshow", event => {
+  if (event.persisted && session && !leaving && !socket) connect();
+});
+
 function connect() {
   clearTimeout(timer);
   const url = new URL(`/api/rooms/${encodeURIComponent(roomId)}/socket`, location.href);
@@ -375,10 +395,7 @@ function connect() {
   ws.onclose = ({code}) => {
     // While leaving, the server ends this socket with 4001; don't flash the re-entry form.
     if (socket !== ws || leaving) return;
-    clips?.stop();
-    playback.disconnect();
-    brush.disconnect();
-    laser.disconnect();
+    disconnect();
     if ([CLOSE_REPLACED, CLOSE_ENDED, CLOSE_EXPIRED].includes(code)) {
       removeStorage(sessionStorage, storageKey());
       clips?.dispose(code !== CLOSE_REPLACED);
@@ -395,8 +412,8 @@ function connect() {
       return;
     }
     room.classList.add("disconnected");
-    byId("connection").textContent = "正在重连";
-    status.textContent = "连接中断，正在重连…";
+    byId("connection").textContent = code === CLOSE_FULL ? "等待空位" : "正在重连";
+    status.textContent = code === CLOSE_FULL ? "房间已满，等待空位后自动重连…" : "连接中断，正在重连…";
     timer = setTimeout(connect, retryDelay);
     retryDelay = Math.min(retryDelay * 2, 3000);
   };

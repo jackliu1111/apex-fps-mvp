@@ -209,15 +209,15 @@ func (s *server) claimHostHandoff(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusForbidden, "房主认领链接已失效或已使用")
 		return
 	}
-	if len(r.members) >= maxMembers {
+	h := r.handoff
+	m := r.admit(h.name, now)
+	if m == nil {
 		s.mu.Unlock()
 		reject(w, http.StatusConflict, "房间已满")
 		return
 	}
-	h := r.handoff
 	r.handoff = nil
-	m := r.admit(h.name, now)
-	r.host = m.ID
+	r.host, r.hostUntil = m.ID, time.Time{}
 	if input.Attempt != "" {
 		// A lost response may be replayed only for this reserved, never connected
 		// seat, and only until the original handoff expires.

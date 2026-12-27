@@ -250,7 +250,7 @@ func TestLaserCleansUpOnDisconnectLeaveAndClipChange(t *testing.T) {
 	if ended.ClipID != first.ID {
 		t.Fatalf("disconnect laser_end had wrong clipId: %+v", ended)
 	}
-	readState(t, hws, host.Member, 1, 2)
+	readState(t, hws, host.Member, 1, 1)
 
 	// Guest reconnects, starts laser on clip 1, host switches to clip 2 -> stale clip 1 laser_move is dropped.
 	gws = f.connect(t, guest)

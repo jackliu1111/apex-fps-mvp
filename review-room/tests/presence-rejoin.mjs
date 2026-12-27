@@ -1,0 +1,209 @@
+// Run on a fresh loopback room server. The returning tab has its own Chrome
+// profile, so the first close takes down the process as well as the page.
+import assert from "node:assert/strict";
+import {mkdtemp, rm} from "node:fs/promises";
+import {tmpdir} from "node:os";
+import {join} from "node:path";
+import {fileURLToPath} from "node:url";
+import {chromium} from "playwright-core";
+
+const address = new URL(process.argv[2]);
+assert(["localhost", "127.0.0.1", "[::1]"].includes(address.hostname));
+const fixture = fileURLToPath(new URL("../../tests/fixtures/recordings-v1/B.mp4", import.meta.url));
+const profile = await mkdtemp(join(tmpdir(), "presence-rejoin-"));
+const browser = await chromium.launch({channel:"chrome"});
+const options = {reducedMotion:"reduce", viewport:{width:1440, height:900}};
+const errors = [];
+let context;
+
+function observe(page) {
+  page.setDefaultTimeout(22000);
+  page.on("pageerror", error => errors.push(error.message));
+  const view = {page};
+  page.on("websocket", ws => {
+    ws.on("framereceived", ({payload}) => {
+      const data = JSON.parse(payload.toString());
+      if (Array.isArray(data.members)) view.state = data;
+    });
+  });
+  return view;
+}
+
+async function openProfile() {
+  context = await chromium.launchPersistentContext(profile, {channel:"chrome", ...options});
+  return observe(context.pages()[0]);
+}
+
+async function enter({page}, name, url = address.origin, pass) {
+  await page.goto(url);
+  await page.fill("#name", name);
+  if (pass) await page.fill("#pass", pass);
+  else if (await page.isVisible("#key")) await page.fill("#key", process.env.REVIEW_SMOKE_CREATE_KEY || "");
+  await page.uncheck("#directEnabled");
+  await page.click("#submit");
+  await page.waitForSelector("#room:visible, #entryError:visible");
+  assert.equal(await page.isVisible("#entryError"), false, await page.textContent("#entryError"));
+}
+
+async function roster(view, online, occupied = online) {
+  const {page} = view;
+  await page.waitForFunction(n => document.querySelector("#count").textContent === n + " / 6", online);
+  const title = await page.getAttribute("#roster", "title");
+  assert.equal(title, online + " 人在线，共占用 " + occupied + " 个席位");
+  assert.equal(await page.locator("#members li").count(), occupied);
+  assert.equal(view.state.members.length, occupied);
+  assert(view.state.members.every(m => m.online || m.pending));
+}
+
+async function identity({page}) {
+  return page.evaluate(() => JSON.parse(sessionStorage.getItem("review-room.session." + new URLSearchParams(location.search).get("room"))));
+}
+
+try {
+  let returning = await openProfile();
+  await enter(returning, "阿明");
+  const host = await identity(returning);
+  const invite = new URL(host.invite, address).href;
+  await returning.page.reload();
+  await roster(returning, 1);
+  assert.equal(returning.state.host, host.member);
+  const first = observe(await browser.newPage(options));
+  const second = observe(await browser.newPage(options));
+  await enter(first, "小北", invite, host.pass);
+  await enter(second, "小陈", invite, host.pass);
+  await roster(first, 3);
+  await returning.page.reload();
+  await roster(returning, 3);
+  assert.equal(returning.state.host, host.member);
+  assert.equal((await identity(returning)).member, host.member);
+  const background = await context.newPage();
+  await background.bringToFront();
+  await second.page.setInputFiles("#clipPicker", fixture);
+  await first.page.waitForFunction(() => document.querySelector("#readyButton").textContent.includes("3/3"));
+  await roster(first, 3);
+  await returning.page.bringToFront();
+  const more = first.page.locator('.clip-row [data-action="more"]');
+  const remove = first.page.locator('.clip-row [data-action="delete"]');
+  await more.click();
+  assert.equal(await remove.isVisible(), false);
+  await first.page.keyboard.press("Escape");
+  console.log("PASS lone host and trio reload preserve host identity; switching tabs keeps three seats");
+
+  for (let attempt = 1; attempt <= 5; attempt++) {
+    if (attempt === 1) await context.close();
+    else await returning.page.close();
+    await roster(first, 2);
+    await roster(second, 2);
+    if (attempt === 1) {
+      returning = await openProfile();
+      await context.newPage();
+    } else returning = observe(await context.newPage());
+    await enter(returning, "阿明", invite, host.pass);
+    await roster(first, 3);
+    await roster(second, 3);
+    const me = (await identity(returning)).member;
+    assert.notEqual(me, host.member);
+    assert.notEqual(returning.state.host, me);
+    assert.equal(first.state.members.filter(m => m.name === "阿明").length, 1);
+    console.log("PASS same-profile close and rejoin", attempt, "occupied 2 then 3");
+  }
+
+  const promoted = await identity(first);
+  await first.page.waitForFunction(() => document.querySelector("#members .identity").textContent.includes("房主"));
+  assert.equal(first.state.host, promoted.member);
+  await more.click();
+  await remove.click();
+  await first.page.click("#arrangeCancel");
+  const current = await identity(returning);
+  // Delay the real refresh between the old socket closing and new authentication.
+  const gate = Promise.withResolvers();
+  await returning.page.route("**/room.js", async route => { await gate.promise; await route.continue(); }, {times:1});
+  const reload = returning.page.reload();
+  const reservations = [];
+  const path = address.origin + "/api/rooms/" + host.room;
+  try {
+    await roster(first, 2);
+    for (let i = 0; i < 4; i++) {
+      const response = await fetch(path + "/join", {method:"POST", body:JSON.stringify({name:"待进房" + i, pass:host.pass})});
+      assert.equal(response.status, 201);
+      reservations.push(await response.json());
+    }
+    await first.page.waitForFunction(() => document.querySelectorAll("#members li").length === 6);
+    await roster(first, 2, 6);
+  } finally {
+    gate.resolve();
+  }
+  await reload;
+  await returning.page.waitForFunction(() => document.querySelector("#status").textContent.includes("房间已满"));
+  await roster(first, 2, 6);
+  for (const seat of reservations) {
+    const response = await fetch(path + "/leave", {method:"POST", headers:{Authorization:"Bearer " + seat.token}});
+    assert.equal(response.status, 204);
+  }
+  await roster(returning, 3);
+  assert.equal((await identity(returning)).member, current.member);
+  assert.equal(returning.state.host, promoted.member);
+  console.log("PASS host succession, full-room refresh waits for a real seat and restores the same identity");
+
+  // Opening from an existing tab copies its sessionStorage. Only the latest
+  // authenticated transport can act, even when the displaced tab closes late.
+  const stale = returning;
+  const popup = stale.page.waitForEvent("popup");
+  await stale.page.evaluate(url => { window.open(url, "_blank"); }, invite);
+  returning = observe(await popup);
+  await returning.page.waitForSelector("#room");
+  await stale.page.waitForSelector("#entryError");
+  assert.match(await stale.page.textContent("#entryError"), /其他标签页/);
+  assert.equal(await identity(stale), null);
+  await stale.page.close();
+  assert.equal((await identity(returning)).member, current.member);
+  await roster(first, 3);
+  console.log("PASS closing a displaced tab does not evict the active session");
+
+  let client, upstream, offline = false;
+  await returning.page.routeWebSocket("**/socket", route => {
+    if (offline) return route.close({code:4101});
+    client = route;
+    upstream = route.connectToServer();
+  });
+  await returning.page.reload();
+  await returning.page.waitForSelector("#room");
+  const oldColor = first.state.members.find(m => m.id === current.member).color;
+  offline = true;
+  await context.setOffline(true);
+  await Promise.all([client.close({code:4101}), upstream.close({code:4101})]);
+  await roster(first, 2);
+  const response = await fetch(path + "/join", {method:"POST", body:JSON.stringify({name:"候补", pass:host.pass})});
+  assert.equal(response.status, 201);
+  const pending = await response.json();
+  await context.setOffline(false);
+  offline = false;
+  await roster(first, 3, 4);
+  await returning.page.waitForSelector("#room:not(.disconnected)");
+  const color = first.state.members.find(m => m.id === current.member).color;
+  assert.notEqual(color, oldColor);
+  for (const selector of ["#members li:has-text('阿明') .avatar", "#readinessMembers .ready-member:has-text('阿明')"]) {
+    assert.equal(await returning.page.locator(selector).evaluate(el => el.style.getPropertyValue("--member-color")), color, selector);
+  }
+  const released = await fetch(path + "/leave", {method:"POST", headers:{Authorization:"Bearer " + pending.token}});
+  assert.equal(released.status, 204);
+  console.log("PASS dropped connection resumes in a free color after an intervening admission");
+
+  await returning.page.click("#leave");
+  await returning.page.waitForSelector("#entry");
+  await roster(first, 2);
+  await returning.page.goto(invite);
+  await returning.page.waitForSelector("#entry");
+  assert.equal(await identity(returning), null);
+  await first.page.click("#leave");
+  await roster(second, 1);
+  assert.equal(second.state.host, (await identity(second)).member);
+  await second.page.click("#leave");
+  await second.page.waitForSelector("#entry");
+  assert.deepEqual(errors, []);
+  console.log("PASS leave clears tab credentials and hands over immediately");
+} finally {
+  await context?.close();
+  await browser.close();
+  await rm(profile, {recursive:true, force:true});
+}

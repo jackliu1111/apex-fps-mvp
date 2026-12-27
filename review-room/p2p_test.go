@@ -158,9 +158,9 @@ func TestDirectSignalsArePrivateAndSocketBound(t *testing.T) {
 		return len(s.Members) == 3 && s.Members[0].P2P
 	})
 	gws.CloseNow()
-	state := readState(t, hws, host.Member, 2, 3)
-	if state.Members[1].P2P {
-		t.Fatal("offline member still advertises P2P")
+	state := readState(t, hws, host.Member, 2, 2)
+	if state.Members[1].ID != observer.Member {
+		t.Fatal("offline member still advertises a peer")
 	}
 	legacy := f.connect(t, guest)
 	if readState(t, legacy, host.Member, 3, 3).Members[1].P2P {
@@ -245,7 +245,7 @@ func TestRelayDemandUnionAndCleanup(t *testing.T) {
 		t.Fatal("stale relay request or mode change modified a complete transfer")
 	}
 	ws.CloseNow()
-	remaining := readState(t, replacement, host.Member, 1, 2)
+	remaining := readState(t, replacement, host.Member, 1, 1)
 	if remaining.Clips[0].HasSource || remaining.Clips[0].Interrupted || remaining.Clips[0].Progress[second.Member] != 1 {
 		t.Fatal("a complete direct cache should stay available after the uploader goes offline")
 	}

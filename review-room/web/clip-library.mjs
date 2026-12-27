@@ -104,7 +104,6 @@ function createRow(clip, send, resumeUpload, restoreCloud) {
 
 function createMember(member, self) {
   const row = node("li", "ready-member");
-  row.style.setProperty("--member-color", member.color);
   const name = node("span", "ready-name", member.name + (member.id === self ? "（我）" : ""));
   name.title = name.textContent;
   const status = node("span", "ready-status");
@@ -325,6 +324,9 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
           parts = createMember(member, session.member);
           people.set(member.id, parts);
           members.append(parts.row);
+        }
+        if (parts.row.style.getPropertyValue("--member-color") !== member.color) {
+          parts.row.style.setProperty("--member-color", member.color);
         }
         const self = member.id === session.member;
         let {status, ready, bytes, measuring} = memberTransfer(active, member, {

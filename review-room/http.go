@@ -193,12 +193,12 @@ func (s *server) joinRoom(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusForbidden, "房间口令错误")
 		return
 	}
-	if len(r.members) >= maxMembers {
+	m := r.admit(input.Name, now)
+	if m == nil {
 		s.mu.Unlock()
 		reject(w, http.StatusConflict, "房间已满")
 		return
 	}
-	m := r.admit(input.Name, s.now())
 	for _, c := range r.clips {
 		s.refreshAutoPurgeLocked(r, c, now)
 	}

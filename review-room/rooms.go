@@ -15,12 +15,15 @@ import (
 )
 
 const (
-	maxMembers     = 6
-	reconnectGrace = 30 * time.Second
-	idleTimeout    = 6 * time.Hour
+	maxMembers      = 6
+	reconnectGrace  = 30 * time.Second
+	hostGrace       = 4 * time.Second
+	maxDisconnected = 2 * maxMembers
+	idleTimeout     = 6 * time.Hour
 
 	socketReplaced websocket.StatusCode = 4000
 	sessionEnded   websocket.StatusCode = 4001
+	roomFull       websocket.StatusCode = 4003
 	roomExpired    websocket.StatusCode = 4004
 
 	passAlphabet = "23456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
@@ -39,6 +42,11 @@ type member struct {
 	operations              map[string]string
 	ingest                  bool
 	claimedBy               string
+}
+
+// Only a new admission reserves a seat while waiting for a socket.
+func (m *member) occupiesSeat() bool {
+	return !m.ingest && (!m.everConnected || m.peer != nil)
 }
 
 type peer struct {
@@ -148,6 +156,7 @@ type room struct {
 	cutTasks                   []cutTask
 	stunURLs                   []string
 	id, pass, host             string
+	hostUntil                  time.Time
 	members                    []*member // Admission order determines host succession.
 	ingests                    []*member // Workspace upload sessions; do not occupy viewing seats.
 	handoff                    *hostHandoff
@@ -216,21 +225,38 @@ func randomPass(length int) string {
 	return string(out)
 }
 
-func (r *room) admit(name string, now time.Time) *member {
+func (r *room) reserveSeat(m *member) bool {
 	used := map[string]bool{}
-	for _, m := range r.members {
-		used[m.Color] = true
+	occupied := 0
+	for _, other := range r.members {
+		if other != m && other.occupiesSeat() {
+			occupied++
+			if occupied >= maxMembers {
+				return false
+			}
+			used[other.Color] = true
+		}
 	}
+	if m.Color != "" && !used[m.Color] {
+		return true
+	}
+	for _, color := range colors {
+		if !used[color] {
+			m.Color = color
+			return true
+		}
+	}
+	return false
+}
+
+func (r *room) admit(name string, now time.Time) *member {
 	m := &member{
 		publicMember: publicMember{ID: randomID(12), Name: name},
 		token:        randomID(32),
 		graceUntil:   now.Add(reconnectGrace),
 	}
-	for _, color := range colors {
-		if !used[color] {
-			m.Color = color
-			break
-		}
+	if !r.reserveSeat(m) {
+		return nil
 	}
 	r.members = append(r.members, m)
 	r.active = now
@@ -271,7 +297,7 @@ func (r *room) remove(m *member) {
 		r.members = slices.Delete(r.members, index, index+1)
 	}
 	if r.host == m.ID {
-		r.host = ""
+		r.host, r.hostUntil = "", time.Time{}
 	}
 }
 
@@ -301,6 +327,9 @@ func (r *room) snapshot() snapshot {
 		Strokes: r.snapshotStrokes(),
 	}
 	for _, m := range r.members {
+		if !m.occupiesSeat() {
+			continue
+		}
 		pm := m.publicMember
 		pm.Online = m.peer != nil
 		pm.Pending = !m.everConnected
@@ -353,6 +382,10 @@ func (s *server) expireLocked(r *room, now time.Time) bool {
 		return true
 	}
 	changed := false
+	if !r.hostUntil.IsZero() && !now.Before(r.hostUntil) {
+		r.host, r.hostUntil = "", time.Time{}
+		changed = true
+	}
 	for _, c := range r.clips {
 		if !c.announceUntil.IsZero() && !now.Before(c.announceUntil) {
 			c.announceUntil = time.Time{}
