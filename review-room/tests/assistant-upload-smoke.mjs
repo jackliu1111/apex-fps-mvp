@@ -179,7 +179,6 @@ async function localCuts() {
   console.log("PASS restart caught up exactly once, no duplicate output");
 
   host = await open("owner");
-  await host.page.click("#localHelperToggle");
   await host.page.waitForSelector('#localHelperToggle[data-helper-state="connected"]');
   await host.page.click("#localCuts summary");
   await host.page.waitForSelector('#localCutJobs [data-state="done"]');
@@ -221,9 +220,28 @@ async function open(id, target, pass) {
   if (id === "owner") await page.addInitScript(({key, origin, site}) => {
     if (location.origin === site && !localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({origin, everConnected: true}));
   }, {key: DEFAULT_STORAGE_KEY, origin: "http://" + addr, site: url.origin});
+  const config = Promise.withResolvers();
+  if (!target) await page.route("**/api/config", async route => {
+    await config.promise;
+    await route.continue();
+  }, {times: 1});
   await page.goto(target || url.href, {waitUntil: "domcontentloaded"});
   assert.equal(new URL(page.url()).origin, url.origin);
-  if (!target) return view;
+  if (!target) {
+    try {
+      await page.click("#localHelperToggle");
+      await page.waitForSelector("#localHelperDialog[open]");
+    } finally {
+      config.resolve();
+    }
+    await page.waitForSelector("#entry:visible");
+    assert(await page.isVisible("#localHelperDialog"), "loading the lobby must leave desktop controls open");
+    for (const selector of ["#home", "#createTab"]) {
+      assert.equal(new URL(await page.getAttribute(selector, "href"), url).pathname, url.pathname);
+    }
+    console.log("PASS desktop tasks stay open when lobby settings arrive late");
+    return view;
+  }
   await page.fill("#name", id);
   if (pass) await page.fill("#pass", pass);
   else if (live) await page.fill("#key", process.env.REVIEW_SMOKE_CREATE_KEY);
@@ -342,7 +360,6 @@ async function run() {
 
   const lobby = await open("owner");
   host = lobby;
-  await lobby.page.click("#localHelperToggle");
   const tasks = lobby.page.locator('#assistantJobs [data-state="paused"]');
   await tasks.nth(1).waitFor();
   assert.equal(peer.state.members.length, 2);

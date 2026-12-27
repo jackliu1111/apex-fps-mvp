@@ -259,7 +259,7 @@ try {
   await page.click("#versionDialog [data-close]");
   console.log("PASS old room continues playback and relay transfers across cutover, update blocked during both");
   await checkNarrowScreens(second.page);
-  await assertDeferredCut(second.page, recording("B"));
+  await assertDeferredCut(page, recording("B"), "a/web-A", true);
 
   await showVersions(first.page, "web-B");
   await first.page.click("#applyUpdate");
@@ -357,6 +357,7 @@ try {
   await page.click("#cutStop");
   await page.click("#cutDialog [data-close]");
   console.log("PASS watch paused through the update and resumed only after confirming the original directory");
+  await assertDeferredCut(page, recording("B"), "b/web-B", false);
   const newer = await open("新房主");
   await showVersions(newer.page, "web-B");
   assert.equal(await newer.page.innerText("#roomServiceVersion"), "srv-B");
