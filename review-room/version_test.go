@@ -3,10 +3,44 @@ package main
 import (
 	"encoding/json"
 	"io"
+	"mime"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
+
+func TestScriptTypesIgnoreHostMIME(t *testing.T) {
+	for _, ext := range []string{".mjs", ".js"} {
+		original := mime.TypeByExtension(ext)
+		if err := mime.AddExtensionType(ext, "text/plain"); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() {
+			if err := mime.AddExtensionType(ext, original); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	build, err := currentBuild()
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler := (&server{slot: "a"}).handler()
+	for _, prefix := range []string{"", "/_web/a/" + build.web} {
+		for _, name := range []string{
+			"/invitation.mjs", "/room.js", "/cut/local-helper-client.mjs",
+			"/cut/inference-worker.js", "/assets/vendor/mediabunny.mjs",
+		} {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", prefix+name, nil))
+			typ, _, _ := mime.ParseMediaType(rec.Header().Get("Content-Type"))
+			if rec.Code != http.StatusOK || typ != "text/javascript" {
+				t.Errorf("%s%s: got %d %q, want 200 text/javascript", prefix, name, rec.Code, typ)
+			}
+		}
+	}
+}
 
 func TestPageAndServiceVersions(t *testing.T) {
 	f := setup(t, "not-a-version")
