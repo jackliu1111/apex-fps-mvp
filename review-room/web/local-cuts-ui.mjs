@@ -60,7 +60,7 @@ export function mountLocalCuts({client, roomWatching}) {
     }
     const task = state.jobs?.find(running);
     summary.textContent = state.locked ? "另一网站正在使用" : state.stopPending ? "请重试停止" :
-      active ? (task ? describe(task) : "正在监听") : "未开启 · 关页也能剪";
+      active ? (task ? describe(task) : "正在监听") : "未开启 · 只存本机";
     folder.textContent = state.folder ? "录像目录 · " + state.folder : "";
     pick.textContent = state.folder ? "更换目录" : "选择目录";
     pick.hidden = state.locked || active || !state.available || !!waiting;
@@ -72,7 +72,7 @@ export function mountLocalCuts({client, roomWatching}) {
     status.textContent = state.error || (!state.available ? "需要在电脑上安装 Chrome 或 Edge。" :
       !active && waiting ? "复盘房正在自动分享。请先在「自动剪辑」里停止监听。" :
       active ? "关页后本机剪辑继续。停止会中断当前剪辑，已保存成片会保留。" :
-      "助手会单独启动 Chrome 或 Edge 处理录像。");
+      "开启后，关掉复盘页也能剪。助手会单独启动 Chrome 或 Edge。");
     renderJobs(list, state, id => run("retry", id), busy);
   }
 

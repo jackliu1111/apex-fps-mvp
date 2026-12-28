@@ -161,6 +161,8 @@ async function localCuts() {
   await page.click("#localHelperToggle");
   await page.click("#localCuts summary");
   await page.locator("#localCutFolder").filter({hasText: "Recordings"}).waitFor();
+  assert.match(await page.innerText("#localCutSummary"), /未开启/);
+  assert.match(await page.innerText("#localCutStatus"), /关掉复盘页也能剪/);
   await capture(page, "local-start");
   await page.click("#localCutToggle");
   await page.locator("#localCutSummary").filter({hasText: "正在监听"}).waitFor();
@@ -351,6 +353,7 @@ async function run() {
   await page.click("#assistantConfirm");
   await until("helper owns both pending rows", () => host.state.clips.filter(c => c.assistantUploading).length === 2);
   await page.locator("#assistantStatus").filter({hasText: "可以关闭"}).waitFor();
+  assert.match(await page.innerText("#assistantStatus"), /新录像不会自动分享到房间/);
   assert.equal(await page.locator('#assistantJobs [data-state="paused"]').count(), 2);
   await capture(page, "paused");
   await page.setViewportSize({width: 390, height: 820});
