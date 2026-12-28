@@ -260,7 +260,7 @@ func TestRoomUploadRejectsUntrustedInputs(t *testing.T) {
 	f := startUploadTest(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(401) })
 	f.save("first.mp4", false)
 	rec := f.api("GET", "/local-api/health", nil)
-	if !strings.Contains(rec.Body.String(), `"room-upload"`) || !strings.Contains(rec.Body.String(), `"0.6.0"`) {
+	if !strings.Contains(rec.Body.String(), `"room-upload"`) || !strings.Contains(rec.Body.String(), `"0.6.1"`) {
 		t.Fatal("missing capability or version")
 	}
 	for _, origin := range []string{"", "https://other.example", "http://127.0.0.1?", "https://www.fpslocalcut.top/"} {
