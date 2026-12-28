@@ -93,5 +93,5 @@
 - [上游推理激活](https://github.com/theMoro/EfficientSED/blob/main/inference.py)
 - [已有调研](../audio-models-survey-20261117.md)
 - [正式工作区视觉设计](DESIGN.md)
-- [正式波形提取实现](../../model_web_ui/browser.prototype/audio-peaks.mjs)
-- [正式时间轴与缩放实现](../../model_web_ui/browser.prototype/selection-timeline.mjs)
+- [正式波形提取实现](../../site/audio-peaks.mjs)
+- [正式时间轴与缩放实现](../../site/selection-timeline.mjs)

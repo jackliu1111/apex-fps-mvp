@@ -2,7 +2,7 @@
 
 **What to build:** 覆盖真实离开对话框的取消路径和刷新后重新从目录读回成片。
 
-**设计分支**　L1、L2、L3 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　L1、L2、L3 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

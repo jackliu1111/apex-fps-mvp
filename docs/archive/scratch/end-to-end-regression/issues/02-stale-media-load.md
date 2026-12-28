@@ -2,7 +2,7 @@
 
 **What to build:** 验证先打开 A 再打开 B 时，A 的过期加载结果不能接管显示或按钮。
 
-**设计分支**　B3 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　B3 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

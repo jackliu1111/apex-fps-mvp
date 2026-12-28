@@ -1,18 +1,18 @@
 # 纯浏览器选片工作区
 
-当前主分支只保留这套纯浏览器初版。旧 Python / Electron 实现已转入 [历史归档](../../docs/archive-python-electron.md)。
+当前主分支只保留这套纯浏览器初版。旧 Python / Electron 实现已转入 [历史归档](../../docs/archive/archive-python-electron.md)。
 
-分析队列与片段复核独立推进。媒体解析、播放、模型推理和选片状态处理均在浏览器执行，静态服务不接收录像上传，也不调用 Python 分析服务。实现依据见 [并行分析与复核方案](../../docs/design/parallel-analysis-review.md) 与 [本地任务清单](../../docs/design/parallel-analysis-review.tasks.md)，真实录像、性能代价及双轴审查见[最新验收记录](../../docs/parallel-analysis-review-validation.md)。
+分析队列与片段复核独立推进。媒体解析、播放、模型推理和选片状态处理均在浏览器执行，静态服务不接收录像上传，也不调用 Python 分析服务。实现依据见 [并行分析与复核方案](../../docs/archive/design/parallel-analysis-review.md) 与 [本地任务清单](../../docs/archive/design/parallel-analysis-review.tasks.md)，真实录像、性能代价及双轴审查见[最新验收记录](../../docs/archive/parallel-analysis-review-validation.md)。
 
 ## 启动
 
 正式选片工作区与实时模式统一通过 `model-registry.mjs` 使用浏览器端逐帧模型 EfficientSED（`DEFAULT_MODEL = 'efficientsed'`，40 ms 步距、16 kHz）。EfficientSED 全类别录像外置盘导出实验仍保留在独立入口 [MODEL-LAB.md](MODEL-LAB.md)。
 
 ```sh
-python3 model_web_ui/browser.prototype/serve.py
+npm run serve
 ```
 
-打开 <http://127.0.0.1:8792>，使用支持 WebCodecs 的桌面 Chrome。纯静态页面与默认模型资产（`vendor/`、`efficientsed/`）现已统一归入仓库根目录下的自包含发布目录 [`site/`](../../site)，`serve.py` 默认直接读取 `site/` 与 `site/assets/`，Cloudflare Pages 或服务器从 Git 拉取后可直接将根目录指向 `site/` 部署。需要独立后台预览时使用 `--background`；开发阶段测试实验资产时仍可通过 `--assets /绝对路径` 覆盖资产目录。
+打开 <http://127.0.0.1:8793>，使用支持 WebCodecs 的桌面 Chrome。`npm run serve` 会以 `--port 8793` 调用 `model_web_ui/browser.prototype/serve.py`（直接运行 `python3 model_web_ui/browser.prototype/serve.py` 时默认端口为 `8792`）。纯静态页面与默认模型资产（`vendor/`、`efficientsed/`）已统一归入仓库根目录下的自包含发布目录 [`site/`](../../site)，`serve.py` 默认直接读取 `site/` 与 `site/assets/`，Cloudflare Pages 或服务器从 Git 拉取后可直接将根目录指向 `site/` 部署。需要独立后台预览时使用 `--background`；开发阶段测试实验资产时仍可通过 `--assets /绝对路径` 覆盖资产目录。
 
 
 ## 故障排查：模型清单无法读取（HTTP 404）
@@ -53,7 +53,7 @@ ls "$ASSETS/efficientsed/model.json" "$ASSETS/efficientsed/fmn10-tf256.onnx" "$A
 
 `tests/verify-directory-export.cjs` 覆盖不支持目录选择、取消后重试、后续沿用、权限撤销与离页提醒；目录选择器在系统边界被替换为真实 OPFS 目录。`tests/verify-session-lifecycle.cjs` 另外验证真实录像导出、文件读回及会话清空。OPFS 验证使用浏览器真实写入流，但不等于原生系统目录窗口或用户磁盘目录的验收。
 
-原生验收另使用 `tests/native-directory-acceptance.html` 和 `tests/serve-native-directory.py`，保持系统选择器、Chrome 授权和磁盘操作真实，仅在独立验收页延迟写入、关闭与下一片段权限检查以稳定复现取消时机。2026-10-30 已通过 macOS Chrome 原生选择/取消、撤销授权后等待、拒绝授权、重新选择目录恢复及磁盘文件独立读回；正式产品页面也完成取消与换目录恢复的 MP4 保存。重跑步骤与证据见[ADR 0006 验收记录](../../docs/review/adr6-directory-export-validation-20261030.md)。该验收页只用于本机测试，服务仅监听回环地址；Edge、外接卷拔插和操作系统 ACL 失效仍未验证。
+原生验收另使用 `tests/native-directory-acceptance.html` 和 `tests/serve-native-directory.py`，保持系统选择器、Chrome 授权和磁盘操作真实，仅在独立验收页延迟写入、关闭与下一片段权限检查以稳定复现取消时机。2026-10-30 已通过 macOS Chrome 原生选择/取消、撤销授权后等待、拒绝授权、重新选择目录恢复及磁盘文件独立读回；正式产品页面也完成取消与换目录恢复的 MP4 保存。重跑步骤与证据见[ADR 0006 验收记录](../../docs/archive/review/adr6-directory-export-validation-20261030.md)。该验收页只用于本机测试，服务仅监听回环地址；Edge、外接卷拔插和操作系统 ACL 失效仍未验证。
 
 `tests/verify-source-export.cjs` 使用真实浏览器编码短小的合成样本，读回验证 MP4 的 H.264 + AAC 编码，以及 3840×2160 / 60 fps、1920×1080 / 29.97 fps 及可变帧率的尺寸、帧数和逐帧时间戳。使用与下方浏览器验证相同的环境变量运行；该检查不代表长时间 4K 游戏实录的吞吐或画质验收。
 
@@ -65,13 +65,13 @@ ls "$ASSETS/efficientsed/model.json" "$ASSETS/efficientsed/fmn10-tf256.onnx" "$A
 
 ```sh
 PLAYWRIGHT_MODULE=/path/to/playwright CHROME_EXECUTABLE=/path/to/chrome \
-  REVIEW_URL=http://127.0.0.1:8792 \
+  REVIEW_URL=http://127.0.0.1:8793 \
   node model_web_ui/browser.prototype/tests/verify-review-browser.cjs
 ```
 
 同样的环境变量也可运行 `tests/verify-review-fixes.cjs`，覆盖单文件身份读取失败／慢读取、目录选择竞态与取消、批量选择，以及实际 WebCodecs 输出中的目录配额失败和逐片段状态恢复。故障只注入浏览器文件读取与目录接口边界，测试使用小型合成媒体；临时目录在验证后删除。
 
-该检查使用真实 WebCodecs 与默认模型 EfficientSED：验证自动分析、完整原片复核、重复导入去重、人工裁边、候选更新期间的输入焦点、提前提交固定批次并实际导出、离页暂停与返回，以及刷新后工作区清空。长录像播放、资源竞争、最终 4 MiB 读取调优和已修复审查问题见[最新验收记录](../../docs/parallel-analysis-review-validation.md)，合成样本不替代性能验收。
+该检查使用真实 WebCodecs 与默认模型 EfficientSED：验证自动分析、完整原片复核、重复导入去重、人工裁边、候选更新期间的输入焦点、提前提交固定批次并实际导出、离页暂停与返回，以及刷新后工作区清空。长录像播放、资源竞争、最终 4 MiB 读取调优和已修复审查问题见[最新验收记录](../../docs/archive/parallel-analysis-review-validation.md)，合成样本不替代性能验收。
 
 EfficientSED 接入与分层波形时间轴回归可使用 `tests/verify-efficientsed-timeline.cjs`（支持 Playwright `PLAYWRIGHT_MODULE` + `REVIEW_URL`，无 Playwright 时可由 `CDP_HARNESS=/tmp/cdp-harness.mjs` 驱动）与 Node 单元对照 `tests/efficientsed-frontend.test.mjs`：
 
@@ -105,54 +105,15 @@ python3 model_web_ui/browser.prototype/download_runtime.py --assets site/assets
 - 格式支持取决于浏览器与 Mediabunny；不支持的解码／编码会显示失败。MP4 和 WebM 重编码均不保证原视频质量；声音沿用原片默认音轨，声画边界仍需人工复核。
 - 候选不代表本人开枪、命中或击杀；分析自动音轨策略与默认声音保留规则见上文。
 
-当前工作区实测范围和结论见[最新验收记录](../../docs/parallel-analysis-review-validation.md)；此前模型与解码实验、时间边界问题见历史记录 [CAPTURE.md](CAPTURE.md)。
-
-此前原型的合成耗时记录覆盖：固定 10 秒音频冷／热各 3 次，重新创建 Worker 作为冷会话；随后测 12 秒合成视频的两窗口分析和 5 秒合成片段导出。只自动确认新生成样本的第一音轨，不分析用户已导入的其他录像。结果可下载 JSON；本机资源读取速度不等于公网下载速度。
+当前工作区实测范围和结论见[最新验收记录](../../docs/archive/parallel-analysis-review-validation.md)；此前模型与解码实验、时间边界问题见历史记录 [CAPTURE.md](../../docs/archive/prototype/CAPTURE.md)。
 
 上游参考：[ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/)、[Mediabunny](https://mediabunny.dev/guide/converting-media-files)。运行库许可证与静态资产一同下载。
 
-## 历史基础：渐进候选与顺序解码（2026-10-27）
+## 历史实验与演进记录
 
-以下保留并行工作区之前的解码研究记录。顺序解码和渐进候选算法继续复用；当时的页面入口、全局忙碌控制和不保存状态的限制已经由本文前面的当前操作流程替代。
+2026 年 10 月的早期顺序解码对比、EfficientAT / BEATs 阶段计时口径、初版收敛及 ADR 0007 验收细节已归档，不再作为当前主线操作说明：
 
-`stream-audio.js` 维护单次 `AudioBufferSink.buffers()`、约 5 秒源音频块及 40 ms 重采样边界上下文；解码包先按原采样率和时间戳拼接为连续多声道块，再交由单个 AudioBufferSource 混音／重采样；每个 5 秒单声道块只渲染一次，相邻窗口复用同一采样值。推理期间最多预读一个窗口，失败／取消后等待该读操作收敛并关闭迭代器。时间戳缺口按静音保留，末窗补零。指标只统计应用管理的缓冲，不包含浏览器内部解码队列、模型与预览内存。
-
-EfficientAT 使用下一窗口起点作为未来事件边界；BEATs 仅发布已完成重叠平均的帧，并为中值平滑保留一帧余量。只有后续事件起点严格晚于当前事件结束 + 5 秒，才将候选定为可复核；文件正常结束时收尾。旧阶段通过来源键和移除记录保护当前编辑；当前人工决定已经独立保存并按原录像范围关联。当前允许提前提交固定批次，实际导出执行按资源调度排队，仅包含已确定范围。
-
-历史页面“对照当前录像的新旧解码”曾顺序读取整轨，核对全部重叠区逐采样相等；首两窗、中间窗、末窗与旧随机解码及模型输出比较，首两窗另与连续 20 秒渲染对照。该诊断不更改候选，已不作为当前主界面的入口。解码策略变化并不保证与旧随机解码分数相等，已记录阈值附近候选变化，见 CAPTURE 对应阶段。
-
-耗时面板记录首个可复核候选时间。解码与推理并行，因此分项累计不能相加成完整分析耗时。旧阶段没有持久化；当前支持多文件独立准备、顺序分析，以及当前页面内独立的人工复核与导出批次。分析断点续算和公网部署不在本轮实现内。
-
-
-### 历史阶段计时口径（timingVersion 2）
-
-稀疏跳读在 44 分钟实测中减少字节但更慢（233.18 秒 vs 208.54 秒），Cluster 并发和先完整提取音频的方案也未改善首次分析。因此 2026-10-28 初版收敛时已移除这些实验代码和独立诊断网页；保留的文档、证据与历史代码查看方式见 [初版收敛记录](../../docs/initial-release-cleanup.md)。实际分析继续使用已验证的顺序解码和 4 MiB 共享读取，完整实验结论见 CAPTURE。
-
-报告新增 `source.importMs`（文件对象交给读取器到轨道／时长就绪）与细分阶段。`sourceDecodeWaitMs` 是等待 `AudioBufferSink` 交付源音频包的累计墙钟时间，合并了文件访问、解封装、解码与浏览器调度，不是纯磁盘 I/O 或解码 CPU 时间。`pcmAssemblyMs` 为原采样网格拼接，`resampleMs` 为 OfflineAudioContext 的混音／重采样与完成等待，`windowAssemblyMs` 为相邻块拼成推理窗口。
-
-`audioSetupMs`、`audioWaitMs`、`inferenceRoundTripMs`、`postprocessAndRenderMs`、`progressUiMs` 在旧版中是主流程上依次计时的区间，可用于分析等待来源；前两组内部阶段与 Worker 的 `frontendMs`、`inferenceMs` 则可能重叠，不能全部相加。`postprocessAndRenderMs` 含分数整理、候选合并与同步 DOM 更新，不含浏览器异步绘制。旧版 `totalMs` 口径不含文件选择、导入、模型清单查询、人工操作、导出及迭代器最终清理。当前 `timingVersion: 3` 从分析入口开始，包含清单准备和最终迭代器清理，最后发布稳定尾部后结束；仍不含此前文件准备、人工复核或导出。跨版本比较需保留这一小段计时边界差异。两轮复测不主动清理操作系统文件缓存；“冷”仅表示新 Worker／模型会话。
-
-
-## 正式双时间轴接入（2026-10-28）
-
-`selection-timeline.mjs` 消费正式工作区状态；选片和固定导出批次共用既有链路，没有使用设计稿的固定候选或媒体数据。人工决定的撤销/重做按录像隔离，每份录像最多保留 100 次操作，仅在本次页面会话内保留；回退不会重置分析进度、当前位置、缩放或已提交批次。刷新后从空工作区开始。原始预测保留，人工裁边的原预测时间在区间提示中展示。
-
-`selection-evidence.mjs` 独立按可见范围读取原录像，最多保留当前视野 10 个位置的 160px 宽关键帧参考图（同一关键帧在当前视野内只解码一次）及 480 个音频峰值桶。没有复制完整原片、保存媒体缓存或在后台预先生成全片波形。视野超过 60 秒时显示放大提示；局部视野按音频包流式累计固定满幅比例的峰值，不随裁边重新归一化。切换素材/视野或离开复核会丢弃过期结果并释放读取器。悬停仅显示附近关键帧参考图，不显示采样时间，不移动播放头，也不承诺逐帧精确预览。
-
-历史验证（移除跨刷新恢复之前）：49 项 Node 测试通过；`tests/verify-selection-timeline.cjs` 覆盖真实解码、裁边一次撤销、源图像/波形稳定、取消拖动、排除/恢复、撤销持久化、悬停独立、预测缩放独立与三个宽度无溢出。原有 `tests/verify-review-browser.cjs` 继续验证自动分析、固定批次实际导出、刷新恢复、焦点保护和重新关联。已有一分钟真实 Apex 样本已完成分析并显示真实图像和波形，零页面脚本异常。1440/768/390 实际截图已查看；从实际页面捕获的静态 DOM/画布快照经 inspector 检查为 0 FAIL / 0 WARN。快照检查用于视觉，交互由上述真实浏览器脚本验证。
-
-尚未验收长录像下新增图像/波形读取对分析和播放吞吐的影响；尚未实现分级波形缓存、逐帧悬停预览、信息层开关。手机仍需要纵向滚动，密集候选可通过预测轴缩放定位。视觉方向现已统一升级为 Descript Studio Pro（B1 浅色点阵画布与立体电光紫果冻轨道，详见 [DESIGN.md](../../docs/design/DESIGN.md)）；核心问题仍是“预测到了哪段内容，如何看着原片调整切点”。
-
-关键帧取图验证：`tests/verify-selection-keyframes.cjs` 对同一 1.1–11.1 秒视野的 10 个取图位置记录实际 `VideoDecoder.decode` 调用。合成 WebM 从 260 次降至 3 次；已有真实 Apex MP4 样本从 669 次降至 3 次。新路径传入的包全部为关键帧，同一视野的重复关键帧仅解码一次。该数据仅表示取图环节的解码调用减少，不是整体分析耗时或磁盘读取量的对照结论。可用既有浏览器验证环境变量运行脚本；增加 `REAL_SAMPLE=1` 会同时检查本地服务配置的真实样本。悬停不显示采样时间的断言已加入双时间轴回归。
-
-## 2026-10-29 会话边界调整
-
-删除跨刷新恢复、波形持久化、导航持久化和重新关联。保留分析解码生成的波形、会话内撤销/重做、固定导出批次及有效成片复用。历史验证中的持久化结果不再代表当前功能。
-
-当前验证入口：`node --test model_web_ui/browser.prototype/tests/*.test.mjs`；浏览器脚本 `verify-review-browser.cjs`、`verify-selection-timeline.cjs`、`verify-progressive-waveform.cjs`、`verify-session-lifecycle.cjs`、`verify-efficientsed-timeline.cjs`。最后一个浏览器生命周期脚本用真实录像验证分析和导出、离开提示、刷新为空，以及旧 IndexedDB/localStorage 记录不被读取或修改；通过 `MEDIA_PATH` 指定真实样本。
-
-## 2026-10-30 选片勾选与排除解耦
-
-[ADR 0007](../../docs/adr/0007-decouple-clip-selection-from-exclusion.md) 已在本地实现。取消勾选只改变下一次导出选择，候选仍留在列表和时间轴；全不选后可以直接全选恢复。显式排除可通过“显示已排除”在两个视图中查看并恢复，批量全选不会恢复已排除项。勾选与排除均支持会话内撤销/重做，已提交的导出批次不随之后的编辑改变。“全片视野”只恢复时间轴缩放。
-
-新增浏览器验收入口 `tests/verify-clip-selection.cjs`，覆盖真实交互、媒体导出和三种宽度；全部 83 项 Node 测试通过。详细边界、复跑命令与截图路径见[验收记录](../../docs/review/adr7-selection-exclusion-validation-20261030.md)。尚未部署。
+- 解码与模型基准历史：[CAPTURE.md](../../docs/archive/prototype/CAPTURE.md)
+- 初版收敛与实验清理：[初版收敛记录](../../docs/archive/initial-release-cleanup.md)
+- 视觉规范与双时间轴现状：[DESIGN.md](../../docs/design/DESIGN.md)
+- 选片勾选与排除解耦（[ADR 0007](../../docs/adr/0007-decouple-clip-selection-from-exclusion.md)）验收：[ADR 0007 验收记录](../../docs/archive/review/adr7-selection-exclusion-validation-20261030.md)

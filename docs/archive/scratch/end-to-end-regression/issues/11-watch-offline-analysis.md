@@ -2,7 +2,7 @@
 
 **What to build:** 串联文件从写入到完成、侧栏接入以及离线队列的开关行为。
 
-**设计分支**　W2、W3 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　W2、W3 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

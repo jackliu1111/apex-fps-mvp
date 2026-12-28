@@ -2,7 +2,7 @@
 
 **What to build:** 在同一批次的第一段已关闭、第二段写入中失权时，分别验证取消和恢复。
 
-**设计分支**　E3、E4 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　E3、E4 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

@@ -2,7 +2,7 @@
 
 **What to build:** 从用户拖动裁边到实际提交导出，检查中途发布的自动候选不会覆盖人工决定。
 
-**设计分支**　R3 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　R3 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

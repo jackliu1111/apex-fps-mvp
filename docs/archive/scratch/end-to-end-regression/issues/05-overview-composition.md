@@ -2,7 +2,7 @@
 
 **What to build:** 验证用户实际看到的红色枪声、区间边界和全屏退出后的定位。
 
-**设计分支**　T1、T2、T3 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　T1、T2、T3 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

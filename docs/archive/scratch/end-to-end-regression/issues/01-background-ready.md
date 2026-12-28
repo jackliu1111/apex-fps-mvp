@@ -2,7 +2,7 @@
 
 **What to build:** 分别在 B 暂停和播放时放行 A 的分析结果，验证随后操作的录像归属。
 
-**设计分支**　B1、B2 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　B1、B2 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

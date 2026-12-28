@@ -2,7 +2,7 @@
 
 **What to build:** 用真实停录录像检查实时覆盖和未覆盖文件各自的接入路径。
 
-**设计分支**　W4 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　W4 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 
