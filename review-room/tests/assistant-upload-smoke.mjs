@@ -21,23 +21,41 @@ const recordings = join(dir, "Recordings");
 const channel = process.env.REVIEW_BROWSER_CHANNEL || "chrome";
 const sample = new URL("../../site/demo-apex-clip.mp4", import.meta.url);
 const bin = process.env.REVIEW_HELPER_BIN || join(dir, process.platform === "win32" ? "helper.exe" : "helper");
+const previousBin = process.env.REVIEW_PREVIOUS_HELPER_BIN;
 const options = {channel, reducedMotion: "reduce", viewport: {width: 1366, height: 900}, timeout: 90000};
 const cancel = process.argv.includes("--cancel");
 const contexts = new Set(), errors = [];
 let helper, token, addr = "127.0.0.1:0", host, peer, third, registrations = 0;
 
-async function start() {
-  helper = spawn(bin, ["-addr", addr, "-strict-addr", "-no-tray", "-print-json",
-    "-config", join(dir, "helper.json"), "-room-auto-cut-dir", recordings], {stdio: ["ignore", "pipe", "inherit"]});
+let previousVersion;
+
+async function start({restart = false} = {}) {
+  const upgrade = previousBin && restart;
+  const executable = previousBin && !restart ? previousBin : bin;
+  const initialScope = upgrade ? [] : ["-room-auto-cut-dir", recordings];
+  helper = spawn(executable, ["-addr", addr, "-strict-addr", "-no-tray", "-print-json",
+    "-config", join(dir, "helper.json"), ...initialScope], {stdio: ["ignore", "pipe", "inherit"]});
   const output = createInterface({input: helper.stdout});
   const [line] = await once(output, "line", {signal: AbortSignal.timeout(30000)});
-  ({addr, token} = JSON.parse(line));
+  const startup = JSON.parse(line);
+  ({addr, token} = startup);
+  if (!previousBin) return;
+  const {version, scopes} = await helperStatus("health");
+  assert.ok(version && version === startup.version);
+  assert.equal(scopes.roomAutoCut.configured, true);
+  assert.equal(scopes.roomAutoCut.name, "Recordings");
+  if (upgrade) {
+    assert.notEqual(version, previousVersion);
+    console.log("PASS restored recording folder across helper upgrade", previousVersion, "->", version);
+  } else {
+    previousVersion = version;
+  }
 }
 
 async function stop() {
   if (!helper || helper.exitCode !== null || helper.signalCode !== null) return;
   const exited = once(helper, "exit");
-  helper.kill("SIGKILL");
+  helper.kill(previousBin ? "SIGTERM" : "SIGKILL");
   await exited;
 }
 
@@ -172,7 +190,7 @@ async function localCuts() {
   console.log("PASS only the new recording cut and verified with no room or upload task");
   await stop();
   await copyFile(fixture("C"), join(recordings, "第二场.mp4"));
-  await start();
+  await start({restart: true});
   await watch("第二场.mp4", "empty");
   assert.equal((await query()).jobs.length, 2);
   assert.equal((await query()).jobs[0].id, job.id);
@@ -271,6 +289,7 @@ function complete(view, count = 3) {
 }
 
 async function run() {
+  if (previousBin) assert(!cancel && !process.argv.includes("--privacy"), "Use an upload or --offline run to exercise upgrade");
   await mkdir(recordings);
   if (!process.env.REVIEW_HELPER_BIN) execFileSync("go", ["build", "-o", bin, "./cmd/apex-local-helper"], {
     cwd: new URL("../../local-helper/", import.meta.url),
@@ -356,7 +375,7 @@ async function run() {
   await until("seat released with active uploads", () => peer.state.members.length === 2 &&
     peer.state.clips.filter(c => c.assistantUploading).length === 2);
   await stop();
-  await start();
+  await start({restart: true});
 
   const lobby = await open("owner");
   host = lobby;
