@@ -2,7 +2,7 @@
 
 **What to build:** 用真实导航按钮检验排除中间段和撤销对当前录像的影响。
 
-**设计分支**　R2 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　R2 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

@@ -2,7 +2,7 @@
 
 **What to build:** 刷新后从拒绝授权走到成功恢复，核对侧栏、实时分析开关和恢复后的目录发现。
 
-**设计分支**　W1 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　W1 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

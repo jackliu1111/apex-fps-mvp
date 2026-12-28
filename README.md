@@ -9,49 +9,45 @@ English | [简体中文](README_zh.md)
 ![Recommended: Chrome / Edge](https://img.shields.io/badge/browser-desktop_Chrome_Edge-success)
 [![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 
-> 💡 **Note**: The automated detector identifies **gunshot candidate segments pending review** (including fire from the player, teammates, or nearby firefights). It does not guarantee confirmed player kills or highlights. You decide which moments are worth keeping!
+> **Note**: The automated detector identifies **gunshot candidate segments pending review** (including fire from the player, teammates, or nearby firefights). It does not guarantee confirmed player kills or highlights. You decide which moments to keep.
 
 ---
 
-## 📺 Quick Video Walkthrough
+## Quick video walkthrough
 
-> *Current workflow: local import → EfficientSED analysis → review with four sound layers → adjust cut points → export. The recording uses a local browser OPFS directory for automated export; it does not show the native folder picker.*
+> *The demo recording shows the local workflow: import, EfficientSED analysis, review, trim, and export. It was recorded with the earlier four-layer UI and writes to browser OPFS instead of the native folder picker.*
 
 [![Apex Local Cut Demo Walkthrough](docs/assets/demo-preview.gif)](docs/assets/demo-walkthrough.mp4)
 
-> 💡 **Tip**: Click the animated preview above to watch the [MP4 Walkthrough](docs/assets/demo-walkthrough.mp4) (38s, 1440×900, 25fps; updated 2026-11-18). For the full video storyboard and recording guidelines, see [docs/video-script.md](docs/video-script.md).
+> Click the preview above to watch the [MP4 walkthrough](docs/assets/demo-walkthrough.mp4) (38s, 1440×900, 25fps; updated 2026-11-18). For the storyboard and recording commands, see [docs/video-script.md](docs/video-script.md).
 
 ---
 
-## 🚀 Try It Online
+## Try it online
 
-**No dev environment or desktop installation required—experience it right in modern browsers:**
+Run Apex Local Cut directly in desktop Chrome or Edge with no client installation:
 
-👉 **[Try Apex Local Cut Online: https://fpslocalcut.top/](https://fpslocalcut.top/)**
+- **[Open Apex Local Cut (unified landing page): https://www.fpslocalcut.top/](https://www.fpslocalcut.top/)**
+- **[Open Online Review Room: https://review.fpslocalcut.top/](https://review.fpslocalcut.top/)**
 
-- **Browser Requirements**: **Desktop Google Chrome** or **Microsoft Edge** is strongly recommended.
-- **Local editing** runs video decoding, audio analysis, and export on your computer. Sharing a clip in a [review room](https://review.fpslocalcut.top/) sends it to teammates directly or through a relay. Room folder monitoring automatically shares new clips, which may include voice chat.
-- **Import videos** by clicking "Import Videos" and choosing a local recording.
+The unified landing page (`landing.html`) connects the local clipping workspace, online review rooms, and the Model Lab.
 
-### Reviewing as a team
-
-You can watch together and choose clips in the browser. The optional [desktop helper 0.6.1](local-helper/README.md) for Windows x64 and Apple silicon Macs can take over eligible uploads from room folder monitoring. Wait for the page to confirm that you can close it. The separate local-only mode saves new clips on your computer without sharing them. See the [three-player guide in Chinese](docs/review/room-auto-cut-guide.md).
+- **Local clipping workspace**: Click **Import Videos** or pick a read-only watch folder. Video decoding, audio analysis, and export run locally on your machine. To share selected clips with teammates, click **Send to Room** to upload them directly without exporting to a local folder first.
+- **Online review room & auto-cut**: Watch clips in sync, step frame by frame, point with the synchronized laser pointer (`P`), draw on paused frames (`B`), and check the persistent bottom shortcut bar (`?` for all keys). Use **Auto Cut** to trim an existing recording locally before sharing, or enable room folder monitoring to auto-cut and share newly finished recordings (which may include voice chat).
+- **Optional desktop helper (v0.6.1)**: Watching, trimming, and in-tab auto-sharing run in the browser alone. Install the optional [desktop helper 0.6.1](local-helper/README.md) (Windows x64 and Apple silicon Mac) to hand off eligible room-watch uploads so they continue after you close the tab, run local-only cuts without sharing, or store room cache on another drive. Wait for the page to confirm you can close it. See the [three-player guide (Chinese)](docs/review/room-auto-cut-guide.md).
 
 ---
 
-## ✨ Why Use It?
+## Why use it
 
-- ⚡ **Review while analyzing—no waiting required**  
-  Don't wait for hours-long videos to finish scanning. Analysis runs in the background right after import, with gunshot candidates appearing in real time. Jump straight into detected segments to watch footage, or seek freely to unanalyzed regions anytime.
-- 🎯 **One main timeline: trim clips with source context**
-  - **Main Timeline**: Overlays the source waveform, candidate ranges, playhead, and trim handles; supports drag adjustments and 0.1s keyboard precision trimming.
-  - **Four Sound Layers & Full-Source Overview**: Inspect gunshot, speech, music, and impact predictions, with an overview scrub bar for navigating the whole recording.
-  - **One-Key Audition**: Press `Shift + Space` to audition only the active clip selection—playback pauses automatically at the end point before you commit to export.
-- 🔒 **Local video analysis** uses WebCodecs and WebAssembly to find candidate clips without uploading the source recording.
-- 📁 **Direct Save to Your Local Folder**  
-  Exports individual clips directly as **MP4** (H.264 + AAC) or **WebM**. Select your output folder once; rendered clips stream straight onto your hard drive—no tedious individual download clicks.
-- 🔄 **Multi-Video Queue & Batch Operations**  
-  Queue multiple game recordings for sequential analysis. Supports undo/redo (`Ctrl/Cmd + Z`), candidate exclusion, and adding custom manual time ranges as needed.
+- **Review while analyzing**: Background analysis starts right after import and streams gunshot candidates in real time. Jump into detected segments or seek unanalyzed sections immediately.
+- **One main timeline with source context**:
+  - **Main timeline**: Overlays source waveform, candidate ranges, playhead, and trim handles with drag adjustment and 0.1s keyboard precision trimming.
+  - **Five sound layers and full-source overview**: Inspect Gunshot, Grenade / Blast, Speech, Music, and Impact predictions alongside a full-recording overview bar.
+  - **One-key audition**: Press `Shift + Space` to play only the active clip range and pause automatically at its end.
+- **Local video analysis**: Runs WebCodecs and WebAssembly locally without uploading your full recording. Direct uploads from **Send to Room** go through the review-room relay, and room sharing supports peer-to-peer WebRTC with relay fallback.
+- **Direct save to your local folder**: Streams exported **MP4** (H.264 + AAC) or **WebM** clips straight to a chosen directory through the File System Access API.
+- **Multi-video queue and batch operations**: Queue multiple recordings, undo and redo edits (`Ctrl/Cmd + Z`), exclude unwanted candidates, and add manual time ranges.
 
 ---
 
@@ -103,42 +99,39 @@ Keyboard shortcuts are available anywhere on the review page:
 
 ---
 
-## 🗺️ Roadmap / TODO
-
-- [ ] **Live Mode (in progress)**: Monitor game audio live in the browser alongside any external recorder (OBS, NVIDIA, AMD, Steam, etc.) to surface gunshot candidates in real time, review recent moments via instant replay, and pre-mark clips—then automatically align to the full-quality recording once saved to disk for fine trimming and export (see [ADR 0008](docs/adr/0008-live-proxy-and-directory-conform.md)).
-
----
-
-## 💻 Developer & Local Setup
+## Developer and local setup
 
 If you want to run the static local server from source or contribute to model and timeline development:
 
-### Quick Local Start & Git Deployment
+### Quick local start and Git deployment
 
-The `site/` directory at the repository root is a self-contained static web bundle (including frontend code, `_headers` for `COOP/COEP`, and `site/assets/` runtime & model files):
+The `site/` directory at the repository root is a self-contained static web bundle (including `landing.html`, workspace frontend code, `_headers` for `COOP/COEP`, and `site/assets/` runtime and model files):
 
 ```bash
 git clone https://github.com/jackliu1111/apex-fps-mvp.git
 cd apex-fps-mvp
 
-# Start local static server (serves ./site and ./site/assets out of the box)
-python3 model_web_ui/browser.prototype/serve.py
+# Start the local static server on port 8793
+npm run serve
 ```
 
-- **Cloudflare Pages Deployment**: Connect your Git repository, leave **Build command** empty, and set **Build output / Root directory** to `site`.
-- **Self-Hosted Server (Nginx / Caddy)**: Pull the repository via `git pull`, point the document root to `site/`, and include the `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` headers from `site/_headers`.
+Open `http://127.0.0.1:8793` for the clipping workspace, or `http://127.0.0.1:8793/landing.html` for the unified landing page. Running `python3 model_web_ui/browser.prototype/serve.py` directly without `--port` defaults to port `8792`.
 
-Open `http://127.0.0.1:8792` in your browser. For in-depth technical documentation and architectural decisions, see below:
+- **Cloudflare Pages deployment**: Connect your Git repository, leave **Build command** empty, and set **Build output / Root directory** to `site`.
+- **Self-hosted server (Nginx / Caddy)**: Pull the repository with `git pull`, point the document root to `site/`, and include the `Cross-Origin-Opener-Policy: same-origin` and `Cross-Origin-Embedder-Policy: require-corp` headers from `site/_headers`.
+
+For technical documentation and architectural decisions, see below:
 
 | Topic / Module | Link | Description |
 | :--- | :--- | :--- |
-| **Browser Workspace Guide** | [browser.prototype/README.md](model_web_ui/browser.prototype/README.md) | In-depth workflows, development asset conversions, and model reconstruction |
-| **Video Script & Guidelines** | [docs/video-script.md](docs/video-script.md) | Current workflow, recording commands, and OPFS demonstration boundary |
+| **Browser Workspace Guide** | [browser.prototype/README.md](model_web_ui/browser.prototype/README.md) | Local dev workflows, asset conversion, and model rebuilds |
+| **Online Review Room** | [review-room/README.md](review-room/README.md) | Go single-binary review room, P2P/relay protocol, and deployment |
+| **Desktop Helper (v0.6.1)** | [local-helper/README.md](local-helper/README.md) | Optional Windows/Mac sidecar install, background upload, and local-only cuts |
+| **Video Script & Guidelines** | [docs/video-script.md](docs/video-script.md) | Demo workflow, recording commands, and OPFS demonstration boundary |
 | **Concepts & Terminology** | [CONTEXT.md](CONTEXT.md) | Canonical definitions for candidates, human decisions, requested ranges, and export batches |
 | **Timeline & UI Design** | [docs/design/DESIGN.md](docs/design/DESIGN.md) | Current workspace visual rules and single-row timeline architecture |
 | **Directory Export ADR** | [ADR 0006](docs/adr/0006-directory-only-export.md) | Browser native directory direct writes and cancellation handling |
 | **Selection Decoupling ADR** | [ADR 0007](docs/adr/0007-decouple-clip-selection-from-exclusion.md) | Decoupling checkbox selection state from manual exclusion |
-| **Public & Local Validation** | [docs/public-demo-validation.md](docs/public-demo-validation.md) | Automated regression test reports across production and dev environments |
 
 ---
 

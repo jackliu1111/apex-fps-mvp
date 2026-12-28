@@ -5,7 +5,7 @@ How the engineering skills should consume this repo's domain documentation when 
 ## Before exploring, read these
 
 - **`GLOSSARY.md`** at the repo root (which points to **`CONTEXT.md`** as the single canonical domain terminology source in this repo).
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in (e.g. `docs/adr/0013-online-review-room.md` and `docs/adr/0014-review-arrangement.md` for `review-room/`).
+- **`docs/adr/`**: read ADRs that touch the area you're about to work in (for example, `docs/adr/0013-online-review-room.md`, `docs/adr/0016-optional-local-helper-sidecar.md`, and `docs/adr/0017-review-room-continuity.md` for `review-room/` and `local-helper/`).
 
 If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
 
@@ -15,13 +15,16 @@ Single-context repo:
 
 ```
 /
-├── GLOSSARY.md       ← navigation entry pointing to CONTEXT.md
-├── CONTEXT.md        ← canonical domain glossary
+├── GLOSSARY.md       <- navigation entry pointing to CONTEXT.md
+├── CONTEXT.md        <- canonical domain glossary
 └── docs/adr/
     ├── 0001-audio-model-first.md
     ├── ...
     ├── 0013-online-review-room.md
-    └── 0014-review-arrangement.md
+    ├── 0014-review-arrangement.md
+    ├── 0015-workspace-direct-upload-and-storage-lifecycle.md
+    ├── 0016-optional-local-helper-sidecar.md
+    └── 0017-review-room-continuity.md
 ```
 
 ## Use the glossary's vocabulary

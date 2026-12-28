@@ -2,7 +2,7 @@
 
 **What to build:** 将文件输入框、行状态、队列和脱敏诊断的结果逐份对应。
 
-**设计分支**　I1、I2、I4 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　I1、I2、I4 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

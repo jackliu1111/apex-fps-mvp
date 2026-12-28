@@ -11,7 +11,7 @@ date: 2026-10-30
 
 ## 状态与范围
 
-本决策已接受，**已在本地实现，尚未部署；macOS Chrome 原生目录选择、真实磁盘写入、取消与撤销授权后的恢复已验收，Edge、外接卷拔插仍未验收**。核查基线为 `636d177c7b062b5af68893acca54a54c2b7f628d`；基线中的视频下载链接和成片缓存淘汰路径现已移除。决策过程、问题分级和待讨论事项见[核查与决策记录](../review/main-audit-export-decisions-20261030.md)。
+本决策已接受，**已在本地实现，尚未部署；macOS Chrome 原生目录选择、真实磁盘写入、取消与撤销授权后的恢复已验收，Edge、外接卷拔插仍未验收**。核查基线为 `636d177c7b062b5af68893acca54a54c2b7f628d`；基线中的视频下载链接和成片缓存淘汰路径现已移除。决策过程、问题分级和待讨论事项见[核查与决策记录](../archive/review/main-audit-export-decisions-20261030.md)。
 
 保留 ADR 0005 中提交即固定批次的原则。本决策不恢复跨刷新持久化，也不表示 ADR 0005 的历史自动保存描述仍是当前实现；当前复核状态仅保留于页面会话。
 
@@ -40,4 +40,4 @@ date: 2026-10-30
 - 按 TDD 在公开导出器、队列及浏览器操作边界逐项记录失败后修复。自动化浏览器测试使用真实 Chrome 编码与 OPFS 写入/读回，覆盖 4K60、29.97fps、可变帧率和真实录像片段；这一层测试替代原生目录选择器。
 - 另在 macOS Chrome 中通过原生系统窗口选择目录，在用户可见磁盘目录写入 8 个 WebM；取消半成品完成清理，关闭阶段取消保留已保存文件。Chrome 实际撤销授权后，队列等待新目录；取消重新选择和拒绝新授权均保留等待状态，选择新目录后只恢复剩余片段，原成果哈希不变。正式产品页面另验证取消选目录、撤销授权与重新选择后保存两个 MP4。时序暂停仅在独立验收页中使用，权限、选择器和磁盘操作均为原生实现；外接卷拔插、操作系统 ACL 失效与 Edge 尚未验收。
 
-可重跑的测试见 `model_web_ui/browser.prototype/tests/browser-export.test.mjs`、`export-queue.test.mjs`、`verify-directory-export.cjs`、`verify-directory-errors.cjs`、`verify-source-export.cjs`、`verify-session-lifecycle.cjs`。详细证据与重跑命令见[本地实现验证](../review/adr6-directory-export-validation-20261030.md)。历史核查记录保留原基线结论，不作为当前实现状态。
+可重跑的测试见 `model_web_ui/browser.prototype/tests/browser-export.test.mjs`、`export-queue.test.mjs`、`verify-directory-export.cjs`、`verify-directory-errors.cjs`、`verify-source-export.cjs`、`verify-session-lifecycle.cjs`。详细证据与重跑命令见[本地实现验证](../archive/review/adr6-directory-export-validation-20261030.md)。历史核查记录保留原基线结论，不作为当前实现状态。

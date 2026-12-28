@@ -23,17 +23,20 @@
 
 ---
 
-## 🚀 在线直接体验
+## 在线直接体验
 
-使用桌面版 Chrome 或 Edge 即可开始本地选片，无需安装客户端。
+使用桌面版 Chrome 或 Edge 即可开始本地选片或联机复盘，无需安装客户端。
 
-👉 **[打开本地选片工作区](https://www.fpslocalcut.top/)**
+- **[打开统一产品主页 / 本地选片工作区](https://www.fpslocalcut.top/)**（统一主页 `landing.html` 聚合本地选片、联机复盘与模型实验室入口）
+- **[打开联机复盘房](https://review.fpslocalcut.top/)**
 
 点击「导入视频」选择原录像，或设置只读的录像监听目录。录像分析、片段复核和导出都在本机完成。想和队友分享时，选好片段再点「传至复盘房」。
 
 ## 联机复盘与自动剪辑
 
-在[复盘房](https://review.fpslocalcut.top/)点「自动剪辑」→「剪辑已有录像」，预览并勾选后再确认分享。想让下一局停录后自动分享，可开启房间目录监听。新成片会自动保存并发给当前房间，可能包含语音，开启前请核对目录和成员。
+在[复盘房](https://review.fpslocalcut.top/)可以同步观看、倍速慢放、逐帧步进，用激光笔（按 `P` 开关）实时指向画面，暂停后用画笔（`B`）标注，并通过播放器底部的常驻快捷键栏快速查看常用键位（按 `?` 打开完整列表）。
+
+点「自动剪辑」→「剪辑已有录像」，可先在本机预览并勾选后再确认分享。想让下一局停录后自动分享，可开启房间目录监听。新成片会自动保存并发给当前房间，可能包含语音，开启前请核对目录和成员。
 
 看片和选片用浏览器即可。想关页后继续传片，先按[桌面助手 0.6.1 使用说明](local-helper/README.md)连接 Windows x64 或 Apple 芯片 Mac 版助手。房间监听已自动分享的成片可交给助手上传，看到「可以关闭复盘页」再关。另行开启的「本机剪辑（试用）」只保存新成片，不自动分享。
 
@@ -106,42 +109,39 @@
 
 ---
 
-## 🗺️ 开发计划 / TODO
-
-- [ ] **实时模式（开发中）**：在外部录屏软件（OBS / NVIDIA / AMD / Steam 等）录制游戏期间，浏览器本地实时监听声音并标出枪声候选，支持即时回看与打点；待新录像保存后自动对齐关联，直接进入本地剪辑与导出（设计见 [ADR 0008](docs/adr/0008-live-proxy-and-directory-conform.md)）。
-
----
-
-## 💻 开发者与本地运行
+## 开发者与本地运行
 
 如果你希望自行从源码启动本地静态服务，或参与模型与时间轴优化开发：
 
 ### 快速本地启动与 Git 部署
 
-仓库根目录下的 `site/` 是完整的自包含静态发布目录（已内置全部前端代码、`_headers` 跨域安全响应头配置以及 `site/assets/` 模型与运行库资产）：
+仓库根目录下的 `site/` 是完整的自包含静态发布目录（已内置统一主页 `landing.html`、工作区前端代码、`_headers` 跨域安全响应头配置以及 `site/assets/` 模型与运行库资产）：
 
 ```bash
 git clone https://github.com/jackliu1111/apex-fps-mvp.git
 cd apex-fps-mvp
 
-# 直接启动本地静态服务（默认读取 ./site 与 ./site/assets，无需额外参数）
-python3 model_web_ui/browser.prototype/serve.py
+# 启动本地静态服务（默认监听 8793 端口）
+npm run serve
 ```
+
+打开 `http://127.0.0.1:8793` 访问本地选片工作区，或打开 `http://127.0.0.1:8793/landing.html` 访问统一主页。直接运行 `python3 model_web_ui/browser.prototype/serve.py` 且不传 `--port` 时默认监听 `8792` 端口。
 
 - **Cloudflare Pages 部署**：连接 Git 仓库后，**Build command（构建命令）留空**，将发布目录（Root / Build output directory）设为 `site` 即可自动部署。
 - **自有服务器部署（Nginx / Caddy）**：在服务器上直接 `git pull`，将站点根目录指向 `site/`，并按 `site/_headers` 配置 `Cross-Origin-Opener-Policy: same-origin` 与 `Cross-Origin-Embedder-Policy: require-corp` 响应头即可。
 
-打开 `http://127.0.0.1:8792` 即可访问。更多技术实现与架构说明请参阅下表：
+更多技术实现与架构说明请参阅下表：
 
 | 专题模块 | 入口链接 | 说明 |
 | :--- | :--- | :--- |
 | **浏览器工作区指南** | [browser.prototype/README.md](model_web_ui/browser.prototype/README.md) | 深入操作流程、开发阶段资产转换与模型重建说明 |
+| **联机复盘房** | [review-room/README.md](review-room/README.md) | 单二进制 Go 复盘服务、直连/中转协议与部署说明 |
+| **桌面助手 0.6.1** | [local-helper/README.md](local-helper/README.md) | 可选 Windows/Mac 桌面助手安装、后台上传与本机剪辑 |
 | **视频分镜与录制指南** | [docs/video-script.md](docs/video-script.md) | 当前操作流程、录制命令与 OPFS 演示边界 |
 | **概念术语与边界** | [CONTEXT.md](CONTEXT.md) | 候选、人工决定、请求范围与导出批次的规范定义 |
 | **时间轴与交互设计** | [docs/design/DESIGN.md](docs/design/DESIGN.md) | 当前工作区视觉规范与单行时间轴架构 |
 | **目录直接导出 ADR** | [ADR 0006](docs/adr/0006-directory-only-export.md) | 浏览器原生目录直接写入与取消保存机制 |
 | **选片与排除解耦 ADR** | [ADR 0007](docs/adr/0007-decouple-clip-selection-from-exclusion.md) | 勾选状态与人工排除解耦的设计考量 |
-| **公网与本地验收记录** | [docs/public-demo-validation.md](docs/public-demo-validation.md) | 生产环境与开发机自动化回归验收报告 |
 
 ---
 

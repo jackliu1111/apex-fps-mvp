@@ -11,6 +11,9 @@ This file applies to all AI agents (Codex, Antigravity, Claude Code, Cursor) wor
   - `0006`: Directory-only export; "saved" means write stream closed cleanly.
   - `0007`: Clip export checkbox is decoupled from explicit exclusion.
   - `0011` / `0012`: Always-split sidebar workspace; watch folder owns live audio analysis and auto-offline analysis.
+  - `0013` / `0015`: Standalone Go review room (`review-room/`), 4 MiB chunked relay + OPFS preload, workspace direct upload, 30 GB unified relay cache lifecycle, and one-click restore.
+  - `0016`: Optional local Go desktop helper (`local-helper/`), loopback-only security model, preserving the zero-install browser baseline.
+  - `0017`: Review room continuity, seat release and 30s reconnect, flat shared queue with optional 90s discovery-time grouping (superseding `0014`), and rolling release.
 - **Core user flow**: Keep changes focused on `导入录像 → 分析与复核 → 导出并保存`. Avoid adding session persistence or relinking complexity unless explicitly requested.
 
 ## 2. Development Rules
@@ -18,7 +21,7 @@ This file applies to all AI agents (Codex, Antigravity, Claude Code, Cursor) wor
 - **设计后先确认拆票**：`/grill-with-docs` 或设计收敛后，停下来向用户确认是否走 `/to-tickets`，不要直接跳过拆票进入大规模实现。
 - **代码改动走功能分支与 PR**：功能与修复代码在独立分支完成并验证后再合入 `main`。
 - **先查多 Worktree 与远端分支**：排查现状或整合改动前，先看 `git worktree list`、`git fetch` 与 `gh pr list`，避免遗漏兄弟 worktree 或未合入分支；被否决但需保留的本地未跟踪草稿，先归档到本地 `archive/*` 分支再切回，不直接删唯一副本。
-- **浅色主题与部署中立**：`site/` 与 `review-room/web/` 均为浅色主题，复用现有 `:root` CSS 变量（不引入暗色兜底色）；跨页地址动态推导，UI 文案不写死具体云商名称。
+- **默认浅色主题与可选 RASTER/27 主题、部署中立**：`site/` 与 `review-room/web/` 默认使用浅色主题（`data-ui="classic"`），复用现有 `:root` CSS 变量，不在默认主题引入暗色兜底色；可选 `RASTER/27` 主题严格限定在 `html[data-ui="raster"]` 作用域内；跨页地址动态推导，UI 文案不写死具体云商名称。
 - **Unrelated workspace files**: Preserve untracked/unrelated files and split commits by functional unit.
 - **Multi-agent intermediate outputs**: When multiple subagents inspect the same video (frame extraction or probes), write shared outputs to a single agreed directory instead of repeating identical `ffmpeg` commands per agent.
 
@@ -32,6 +35,7 @@ This file applies to all AI agents (Codex, Antigravity, Claude Code, Cursor) wor
   python3 -m py_compile model_web_ui/browser.prototype/serve.py
   node --test review-room/tests/*.test.mjs
   (cd review-room && go vet ./... && go test -race -count=1 ./...)
+  (cd local-helper && go vet ./... && go test -race -count=1 ./...)
   ```
 - **CI real-recording export regression**: `npm run test:real` (requires running server with `REVIEW_URL` and `CHROME_EXECUTABLE`).
 - **External black-box UI & jank judge (optional local tool, set `APEX_JUDGE_BIN` or default `../apex-judge/bin/apex-judge.mjs`)**:

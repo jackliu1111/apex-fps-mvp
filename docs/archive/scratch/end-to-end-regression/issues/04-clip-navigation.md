@@ -2,7 +2,7 @@
 
 **What to build:** 在现有导航断言上补实际显示帧、间隙的两个方向以及分析未结束的末段。
 
-**设计分支**　N1、N2、N3 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　N1、N2、N3 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

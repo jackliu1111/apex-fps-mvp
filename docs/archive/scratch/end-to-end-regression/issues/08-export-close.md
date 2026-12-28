@@ -2,7 +2,7 @@
 
 **What to build:** 将正式导出面板、写入流关闭结果和成片读回关联到同一个文件。
 
-**设计分支**　E2 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　E2 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

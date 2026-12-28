@@ -2,7 +2,7 @@
 
 **What to build:** 在报告问题的平台上对照单份和批量导入，定位耗时所在阶段。
 
-**设计分支**　I1、I2、I4 · [端到端回归测试设计](../../../docs/design/end-to-end-regression.md)
+**设计分支**　I1、I2、I4 · [端到端回归测试设计](../../../../design/end-to-end-regression.md)
 
 **Blocked by:** None (can start immediately)
 

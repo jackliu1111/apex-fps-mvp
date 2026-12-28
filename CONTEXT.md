@@ -2,7 +2,7 @@
 
 从游戏录像中根据音频模型选取枪声候选片段，供用户检查并分别导出独立视频。旧版伤害识别与音频能量剪辑已封存到 version0，不属于当前产品范围。
 
-本文件是产品领域术语的唯一权威来源；导出保存与取消语义对应[ADR 0006](docs/adr/0006-directory-only-export.md)，该方案已接受并在本地实现；选片勾选与排除决定的解耦对应[ADR 0007](docs/adr/0007-decouple-clip-selection-from-exclusion.md)；录像库、自动接入与纯音频对局监听对应[ADR 0009](docs/adr/0009-recording-library-auto-intake.md)（已接受，待实现），它取代[ADR 0008](docs/adr/0008-live-proxy-and-directory-conform.md)中的独立实时伴随模式、实时伴随代理与实时预决策，保留录像监听目录、纯音频实时分析与原片升格；录像库与片段复核合并为左右分栏的本地选片工作区对应[ADR 0010](docs/adr/0010-split-library-review-workspace.md)（已接受，部分被 ADR 0011 取代）；常驻左右分栏（取消空态整页录像厅）并将接入控制迁入左侧录像库栏对应[ADR 0011](docs/adr/0011-always-split-sidebar-intake.md)（已接受，部分被 ADR 0012 取代）；将实时音频分析与自动离线分析收归录像监听目录统一设置、移除虚拟声卡输入并补齐停止监听对应[ADR 0012](docs/adr/0012-watch-folder-subordinate-analysis.md)（已接受）；独立单机 Go 联机复盘房、原画分片流水中转与全员平权复盘清单对应[ADR 0013](docs/adr/0013-online-review-room.md)（已在 [review-room/](review-room/README.md) 独立实现，其中配额淘汰与缓存常驻条款由 ADR 0015 修订）；本地选片工作区直传复盘房、双侧传输流控与 30 GB 统一中转缓存回收/一键补传对应[ADR 0015](docs/adr/0015-workspace-direct-upload-and-storage-lifecycle.md)（已接受）；在保留纯浏览器零安装基线前提下叠加可选本地 Go 伴生进程以解决 Windows 文件锁、目录监听与 OPFS 限制对应[ADR 0016](docs/adr/0016-optional-local-helper-sidecar.md)（已接受）；自动化、Chrome 文件系统回归及 macOS Chrome 原生目录选择、真实磁盘写入、取消与撤销授权后恢复已验证。Edge、外接卷拔插仍未验收，尚未部署。
+本文件是产品领域术语的唯一权威来源。主要架构决策均已实现并部署上线（主站 `www.fpslocalcut.top` 与联机复盘房 `review.fpslocalcut.top`）：导出保存与取消语义见[ADR 0006](docs/adr/0006-directory-only-export.md)；选片勾选与排除决定的解耦见[ADR 0007](docs/adr/0007-decouple-clip-selection-from-exclusion.md)；录像库、自动接入、常驻左右分栏与录像监听目录统管实时音频/自动离线分析见[ADR 0009](docs/adr/0009-recording-library-auto-intake.md)、[ADR 0010](docs/adr/0010-split-library-review-workspace.md)、[ADR 0011](docs/adr/0011-always-split-sidebar-intake.md)与[ADR 0012](docs/adr/0012-watch-folder-subordinate-analysis.md)（部分取代[ADR 0008](docs/adr/0008-live-proxy-and-directory-conform.md)的独立实时伴随工作区与代理画面）；独立单机 Go 联机复盘房、原画分片流水中转与全员平权复盘清单见[ADR 0013](docs/adr/0013-online-review-room.md)（在 [review-room/](review-room/README.md) 实现）；本地选片工作区直传复盘房、双侧传输流控与 30 GB 统一中转缓存回收/一键补传见[ADR 0015](docs/adr/0015-workspace-direct-upload-and-storage-lifecycle.md)；可选桌面助手见[ADR 0016](docs/adr/0016-optional-local-helper-sidecar.md)；复盘房的录像入口、席位重连、平铺清单与按发现时间分局（取代[ADR 0014](docs/adr/0014-review-arrangement.md)的上传时间栏与手动分组）以及滚动发布见[ADR 0017](docs/adr/0017-review-room-continuity.md)。
 
 ## Language
 
@@ -131,6 +131,15 @@ _Avoid_：重新剪辑、新建片段
 **传输流控**：仅在本机生效的下载或上传速率上限与暂停后台自动传输设置，用于避免复盘传输抢占对局时的网络与设备资源。
 _Avoid_：全员限速、断开房间
 
-**本地伴生助手**：用户可按需在本机运行的轻量级原生回环服务（仅监听 `127.0.0.1`），在保持公网网页界面与纯浏览器零安装基线不变的前提下，为本地选片工作区与复盘房提供原生目录监听、防锁落盘与本地磁盘缓存等增强能力。
+**激光笔**：复盘房内全员同步的实时指示光标（快捷键 `P` 开关），在视频播放或暂停时均可使用，按成员配色绘制短暂渐隐拖尾，不保留持久笔迹；切换片段或按 `Esc` 时清除，与仅在暂停帧生效的同步画笔相互独立。
+_Avoid_：暂停画笔、持久标注
+
+**桌面助手**（[ADR 0016](docs/adr/0016-optional-local-helper-sidecar.md) 历史别名：本地伴生助手）：用户可按需在本机运行的轻量级原生回环服务（仅监听 `127.0.0.1`），在保持公网网页界面与纯浏览器零安装基线不变的前提下，为本地选片工作区与复盘房提供原生目录监听、防锁落盘、本地磁盘缓存、后台上传交接与本机剪辑（试用）等增强能力。
 _Avoid_：桌面壳、强制客户端、内置浏览器
+
+**后台上传交接**：用户确认后，将同一桌面助手已保存、本人已通过房间目录监听自动分享到当前房间且仍在上传中的成片，凭服务端签发的 6 小时单次上传授权交给桌面助手经服务器中转续传的过程；交接完成后可关闭复盘页，助手不占用观看席位。
+_Avoid_：静默后台上传、整页迁移
+
+**本机剪辑（试用）**：由桌面助手独立开启的离线自动剪辑模式；助手使用隔离的本机 Chrome 或 Edge 进程处理授权目录中新写完的原录像，将成片仅保存到 `ApexLocalCut/` 子目录，不自动分享给任何复盘房。
+_Avoid_：房间自动分享、云端剪辑
 

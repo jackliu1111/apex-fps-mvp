@@ -4,8 +4,8 @@
 
 ## 本次实验
 
-- 指定录像：`/Volumes/外置固态/Mac迁移-20261020/Downloads/2026-08-09 15-31-44.mkv`。
-- 实验资产根目录：`/Volumes/外置固态/apex-model-lab-20261117`。
+- 指定录像：`<local-external-drive>/recordings/sample-apex-match.mkv`（本机实测录像路径已脱敏）。
+- 实验资产根目录：`<local-external-drive>/apex-model-lab-20261117`。
 - 模型：`fmn10+tf-256_advanced-kd-weak-strong.pt`，上游 commit `e3449bfd1f4922b81d82410ed842653f462bfca8`。
 - checkpoint SHA-256：`7d5326a485b742b323b33dd2bcb366606b614b2a5deaa5e452ef34ddedb9797c`。
 - 导出 ONNX：19,866,461 bytes；SHA-256 `81337d5f324b609490ebd9430432142d3ab7bb1377a3ad70d3c0f3da7ba09001`。
@@ -14,7 +14,7 @@
 
 ```sh
 python3 model_web_ui/browser.prototype/serve.py --model-lab --port 8798 \
-  --assets '/Volumes/外置固态/apex-model-lab-20261117/assets'
+  --assets '<local-external-drive>/apex-model-lab-20261117/assets'
 ```
 
 桌面 Chrome 打开 `http://127.0.0.1:8798/model-lab.html`，依次选择录像、外置盘的结果目录，然后开始分析。可选择前 60 秒或完整录像。目录授权只针对所选目录，页面没有推理 API、上传或结果写入 HTTP 服务。
@@ -41,12 +41,12 @@ python3 model_web_ui/browser.prototype/serve.py --model-lab --port 8798 \
 
 ```sh
 env PYTHONDONTWRITEBYTECODE=1 \
-  TMPDIR='/Volumes/外置固态/apex-model-lab-20261117/tmp' \
+  TMPDIR='<local-external-drive>/apex-model-lab-20261117/tmp' \
   /tmp/apex-export-venv/bin/python model_web_ui/browser.prototype/export_efficientsed.py \
-  --source '/Volumes/外置固态/apex-model-lab-20261117/EfficientSED' \
-  --checkpoint '/Volumes/外置固态/apex-model-lab-20261117/assets/efficientsed/checkpoint.pt' \
-  --output '/Volumes/外置固态/apex-model-lab-20261117/assets/efficientsed' \
-  --waveform '/Volumes/外置固态/apex-model-lab-20261117/assets/efficientsed/apex-reference.f32'
+  --source '<local-external-drive>/apex-model-lab-20261117/EfficientSED' \
+  --checkpoint '<local-external-drive>/apex-model-lab-20261117/assets/efficientsed/checkpoint.pt' \
+  --output '<local-external-drive>/apex-model-lab-20261117/assets/efficientsed' \
+  --waveform '<local-external-drive>/apex-model-lab-20261117/assets/efficientsed/apex-reference.f32'
 ```
 
 参考波形来自原录像 120–130 秒、FFmpeg mono 16 kHz f32le。导出严格加载全部 checkpoint 权重；上游未选择的 CUDA Mamba import 用构造即报错的占位类隔离，不修改所选 TF 网络。原始模型代码与 MIT LICENSE 位于外置资产目录；不提交权重到 Git。
@@ -57,8 +57,8 @@ env PYTHONDONTWRITEBYTECODE=1 \
 node --test model_web_ui/browser.prototype/tests/lab-scores.test.mjs
 
 env PLAYWRIGHT_MODULE=/path/to/playwright-core \
-  LAB_SOURCE='/Volumes/外置固态/Mac迁移-20261020/Downloads/2026-08-09 15-31-44.mkv' \
-  LAB_OUTPUT='/Volumes/外置固态/apex-model-lab-20261117/results/new-test' \
+  LAB_SOURCE='<local-external-drive>/recordings/sample-apex-match.mkv' \
+  LAB_OUTPUT='<local-external-drive>/apex-model-lab-20261117/results/new-test' \
   node model_web_ui/browser.prototype/tests/verify-model-lab.cjs
 ```
 
