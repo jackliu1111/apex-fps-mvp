@@ -1,9 +1,13 @@
 ---
-status: accepted
+status: partially superseded
+superseded_by: [0010, 0012]
 date: 2026-11-24
 ---
 
 # 以录像库、自动接入与纯音频实时分析取代独立实时伴随模式
+
+> [!NOTE]
+> 本决策已由 [ADR 0010](0010-split-library-review-workspace.md)（录像库与片段复核合并为左右分栏工作区）及 [ADR 0012](0012-watch-folder-subordinate-analysis.md)（实时音频分析与自动离线分析收归录像监听目录、移除虚拟声卡输入）部分取代；录像库自动接入、纯音频实时分析与原片升格核心原则继续沿用。
 
 [ADR 0008](0008-live-proxy-and-directory-conform.md) 让玩家在独立的实时页面里共享画面并看近期回看，但录像仍由 OBS、NVIDIA 等外部录屏软件保存。玩家在网页上看到画面后，容易误以为整局已经在录；Apex 通常全屏运行，局内切出回看的机会很少，浏览器在游戏占焦点时也收不到快捷键打点。玩家真正的痛点是录完以后立刻拿到整理好的交火片段，并在最少的浏览器操作下完成复核与导出。
 
@@ -55,4 +59,4 @@ date: 2026-11-24
 ## 影响
 
 - 实时伴随页面、模式切换和代理缓冲相关代码（如 `site/live-companion-ui.mjs`、`site/live-proxy-buffer.mjs`）在实现本决定时移除或拆分；纯音频对局监听控制、目录监听、对齐和升格逻辑迁入本地选片工作区的录像库。
-- [实时伴随分析设计方案](../design/live-companion-analysis.md) 中与代理画面、独立工作区相关的部分不再适用。
+- [实时伴随分析设计方案（归档）](../archive/design/live-companion-analysis.md) 中与代理画面、独立工作区相关的部分不再适用。

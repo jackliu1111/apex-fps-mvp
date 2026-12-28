@@ -1,11 +1,11 @@
 ---
-status: proposed
+status: accepted
 date: 2026-12-27
 ---
 
 # 复盘房的录像入口、席位、共享分局和版本切换
 
-当前分支已实现以下行为，首次上线需要安排空房窗口。本文补充 [ADR 0013](0013-online-review-room.md)、[ADR 0014](0014-review-arrangement.md) 和 [ADR 0015](0015-workspace-direct-upload-and-storage-lifecycle.md)。[ADR 0016](0016-optional-local-helper-sidecar.md) 的可选助手继续适用。
+本决策已接受并在当前主线实现，取代 [ADR 0014](0014-review-arrangement.md) 中的上传时间栏与手动复盘分组，补充 [ADR 0013](0013-online-review-room.md) 和 [ADR 0015](0015-workspace-direct-upload-and-storage-lifecycle.md)。[ADR 0016](0016-optional-local-helper-sidecar.md) 的可选桌面助手继续适用。首次接入滚动发布需要安排空房窗口。
 
 ## 分享已有录像
 

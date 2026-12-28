@@ -34,4 +34,4 @@ Keep these runnable only for existing CI stability; do not add new scenarios to 
 
 1. **Pure logic & race/boundary conditions** → `model_web_ui/browser.prototype/tests/*.test.mjs` (`npm run test:unit`).
 2. **Real user-path browser E2E** → `tests/*.e2e.ts` (`npm run test:e2e`) using standard media from `tests/fixtures/CATALOG.md` and UI handles only.
-3. **Black-box UI & frontend jank acceptance** → external `apex-judge` (`npm run judge`) or the project verification skill `.agents/skills/verify-apex-local-cut/`.
+3. **Black-box UI & frontend jank acceptance** → external `apex-judge` (`node "${APEX_JUDGE_BIN:-../apex-judge/bin/apex-judge.mjs}" --url http://127.0.0.1:8793 --media tests/fixtures/recordings-v1 --suite all`, or `--suite smoke` with `tests/fixtures/recordings-v1/B.mp4`) or the project verification skill `.agents/skills/verify-apex-local-cut/`.

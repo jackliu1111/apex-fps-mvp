@@ -1,5 +1,6 @@
 ---
-status: accepted（独立工作区、实时伴随代理与实时预决策部分由 ADR 0009 取代）
+status: partially superseded
+superseded_by: [0009]
 date: 2026-11-19
 ---
 
@@ -55,4 +56,4 @@ date: 2026-11-19
 ## 影响与边界
 
 - **现有架构零破坏**：现有 `review-workspace.mjs` 的定长不变量、`export-queue.mjs` 与 `serve.py` 的严格安全头均可原样保留；仅需在 `browser-analysis.mjs` / `analysis-queue.mjs` 增设 `importPrecomputed` 轻量接入点（跳过 `analyze()`，仅跑 `prepare()` 获取容器与轨道元数据）。
-- **设计细化**：完整模块划分、状态机、对齐算法与 PoC 验收标准见 [实时伴随分析与原片升格设计方案](../design/live-companion-analysis.md)。
+- **设计细化**：完整模块划分、状态机、对齐算法与 PoC 验收标准见[实时伴随分析与原片升格设计方案（归档）](../archive/design/live-companion-analysis.md)。
