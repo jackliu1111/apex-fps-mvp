@@ -13,12 +13,11 @@ __pycache__/
 .pytest_cache/
 .DS_Store
 
-# Local agent tooling and regenerable caches are not part of source archives.
-!/.agents/
-/.agents/*
-!/.agents/skills/
-/.agents/skills/*
-!/.agents/skills/apex-build-test/
+# Local machine-private agent overrides, scratch directories, and regenerable caches.
+.claude/settings.local.json
+.cursor/
+/AGENTS.override.md
+/.scratch/
 /skills-lock.json
 /.taste-skill/
 .archify/

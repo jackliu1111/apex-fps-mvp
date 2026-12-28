@@ -48,7 +48,7 @@
 2. 保留一次文件输入框到正式模型就绪的集成检查。导航等要求“两段候选”的专项可以在真实媒体上提供已知范围，报告注明前置条件；零候选时另测空状态和手动选段入口。受控结果不得代替对真实用户动作的验证。
 3. 先对照旧 main 已复现的问题运行用例，保留原先的合成帧、故障注入和 OPFS 写入流断言。新增用例重点连接此前分开验证的步骤。失败记录应能回答最后一次点击了什么、期望作用于谁、界面和输出实际属于谁。
 4. 公共 CI 建议使用 GitHub 托管 Windows 和实际 Edge，支持 PR 与手动触发。将导入、播放器归属与导航、人工复核到保存设为可独立运行的检查；记录提交、浏览器、素材版本、失败步骤。素材或能力缺失时显式标示未验证。
-5. Windows 原盘性能、原生授权和 OBS 停录目录接入继续走受信任实机，复用[13](../../.scratch/end-to-end-regression/issues/13-windows-live-intake.md)与[14](../../.scratch/end-to-end-regression/issues/14-windows-batch-timings.md)的证据格式。真实样片建议先在本机选取；公共 CI 仅用明确获准公开的片段。保持现有 Cloudflare 部署目录，测试素材无需创建 Release。
+5. Windows 原盘性能、原生授权和 OBS 停录目录接入继续走受信任实机，复用[13](../archive/scratch/end-to-end-regression/issues/13-windows-live-intake.md)与[14](../archive/scratch/end-to-end-regression/issues/14-windows-batch-timings.md)的证据格式。真实样片建议先在本机选取；公共 CI 仅用明确获准公开的片段。保持现有 Cloudflare 部署目录，测试素材无需创建 Release。
 
 ## 已确认的交互变更：切回标签页保留当前录像（B4，已本地验收）
 
