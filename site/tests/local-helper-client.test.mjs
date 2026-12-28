@@ -653,7 +653,7 @@ test('autoConnect pairs automatically via POST /local-api/pair/auto without manu
 const rememberedOrigin = 'http://127.0.0.1:27981';
 const otherOrigin = 'http://localhost:18795';
 
-function delayedPairing(t, { listeningAt, delayMs, timeoutMs, delayBody = false }) {
+function delayedPairing(t, { listeningAt, delayMs, timeoutMs, rememberedPairTimeoutMs, delayBody = false }) {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   const storage = createMemoryStorage();
   storage.setItem(DEFAULT_STORAGE_KEY, JSON.stringify({ origin: rememberedOrigin, everConnected: true }));
@@ -661,6 +661,7 @@ function delayedPairing(t, { listeningAt, delayMs, timeoutMs, delayBody = false 
   const client = createLocalHelperClient({
     storage,
     timeoutMs,
+    rememberedPairTimeoutMs,
     fetchImpl: async (url, { signal }) => {
       const origin = new URL(url).origin;
       attempts.push(origin);
@@ -675,6 +676,64 @@ function delayedPairing(t, { listeningAt, delayMs, timeoutMs, delayBody = false 
   });
   return { client, attempts };
 }
+
+test('joining and opening desktop controls wait for the same pairing result, then allow a retry', async () => {
+  const storage = createMemoryStorage();
+  storage.setItem(DEFAULT_STORAGE_KEY, JSON.stringify({ origin: rememberedOrigin, everConnected: true }));
+  const attempts = [];
+  let allowed = false;
+  const client = createLocalHelperClient({ storage, fetchImpl: async url => {
+    attempts.push(url);
+    return allowed
+      ? Response.json({ ok: true, authenticated: true, token: 'renewed' })
+      : Response.json({ error: 'origin rejected' }, { status: 403 });
+  } });
+  const [join, panel] = await Promise.all([client.autoConnect(), client.autoConnect()]);
+  assert.equal(join.errorCode, 'origin_rejected');
+  assert.deepEqual(panel, join);
+  assert.deepEqual(attempts, [rememberedOrigin + '/local-api/pair/auto']);
+  allowed = true;
+  const [retry, cut] = await Promise.all([client.autoConnect(), client.autoConnect()]);
+  assert.equal(retry.status, 'connected');
+  assert.deepEqual(cut, retry);
+  assert.equal(attempts.length, 2);
+});
+
+test('opening desktop controls while restoring a paired seat waits for health without probing other ports', async () => {
+  const storage = createMemoryStorage();
+  storage.setItem(DEFAULT_STORAGE_KEY, JSON.stringify({ origin: rememberedOrigin, everConnected: true, token: 'saved' }));
+  const attempts = [];
+  const client = createLocalHelperClient({ storage, fetchImpl: async url => {
+    attempts.push(url);
+    return Response.json({ ok: true, authenticated: true });
+  } });
+  const [restore, panel] = await Promise.all([client.connect(), client.autoConnect()]);
+  assert.equal(restore.status, 'connected');
+  assert.deepEqual(attempts, [rememberedOrigin + '/local-api/health']);
+  assert.deepEqual(panel, restore);
+});
+
+test('a room can wait through a slow response from a remembered helper', async (t) => {
+  const { client, attempts } = delayedPairing(t, {
+    listeningAt: rememberedOrigin, delayMs: 13100, rememberedPairTimeoutMs: 15000,
+  });
+  assert.equal((await client.autoConnect()).status, 'connected');
+  assert.deepEqual(attempts, [rememberedOrigin]);
+});
+
+test('the longer pairing deadline still covers reading the response body', async (t) => {
+  const { client } = delayedPairing(t, {
+    listeningAt: rememberedOrigin, delayMs: 15000, rememberedPairTimeoutMs: 15000, delayBody: true,
+  });
+  assert.equal((await client.autoConnect({ candidates: [rememberedOrigin] })).errorCode, 'timeout');
+});
+
+test('the remembered pairing deadline does not extend checks when restoring a seat', async (t) => {
+  const { client } = delayedPairing(t, {
+    listeningAt: rememberedOrigin, delayMs: 3500, rememberedPairTimeoutMs: 15000,
+  });
+  assert.equal((await client.connect({ token: 'saved' })).errorCode, 'timeout');
+});
 
 test('autoConnect waits for a slow remembered helper before trying other ports', async (t) => {
   const { client, attempts } = delayedPairing(t, { listeningAt: rememberedOrigin, delayMs: 2000 });
@@ -698,7 +757,9 @@ test('autoConnect reports a timeout when the remembered helper sends only the re
 });
 
 test('autoConnect limits discovery to explicit loopback candidates and 1.5 seconds per new port', async (t) => {
-  const { client, attempts } = delayedPairing(t, { listeningAt: otherOrigin, delayMs: 1500 });
+  const { client, attempts } = delayedPairing(t, {
+    listeningAt: otherOrigin, delayMs: 1500, rememberedPairTimeoutMs: 15000,
+  });
   const result = await client.autoConnect({ candidates: ['https://example.org:8443', otherOrigin] });
   assert.equal(result.errorCode, 'timeout');
   assert.deepEqual(attempts, [otherOrigin]);

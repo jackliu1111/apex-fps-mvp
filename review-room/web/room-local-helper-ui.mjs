@@ -24,7 +24,10 @@ function renderHelperConnection(state, button, feedback) {
     : failed ? connectionErrors[state.errorCode] || "连接失败，请重新打开桌面助手后再试。" : "";
 }
 
-export function mountRoomLocalHelperUI({client = createLocalHelperClient(), onNotice} = {}) {
+export function mountRoomLocalHelperUI({
+  client = createLocalHelperClient({rememberedPairTimeoutMs: 15000}),
+  onNotice,
+} = {}) {
   const toggleBtn = byId("localHelperToggle");
   const dialog = byId("localHelperDialog");
   if (!toggleBtn || !dialog) return {client, render: () => {}};
