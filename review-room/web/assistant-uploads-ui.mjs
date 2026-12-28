@@ -113,7 +113,7 @@ export function mountAssistantUploads({client, getContext, request, showNotice})
     if (panel.hidden) return;
     showText(byId("assistantUploadsTitle"), !offers.length && !jobs.length && !submitting && !unavailable && issue.hidden
       ? "网页上传" : "后台上传");
-    const warning = context?.watching && summary ? "关页会停止监听新录像。" : "";
+    const warning = context?.watching && summary ? "关页后，你的新录像不会自动分享到房间。" : "";
     showText(byId("assistantStatus"), summary + warning);
     byId("assistantOffer").hidden = !offers.length || submitting || unavailable;
     if (offers.length && !submitting) {

@@ -1,5 +1,5 @@
 import {inspectBrowserCache} from "./browser-room-cache.mjs";
-import {createLocalHelperClient, helperDownload, HELPER_VERSION} from "/cut/local-helper-client.mjs";
+import {createLocalHelperClient, hasLocalCutUpdate, helperDownload, HELPER_VERSION} from "/cut/local-helper-client.mjs";
 
 const byId = id => document.getElementById(id);
 
@@ -38,10 +38,13 @@ export function mountRoomLocalHelperUI({
   const {mac, url} = helperDownload();
   download.href = url;
   download.title = `下载桌面助手 v${HELPER_VERSION}（${mac ? "Mac · Apple 芯片" : "Windows x64"}）`;
-  if (mac) download.textContent = "下载 Mac 版（Apple 芯片）";
+  const downloadText = download.firstChild ?? download;
+  const downloadLabel = mac ? "下载 Mac 版（Apple 芯片）" : downloadText.textContent;
   const status = byId("localHelperStatus");
   const intro = byId("localHelperIntro");
-  if (mac) intro.textContent = "解压后打开「Apex 桌面助手」，菜单栏出现剪刀图标后点「连接助手」。需要 Apple 芯片和 macOS 13 或更高版本。";
+  const setup = mac
+    ? "解压后打开「Apex 桌面助手」，菜单栏出现剪刀图标后点「连接助手」。需要 Apple 芯片和 macOS 13 或更高版本。"
+    : intro.textContent;
   const feedback = byId("localHelperFeedback");
   const lnaGuide = byId("localHelperLnaGuide");
   const cacheSection = byId("localHelperCacheSection");
@@ -179,8 +182,13 @@ export function mountRoomLocalHelperUI({
     toggleBtn.hidden = false;
     status.textContent = connected ? "已连接" + (state.version ? ` · v${state.version}` : "") : "未连接";
     status.hidden = state.status === "connecting";
-    intro.hidden = connected;
-    download.hidden = connected && !needsUpdate && state.capabilities.includes("room-cache-lifetime") &&
+    const update = hasLocalCutUpdate(state);
+    const message = update ? "新版「本机剪辑」核对成片时长更快。如需升级，请等任务完成。" : setup;
+    const label = update ? `${downloadLabel} · v${HELPER_VERSION}` : downloadLabel;
+    if (intro.textContent !== message) intro.textContent = message;
+    if (downloadText.textContent !== label) downloadText.textContent = label;
+    intro.hidden = connected && !update;
+    download.hidden = connected && !update && !needsUpdate && state.capabilities.includes("room-cache-lifetime") &&
       state.capabilities.includes("room-upload") && state.capabilities.includes("offline-cut");
     connectBtn.hidden = connected;
     disconnectBtn.hidden = !connected;

@@ -35,7 +35,7 @@ English | [简体中文](README_zh.md)
 
 ### Reviewing as a team
 
-You can watch together and choose clips in the browser. The optional [desktop helper 0.6.0](local-helper/README.md) for Windows x64 and Apple silicon Macs can take over eligible uploads from room folder monitoring. Wait for the page to confirm that you can close it. The separate local-only mode saves new clips on your computer without sharing them. See the [three-player guide in Chinese](docs/review/room-auto-cut-guide.md).
+You can watch together and choose clips in the browser. The optional [desktop helper 0.6.1](local-helper/README.md) for Windows x64 and Apple silicon Macs can take over eligible uploads from room folder monitoring. Wait for the page to confirm that you can close it. The separate local-only mode saves new clips on your computer without sharing them. See the [three-player guide in Chinese](docs/review/room-auto-cut-guide.md).
 
 ---
 

@@ -1,4 +1,4 @@
-import { createLocalHelperClient, helperDownload } from './local-helper-client.mjs';
+import { createLocalHelperClient, hasLocalCutUpdate, helperDownload, HELPER_VERSION } from './local-helper-client.mjs';
 
 export function mountLocalHelperUI({
   client = createLocalHelperClient(),
@@ -14,16 +14,12 @@ export function mountLocalHelperUI({
   const closeBtn = document.getElementById('local-helper-close');
   const form = document.getElementById('local-helper-form');
   const download = dialog.querySelector('.helper-download-link');
+  const intro = dialog.querySelector('.helper-intro');
   const release = helperDownload();
   download.href = release.url;
   if (release.mac) {
     download.dataset.i18n = 'helper_download_mac';
-    download.textContent = t('helper_download_mac');
-    const intro = dialog.querySelector('.helper-intro');
-    if (intro) {
-      intro.dataset.i18n = 'helper_dialog_intro_mac';
-      intro.textContent = t('helper_dialog_intro_mac');
-    }
+    intro.dataset.i18n = 'helper_dialog_intro_mac';
   }
   const connectBtn = document.getElementById('local-helper-connect');
   const disconnectBtn = document.getElementById('local-helper-disconnect');
@@ -68,9 +64,13 @@ export function mountLocalHelperUI({
     }
 
     const connected = state.status === 'connected';
-    download.textContent = t(download.dataset.i18n);
-    download.hidden = connected;
-    dialog.querySelector('.helper-intro').hidden = connected;
+    const update = hasLocalCutUpdate(state);
+    const message = t(update ? 'helper_update_local_cuts' : intro.dataset.i18n);
+    const label = t(download.dataset.i18n) + (update ? ` · v${HELPER_VERSION}` : '');
+    if (intro.textContent !== message) intro.textContent = message;
+    if (download.textContent !== label) download.textContent = label;
+    download.hidden = connected && !update;
+    intro.hidden = connected && !update;
     const exportScope = state.scopes?.export;
     const watchScope = state.scopes?.watch;
     setCap(

@@ -2,7 +2,11 @@ export const DEFAULT_HELPER_ADDR = '127.0.0.1:18794';
 export const DEFAULT_HELPER_CANDIDATES = ['127.0.0.1:18794', '127.0.0.1:18795', '127.0.0.1:18796'];
 export const DEFAULT_STORAGE_KEY = 'apex-local-cut.local-helper.v1';
 export const HELPER_RELEASES_URL = 'https://github.com/jackliu1111/apex-fps-mvp/releases';
-export const HELPER_VERSION = '0.6.0';
+export const HELPER_VERSION = '0.6.1';
+
+export function hasLocalCutUpdate(state) {
+  return state.status === 'connected' && state.version === '0.6.0' && state.capabilities.includes('offline-cut');
+}
 
 export function helperDownload(platform = globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform) {
   const mac = /^mac/i.test(platform || '');

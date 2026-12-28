@@ -87,7 +87,7 @@ test('review-room/web top-level filenames do not collide with site/ on single-or
   assert.deepEqual(collisions, [], `single-origin filename collisions: ${collisions.join(', ')}`);
 });
 
-test('the desktop assistant waits for a first click, explains blocked access, and protects active clips', async t => {
+async function roomHelperPanel(t) {
   const hooks = registerHooks({
     resolve(specifier, context, resolve) {
       if (specifier === '/cut/local-helper-client.mjs') return resolve('../../site/local-helper-client.mjs', context);
@@ -101,8 +101,58 @@ test('the desktop assistant waits for a first click, explains blocked access, an
     .map(([, id]) => [id, {dataset: {}}]));
   ui.localHelperDialog.showModal = () => { ui.localHelperDialog.open = true; };
   ui.localHelperCacheLimit.options = [{value: '8589934592'}];
+  ui.localHelperIntro.textContent = html.match(/id="localHelperIntro"[^>]*>([^<]+)/)[1];
+  ui.localHelperDownload = {
+    firstChild: {textContent: html.match(/id="localHelperDownload"[^>]*>([^<]+)/)[1]},
+    get textContent() { return this.firstChild.textContent; },
+  };
   globalThis.document = {getElementById: id => ui[id]};
   t.after(() => { delete globalThis.document; });
+  return {ui, mountRoomLocalHelperUI};
+}
+
+test('the download matches the desktop platform and the release with faster local cuts', () => {
+  const prefix = 'https://github.com/jackliu1111/apex-fps-mvp/releases/download/local-helper-v0.6.1/';
+  assert.equal(helperDownload('Win32').url, prefix + 'Apex-Local-Helper-Windows-x64.exe');
+  assert.equal(helperDownload('MacIntel').url, prefix + 'Apex-Local-Helper-macOS-arm64.zip');
+});
+
+test('a working 0.6.0 helper gets an optional local cut update and keeps its controls', async t => {
+  const {ui, mountRoomLocalHelperUI} = await roomHelperPanel(t);
+  const {render} = mountRoomLocalHelperUI({client: createLocalHelperClient({storage: null})});
+  const setup = ui.localHelperIntro.textContent;
+  const label = ui.localHelperDownload.textContent;
+  const capabilities = ['room-cache', 'room-cache-lifetime', 'room-upload', 'offline-cut'];
+  const current = {status: 'connected', version: '0.6.0', capabilities};
+  render(current);
+  assert.equal(ui.localHelperStatus.textContent, '已连接 · v0.6.0');
+  assert.equal(ui.localHelperDownload.hidden, false);
+  assert.match(ui.localHelperDownload.textContent, /下载.*0\.6\.1/);
+  assert.equal(ui.localHelperIntro.hidden, false);
+  assert.match(ui.localHelperIntro.textContent, /本机剪辑.*时长/);
+  assert.equal(ui.localHelperCacheSection.hidden, false);
+  assert.equal(ui.localHelperDisconnect.hidden, false);
+  assert.equal(ui.localHelperFeedback.hidden, true);
+  assert.ok(!ui.localHelperDialog.open);
+
+  for (const version of ['0.6.1', '0.6.10', '1.0.0', '', 'dev']) {
+    render({...current, version});
+    assert.equal(ui.localHelperDownload.hidden, true);
+    assert.equal(ui.localHelperIntro.hidden, true);
+  }
+  render({...current, capabilities: ['room-cache', 'room-cache-lifetime']});
+  assert.equal(ui.localHelperDownload.hidden, false);
+  assert.equal(ui.localHelperIntro.hidden, true);
+  assert.match(ui.localHelperFeedback.textContent, /本次由网页上传/);
+  render(current);
+  render({status: 'disconnected'});
+  assert.equal(ui.localHelperDownload.textContent, label);
+  assert.equal(ui.localHelperIntro.textContent, setup);
+  assert.equal(ui.localHelperIntro.hidden, false);
+});
+
+test('the desktop assistant waits for a first click, explains blocked access, and protects active clips', async t => {
+  const {ui, mountRoomLocalHelperUI} = await roomHelperPanel(t);
 
   const requests = [];
   let running = false;
@@ -123,10 +173,8 @@ test('the desktop assistant waits for a first click, explains blocked access, an
     },
   });
   const view = mountRoomLocalHelperUI({client});
-  assert.equal(helperDownload('Win32').url, 'https://github.com/jackliu1111/apex-fps-mvp/releases/download/local-helper-v0.6.0/Apex-Local-Helper-Windows-x64.exe');
-  assert.match(helperDownload('MacIntel').url, /v0\.6\.0\/Apex-Local-Helper-macOS-arm64\.zip$/);
   assert.equal(ui.localHelperDownload.href, helperDownload().url);
-  assert.match(ui.localHelperDownload.title, /v0\.6\.0.*(Windows x64|Apple 芯片)/);
+  assert.match(ui.localHelperDownload.title, /v0\.6\.1.*(Windows x64|Apple 芯片)/);
   await ui.localHelperToggle.onclick();
   assert.deepEqual(requests, []);
   assert.equal(ui.localHelperConnect.textContent, '连接助手');
