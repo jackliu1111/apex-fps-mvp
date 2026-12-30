@@ -271,9 +271,13 @@ function requestTarget({dialog, client, selectViewer, source, member, proof}, au
 
 export function connectDesktopSharing({client, MB, notice, update, helperOrigin, roomId = null, launchControl, onConnectionError}) {
   const dialog = document.getElementById('desktop-target-dialog');
+  const toggle = document.getElementById('desktop-room-toggle');
+  const status = document.getElementById('desktop-room-status');
+  const detail = document.getElementById('desktop-binding-detail');
   const automatic = document.getElementById('desktop-auto');
   const change = document.getElementById('desktop-switch');
   const link = document.getElementById('desktop-room');
+  const copy = document.getElementById('desktop-room-copy');
   const controller = new AbortController();
   const {signal} = controller;
   const auto = client.recordings.autoUpload;
@@ -312,6 +316,15 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
   function identityFor(state) {
     return desktopIdentity(state, pageAddress(), pageMember());
   }
+  copy.addEventListener('click', async () => {
+    if (link.hidden) return;
+    try {
+      await navigator.clipboard.writeText(new URL(link.href).searchParams.get('room'));
+      if (!signal.aborted) notice('已复制房间号');
+    } catch {
+      if (!signal.aborted) notice('无法复制，请手动选择房间号');
+    }
+  }, {signal});
   picker.addEventListener('change', () => {
     const choice = choices[picker.selectedIndex - 1];
     if (!choice) return;
@@ -325,17 +338,31 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
   function renderAutoButton() {
     const view = autoToggleView(binding, pageAddress()?.roomId);
     const own = secure && ownsBinding(binding);
-    const separate = identityFor(binding).foreign;
+    const {viewer, inviteOnly, foreign: separate} = identityFor(binding);
     const foreign = !own && (separate || (secure && binding?.active && !proof(binding)));
-    const detail = separate || foreign ? ' · ' + displayMember(binding, binding) + ' · 房间号：' + binding.roomId : '';
+    const failed = binding?.stage === 'failed';
+    const connected = viewer || inviteOnly;
+    toggle.hidden = false;
+    toggle.textContent = failed ? '上传异常' : view.connecting ? '连接中…' :
+      view.active ? view.text : connected ? '已连接复盘房' : '复盘房';
+    toggle.dataset.state = failed ? 'error' : view.active ? 'active' : connected ? 'connected' : 'idle';
+    status.textContent = failed ? '上传异常' : view.connecting ? '正在连接' :
+      view.active ? '自动上传中' : connected ? '已连接' : '未连接';
+    const lines = [];
+    if (separate || (view.active && link.hidden)) {
+      lines.push('自动上传至 ' + binding.roomId + ' · ' + displayMember(binding, binding));
+    } else if (inviteOnly) lines.push('上传昵称 · ' + binding.name);
+    if (foreign) lines.push('请在对应房间或桌面助手中管理自动上传');
+    if (failed) lines.push(binding.error || '请检查上传任务');
+    detail.hidden = !lines.length;
+    detail.textContent = lines.join('\n');
     change.hidden = !own || foreign;
     change.disabled = busy;
     automatic.hidden = false;
-    automatic.textContent = view.text + detail;
+    automatic.textContent = view.connecting ? '正在连接…' : view.active ? '停止自动上传' : '开启自动上传';
     automatic.disabled = busy || foreign || view.connecting;
     automatic.dataset.foreign = String(foreign);
-    automatic.title = foreign ? automatic.textContent + '，请从对应房间或桌面助手停止' : view.title;
-    automatic.setAttribute('aria-label', automatic.title);
+    automatic.title = foreign ? '请在对应房间或桌面助手中管理自动上传' : view.title;
     automatic.setAttribute('aria-pressed', String(view.active));
     automatic.dataset.active = String(view.active);
   }
@@ -349,10 +376,10 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
     picker.hidden = Boolean(seat) || !choices.length || (choices.length === 1 && !!candidate);
     if (!picker.hidden) identityOptions(picker, binding, choices, candidate, selected ? '原成员已离线，请选择身份' : '选择房间和身份');
     badge.hidden = !picker.hidden || !candidate;
-    badge.textContent = badge.hidden ? '' : displayMember(candidate, binding) + (viewer ? '' : ' · 待恢复');
+    badge.textContent = badge.hidden ? '' : '当前成员 · ' + displayMember(candidate, binding) + (viewer ? '' : ' · 待恢复');
     const target = inviteOnly ? binding : pageAddress() || (!choices.length && !binding?.active && routes.target(activeId, revision));
     const room = target || viewer;
-    link.hidden = !room;
+    link.hidden = copy.hidden = !room;
     if (!room) {
       link.removeAttribute('href');
       return;
@@ -384,10 +411,13 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
     }
     update({jobs, saved: state.saved, binding});
   }
-  renderAutoButton();
   refreshRoomLink();
+  renderAutoButton();
   const observer = observeDeliveries({client, onChange: deliveryView, onError(error) {
-    automatic.hidden = change.hidden = link.hidden = badge.hidden = picker.hidden = true;
+    automatic.hidden = change.hidden = link.hidden = copy.hidden = badge.hidden = picker.hidden = detail.hidden = true;
+    toggle.dataset.state = 'error';
+    toggle.textContent = '上传异常';
+    status.textContent = '助手已断开';
     notice('桌面助手已断开');
     onConnectionError?.(error);
   }});
@@ -478,7 +508,7 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
     dispose() {
       observer.dispose();
       controller.abort();
-      automatic.hidden = change.hidden = link.hidden = badge.hidden = picker.hidden = true;
+      toggle.hidden = automatic.hidden = change.hidden = link.hidden = copy.hidden = badge.hidden = picker.hidden = detail.hidden = true;
     },
   };
 }

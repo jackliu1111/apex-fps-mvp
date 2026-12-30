@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {join} from 'node:path';
 import {chromium} from 'playwright-core';
 
-import {referenceFight} from './desktop-helper-harness.mjs';
+import {openRoomMenu, referenceFight} from './desktop-helper-harness.mjs';
 import {formatTime} from '../media-time.mjs';
 
 const expected = await referenceFight();
@@ -85,6 +85,7 @@ try {
   await dialog.locator('[type=submit]').click();
   const label = '房间号：' + roomId;
   for (const page of [review, binding]) {
+    await openRoomMenu(page);
     await page.locator('#desktop-auto[aria-pressed=true]').waitFor();
     await page.locator('#desktop-room').filter({hasText:label}).waitFor();
   }

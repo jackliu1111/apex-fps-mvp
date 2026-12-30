@@ -36,7 +36,7 @@
     <div class="room-actions" role="group" aria-label="房间视频">
       <button id="queueToggle" aria-expanded="false" aria-controls="queue" title="展开复盘清单"><i data-icon="sidebar"></i>清单 <span id="queueCount">0</span></button>
       <button type="button" id="addClips" title="将所选成片整段分享给房间成员，支持多选" aria-label="上传整段成片"><i data-icon="upload"></i><span>上传<span class="wide-label">整段</span></span><span id="addStatus" hidden></span></button>
-      <a id="openMainWorkspace" class="room-action-link" target="_blank" rel="noopener noreferrer">去主站选片</a>
+      <a id="openMainWorkspace" class="room-action-link" target="_blank" rel="noopener noreferrer">去本地选片</a>
       <button id="roomAutoUpload" type="button" aria-pressed="false">自动上传</button>
     </div>
     <button id="roster" class="subtle" aria-label="在线成员" title="查看成员" aria-haspopup="dialog">
@@ -133,10 +133,10 @@
             </button>
           </div>
           <h2 id="emptyTitle">拖入录像，直接分享整段成片</h2>
-          <p id="emptyHint">也可去主站纯浏览器选片后再传 · 每段不超过 2 GB</p>
+          <p id="emptyHint">也可先在本地选片，再上传到房间 · 每段不超过 2 GB</p>
           <div class="stage-actions">
             <button id="chooseVideo" class="primary"><i data-icon="upload"></i><span>上传整段</span></button>
-            <a id="chooseCut" class="stage-action-link" target="_blank" rel="noopener noreferrer"><i data-icon="strip"></i><span>去主站选片</span></a>
+            <a id="chooseCut" class="stage-action-link" target="_blank" rel="noopener noreferrer"><i data-icon="strip"></i><span>去本地选片</span></a>
             <button id="addExample" title="把内置的 6.8 秒样片分享给房间成员"><i data-icon="film"></i>添加示例片段</button>
           </div>
         </div>

@@ -1,6 +1,7 @@
 import {createNotice} from './ui-feedback.mjs';
 import {normalizeHelperOrigin} from './local-helper-client.mjs';
 import {normalizeRoomId} from './review-room-links.mjs';
+import {bindDesktopMenus} from './desktop-menus.mjs';
 
 export function desktopLink(location) {
   const params = new URLSearchParams(location.search);
@@ -24,6 +25,7 @@ export function createDesktopEntry({
   const $ = id => document.getElementById(id);
   const root = $('desktop-local'), folder = $('desktop-folder');
   const folderToggle = $('desktop-folder-toggle'), folderChange = $('desktop-folder-change');
+  const closeMenus = bindDesktopMenus(folder, $('desktop-room-toggle'));
   const errorBox = $('desktop-error'), errorText = $('desktop-error-text');
   const errorRetry = $('desktop-error-retry'), errorFallback = $('desktop-error-fallback');
   const link = desktopLink(locationObj);
@@ -51,7 +53,6 @@ export function createDesktopEntry({
       }
     });
   };
-  action(folder, () => client.pickDirectory('watch'));
   action(folderChange, () => client.pickDirectory('watch'));
   action(folderToggle, async () => {
     if (!Number.isSafeInteger(watchRevision) || watchRevision < 1) return;
@@ -72,33 +73,28 @@ export function createDesktopEntry({
   function setFolder(snapshot) {
     const enabled = Boolean(snapshot.enabled && snapshot.folder);
     watchRevision = Number.isSafeInteger(snapshot.watchRevision) && snapshot.watchRevision >= 1 ? snapshot.watchRevision : null;
-    folderPaused = Boolean(snapshot.paused);
-    folder.textContent = snapshot.folder || '选择监听目录';
-    folder.dataset.state = snapshot.paused ? 'paused' : snapshot.enabled ? 'active' : 'unset';
-    folder.title = snapshot.paused ? '监听已暂停，点击可更换录像监听目录' : enabled ? '当前监听目录，点击可更换' : '选择录像监听目录';
-    if (folderToggle) {
-      folderToggle.hidden = !enabled;
-      folderToggle.disabled = !watchRevision;
-      folderToggle.textContent = folderPaused ? '继续' : '暂停';
-      folderToggle.title = folderPaused ? '继续监听录像目录' : '暂停监听录像目录';
-      folderToggle.setAttribute('aria-label', folderToggle.title);
-      folderToggle.setAttribute('aria-pressed', String(folderPaused));
-    }
-    if (folderChange) {
-      folderChange.hidden = !enabled;
-      folderChange.title = '更换录像监听目录';
-      folderChange.setAttribute('aria-label', '更换录像监听目录');
-    }
+    folderPaused = enabled && Boolean(snapshot.paused);
+    const unavailable = !enabled && Boolean(snapshot.folder || snapshot.error);
+    const status = unavailable ? '目录不可用' : folderPaused ? '已暂停' : enabled ? '正在监听' : '未设置';
+    folder.textContent = enabled ? snapshot.folder + (folderPaused ? ' · 已暂停' : '') :
+      unavailable ? status : '选择监听目录';
+    folder.dataset.state = unavailable ? 'error' : folderPaused ? 'paused' : enabled ? 'active' : 'unset';
+    folder.setAttribute('aria-label', '录像监听目录 · ' + folder.textContent);
+    $('desktop-folder-status').textContent = status;
+    $('desktop-folder-name').textContent = snapshot.error || snapshot.folder || '请选择录像所在的文件夹';
+    folderToggle.hidden = !enabled;
+    folderToggle.disabled = !watchRevision;
+    folderToggle.textContent = folderPaused ? '继续监听' : '暂停监听';
+    folderChange.textContent = snapshot.folder ? '更换监听目录' : '选择监听目录';
+    folderChange.hidden = false;
   }
 
   function close(resumeBrowser = true) {
     ++generation;
     const wasOpened = opened;
     opened = false;
-    watchRevision = null;
-    folderPaused = false;
-    if (folderToggle) folderToggle.hidden = true;
-    if (folderChange) folderChange.hidden = true;
+    closeMenus();
+    setFolder({});
     if (errorBox) errorBox.hidden = true;
     if (errorText) errorText.textContent = '';
     workspace?.dispose();

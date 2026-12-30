@@ -8,7 +8,7 @@ import {createServer, request} from 'node:http';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import {chromium} from 'playwright-core';
-import {helperLab, until} from './desktop-helper-harness.mjs';
+import {openRoomMenu, helperLab, until} from './desktop-helper-harness.mjs';
 
 const [site, executable, room] = process.argv.slice(2);
 const twoRooms = process.argv.includes('--two-rooms');
@@ -108,6 +108,7 @@ try {
     await page.locator('.rw-play:enabled').waitFor({timeout: 240_000});
   };
   const submit = async host => {
+    await openRoomMenu(page);
     await send.dblclick();
     const dialog = page.locator('#desktop-target-dialog');
     await dialog.locator('textarea').fill(origin + '/?room=' + host.room + '\n房间口令：' + host.pass);

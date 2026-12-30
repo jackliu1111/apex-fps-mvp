@@ -7,7 +7,7 @@ import {readdir, readFile, copyFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {setTimeout as delay} from 'node:timers/promises';
 import assert from 'node:assert/strict';
-import {helperLab, until} from './desktop-helper-harness.mjs';
+import {openRoomMenu, helperLab, until} from './desktop-helper-harness.mjs';
 
 const [site, executable, room] = process.argv.slice(2);
 assert.match(room, /^http:\/\/127\.0\.0\.1:\d+$/);
@@ -68,6 +68,7 @@ try{
   await dialog().locator('input').fill('小林');
   await dialog().locator('[type=submit]').click();
   const banner=()=>page.locator('#desktop-auto');
+  await openRoomMenu(page);
   await page.locator('#desktop-auto[aria-pressed=true]').waitFor();
   assert.equal(await page.innerText('#desktop-room'), '房间号：' + host.room);
   assert(!(await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]))).includes(host.pass));
@@ -79,10 +80,12 @@ try{
   await page.screenshot({path:join(lab.dir,'bound.png')});
   const firstBinding = await lab.request('auto-upload');
   await banner().click();
+  await openRoomMenu(page);
   await page.locator('#desktop-auto[aria-pressed=false]').waitFor();
   assert.equal((await lab.request('auto-upload')).active,false);
   console.log('binding via invitation, inactive history and header stop PASS');
   const choose=async()=>{
+    await openRoomMenu(page);
     await page.locator('[data-action=upload]').click();
     await dialog().waitFor();
     await dialog().locator('textarea').fill(invitation);
@@ -153,6 +156,7 @@ try{
     const second=await fetch(base,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:'另一位房主'})}).then(r=>r.json());
     try {
       const next = await bindRoom(second);
+      await openRoomMenu(page);
       await page.locator('#desktop-room').filter({hasText:second.room}).waitFor();
       assert.equal(new URL(await roomLink()).searchParams.get('room'), second.room);
       assert.equal((await lab.request('staging/deliveries')).jobs.length,1);

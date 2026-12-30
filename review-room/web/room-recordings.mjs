@@ -106,8 +106,8 @@ export function mountRoomRecordings({session, helper, request, showNotice, getCl
     }
     const enabled = Boolean(href);
     const title = connected
-      ? "在主站选片并发送至 #" + session.room
-      : "在新标签打开主站纯浏览器选片（#" + session.room + "）";
+      ? "从录像监听目录选片，上传到房间 #" + session.room
+      : "在新标签页打开本地选片，手动导入录像（#" + session.room + "）";
     for (const link of [openLink, chooseCut]) {
       if (!link) continue;
       link.hidden = !enabled;

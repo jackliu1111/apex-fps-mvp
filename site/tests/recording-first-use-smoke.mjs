@@ -3,7 +3,7 @@ import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
 import {readdir, rename} from 'node:fs/promises';
 import {join} from 'node:path';
-import {until} from './desktop-helper-harness.mjs';
+import {openRoomMenu, until} from './desktop-helper-harness.mjs';
 
 const [site, room, base, mainAddr, trayAddr, roomAddr] = process.argv.slice(2);
 const browser = await chromium.launch({channel:'chrome',timeout:120000});
@@ -61,10 +61,12 @@ try {
   const actions = p.getByRole('group', {name:'保存与上传'});
   const save = actions.locator('[data-action=save]'), upload = actions.locator('[data-action=upload]');
   check('save and manual upload wait for a selection', await save.isDisabled() && await upload.isDisabled());
+  await openRoomMenu(p);
   check('auto-upload remains available without a selection', await actions.locator('#desktop-auto').isVisible());
   check('no extra cache or room shortcut before binding', !(await p.locator('#desktop-local').getByRole('button', {name:'缓存'}).count()) &&
     !(await p.locator('#desktop-room').isVisible()));
   await p.click('#desktop-folder');
+  await p.click('#desktop-folder-change');
   await p.locator('.rw-open').filter({hasText:'B.mp4'}).click();
   await p.locator('.rw-play:enabled').waitFor({timeout:180000});
   await rename(join(base,'First'),join(base,'First-moved'));

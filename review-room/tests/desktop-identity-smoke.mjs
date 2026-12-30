@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {copyFile} from 'node:fs/promises';
 import {chromium} from 'playwright-core';
-import {helperLab, until} from '../../site/tests/desktop-helper-harness.mjs';
+import {openRoomMenu, helperLab, until} from '../../site/tests/desktop-helper-harness.mjs';
 
 const [roomURL, executable, workspaceURL] = process.argv.slice(2);
 assert.equal(new URL(roomURL).hostname,'127.0.0.1');
@@ -40,10 +40,13 @@ async function run(automatic) {
       await page.waitForSelector('.rw-play:enabled');
       const pick = page.locator('[data-action=select]');
       if (await pick.getAttribute('aria-pressed') !== 'true') await pick.click();
+      await openRoomMenu(page);
       await page.click('[data-action=upload]');
     }
-    if (automatic) await main.click('#desktop-auto');
-    else await sendFirst(main);
+    if (automatic) {
+      await openRoomMenu(main);
+      await main.click('#desktop-auto');
+    } else await sendFirst(main);
     const [a] = await Promise.all([context.waitForEvent('page'),main.click('#desktop-create-room')]);
     await a.fill('#name','同名成员');
     await a.click('#submit');
@@ -53,6 +56,7 @@ async function run(automatic) {
     const first = await member(a);
     assert.ok(first);
     await main.waitForSelector('#desktop-target-dialog',{state:'hidden'});
+    await openRoomMenu(main);
     await main.waitForSelector('#desktop-room[href*="seat="]');
     assert.equal(new URL(await main.getAttribute('#desktop-room','href')).searchParams.get('seat'), first);
     async function checkUpload(author) {
@@ -106,6 +110,7 @@ async function run(automatic) {
     console.log('PASS helper rejected both an unproven stop and another member’s grant');
     const selection = await context.newPage();
     await selection.goto(await open.getAttribute('href'));
+    await openRoomMenu(selection);
     await selection.waitForSelector('#desktop-auto[data-foreign=true]:disabled');
     assert.equal(new URL(selection.url()).hash,'');
     assert.equal(new URL(await selection.getAttribute('#desktop-room','href')).searchParams.get('seat'),second);
@@ -121,6 +126,7 @@ async function run(automatic) {
     await a.waitForFunction(()=>document.querySelector('#count').textContent==='2 / 6');
     console.log('PASS same-name guest manual delivery, original owner still bound, two seats');
     await main.bringToFront();
+    await openRoomMenu(main);
     await main.click('#desktop-switch');
     await main.fill('#desktop-target-dialog textarea','#MZ8-7WAF_8devgRE X9kP2mQ7');
     await main.fill('#desktop-target-dialog input','同名成员');
@@ -129,16 +135,20 @@ async function run(automatic) {
     assert.equal((await status()).generation,active.generation);
     assert.equal((await status()).member,first);
     console.log('PASS failed replacement preserves the original owner and generation');
+    await openRoomMenu(main);
     await main.click('#desktop-switch');
     const [other] = await Promise.all([context.waitForEvent('page'),main.click('#desktop-create-room')]);
     await other.fill('#name','另一个房间的房主');
     await other.click('#submit');
-    await other.waitForSelector('#roomAutoUpload[aria-pressed=true]');
+    // The button also shows an active binding owned by another room while
+    // the replacement is pending. Wait for this room to own the control.
+    await other.waitForSelector('#roomAutoUpload[aria-pressed=true]:enabled:not([data-foreign])');
     const switched = await status();
     assert.notEqual(switched.roomId,room);
     assert.equal(switched.roomId,new URL(other.url()).searchParams.get('room'));
     assert.equal(new URL(await main.getAttribute('#desktop-room','href')).searchParams.get('seat'),first);
     assert.equal(new URL(await selection.getAttribute('#desktop-room','href')).searchParams.get('seat'),second);
+    await openRoomMenu(main);
     await main.click('#desktop-auto');
     await until(async ()=>!(await status()).active);
     await other.click('#leave');
@@ -156,6 +166,7 @@ async function run(automatic) {
     assert.ok(fresh.recentRooms.some(item=>item.member===first));
     const reopened = await context.newPage();
     await reopened.goto(direct+'&room='+room+'&seat='+first);
+    await openRoomMenu(reopened);
     await reopened.waitForSelector('#desktop-room[href*="seat="]');
     const [returned] = await Promise.all([context.waitForEvent('page'),reopened.click('#desktop-room')]);
     await returned.waitForSelector('#crew');

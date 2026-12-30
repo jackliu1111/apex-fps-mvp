@@ -7,7 +7,7 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {setTimeout as delay} from "node:timers/promises";
 import {chromium} from "playwright-core";
-import {assertSingleSidedWave, helperLab, sample, until} from "../../site/tests/desktop-helper-harness.mjs";
+import {openRoomMenu, assertSingleSidedWave, helperLab, sample, until} from "../../site/tests/desktop-helper-harness.mjs";
 import {observeMedia} from "./observe-media.mjs";
 
 const [roomURL, executable, localURL = process.env.REVIEW_LOCAL_SITE || "http://127.0.0.1:8793"] = process.argv.slice(2);
@@ -179,7 +179,7 @@ async function selectOne(sender, addr) {
   const workspaceUrl = new URL(href);
   assert.equal(workspaceUrl.searchParams.get("room"), sender.room);
   assert.equal(workspaceUrl.searchParams.get("helper"), addr);
-  assert.equal(await page.locator("#chooseCut").innerText(), "去主站选片");
+  assert.equal(await page.locator("#chooseCut").innerText(), "去本地选片");
   const mainPage = await page.context().newPage();
   mainPage.on("pageerror", error => errors.push(error.message));
   mainPage.setDefaultTimeout(90_000);
@@ -223,6 +223,7 @@ async function selectOne(sender, addr) {
   await end.press("Enter");
   await mainPage.getByText("请输入有效的选片时间", {exact: true}).waitFor();
   assert.equal(await end.inputValue(), originalEnd);
+  await openRoomMenu(mainPage);
   const canUpload = await mainPage.locator(upload).evaluate(button => {
     const rect = button.getBoundingClientRect();
     return !button.disabled && [0.1, 0.25, 0.5, 0.75, 0.9].every(fraction =>
@@ -440,6 +441,7 @@ try {
   await sender.page.click("#localHelperDialog [data-close]");
   const mainPage = await selectOne(sender, addr);
   assert.equal(await sender.page.locator("#cinema").isVisible(), true);
+  await openRoomMenu(mainPage);
   await mainPage.click(upload);
   await mainPage.click("#desktop-target-dialog button[type=submit]");
   const manual = await until(async () => {

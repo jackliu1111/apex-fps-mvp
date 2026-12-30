@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {copyFile} from 'node:fs/promises';
 import {chromium} from 'playwright-core';
-import {helperLab, until} from '../../site/tests/desktop-helper-harness.mjs';
+import {openRoomMenu, helperLab, until} from '../../site/tests/desktop-helper-harness.mjs';
 
 const [roomURL, executable, workspaceURL] = process.argv.slice(2);
 assert.equal(new URL(roomURL).hostname, '127.0.0.1');
@@ -22,6 +22,9 @@ try {
   await owner.click('#submit');
   const entry = owner.locator('#openMainWorkspace[href*="#control="]');
   await entry.waitFor();
+  assert.equal(await entry.innerText(), '去本地选片');
+  assert.equal(await owner.innerText('#chooseCut'), '去本地选片');
+  assert.match(await entry.getAttribute('title'), /监听目录/);
   const workspace = new URL(await entry.getAttribute('href'));
   assert.equal(workspace.origin, new URL(workspaceURL).origin);
   const id = workspace.searchParams.get('room');
@@ -32,6 +35,43 @@ try {
   context.on('weberror', error => console.log('browser error', error.error().message));
   await main.goto(workspace.href);
   await main.locator('.rw-open').first().waitFor();
+  const folder = main.locator('#desktop-folder'), room = main.locator('#desktop-room-toggle');
+  const folderMenu = main.locator('#desktop-folder-menu'), roomMenu = main.locator('#desktop-room-menu');
+  await room.filter({hasText:'已连接复盘房'}).waitFor();
+  assert.deepEqual(await main.locator('.desktop-bar button:visible:not(#desktop-manage)').allInnerTexts(),
+    ['Recordings', '保存到本机', '已连接复盘房']);
+  await folder.hover();
+  await folderMenu.waitFor();
+  await main.locator('#desktop-folder-change').hover();
+  await shot(main, 'folder');
+  await main.mouse.move(820, 400);
+  await folderMenu.waitFor({state:'hidden'});
+  await folder.press('ArrowDown');
+  await main.waitForSelector('#desktop-folder-toggle:focus');
+  await main.keyboard.press('Enter');
+  await until(async () => (await lab.request('recordings')).paused);
+  await folder.filter({hasText:'已暂停'}).waitFor();
+  await folder.click();
+  await main.getByRole('button', {name:'继续监听'}).click();
+  await until(async () => !(await lab.request('recordings')).paused);
+  await room.hover();
+  await roomMenu.waitFor();
+  await room.click();
+  const header = await roomMenu.locator('.desktop-menu-title').boundingBox();
+  await main.mouse.move(header.x+5, header.y+5);
+  await main.mouse.down();
+  await main.mouse.move(820, 400, {steps:8});
+  await main.mouse.up();
+  assert(await roomMenu.isVisible());
+  await main.mouse.click(820, 400);
+  await roomMenu.waitFor({state:'hidden'});
+  await room.press('ArrowDown');
+  await main.keyboard.press('Escape');
+  assert(await roomMenu.isHidden());
+  assert(await room.evaluate(el => document.activeElement === el));
+  assert.equal((await lab.request('auto-upload')).active, false);
+  console.log('PASS hover, pin, drag release, outside click, keyboard focus, pause and resume');
+  await room.click();
   await main.click('#desktop-auto');
   const dialog = main.locator('#desktop-target-dialog');
   await dialog.waitFor();
@@ -40,7 +80,11 @@ try {
   assert.equal(await dialog.locator('input').isEditable(), false);
   await dialog.locator('button[type=submit]').click();
   await dialog.waitFor({state:'hidden'});
+  await openRoomMenu(main);
   await main.waitForSelector('#desktop-auto[aria-pressed=true]');
+  assert.equal(await room.innerText(), '自动上传中');
+  assert(await main.locator('#desktop-switch').isVisible());
+  assert(await main.locator('#desktop-room-copy').isVisible());
   assert.equal((await lab.request('auto-upload')).member, original);
   const link = main.locator('#desktop-room');
   assert.equal(await link.innerText(), '房间号：'+id);
@@ -63,12 +107,18 @@ try {
   const pick = main.locator('[data-action=select]');
   if (await pick.getAttribute('aria-pressed') !== 'true') await pick.click();
   await shot(main, 'active');
-  for (const width of [835, 420, 1440]) {
+  for (const width of [835, 420, 360, 1440]) {
     await main.setViewportSize({width, height:800});
+    await openRoomMenu(main);
+    const box = await roomMenu.boundingBox();
+    assert(box.x >= 0 && box.x + box.width <= width + 1 && box.y + box.height <= 801);
+    await shot(main, 'room-menu-' + width);
+    await main.keyboard.press('Escape');
     const fits = await main.locator('#desktop-actions').evaluate(group =>
       [...group.children].every(node => node.getBoundingClientRect().right <= innerWidth + 1 && node.clientWidth >= node.scrollWidth - 1));
     assert.ok(fits, 'toolbar clipped at '+width);
   }
+  await openRoomMenu(main);
   await main.click('[data-action=upload]');
   await dialog.waitFor();
   assert.equal(await dialog.locator('input').inputValue(), '房主测试');
@@ -79,6 +129,7 @@ try {
   const tray = await context.newPage();
   await tray.goto(workspaceURL+'/?helper='+addr);
   const boundLink = tray.locator('#desktop-room[href*="#viewer="]');
+  await openRoomMenu(tray);
   await boundLink.waitFor();
   assert.equal(await boundLink.innerText(), '房间号：'+id);
   const [returned] = await Promise.all([context.waitForEvent('page'), boundLink.click()]);
@@ -87,7 +138,9 @@ try {
   assert.equal(await member(returned), original, 'returned in another seat');
   assert.equal(await returned.locator('#pass').isVisible(), false);
   assert.equal(new URL(returned.url()).hash, '');
+  await openRoomMenu(main);
   await main.click('#desktop-auto');
+  await openRoomMenu(main);
   await main.waitForSelector('#desktop-auto[aria-pressed=false]');
   await returned.click('#leave');
   await until(async () => !(await lab.request('auto-upload')).viewers?.length);
@@ -106,11 +159,13 @@ try {
   const invitedId = new URL(invite).searchParams.get('room');
   const direct = await context.newPage();
   await direct.goto(workspaceURL+'/?helper='+addr+'&reviewRoomOrigin='+encodeURIComponent(roomURL));
+  await openRoomMenu(direct);
   await direct.click('#desktop-auto');
   const form = direct.locator('#desktop-target-dialog');
   await form.locator('textarea').fill(invite+'\n房间口令：'+pass);
   await form.locator('input').fill('本机选手');
   await form.locator('[type=submit]').click();
+  await openRoomMenu(direct);
   await direct.waitForSelector('#desktop-auto[aria-pressed=true]');
   const back = direct.locator('#desktop-room');
   assert.equal(await back.innerText(), '房间号：'+invitedId);
@@ -125,8 +180,10 @@ try {
   await joined.locator('#roster').click();
   await joined.getByText('本机选手', {exact:true}).first().waitFor();
   await direct.bringToFront();
+  await openRoomMenu(direct);
   await direct.waitForSelector('#desktop-room[href*="#viewer="]');
   await direct.click('#desktop-auto');
+  await openRoomMenu(direct);
   await direct.waitForSelector('#desktop-auto[aria-pressed=false]');
   await joined.keyboard.press('Escape');
   await joined.click('#leave');

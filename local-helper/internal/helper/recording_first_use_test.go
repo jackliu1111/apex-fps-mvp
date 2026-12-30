@@ -25,6 +25,10 @@ func TestDesktopFirstUse(t *testing.T) {
 			t.Fatal("requires loopback servers")
 		}
 	}
+	pages, err := NewLaunchPages(site, room)
+	if err != nil {
+		t.Fatal(err)
+	}
 	base := t.TempDir()
 	original := filepath.Join(base, "Recordings")
 	export := filepath.Join(base, "First")
@@ -44,7 +48,7 @@ func TestDesktopFirstUse(t *testing.T) {
 	}
 	args := []string{"../../../site/tests/recording-first-use-smoke.mjs", site, room, base}
 	for _, name := range []string{"local", "tray", "room"} {
-		cfg := Config{Addr: "127.0.0.1:0", ConfigPath: filepath.Join(base, name, "helper.json"), PickDirFunc: func(ctx context.Context, prompt string) (string, error) {
+		cfg := Config{Addr: "127.0.0.1:0", Pages: pages, ConfigPath: filepath.Join(base, name, "helper.json"), PickDirFunc: func(ctx context.Context, prompt string) (string, error) {
 			if strings.Contains(prompt, "缓存") {
 				return cache, nil
 			}

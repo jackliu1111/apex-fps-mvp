@@ -53,19 +53,37 @@
           <svg viewBox="60 0 1080 1080" aria-hidden="true"><use href="#brand-icon-path"/></svg>
         </button>
         <strong>本地选片</strong>
-        <div class="desktop-folder-group">
-          <button type="button" id="desktop-folder" title="选择或更换录像监听目录">选择监听目录</button>
-          <button type="button" id="desktop-folder-toggle" hidden>暂停</button>
-          <button type="button" id="desktop-folder-change" hidden>换目录</button>
+        <div class="desktop-dropdown desktop-folder-group">
+          <button type="button" id="desktop-folder" aria-expanded="false" aria-controls="desktop-folder-menu">选择监听目录</button>
+          <div class="desktop-menu" id="desktop-folder-menu" role="group" aria-label="录像监听目录" hidden>
+            <div class="desktop-menu-info">
+              <div class="desktop-menu-title">录像监听目录<span id="desktop-folder-status">未设置</span></div>
+              <div id="desktop-folder-name"></div>
+            </div>
+            <button type="button" id="desktop-folder-toggle" hidden>暂停监听</button>
+            <button type="button" id="desktop-folder-change">选择监听目录</button>
+          </div>
         </div>
         <div id="desktop-actions" role="group" aria-label="保存与上传">
           <button type="button" data-action="save" disabled>保存到本机</button>
-          <button type="button" data-action="upload" disabled>上传到房间</button>
-          <button type="button" id="desktop-auto" hidden>自动上传</button>
-          <button type="button" id="desktop-switch" title="切换自动上传房间" hidden>换房</button>
-          <select id="desktop-identity" aria-label="选择当前房间和身份" hidden></select>
-          <span id="desktop-member" hidden></span>
-          <a id="desktop-room" target="_blank" rel="noopener noreferrer" hidden></a>
+          <div class="desktop-dropdown">
+            <button type="button" id="desktop-room-toggle" aria-expanded="false" aria-controls="desktop-room-menu" hidden>复盘房</button>
+            <div class="desktop-menu" id="desktop-room-menu" role="group" aria-label="复盘房设置" hidden>
+              <div class="desktop-menu-info">
+                <div class="desktop-menu-title">复盘房<span id="desktop-room-status"></span></div>
+                <select id="desktop-identity" aria-label="选择当前房间和身份" hidden></select>
+                <span id="desktop-member" hidden></span>
+                <div class="desktop-room-address">
+                  <a id="desktop-room" target="_blank" rel="noopener noreferrer" hidden></a>
+                  <button type="button" id="desktop-room-copy" aria-label="复制房间号" hidden>复制</button>
+                </div>
+                <div id="desktop-binding-detail" hidden></div>
+              </div>
+              <button type="button" data-action="upload" disabled>上传到房间</button>
+              <button type="button" id="desktop-switch" hidden>切换房间</button>
+              <button type="button" id="desktop-auto" hidden>开启自动上传</button>
+            </div>
+          </div>
         </div>
       </header>
       <p id="desktop-notice" role="status" hidden></p>

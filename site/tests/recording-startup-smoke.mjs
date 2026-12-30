@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {copyFile, mkdir, readdir, readFile} from 'node:fs/promises';
 import {join} from 'node:path';
 import {chromium} from 'playwright-core';
-import {helperLab, assertSingleSidedWave} from './desktop-helper-harness.mjs';
+import {openRoomMenu, helperLab, assertSingleSidedWave} from './desktop-helper-harness.mjs';
 
 const [site, executable] = process.argv.slice(2);
 assert.equal(process.platform, 'darwin');
@@ -35,6 +35,7 @@ try {
   const message = page.locator('.rw-message');
   await message.filter({hasText: '临时目录'}).waitFor();
   assert(!await page.evaluate(() => window.browserWorkspaceFlashed), 'ordinary workspace flashed on a tray launch');
+  await openRoomMenu(page);
   await page.click('#desktop-auto');
   const dialog = page.locator('#desktop-target-dialog');
   await dialog.waitFor();

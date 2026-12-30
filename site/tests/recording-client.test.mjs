@@ -61,6 +61,7 @@ test('desktop entry shows mount errors with retry and fallback, and toggles watc
       async click() {
         for (const fn of handlers.get('click') || []) await fn({target: el});
       },
+      getAttribute(name) { return el.attrs[name] ?? null; },
       setAttribute(name, value) { el.attrs[name] = String(value); },
       replaceChildren(...nodes) { el.children = nodes; },
       showModal() { el.open = true; },
@@ -70,11 +71,14 @@ test('desktop entry shows mount errors with retry and fallback, and toggles watc
     return el;
   };
   const ids = [
+    'desktop-folder-name', 'desktop-folder-status', 'desktop-folder-menu', 'desktop-room-toggle', 'desktop-room-menu',
     'desktop-local', 'desktop-folder', 'desktop-folder-toggle', 'desktop-folder-change',
     'desktop-manage', 'desktop-actions', 'desktop-notice', 'desktop-workspace', 'desktop-error', 'desktop-error-text',
     'desktop-error-retry', 'desktop-error-fallback', 'local-helper-dialog', 'local-helper-toggle',
   ];
   const elements = Object.fromEntries(ids.map(id => [id, makeEl(id)]));
+  elements['desktop-folder'].setAttribute('aria-controls', 'desktop-folder-menu');
+  elements['desktop-room-toggle'].setAttribute('aria-controls', 'desktop-room-menu');
   elements['desktop-local'].hidden = true;
   elements['desktop-error'].hidden = true;
   elements['desktop-folder-toggle'].hidden = true;
@@ -145,10 +149,10 @@ test('desktop entry shows mount errors with retry and fallback, and toggles watc
 
   capturedSnapshot({enabled: true, folder: 'Captures', watchRevision: 7, paused: false});
   assert.equal(elements['desktop-folder-toggle'].hidden, false);
-  assert.equal(elements['desktop-folder-toggle'].textContent, '暂停');
+  assert.equal(elements['desktop-folder-toggle'].textContent, '暂停监听');
   await elements['desktop-folder-toggle'].click();
   capturedSnapshot({enabled: true, folder: 'Captures', watchRevision: 7, paused: true});
-  assert.equal(elements['desktop-folder-toggle'].textContent, '继续');
+  assert.equal(elements['desktop-folder-toggle'].textContent, '继续监听');
   await elements['desktop-folder-toggle'].click();
   assert.deepEqual(actions.slice(0, 2), ['pause:7', 'resume:7']);
 

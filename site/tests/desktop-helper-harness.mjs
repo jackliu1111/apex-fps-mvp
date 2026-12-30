@@ -106,3 +106,11 @@ export async function helperLab(executable, site, files = [], { port = 0 } = {})
   }
   return {dir, config, watch, output, cache, add, start, stop, request};
 }
+
+// Open the same disclosure a user would, including when a tab is revisited.
+export async function openRoomMenu(page) {
+  const trigger = page.locator('#desktop-room-toggle');
+  const menu = page.locator('#desktop-room-menu');
+  if (!await menu.isVisible()) await trigger.click();
+  await menu.waitFor();
+}
