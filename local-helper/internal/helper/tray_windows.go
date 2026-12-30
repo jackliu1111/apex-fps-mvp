@@ -135,6 +135,7 @@ type trayRuntime struct {
 	opts             TrayOptions
 	hwnd             uintptr
 	icon             uintptr
+	iconSize         uintptr
 	customIcon       bool
 	wmTaskbarCreated uint32
 }
@@ -184,7 +185,16 @@ func copyUTF16Fixed(dst []uint16, s string) {
 	}
 }
 
-func loadTrayIcon() (uintptr, bool) {
+func trayIconSize() uintptr {
+	const smCXSmallIcon = 49
+	size, _, _ := user32Tray.NewProc("GetSystemMetrics").Call(smCXSmallIcon)
+	if size == 0 {
+		return 32
+	}
+	return size
+}
+
+func loadTrayIcon(size uintptr) (uintptr, bool) {
 	pngData := TrayIconPNG()
 	if len(pngData) > 0 {
 		h, _, _ := procCreateIconFromResEx.Call(
@@ -192,8 +202,8 @@ func loadTrayIcon() (uintptr, bool) {
 			uintptr(len(pngData)),
 			1,
 			0x00030000,
-			32,
-			32,
+			size,
+			size,
 			0,
 		)
 		if h != 0 {
@@ -209,9 +219,13 @@ func addOrUpdateTrayIcon(tr *trayRuntime, msg uint32, balloonTitle, balloonBody 
 	nid.cbSize = uint32(unsafe.Sizeof(nid))
 	nid.hWnd = tr.hwnd
 	nid.uID = 1
-	nid.uFlags = nifMessage | nifIcon | nifTip
+	nid.uFlags = nifMessage | nifTip
 	nid.uCallbackMessage = wmTrayIcon
-	nid.hIcon = tr.icon
+	// A background action may post a balloon while the UI replaces its icon.
+	if balloonBody == "" {
+		nid.uFlags |= nifIcon
+		nid.hIcon = tr.icon
+	}
 	copyUTF16Fixed(nid.szTip[:], trayTooltip)
 	if balloonBody != "" {
 		nid.uFlags |= nifInfo
@@ -265,7 +279,7 @@ func showTrayContextMenu(tr *trayRuntime) {
 	defer procDestroyMenu.Call(menu)
 
 	var actions []func() error
-	populateTrayMenu(menu, tr.opts.items(tr.ctx), &actions)
+	populateTrayMenu(menu, tr.opts.menu(tr.ctx, true), &actions)
 
 	var pt winPoint
 	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -300,6 +314,18 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	}
 
 	switch msg {
+	case 0x02E0, 0x007E: // WM_DPICHANGED / WM_DISPLAYCHANGE
+		if tr != nil {
+			if size := trayIconSize(); size != tr.iconSize {
+				old, owned := tr.icon, tr.customIcon
+				tr.icon, tr.customIcon = loadTrayIcon(size)
+				tr.iconSize = size
+				addOrUpdateTrayIcon(tr, nimModify, "", "")
+				if owned {
+					procDestroyIcon.Call(old)
+				}
+			}
+		}
 	case wmTrayIcon:
 		if tr == nil {
 			return 0
@@ -345,13 +371,12 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 	taskbarPtr, _ := syscall.UTF16PtrFromString("TaskbarCreated")
 	wmTaskbar, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(taskbarPtr)))
 
-	icon, customIcon := loadTrayIcon()
+	size := trayIconSize()
+	icon, customIcon := loadTrayIcon(size)
 	wc := wndClassExW{
 		cbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
 		lpfnWndProc:   syscall.NewCallback(trayWndProc),
 		hInstance:     hInst,
-		hIcon:         icon,
-		hIconSm:       icon,
 		lpszClassName: classPtr,
 	}
 	_, _, _ = procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
@@ -376,6 +401,7 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 		opts:             opts,
 		hwnd:             hwnd,
 		icon:             icon,
+		iconSize:         size,
 		customIcon:       customIcon,
 		wmTaskbarCreated: uint32(wmTaskbar),
 	}
@@ -388,8 +414,8 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 			activeTray = nil
 		}
 		trayMu.Unlock()
-		if customIcon && icon != 0 {
-			_, _, _ = procDestroyIcon.Call(icon)
+		if tr.customIcon && tr.icon != 0 {
+			_, _, _ = procDestroyIcon.Call(tr.icon)
 		}
 	}()
 

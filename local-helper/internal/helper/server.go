@@ -19,7 +19,7 @@ import (
 const (
 	DefaultAddr = "127.0.0.1:18794"
 	Scheme      = "A"
-	Version     = "0.7.0"
+	Version     = "0.7.1"
 )
 
 // Config controls how a local helper HTTP server listens and authenticates requests.
@@ -80,7 +80,6 @@ type Server struct {
 	pickMu     sync.Mutex
 	cutRootID  string
 	watchers   map[string]*watchBroker
-	pickDir    func(ctx context.Context, prompt string) (string, error)
 }
 
 // NewServer constructs a validated Server instance.
@@ -155,10 +154,6 @@ func NewServer(cfg Config) (*Server, error) {
 		}
 	}
 
-	pickFn := cfg.PickDirFunc
-	if pickFn == nil {
-		pickFn = pickDirectoryNative
-	}
 	s := &Server{
 		cfg:        cfg,
 		listenAddr: cfg.Addr,
@@ -168,7 +163,6 @@ func NewServer(cfg Config) (*Server, error) {
 		uploads:    newUploadQueue(scopes, cfg.ReplaceFunc),
 		watchers:   watchers,
 		cutRootID:  cutRootID,
-		pickDir:    pickFn,
 	}
 	if cfgPath != "" {
 		s.offline = makeOfflineQueue(scopes, watchers[ScopeWatch], s.runOfflineAnalysis, cfg.ExtraOrigins...)
@@ -444,7 +438,14 @@ func (s *Server) pickScope(ctx context.Context, scope, prompt string) (scopeChoi
 			prompt = "选择复盘房媒体缓存目录（推荐非 C 盘，可随时清理）"
 		}
 	}
-	selected, err := s.pickDir(ctx, prompt)
+	var selected string
+	var err error
+	if s.cfg.PickDirFunc != nil {
+		selected, err = s.cfg.PickDirFunc(ctx, prompt)
+	} else {
+		initial, _ := s.scopes.Get(scope)
+		selected, err = pickDirectoryNative(ctx, prompt, initial)
+	}
 	if err != nil {
 		if errors.Is(err, errPickerCancelled) {
 			return scopeChoice{}, true, nil

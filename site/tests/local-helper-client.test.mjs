@@ -34,7 +34,7 @@ test('only local previews offer a matching build, only when the installer is pre
   assert.equal(request.options.redirect, 'error');
   assert.equal(request.options.credentials, 'omit');
   assert.equal(link.href, request.url);
-  assert.match(link.href, /^http:\/\/127\.0\.0\.1:8793\/_preview\/local-helper-v0\.7\.0\/Apex-Local-Helper-/);
+  assert.match(link.href, /^http:\/\/127\.0\.0\.1:8793\/_preview\/local-helper-v0\.7\.1\/Apex-Local-Helper-/);
   await usePreviewDownload(link, preview, async () => new Response(null, {status: 204}));
   assert.equal(link.href, helperDownload().url);
 });

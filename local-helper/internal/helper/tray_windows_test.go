@@ -89,6 +89,21 @@ func TestPackagedHelperTray(t *testing.T) {
 			t.Fatalf("GUI did not return a usable %s response (%d)", path, res.StatusCode)
 		}
 	}
+	// Session 0 (SSH/CI) can only expose per-monitor v1. The user's
+	// interactive desktop must actually use v2 for native menus and dialogs.
+	var session uint32
+	ok, _, _ := kernel32Tray.NewProc("ProcessIdToSessionId").Call(uintptr(trayOwner()), uintptr(unsafe.Pointer(&session)))
+	if ok == 0 {
+		t.Fatal("cannot determine tray desktop")
+	}
+	windowDPI, _, _ := user32Tray.NewProc("GetWindowDpiAwarenessContext").Call(trayWindow())
+	v2, _, _ := user32Tray.NewProc("AreDpiAwarenessContextsEqual").Call(windowDPI, ^uintptr(3))
+	level, _, _ := user32Tray.NewProc("GetAwarenessFromDpiAwarenessContext").Call(windowDPI)
+	if level != 2 || (session != 0 && v2 == 0) {
+		t.Fatalf("expected per-monitor DPI awareness (session %d, context %#x, level %d)", session, windowDPI, int32(level))
+	}
+	dpi, _, _ := user32Tray.NewProc("GetDpiForWindow").Call(trayWindow())
+	t.Logf("session=%d, per-monitor v2=%t, DPI=%d", session, v2 != 0, dpi)
 	second, stop := context.WithTimeout(ctx, 10*time.Second)
 	defer stop()
 	if err := exec.CommandContext(second, bin, args...).Run(); err != nil || trayOwner() != uint32(first.Process.Pid) {
@@ -130,7 +145,7 @@ func winRenderMenu(t *testing.T, opts TrayOptions) (uintptr, []func() error) {
 	}
 	t.Cleanup(func() { procDestroyMenu.Call(m) })
 	var actions []func() error
-	populateTrayMenu(m, opts.items(t.Context()), &actions)
+	populateTrayMenu(m, opts.menu(t.Context(), true), &actions)
 	return m, actions
 }
 func winInvokeMenu(t *testing.T, menu uintptr, actions []func() error, pos uintptr) {
@@ -142,6 +157,15 @@ func winInvokeMenu(t *testing.T, menu uintptr, actions []func() error, pos uintp
 	if err := actions[cmd-cmdBase](); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func winSubmenu(t *testing.T, menu, pos uintptr) uintptr {
+	t.Helper()
+	sub, _, _ := user32Tray.NewProc("GetSubMenu").Call(menu, pos)
+	if sub == 0 {
+		t.Fatalf("no submenu at position %d", pos)
+	}
+	return sub
 }
 
 func TestWin32TrayMenu(t *testing.T) {
@@ -168,29 +192,40 @@ func TestWin32TrayMenu(t *testing.T) {
 	menu, actions := winRenderMenu(t, opts)
 	titles := winMenuItems(t, menu)
 	t.Log("Win32 popup", titles)
-	if len(titles) != 16 || titles[1] != "暂停监听" || titles[4] != "最近录像" || titles[15] != "退出助手" {
+	if len(titles) != 9 || titles[0] != "去本地选片" || titles[1] != "最近录像" ||
+		titles[2] != "打开复盘房" || titles[5] != "开启自动上传…" || titles[8] != "退出助手" {
 		t.Fatal(titles)
 	}
+	recent := winSubmenu(t, menu, 1)
+	names := winMenuItems(t, recent)
+	if len(names) != 5 {
+		t.Fatal(names)
+	}
 	for i := range 5 {
-		if titles[5+i] != fmt.Sprintf("录像 && %d.mp4 · 未分析", 6-i) {
+		if names[i] != fmt.Sprintf("录像 && %d.mp4\t未分析", 6-i) {
 			t.Fatal(titles)
 		}
 	}
-	winInvokeMenu(t, menu, actions, 1)
+	folder := winSubmenu(t, menu, 4)
+	if !slices.Equal(winMenuItems(t, folder), []string{"暂停监听", "更换监听目录…"}) {
+		t.Fatal("folder submenu missing")
+	}
+	winInvokeMenu(t, folder, actions, 0)
 	next, actions2 := winRenderMenu(t, opts)
-	if winMenuItems(t, next)[1] != "继续监听" || !f.s.offline.TrayStatus().Paused {
+	if winMenuItems(t, winSubmenu(t, next, 4))[0] != "继续监听" || !strings.HasPrefix(winMenuItems(t, next)[4], "已暂停") || !f.s.offline.TrayStatus().Paused {
 		t.Fatal("did not pause")
 	}
-	winInvokeMenu(t, next, actions2, 1)
+	winInvokeMenu(t, winSubmenu(t, next, 4), actions2, 0)
 	if f.s.offline.TrayStatus().Paused {
 		t.Fatal("did not resume")
 	}
-	sub, _, _ := user32Tray.NewProc("GetSubMenu").Call(menu, 14)
+	sub := winSubmenu(t, menu, 6)
 	if sub == 0 || !slices.Equal(winMenuItems(t, sub), []string{"更换缓存目录", "清理缓存"}) {
 		t.Fatal("cache submenu missing")
 	}
 	winInvokeMenu(t, sub, actions, 1)
-	for _, pos := range []uintptr{5, 2, 11, 12, 15} {
+	winInvokeMenu(t, recent, actions, 0)
+	for _, pos := range []uintptr{5, 0, 2, 8} {
 		winInvokeMenu(t, menu, actions, pos)
 	}
 	if len(launched) != 5 || !strings.HasSuffix(launched[0], "&recording="+f.s.offline.TrayStatus().Jobs[6].ID) ||
@@ -212,7 +247,12 @@ func TestWin32TrayBrowser(t *testing.T) {
 	}}
 	menu, actions := winRenderMenu(t, opts)
 	titles := winMenuItems(t, menu)
-	for _, name := range []string{"B.mp4 · 未分析", "自动上传 · 未开启", "打开复盘房"} {
+	recent := winSubmenu(t, menu, 1)
+	if winMenuItems(t, recent)[0] != "B.mp4\t未分析" {
+		t.Fatal(winMenuItems(t, recent))
+	}
+	winInvokeMenu(t, recent, actions, 0)
+	for _, name := range []string{"开启自动上传…", "打开复盘房"} {
 		pos := slices.Index(titles, name)
 		if pos < 0 {
 			t.Fatalf("missing menu item %q: %v", name, titles)
@@ -226,10 +266,13 @@ func TestWin32TrayBrowser(t *testing.T) {
 		next, jobs := winRenderMenu(t, opts)
 		labels := winMenuItems(t, next)
 		t.Log("bound Win32 menu", labels)
-		pos := slices.Index(labels, "✓ 自动上传中 · 托盘联调 · 房间号："+s.AutoUploadStatus().RoomID+"（点击停止）")
-		if pos < 0 || !slices.Contains(labels, "B.mp4 · 1 段待选") {
+		if !slices.Contains(winMenuItems(t, winSubmenu(t, next, 1)), "B.mp4\t1 段待选") || labels[5] != "自动上传 · 已开启" {
 			t.Fatal("native menu did not follow browser state")
 		}
-		winInvokeMenu(t, next, jobs, uintptr(pos))
+		auto := winSubmenu(t, next, 5)
+		if !slices.Equal(winMenuItems(t, auto), []string{"房间号：" + s.AutoUploadStatus().RoomID, "上传身份 · 托盘联调", "", "停止自动上传"}) {
+			t.Fatal("incorrect binding submenu")
+		}
+		winInvokeMenu(t, auto, jobs, 3)
 	})
 }

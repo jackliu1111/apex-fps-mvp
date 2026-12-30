@@ -4,7 +4,7 @@ const DEFAULT_HELPER_ADDR = '127.0.0.1:18794';
 const DEFAULT_HELPER_CANDIDATES = ['127.0.0.1:18794', '127.0.0.1:18795', '127.0.0.1:18796'];
 export const DEFAULT_STORAGE_KEY = 'apex-local-cut.local-helper.v1';
 const HELPER_RELEASES_URL = 'https://github.com/jackliu1111/apex-fps-mvp/releases';
-export const HELPER_VERSION = '0.7.0';
+export const HELPER_VERSION = '0.7.1';
 
 export function hasLocalCutUpdate(state) {
   return state.status === 'connected' && /^0\.6\.\d+$/.test(state.version) && !state.capabilities.includes('recording-watch');

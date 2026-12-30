@@ -36,6 +36,10 @@ func trayName(name string) string {
 }
 
 func (o TrayOptions) items(ctx context.Context) []trayItem {
+	return o.menu(ctx, false)
+}
+
+func (o TrayOptions) menu(ctx context.Context, compact bool) []trayItem {
 	s := o.Server
 	addr := s.ListenAddr()
 	workspace := o.Pages.WorkspaceURL(addr)
@@ -134,16 +138,20 @@ func (o TrayOptions) items(ctx context.Context) []trayItem {
 		}
 		auto.run = func() error { return s.StopAutoUpload(binding.Generation) }
 	}
-	items := []trayItem{folder, pause, auto, {}, {title: "最近录像"}}
+	var recent []trayItem
 	used := s.cache.StatsSnapshot().UsedBytes
 	staged, deliveries := s.staging.traySnapshot(watch.WatchRevision)
 	used += staged
 	if len(watch.Jobs) == 0 {
-		items = append(items, trayItem{title: "暂无录像"})
+		recent = append(recent, trayItem{title: "暂无录像"})
+	}
+	column := " · "
+	if compact {
+		column = "\t" // Win32 aligns the status column independently of filename length.
 	}
 	for i := len(watch.Jobs) - 1; i >= max(0, len(watch.Jobs)-5); i-- {
 		job := watch.Jobs[i]
-		items = append(items, choose(trayName(job.Name)+" · "+trayPhase(job, binding, deliveries[job.ID]), "&recording="+url.QueryEscape(job.ID), false))
+		recent = append(recent, choose(trayName(job.Name)+column+trayPhase(job, binding, deliveries[job.ID]), "&recording="+url.QueryEscape(job.ID), false))
 	}
 	size := fmt.Sprintf("%.1f MB", float64(used)/(1<<20))
 	if used == 0 {
@@ -155,7 +163,7 @@ func (o TrayOptions) items(ctx context.Context) []trayItem {
 		{title: "更换缓存目录", run: pick(ScopeRoomCache, "更换缓存目录")},
 		{title: "清理缓存", run: func() error { s.ClearIdleCache(); return nil }},
 	}}
-	items = append(items, trayItem{})
+	var roomOptions []trayItem
 	if rooms := s.recentRooms(""); len(rooms) > 0 {
 		item := trayItem{title: "最近的复盘房"}
 		for _, v := range rooms {
@@ -163,16 +171,58 @@ func (o TrayOptions) items(ctx context.Context) []trayItem {
 			target := pages.RoomURL(addr) + "&room=" + url.QueryEscape(v.RoomID) + "&seat=" + url.QueryEscape(v.Member)
 			item.children = append(item.children, trayItem{title: trayName(v.Name) + " · 房间号：" + v.RoomID + " · " + v.Member[max(0, len(v.Member)-6):], run: launch(target)})
 		}
-		items = append(items, item)
+		roomOptions = append(roomOptions, item)
 	}
 	if len(viewers) == 1 {
-		items = append(items, trayItem{title: "新建或加入复盘房", run: launch(o.Pages.RoomURL(addr))})
+		roomOptions = append(roomOptions, trayItem{title: "新建或加入复盘房", run: launch(o.Pages.RoomURL(addr))})
 	}
-	return append(items,
-		choose("打开本地选片", "", false),
-		choose("打开复盘房", "", true),
-		trayItem{}, cache, trayItem{title: "退出助手", run: func() error { o.OnQuit(); return nil }},
-	)
+	workspaceItem := choose("打开本地选片", "", false)
+	room := choose("打开复盘房", "", true)
+	quit := trayItem{title: "退出助手", run: func() error { o.OnQuit(); return nil }}
+	if !compact {
+		items := []trayItem{folder, pause, auto, {}, {title: "最近录像"}}
+		items = append(items, recent...)
+		items = append(items, trayItem{})
+		items = append(items, roomOptions...)
+		return append(items, workspaceItem, room, trayItem{}, cache, quit)
+	}
+
+	// Group secondary actions without changing the identity captured by choose
+	// or the generation checked by StopAutoUpload.
+	workspaceItem.title = "去本地选片"
+	if watch.Enabled {
+		change := trayItem{title: "更换监听目录…", run: folder.run}
+		folder.run = nil
+		folder.children = []trayItem{pause, change}
+		if watch.Paused {
+			folder.title = "已暂停 · " + trayName(watch.Folder)
+		}
+	} else if watch.StopPending {
+		folder = pause
+	}
+	if auto.run != nil && (binding.Active || binding.Stage == "connecting") {
+		stop := trayItem{title: "停止自动上传", run: auto.run}
+		auto = trayItem{title: "自动上传 · 连接中", children: []trayItem{stop}}
+		if binding.Active {
+			auto.title = "自动上传 · 已开启"
+			auto.children = []trayItem{
+				{title: "房间号：" + binding.RoomID},
+				{title: "上传身份 · " + trayName(binding.Name)},
+				{}, stop,
+			}
+		}
+	} else {
+		auto.title = "开启自动上传…"
+	}
+	if len(roomOptions) > 0 {
+		if len(room.children) > 0 {
+			room.children = append(room.children, roomOptions...)
+		} else {
+			room = trayItem{title: "复盘房", children: append([]trayItem{room}, roomOptions...)}
+		}
+	}
+	return []trayItem{workspaceItem, {title: "最近录像", children: recent}, room, {},
+		folder, auto, cache, {}, quit}
 }
 
 // Menu opening must not stat or verify saved videos on a potentially slow

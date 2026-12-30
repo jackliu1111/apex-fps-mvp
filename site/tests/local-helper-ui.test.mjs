@@ -44,18 +44,18 @@ test('a 0.6 user can see the 0.7 update in either language without reconnecting'
   mountLocalHelperUI({client, t, onLanguageChange(fn) { unsubscribe = onLanguageChange(fn); }});
   assert.equal(attempts, 0);
   assert.equal(download.href, helperDownload().url);
-  assert.match(download.href, /local-helper-v0\.7\.0\//);
+  assert.match(download.href, /local-helper-v0\.7\.1\//);
   await client.autoConnect();
   assert.equal(download.hidden, false);
-  assert.match(download.textContent, /Download.*0\.7\.0/);
+  assert.match(download.textContent, /Download.*0\.7\.1/);
   assert.equal(intro.hidden, false);
   assert.match(intro.textContent, /choose clips.*save or upload/i);
   setLang('zh');
-  assert.match(download.textContent, /下载.*0\.7\.0/);
+  assert.match(download.textContent, /下载.*0\.7\.1/);
   assert.match(intro.textContent, /停录.*选片.*保存或上传/);
   assert.match(elements['local-helper-state-badge'].textContent, /已连接.*0\.6\.0/);
   setLang('en');
-  assert.match(download.textContent, /Download.*0\.7\.0/);
+  assert.match(download.textContent, /Download.*0\.7\.1/);
   assert.match(intro.textContent, /choose clips.*save or upload/i);
   assert.equal(attempts, 1);
 

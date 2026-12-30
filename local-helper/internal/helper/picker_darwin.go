@@ -9,7 +9,7 @@ import (
 	"strings"
 )
 
-func pickDirectoryNative(ctx context.Context, prompt string) (string, error) {
+func pickDirectoryNative(ctx context.Context, prompt, _ string) (string, error) {
 	if prompt == "" {
 		prompt = "Choose directory"
 	}
