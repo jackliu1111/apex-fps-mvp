@@ -10,8 +10,9 @@ import (
 )
 
 type clipGroup struct {
-	ID   string `json:"id"`
-	Name string `json:"name"`
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	automatic bool
 }
 
 func (r *room) groupIndex(id string) int {
@@ -105,6 +106,7 @@ func (r *room) editArrangement(cmd roomCommand) string {
 			return staleArrangement
 		}
 		r.groups[index].Name = name
+		r.groups[index].automatic = false
 	case "rename_clip":
 		c := r.clip(cmd.ClipID)
 		if c == nil || c.removing {
@@ -135,6 +137,12 @@ func (r *room) editArrangement(cmd roomCommand) string {
 		}
 		if cmd.Op == "merge" && (cmd.TargetGroupID == cmd.GroupID || r.groupIndex(cmd.TargetGroupID) < 0) {
 			return staleArrangement
+		}
+		for _, src := range r.recordings {
+			if src.groupID == cmd.GroupID {
+				src.retired = true
+				break
+			}
 		}
 		var merging []*clip
 		for _, c := range r.clips {
@@ -175,6 +183,7 @@ func (r *room) editArrangement(cmd roomCommand) string {
 	default:
 		return "未知编排操作"
 	}
+	r.pruneRecordingGroups()
 	r.usesArrangement = true
 	return ""
 }

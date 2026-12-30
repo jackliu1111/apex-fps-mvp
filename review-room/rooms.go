@@ -185,6 +185,7 @@ type room struct {
 	active                     time.Time
 	clips                      []*clip
 	groups                     []clipGroup
+	recordings                 map[recordingKey]*recordingSeries
 	arrangementVersion         uint64
 	nextClip                   string
 	usesArrangement            bool

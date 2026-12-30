@@ -30,6 +30,7 @@ func (r *room) pendingClaim(ingest string) bool {
 }
 
 func (r *room) assignIngest(ingest, viewer string) {
+	r.claimRecordings(ingest, viewer)
 	for _, m := range r.ingests {
 		if m.ID == ingest {
 			m.claimedBy = viewer

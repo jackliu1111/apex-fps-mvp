@@ -529,6 +529,7 @@ func (r *room) removeClips(removed map[string]bool, m *member, now time.Time) {
 		}
 	}
 	r.clips = slices.DeleteFunc(r.clips, func(c *clip) bool { return removed[c.ID] })
+	r.pruneRecordingGroups()
 	r.arrangementVersion++
 	r.active = now
 	if removed[r.nextClip] {

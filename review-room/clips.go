@@ -41,6 +41,10 @@ type publicClip struct {
 	AssistantUploading bool      `json:"assistantUploading,omitempty"`
 	AutoCut            *cutRange `json:"autoCut,omitempty"`
 	GroupID            string    `json:"groupId,omitempty"`
+	SourceGroupID      string    `json:"sourceGroupId,omitempty"`
+	SourceNumber       int       `json:"sourceNumber,omitempty"`
+	SourceName         string    `json:"sourceName,omitempty"`
+	SourceFileName     string    `json:"sourceFileName,omitempty"`
 	DisplayName        string    `json:"displayName,omitempty"`
 	UploadedAt         int64     `json:"uploadedAt"`
 
@@ -168,10 +172,12 @@ func (s *server) lockMediaSession(w http.ResponseWriter, req *http.Request) (*ro
 func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	var input struct {
 		clipMetadata
-		OperationID string
-		Fingerprint string
-		AutoCut     *cutRange
-		Task        cutReport
+		OperationID    string
+		Fingerprint    string
+		AutoCut        *cutRange
+		RecordingName  string
+		RecordingBatch string
+		Task           cutReport
 	}
 	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&input) != nil ||
 		(input.Fingerprint != "" && !validFingerprint(input.Fingerprint)) {
@@ -290,6 +296,9 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	}
 	c.UploadedAt = r.active.UnixMilli()
 	r.clips = append(r.clips, c)
+	if m.assistantIngest() && c.AutoCut != nil {
+		r.groupRecording(c, input.RecordingName, input.RecordingBatch)
+	}
 	r.arrangementVersion++
 	if m.ingest {
 		r.extendHandoff(r.active)
