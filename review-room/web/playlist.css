@@ -86,12 +86,14 @@
   border-radius: 3px;
 }
 .clip-description { display: grid; min-width: 0; gap: 4px; }
-.clip-name, .clip-owner, .ready-name {
+.clip-name, .clip-owner, .clip-source, .ready-name {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 .clip-name { font-size: 13px; font-weight: 600; }
+.clip-source { font-size: 11px; color: var(--muted); font-weight: 400; }
+.clip-source:empty { display: none; }
 .is-active .clip-name { color: var(--accent); }
 .clip-meta {
   min-width: 0;

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import {arrangementSections, editStillApplies, filterQueue, moveClips, moveOne, moveGroup, nextInQueue} from "../web/arrangement-model.mjs";
+import {arrangementSections, clipDrop, editStillApplies, filterQueue, moveClips, moveOne, moveGroup, nextInQueue} from "../web/arrangement-model.mjs";
 
 const groups = [{id: "one", name: "首战"}, {id: "two", name: "决赛圈"}, {id: "empty", name: "待整理"}];
 const clips = [{id: "a", groupId: "one"}, {id: "b", groupId: "one"}, {id: "c", groupId: "two"}, {id: "d"}, {id: "e"}];
@@ -45,6 +45,33 @@ test("multi-selection keeps program order and drops stale, invalid or redundant 
   assert.equal(moveClips(state, ["d"], "gone"), null);
   assert.equal(moveClips(state, ["a"], "one", "c"), null);
   assert.equal(moveClips(state, [], "one"), null);
+});
+
+test("overlap groups loose clips, joins existing groups and sorts within the same group", () => {
+  assert.deepEqual(clipDrop(state, ["e"], "", "d", .5), {
+    effect:"create", change:{op:"create", name:"分组 1", clipIds:["d","e"]},
+  });
+  assert.deepEqual(clipDrop(state, ["c"], "one", "a", .5), {
+    effect:"join", change:{op:"move", groupId:"one", clipIds:["c"], beforeId:"b"},
+  });
+  assert.deepEqual(clipDrop(state, ["a"], "one", "b", .5), {
+    effect:"after", change:{op:"move", groupId:"one", clipIds:["a"]},
+  });
+  assert.deepEqual(clipDrop(state, ["b"], "one", "a", .5).change.beforeId, "a");
+  assert.equal(clipDrop(state, ["b"], "one", "b", .5), null);
+  assert.equal(clipDrop(state, ["c"], "one", "gone", .5), null);
+  assert.equal(clipDrop(state, ["e"], "", "d", .1).effect, "before");
+  assert.equal(clipDrop(state, ["d"], "", "e", .9).effect, "after");
+  assert.deepEqual(clipDrop(state, ["a"], "").change, {op:"move", groupId:"", clipIds:["a"]});
+  assert.deepEqual(clipDrop(state, ["a"], "empty").change, {op:"move", groupId:"empty", clipIds:["a"]});
+});
+
+test("discovery view never creates a manual group or moves between time buckets", () => {
+  const view = {clips: clips.slice(3), groups: [], groupByDiscovery:true, discoveryGroups:[{clipIds:["d"]},{clipIds:["e"]}]};
+  assert.equal(clipDrop(view, ["e"], "", "d", .5), null);
+  assert.equal(clipDrop(view, ["e"], ""), null);
+  view.discoveryGroups = [{clipIds:["d","e"]}];
+  assert.equal(clipDrop(view, ["e"], "", "d", .45).effect, "before");
 });
 
 test("group reorder leaves ungrouped last and sends a position independent of display names", () => {

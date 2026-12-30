@@ -1,5 +1,5 @@
-import {formatDuration} from "/cut/media-time.mjs";
-import {percent, displayClipName, formatBytes, measureRate, memberTransfer, rateLabel, rateLifetime, recipientProgress, transferEstimate, uploadedBytes} from "./clip-status.mjs";
+import {formatDuration, rangeLabel} from "/cut/media-time.mjs";
+import {percent, clipTitle, formatBytes, measureRate, memberTransfer, rateLabel, rateLifetime, recipientProgress, transferEstimate, uploadedBytes} from "./clip-status.mjs";
 import {createThumbnails} from "./clip-thumbnails.mjs";
 import {mountArrangement, clipActions} from "./arrangement.mjs";
 import {canSortQueue, filterQueue, formatTime, nextInQueue} from "./arrangement-model.mjs";
@@ -29,7 +29,10 @@ function createRow(clip, send, resumeUpload, restoreCloud, needsPermission, refr
   const {check, more, menu, next, remove, up, down} = clipActions(clip);
   const select = node("button", "clip-select");
   select.type = "button";
-  const details = [clip.name, formatBytes(clip.size), clip.uploadedAt && formatTime(clip.uploadedAt) + " 上传"].filter(Boolean).join(" · ");
+  const cut = clip.autoCut;
+  const range = cut && rangeLabel({start: cut.startMs / 1000, end: cut.endMs / 1000});
+  const details = [clip.sourceFileName || clip.name, range, formatBytes(clip.size),
+    clip.uploadedAt && formatTime(clip.uploadedAt) + " 上传"].filter(Boolean).join(" · ");
   select.onclick = () => {
     if (select.getAttribute("aria-pressed") !== "true") send({type: "select_clip", clipId: id});
   };
@@ -43,12 +46,13 @@ function createRow(clip, send, resumeUpload, restoreCloud, needsPermission, refr
   const badge = node("span", "clip-badge");
   thumb.append(canvas, badge, node("span", "clip-duration", formatDuration(clip.duration)));
   const content = node("span", "clip-description");
-  const name = node("strong", "clip-name", displayClipName(clip.name));
+  const name = node("strong", "clip-name", clipTitle(clip));
   const meta = node("span", "clip-meta");
   const owner = node("span", "clip-owner");
   const info = node("span", "clip-info");
   meta.append(owner, info);
-  content.append(name, meta);
+  const source = node("span", "clip-source");
+  content.append(name, meta, source);
   select.append(thumb, content);
 
   const resume = node("button", "clip-resume", "重选");
@@ -64,7 +68,7 @@ function createRow(clip, send, resumeUpload, restoreCloud, needsPermission, refr
   picker.hidden = true;
   const rate = node("span", "clip-rate");
   const bar = node("span", "transfer-bar");
-  const parts = {row, name, select, details, canvas, owner, info, resume, restore, bar, rate,
+  const parts = {row, name, select, details, source, canvas, owner, info, resume, restore, bar, rate,
     check, badge, more, next, remove, up, down, checking: false, restoring: false};
   resume.onclick = async () => {
     if (needsPermission.has(id)) {
@@ -271,7 +275,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       if (row.hidden === visible.has(id)) row.hidden = !row.hidden;
       if (canSort) attribute(select, "aria-keyshortcuts", "Alt+ArrowUp Alt+ArrowDown");
       else select.removeAttribute("aria-keyshortcuts");
-      const title = clip.displayName || displayClipName(clip.name);
+      const title = clipTitle(clip);
       text(parts.name, title);
       attribute(parts.check, "aria-label", "选择 " + title);
       attribute(parts.more, "aria-label", "管理片段「" + title + "」");
@@ -282,7 +286,8 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
       parts.down.disabled = !canSort || index === state.clips.length - 1 || last.has(id);
       parts.more.disabled = parts.check.disabled = !connected;
       thumbnails.add(canvas, localFiles.get(id) || cachedFiles.get(id));
-      text(parts.owner, owner ? "我" : uploader?.name || clip.uploaderName || "已离房");
+      const uploaderName = uploader?.name || clip.uploaderName || "已离房";
+      text(parts.owner, owner ? "我" : uploaderName);
       const count = online.filter(member => clip.progress[member.id] === 1).length;
       const purged = !!clip.cloudPurged;
       const fraction = clip.preferDirect ? recipientProgress(clip, online) : null;
@@ -310,7 +315,7 @@ export function createClipLibrary({session, memberRows, localFiles, cachedFiles,
         meter(parts, purged || deferred || clip.interrupted ? null : incoming ? incoming.received : complete || waiting ? null : up,
           size, uploading ? estimate(id, up, size) : "");
       }
-      attribute(select, "title", (active ? "当前片段" : "全员切换") + " · " + parts.details +
+      attribute(select, "title", (active ? "当前片段" : "全员切换") + " · " + uploaderName + " · " + parts.details +
         (canSort ? " · 拖动或按 Alt + ↑ / ↓ 排序" : "") + (parts.rate.hidden ? "" : " · " + parts.rate.textContent));
       row.classList.toggle("is-active", active);
       row.classList.toggle("is-next", next === clip);

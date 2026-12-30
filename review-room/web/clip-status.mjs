@@ -1,5 +1,11 @@
 import {chunkRange} from "./transfer.mjs";
 
+export function clipTitle(clip) {
+  if (clip.displayName) return clip.displayName;
+  if (clip.sourceNumber) return "片段 " + String(clip.sourceNumber).padStart(2, "0");
+  return displayClipName(clip.name);
+}
+
 export function displayClipName(name) {
   const selection = /^选片__F(\d{2,})__(\d{2,}-[0-5]\d-[0-5]\d)_(\d{2,}-[0-5]\d-[0-5]\d)(?:__v(\d{2,}))?\.(?:mp4|webm)$/.exec(name);
   if (selection) {

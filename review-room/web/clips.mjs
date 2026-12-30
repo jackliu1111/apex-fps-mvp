@@ -1,4 +1,4 @@
-import {arrival, displayClipName, formatBytes, percent, rateLabel} from "./clip-status.mjs";
+import {arrival, clipTitle, formatBytes, percent, rateLabel} from "./clip-status.mjs";
 import {createPeerTransport} from "./peer-transport.mjs";
 import {downloadFocus, downloadRoute, mountNetwork} from "./transfer-network.mjs";
 import {createUploadClient} from "./upload-client.mjs";
@@ -310,7 +310,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     status.dataset.received = received;
     if (byId("receiveStage").textContent !== stage) byId("receiveStage").textContent = stage;
     const who = missing ? "原分享者 " + (clip.uploaderName || "已离房") : peer?.name || clip.uploaderName || "已离房";
-    const detail = who + " · " + (clip.displayName || displayClipName(clip.name));
+    const detail = who + " · " + clipTitle(clip);
     if (byId("receiveSource").textContent !== detail) byId("receiveSource").textContent = detail;
     status.classList.toggle("is-missing", !!missing);
     byId("recoverPrompt").hidden = !missing;

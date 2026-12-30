@@ -76,6 +76,37 @@ export function moveClips({clips, groups}, ids, groupId, beforeId) {
   return {op: "move", groupId, clipIds, ...(beforeId && {beforeId})};
 }
 
+// The same intent drives both the insertion preview and the command sent on drop.
+export function clipDrop(state, ids, groupId, targetId, fraction) {
+  const {clips, groups, groupByDiscovery, discoveryGroups} = state;
+  if (!targetId) {
+    if (groupByDiscovery) return null;
+    const change = moveClips(state, ids, groupId);
+    return change && {effect: "inside", change};
+  }
+  const index = clips.findIndex(c => c.id === targetId);
+  if (index < 0 || ids.includes(targetId) || (clips[index].groupId || "") !== groupId) return null;
+  if (groupByDiscovery) {
+    const section = discoveryGroups.find(group => group.clipIds.includes(targetId));
+    if (!section || !ids.every(id => section.clipIds.includes(id))) return null;
+  }
+
+  const center = !groupByDiscovery && fraction >= 0.25 && fraction <= 0.75;
+  const from = clips.filter(c => ids.includes(c.id));
+  if (!from.length || from.length !== ids.length) return null;
+  if (center && !groupId && from.every(c => !c.groupId)) {
+    let n = 1;
+    while (groups.some(g => g.name === "分组 " + n)) n++;
+    return {effect: "create", change: {op: "create", name: "分组 " + n, clipIds: [targetId, ...ids]}};
+  }
+  const crossing = from.some(c => (c.groupId || "") !== groupId);
+  const before = center ? !crossing && clips.indexOf(from[0]) > index : fraction < 0.5;
+  const anchor = before ? targetId :
+    clips.slice(index + 1).find(c => (c.groupId || "") === groupId && !ids.includes(c.id))?.id;
+  const change = moveClips(state, ids, groupId, anchor);
+  return change && {effect: center && crossing ? "join" : before ? "before" : "after", change};
+}
+
 function destination(items, id, move) {
   const from = items.findIndex(item => item.id === id);
   const to = typeof move === "number" ? from + move : items.findIndex(item => item.id === move);

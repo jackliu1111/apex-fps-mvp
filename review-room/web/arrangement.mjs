@@ -1,10 +1,9 @@
 import {formatDuration} from "/cut/media-time.mjs";
-import {arrangementSections, canSortQueue, editStillApplies, formatTime, moveClips, moveGroup, moveOne} from "./arrangement-model.mjs";
-import {displayClipName} from "./clip-status.mjs";
+import {arrangementSections, canSortQueue, clipDrop, editStillApplies, formatTime, moveClips, moveGroup, moveOne} from "./arrangement-model.mjs";
+import {clipTitle} from "./clip-status.mjs";
 import {icon} from "./icons.mjs";
 
 const byId = id => document.getElementById(id);
-const labelOf = clip => clip.displayName || displayClipName(clip.name);
 
 function node(tag, className, text = "") {
   const element = document.createElement(tag);
@@ -97,7 +96,7 @@ function sectionView(section, index, groupCount) {
   group.dataset.sectionKey = section.key ?? section.id;
   const heading = node("div", "arr-group-head");
   const name = node("h3", "");
-  const toggle = action("collapse", "", section.name);
+  const toggle = action("collapse", "", section.id ? section.name + " · 双击组名可重命名" : section.name);
   if (section.discoveredAt) toggle.title = formatTime(section.discoveredAt) + " 首次发现 · 局内保留播放队列顺序";
   const chevron = node("span", "chevron");
   icon(chevron, "chevron");
@@ -147,7 +146,7 @@ export function mountArrangement({send, rows, showNotice, canRemove, self}) {
   const controller = new AbortController();
   const listen = (element, type, fn) => element.addEventListener(type, fn, {signal: controller.signal});
   let state, connected, layoutVersion, filter, visible;
-  let edit, drag, dropZone, nextEditId = 0;
+  let edit, drag, preview, expandTimer, nextEditId = 0;
 
   function submit(change, arrangementVersion = state.arrangementVersion) {
     if (!connected || !change) return;
@@ -271,7 +270,7 @@ export function mountArrangement({send, rows, showNotice, canRemove, self}) {
     name.disabled = name.hidden = value === undefined;
     name.value = value ?? "";
     name.required = !name.hidden && change.op !== "rename_clip";
-    name.placeholder = change.op === "rename_clip" ? "留空恢复文件名" : "例如 第三局 · 决赛圈";
+    name.placeholder = change.op === "rename_clip" ? "留空恢复默认名称" : "例如 第三局 · 决赛圈";
     mergeTarget.hidden = change.op !== "merge";
     pending();
     if (!mergeTarget.hidden) groupOptions(mergeTarget, state.groups.filter(g => g.id !== change.groupId));
@@ -394,12 +393,18 @@ export function mountArrangement({send, rows, showNotice, canRemove, self}) {
     if (!connected || !clip) return;
     switch (key) {
       case "rename-clip":
-        return openEdit({op: "rename_clip", clipId: id}, "修改展示名称", "原文件名不变。清空名称即可恢复。", clip.displayName || "");
+        return openEdit({op: "rename_clip", clipId: id}, "修改展示名称", "原文件名不变。清空后恢复默认名称。", clip.displayName || "");
       case "next": return submit({op: "next", clipId: state.nextClip === id ? "" : id});
       case "clip-up": return submit(moveOne(state, id, -1));
       case "clip-down": return submit(moveOne(state, id, 1));
-      case "delete": return openEdit({op: "delete", clipId: id}, "删除「" + labelOf(clip) + "」？", "将从全员清单移除，保留本机原文件。");
+      case "delete": return openEdit({op: "delete", clipId: id}, "删除「" + clipTitle(clip) + "」？", "将从全员清单移除，保留本机原文件。");
     }
+  });
+
+  listen(groups, "dblclick", event => {
+    const heading = event.target.closest(".group-name");
+    const id = heading?.closest(".arr-group").dataset.groupId;
+    if (id) groupAction("rename", id);
   });
 
   listen(groups, "keydown", event => {
@@ -413,11 +418,19 @@ export function mountArrangement({send, rows, showNotice, canRemove, self}) {
     submit(row ? moveOne(state, row.dataset.clipId, direction) : moveGroup(state, groupId, direction));
   });
 
-  function endDrag() {
-    drag = null;
-    if (dropZone) dropZone.removeAttribute("data-drop");
-    dropZone = null;
+  function clearPreview() {
+    clearTimeout(expandTimer);
+    preview?.zone.removeAttribute("data-drop");
+    preview?.group?.removeAttribute("data-joining");
+    preview = null;
   }
+
+  function endDrag() {
+    clearPreview();
+    drag?.source.removeAttribute("data-dragging");
+    drag = dragSource = null;
+  }
+
   // If scrolling or a teammate’s edit moves a different row underneath
   // the pointer before dragstart, never submit an edit for that new row.
   let dragSource;
@@ -429,46 +442,64 @@ export function mountArrangement({send, rows, showNotice, canRemove, self}) {
     const id = event.target.closest(".clip-row")?.dataset.clipId;
     const groupId = !id && event.target.closest(".arr-group")?.dataset.groupId;
     if (!canSort() || (!id && !groupId)) return event.preventDefault();
-    drag = {version: state.arrangementVersion, groupId, ids: selected.has(id) ? selection() : [id]};
+    const source = groupId ? dragSource.closest(".arr-group") : dragSource;
+    drag = {version: state.arrangementVersion, source, groupId, ids: selected.has(id) ? selection() : [id]};
     event.dataTransfer.setData("text/plain", id || groupId);
     event.dataTransfer.effectAllowed = "move";
+    source.dataset.dragging = "";
   });
+
+  function dropAt(event) {
+    if (!canSort() || drag.version !== state.arrangementVersion) return;
+    const group = event.target.closest(".arr-group");
+    const groupId = group?.dataset.groupId || "";
+    if (drag.groupId) {
+      const change = moveGroup(state, drag.groupId, groupId);
+      if (!change) return;
+      const effect = sections.get(drag.groupId).index < sections.get(groupId).index ? "after" : "before";
+      return {zone: group, effect, change};
+    }
+    let row = event.target.closest(".clip-row");
+    // The narrow gap between two rows belongs to the following top edge.
+    if (!row && event.target.matches(".group-clips")) {
+      row = Array.from(event.target.children).find(el => el.getBoundingClientRect().top >= event.clientY);
+    }
+    const zone = row || group;
+    if (!zone) return;
+    const rect = zone.getBoundingClientRect();
+    const intent = clipDrop(state, drag.ids, groupId, row?.dataset.clipId, (event.clientY - rect.top) / rect.height);
+    if (intent) return {zone, group, ...intent};
+  }
+
   listen(groups, "dragend", endDrag);
+  listen(groups, "dragleave", event => {
+    if (!groups.contains(event.relatedTarget)) clearPreview();
+  });
   listen(groups, "dragover", event => {
     if (!drag) return;
-    const zone = event.target.closest(drag.groupId ? ".arr-group" : ".clip-row, .arr-group");
-    if (zone !== dropZone && dropZone) dropZone.removeAttribute("data-drop");
-    dropZone = zone;
-    if (!zone || (drag.groupId && (!zone.dataset.groupId || zone.dataset.groupId === drag.groupId)) ||
-        (zone.dataset.clipId && drag.ids.includes(zone.dataset.clipId))) return;
-    if (state.groupByDiscovery) {
-      const section = state.discoveryGroups.find(group => group.clipIds.includes(zone.dataset.clipId));
-      if (!section || !drag.ids.every(id => section.clipIds.includes(id))) return;
-    }
+    const next = dropAt(event);
+    if (!next) return clearPreview();
     event.preventDefault();
     event.dataTransfer.dropEffect = "move";
-    if (drag.groupId) {
-      zone.dataset.drop = sections.get(drag.groupId).index < sections.get(zone.dataset.groupId).index ? "after" : "before";
-    } else if (zone.dataset.clipId) {
-      const rect = zone.getBoundingClientRect();
-      zone.dataset.drop = event.clientY < rect.top + rect.height / 2 ? "before" : "after";
-    } else zone.dataset.drop = "inside";
+    if (preview?.zone === next.zone && preview.effect === next.effect) return;
+    clearPreview();
+    preview = next;
+    next.zone.dataset.drop = next.effect;
+    if (next.effect === "join") next.group.dataset.joining = "";
+    if (next.effect === "inside" && collapsed.has(next.group.dataset.groupId)) {
+      expandTimer = setTimeout(() => {
+        collapsed.delete(next.group.dataset.groupId);
+        updateSections();
+      }, 600);
+    }
   });
   listen(groups, "drop", event => {
-    if (!drag || !dropZone?.dataset.drop) return;
+    if (!drag) return;
     event.preventDefault();
-    const groupId = dropZone.closest("[data-group-id]").dataset.groupId;
-    if (drag.version !== state.arrangementVersion) showNotice("复盘清单已更新，请重新拖动。");
-    else if (drag.groupId) submit(moveGroup(state, drag.groupId, groupId), drag.version);
-    else {
-      let anchor = dropZone.dataset.clipId;
-      if (anchor && dropZone.dataset.drop === "after") {
-        const clips = state.clips.filter(c => (c.groupId || "") === groupId);
-        const index = clips.findIndex(c => c.id === anchor);
-        anchor = clips.slice(index + 1).find(c => !drag.ids.includes(c.id))?.id;
-      }
-      submit(moveClips(state, drag.ids, groupId, anchor), drag.version);
-      clearSelection();
+    const next = dropAt(event);
+    if (next && preview?.zone === next.zone && preview.effect === next.effect) {
+      submit(next.change, drag.version);
+      if (!drag.groupId) clearSelection();
     }
     endDrag();
   });
@@ -487,7 +518,18 @@ export function mountArrangement({send, rows, showNotice, canRemove, self}) {
     for (const [index, section] of order.entries()) {
       const view = sectionView(section, index, state.groups.length);
       sections.set(section.key ?? section.id, view);
-      for (const clip of section.clips) view.list.append(rows.get(clip.id).row);
+      const titles = new Set(), duplicates = new Set();
+      for (const clip of section.clips) {
+        const title = clipTitle(clip);
+        if (titles.has(title)) duplicates.add(title);
+        titles.add(title);
+      }
+      for (const clip of section.clips) {
+        const card = rows.get(clip.id);
+        const showSource = clip.sourceName && (clip.sourceGroupId !== section.id || duplicates.has(clipTitle(clip)));
+        text(card.source, showSource ? "来源 · " + clip.sourceName : "");
+        view.list.append(card.row);
+      }
     }
     for (const id of collapsed) if (!sections.has(id)) collapsed.delete(id);
     groupOptions(target, [...state.groups, {id: "", name: "未分组"}]);
@@ -516,6 +558,7 @@ export function mountArrangement({send, rows, showNotice, canRemove, self}) {
     filter = localFilter;
     visible = visibleIds;
     if (!online && edit?.id) editResult({editId: edit.id, error: "连接中断，请重连后核对最新编排。"});
+    if (drag && !canSort()) endDrag();
     if (relayout) layout();
     for (const id of selected) if (!rows.has(id) || (!edit && !visible.has(id))) selected.delete(id);
     const members = state.members.filter(m => m.online);
@@ -527,7 +570,7 @@ export function mountArrangement({send, rows, showNotice, canRemove, self}) {
     if (first) {
       start.disabled = !connected || members.some(m => first.progress[m.id] !== 1);
       text(start.querySelector("span"), "从首段播放");
-      start.title = (start.disabled ? "等待全员媒体就绪 · " : "全员从首段播放 · ") + labelOf(first);
+      start.title = (start.disabled ? "等待全员媒体就绪 · " : "全员从首段播放 · ") + clipTitle(first);
     }
     if (updateGroups) updateSelection();
     else updateStart();

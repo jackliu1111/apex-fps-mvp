@@ -3,9 +3,18 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import {clipName} from "../../site/auto-cut-files.mjs";
 import {
-  displayClipName, formatBytes, measureRate, memberTransfer,
+  clipTitle, displayClipName, formatBytes, measureRate, memberTransfer,
   rateLifetime, transferEstimate, uploadedBytes,
 } from "../web/clip-status.mjs";
+
+test("numbered clips keep short titles when moved and when clearing a custom title", () => {
+  const clip = {name:"选片__F08__00-01-10_00-01-25.mp4", sourceNumber:2, sourceName:"20261226 亡灵", uploaderName:"阿夏"};
+  assert.equal(clipTitle(clip), "片段 02");
+  assert.equal(clipTitle({...clip, displayName:"绕后"}), "绕后");
+  assert.equal(clipTitle({...clip, groupId:"new", displayName:""}), "片段 02");
+  assert.equal(clipTitle({...clip, sourceNumber:103}), "片段 103");
+  assert.equal(clipTitle({name:"排位.mp4"}), "排位.mp4");
+});
 
 test("manual cuts show their range and keep repeated selections distinct", () => {
   assert.equal(displayClipName("选片__F01__00-00-11_00-00-33.mp4"), "选片 1 · 00:11–00:33");
