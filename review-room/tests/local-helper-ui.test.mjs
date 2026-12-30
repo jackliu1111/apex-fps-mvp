@@ -246,6 +246,7 @@ test('no background probe without pairing and no fallback to arbitrary local por
 test('changing the watch directory uses the read-only scope and cache failures are visible', async t => {
   const {ui, mountRoomLocalHelperUI} = await roomHelperPanel(t);
   const picked = [];
+  let cleanup;
   const client = createLocalHelperClient({
     storage: null, locationObj: {protocol: 'https:'},
     async fetchImpl(url, options) {
@@ -260,8 +261,9 @@ test('changing the watch directory uses the read-only scope and cache failures a
         return Response.json({ok: true, scopes: {watch: {configured: true, name: '录像'}}});
       }
       if (path === '/local-api/cache/stats') return Response.json({
-        ok: true, configured: true, maxBytes: 8589934592, usedBytes: 1024, clipCount: 1, activeClips: 1,
+        ok: true, configured: true, maxBytes: 8589934592, usedBytes: 524698663, clipCount: 1, activeClips: 1,
       });
+      if (path === '/local-api/cache/idle' && cleanup) return Response.json({ok:true, ...cleanup});
       return Response.json({ok: false}, {status: 503});
     },
   });
@@ -276,4 +278,12 @@ test('changing the watch directory uses the read-only scope and cache failures a
   await ui.localHelperClearCache.onclick();
   assert.equal(ui.localHelperCacheResult.dataset.error, 'true');
   assert.equal(ui.localHelperClearCache.disabled, false);
+  assert.match(ui.localHelperCacheStats.textContent, /524.7 MB/);
+  cleanup = {removed:0, activeClips:1};
+  await ui.localHelperClearCache.onclick();
+  assert.match(ui.localHelperCacheResult.textContent, /正在使用/);
+  cleanup = {removed:1, cleanupMessage:'已清理 612.0 MB，524.7 MB 正在使用'};
+  await ui.localHelperClearCache.onclick();
+  assert.equal(ui.localHelperCacheResult.textContent, cleanup.cleanupMessage);
+  assert.equal(ui.localHelperCacheResult.dataset.error, 'false');
 });

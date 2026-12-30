@@ -39,5 +39,8 @@ export function renderRecordingPhase(node, phase) {
 }
 
 export function cacheCleanupMessage(stats) {
-  return stats.pendingDeletes ? '部分文件被占用，助手会自动重试。' : '已清理闲置缓存。';
+  if (stats.cleanupMessage) return stats.cleanupMessage;
+  if (stats.pendingDeletes) return '部分文件被占用，助手会自动重试。';
+  if (stats.removed === 0) return stats.activeClips ? '缓存正在使用，暂无可清理内容。' : '暂无可清理的闲置缓存。';
+  return '已清理闲置缓存。';
 }

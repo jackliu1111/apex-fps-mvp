@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"strings"
 	"time"
 )
 
@@ -76,17 +77,60 @@ func (rc *RoomCache) busyRoomsLocked() map[string]bool {
 	return busy
 }
 
+// Account for what each sweep actually selected. Concurrent uploads can
+// change the total during cleanup, so subtracting two snapshots is unsafe.
+type cacheCleanup struct {
+	removed   int
+	bytes     int64
+	protected int64
+	pending   int
+	failed    bool
+}
+
+func cacheBytes(n int64) string {
+	switch {
+	case n >= 1_000_000_000:
+		return fmt.Sprintf("%.2f GB", float64(n)/1e9)
+	case n >= 1_000_000:
+		return fmt.Sprintf("%.1f MB", float64(n)/1e6)
+	case n >= 1_000:
+		return fmt.Sprintf("%.1f KB", float64(n)/1e3)
+	default:
+		return fmt.Sprintf("%d B", n)
+	}
+}
+
+func (c cacheCleanup) message() string {
+	var lines []string
+	if c.pending > 0 {
+		lines = append(lines, fmt.Sprintf("%d 个缓存文件暂时无法删除，助手将自动重试。", c.pending))
+	} else if c.removed > 0 {
+		lines = append(lines, "已清理 "+cacheBytes(c.bytes)+" 缓存。")
+	}
+	if c.protected > 0 {
+		lines = append(lines, cacheBytes(c.protected)+" 正在使用。请等上传完成并关闭相关复盘房页面后重试。")
+	}
+	if c.failed {
+		lines = append(lines, "部分文件无法清理，请检查缓存目录、磁盘权限或文件占用。")
+	}
+	if len(lines) == 0 {
+		return "暂无可清理的缓存。"
+	}
+	return strings.Join(lines, "\n")
+}
+
 // Manual cleanup and time-based expiry only touch registered entries in the
 // current cache. A reader or writer protects the entire room, including other
 // angles that may be needed for the next playback switch.
-func (rc *RoomCache) clearIdleLocked(now time.Time, force bool) int {
+func (rc *RoomCache) clearIdleLocked(now time.Time, force bool) cacheCleanup {
 	if !rc.valid() {
-		return 0
+		return cacheCleanup{failed: rc.root != ""}
 	}
 	busy := rc.busyRoomsLocked()
-	removed := 0
+	var result cacheCleanup
 	for key, e := range rc.entries {
 		if busy[e.roomID] {
+			result.protected += e.size
 			continue
 		}
 		limit := roomCacheMaxIdle
@@ -98,9 +142,10 @@ func (rc *RoomCache) clearIdleLocked(now time.Time, force bool) int {
 		}
 		delete(rc.entries, key)
 		rc.scheduleEntryFilesDeleteLocked(e)
-		removed++
+		result.removed++
+		result.bytes += e.size
 	}
-	return removed
+	return result
 }
 
 func (rc *RoomCache) expire(now time.Time) {
@@ -111,11 +156,15 @@ func (rc *RoomCache) expire(now time.Time) {
 }
 
 func (rc *RoomCache) ClearIdle() int {
+	return rc.clearIdle().removed
+}
+
+func (rc *RoomCache) clearIdle() cacheCleanup {
 	rc.mu.Lock()
-	removed := rc.clearIdleLocked(time.Now(), true)
-	rc.mu.Unlock()
-	rc.FlushPendingDeletes()
-	return removed
+	defer rc.mu.Unlock()
+	result := rc.clearIdleLocked(time.Now(), true)
+	result.pending = rc.flushPendingDeletesLocked()
+	return result
 }
 
 func (s *Server) handleCachePresence(w http.ResponseWriter, r *http.Request) {
@@ -155,11 +204,13 @@ func (s *Server) handleCachePresence(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleClearIdleCache(w http.ResponseWriter, r *http.Request) {
-	removed := s.ClearIdleCache()
+	result := s.clearIdleCache()
 	writeJSON(w, http.StatusOK, struct {
 		CacheStats
-		Removed int `json:"removed"`
-	}{s.cache.Stats(), removed})
+		Removed        int    `json:"removed"`
+		CleanupMessage string `json:"cleanupMessage,omitempty"`
+		CleanupFailed  bool   `json:"cleanupFailed,omitempty"`
+	}{s.cache.Stats(), result.removed, result.message(), result.failed || result.pending > 0})
 }
 
 // The full path is only used by the native tray. Only a local drive letter

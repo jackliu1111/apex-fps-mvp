@@ -14,9 +14,9 @@ const connectionErrors = {
 };
 
 function formatSize(bytes = 0) {
-  if (bytes >= 1024 ** 3) return (bytes / 1024 ** 3).toFixed(2) + " GB";
-  if (bytes >= 1024 ** 2) return (bytes / 1024 ** 2).toFixed(1) + " MB";
-  if (bytes >= 1024) return (bytes / 1024).toFixed(0) + " KB";
+  if (bytes >= 1000 ** 3) return (bytes / 1000 ** 3).toFixed(2) + " GB";
+  if (bytes >= 1000 ** 2) return (bytes / 1000 ** 2).toFixed(1) + " MB";
+  if (bytes >= 1000) return (bytes / 1000).toFixed(0) + " KB";
   return bytes + " B";
 }
 
@@ -219,7 +219,7 @@ export function mountRoomLocalHelperUI({
     report(diskResult, "正在清理…");
     try {
       const stats = await client.clearIdleCache();
-      report(diskResult, cacheCleanupMessage(stats));
+      report(diskResult, cacheCleanupMessage(stats), Boolean(stats.cleanupFailed));
       await refreshCache();
     } catch {
       report(diskResult, "清理未完成，请确认助手仍在运行。", true);

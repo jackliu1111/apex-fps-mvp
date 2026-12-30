@@ -53,42 +53,43 @@ func TestTrayWatchAndLaunchHistory(t *testing.T) {
 	opts := testTray(t, f.s, &calls)
 	ctx := t.Context()
 	items := opts.items(ctx)
-	if len(calls) != 0 || items[0].title != "选择监听目录" || items[1].run != nil || items[5].run != nil {
+	if len(calls) != 0 || items[0].title != "打开复盘房" || items[4].title != "选择监听目录" || items[1].children[0].title != "暂无录像" {
 		t.Fatal("unexpected actions in empty tray", items, calls)
 	}
-	runTrayItem(t, items[0])
+	runTrayItem(t, items[4])
 	items = opts.items(ctx)
 	status := f.s.offline.TrayStatus()
-	if !status.Enabled || len(status.Jobs) != 7 || !strings.Contains(items[0].title, filepath.Base(watch)) || items[1].title != "暂停监听" || items[2].title != "自动上传 · 未开启" || items[4].title != "最近录像" || len(items) != 16 {
+	if !status.Enabled || len(status.Jobs) != 7 || !strings.Contains(items[4].title, filepath.Base(watch)) || items[4].children[0].title != "暂停监听" || items[3].title != "开启自动上传…" || items[1].title != "最近录像" || len(items) != 8 {
 		t.Fatalf("unexpected watch menu %#v / %+v", items, status)
 	}
-	runTrayItem(t, items[1])
-	if !f.s.offline.TrayStatus().Paused || opts.items(ctx)[1].title != "继续监听" {
+	runTrayItem(t, items[4].children[0])
+	if !f.s.offline.TrayStatus().Paused || opts.items(ctx)[4].children[0].title != "继续监听" {
 		t.Fatal("not paused")
 	}
-	runTrayItem(t, opts.items(ctx)[1])
+	runTrayItem(t, opts.items(ctx)[4].children[0])
 	if f.s.offline.TrayStatus().Paused {
 		t.Fatal("did not resume")
 	}
 	base := "http://127.0.0.1:8793/?helper=127.0.0.1:18795"
 	var want []string
-	for i, item := range items[5:10] {
+	recent := items[1].children
+	for i, item := range recent[:5] {
 		job := status.Jobs[6-i]
-		if item.title != fmt.Sprintf("比赛 & %d.mp4 · 未分析", 6-i) {
+		if !strings.HasPrefix(item.title, fmt.Sprintf("比赛 & %d.mp4", 6-i)) || !strings.HasSuffix(item.title, "未分析") {
 			t.Fatal(item.title)
 		}
 		runTrayItem(t, item)
 		want = append(want, base+"&recording="+job.ID)
 	}
-	if items[10].title != "" || items[11].title != "打开本地选片" || items[12].title != "打开复盘房" || items[15].title != "退出助手" {
+	if len(recent) != 7 || recent[5].title != "" || recent[6].title != "查看全部录像" || items[7].title != "退出助手" {
 		t.Fatal(items)
 	}
-	for _, i := range []int{2, 11, 12} {
-		runTrayItem(t, items[i])
+	for _, item := range []trayItem{items[3], recent[6], items[0]} {
+		runTrayItem(t, item)
 	}
 	want = append(want, base+"&bind=1", base, "http://127.0.0.1:18811/?helper=127.0.0.1:18795")
-	menu := items[14].children
-	if len(menu) != 2 || menu[0].title != "更换缓存目录" || menu[1].title != "清理缓存" {
+	menu := items[5].children
+	if len(menu) != 5 || menu[0].title != "更换缓存目录" || menu[1].title != "清理缓存" {
 		t.Fatal(menu)
 	}
 	selected = cache
@@ -98,11 +99,11 @@ func TestTrayWatchAndLaunchHistory(t *testing.T) {
 		t.Fatalf("cache %q, want %q: %v", path, wantCache, err)
 	}
 	selected = t.TempDir()
-	runTrayItem(t, items[0])
-	if err := items[1].run(); err == nil || f.s.offline.TrayStatus().Paused {
+	runTrayItem(t, items[4].children[1])
+	if err := items[4].children[0].run(); err == nil || f.s.offline.TrayStatus().Paused {
 		t.Fatal("stale menu paused a new watch folder")
 	}
-	runTrayItem(t, items[15])
+	runTrayItem(t, items[7])
 	if !slices.Equal(calls, append(want, "quit")) {
 		t.Fatalf("unexpected callbacks %v", calls)
 	}
@@ -114,16 +115,17 @@ func TestTrayStopsOnlyDisplayedBinding(t *testing.T) {
 	var calls []string
 	opts := testTray(t, f.s, &calls)
 	f.bind(target)
-	stop := opts.items(t.Context())[2]
-	if stop.title != "✓ 自动上传中 · 朋友 · 房间号：room1（点击停止）" {
-		t.Fatal(stop.title)
+	auto := opts.items(t.Context())[3]
+	if auto.title != "自动上传 · 已开启" || auto.children[0].title != "房间号：room1" || auto.children[1].title != "上传身份 · 朋友" {
+		t.Fatal(auto)
 	}
+	stop := auto.children[3]
 	f.bind(target)
 	if !errors.Is(stop.run(), errBindingChanged) || !f.s.AutoUploadStatus().Active {
 		t.Fatal("stale menu stopped a replacement binding")
 	}
-	runTrayItem(t, opts.items(t.Context())[2])
-	if f.s.AutoUploadStatus().Active || len(calls) != 0 || opts.items(t.Context())[2].title != "自动上传 · 未开启" {
+	runTrayItem(t, opts.items(t.Context())[3].children[3])
+	if f.s.AutoUploadStatus().Active || len(calls) != 0 || opts.items(t.Context())[3].title != "开启自动上传…" {
 		t.Fatal("tray did not actually stop the binding")
 	}
 }
@@ -135,8 +137,8 @@ func TestTrayCacheClearsOnlyIdle(t *testing.T) {
 	staged := f.write(stageWriteRequest{f.key, stagePrivate, "B.mp4"})
 	f.write(stageWriteRequest{f.key, stageSaved, "saved.mp4"})
 	items := opts.items(t.Context())
-	cache := items[len(items)-2]
-	if !strings.HasPrefix(cache.title, "缓存 · ") || cache.title == "缓存 · 0 MB" {
+	cache := items[5]
+	if !strings.HasPrefix(cache.title, "缓存 · ") || cache.title == "缓存 · 0 B" {
 		t.Fatal(cache.title)
 	}
 	e, err := f.s.staging.acquire(staged.ID)
@@ -144,12 +146,12 @@ func TestTrayCacheClearsOnlyIdle(t *testing.T) {
 		t.Fatal(err)
 	}
 	runTrayItem(t, cache.children[1])
-	if items = opts.items(t.Context()); items[len(items)-2].title != cache.title {
+	if items = opts.items(t.Context()); items[5].title != cache.title {
 		t.Fatal("cleared an active file")
 	}
 	f.s.staging.release(e)
 	runTrayItem(t, cache.children[1])
-	if items = opts.items(t.Context()); items[len(items)-2].title != "缓存 · 0 MB" {
+	if items = opts.items(t.Context()); items[5].title != "缓存 · 0 B" {
 		t.Fatal("cache not cleared")
 	}
 	for _, path := range []string{f.source, filepath.Join(f.cfg.ExportDir, "saved.mp4")} {
@@ -192,5 +194,110 @@ func TestTrayNamePreservesSuffix(t *testing.T) {
 	got := trayName(name)
 	if strings.ContainsAny(got, "\t\n") || len([]rune(got)) > 48 || !strings.HasPrefix(got, "Apex 2026 ") || !strings.HasSuffix(got, " & 三.mp4") {
 		t.Fatalf("menu name %q", got)
+	}
+}
+
+func TestTrayResidentCacheFeedback(t *testing.T) {
+	f := newStageTest(t)
+	var opened []string
+	opts := testTray(t, f.s, &opened)
+	var feedback string
+	opts.notify = func(msg string) { feedback = msg }
+	if err := f.s.cache.SetRoot(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	detach, err := f.s.cache.watchRoom("active", "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer detach()
+	storeTinyClip(t, f.s.cache, "active", "clip")
+	cache := func() trayItem { return opts.items(t.Context())[5] }
+	clear := func() { runTrayItem(t, cache().children[1]) }
+	clear()
+	after := cache()
+	if !strings.Contains(feedback, "4 B 正在使用") || strings.Contains(feedback, "已清理") {
+		t.Fatal(feedback)
+	}
+	storeTinyClip(t, f.s.cache, "idle", "clip")
+	clear()
+	if !strings.Contains(feedback, "已清理 4 B") || !strings.Contains(feedback, "4 B 正在使用") {
+		t.Fatal(feedback)
+	}
+	expectMedia(t, f.s.cache, "idle", "clip", false)
+	expectMedia(t, f.s.cache, "active", "clip", true)
+	if !strings.Contains(after.title, "4 B") {
+		t.Fatal("retained bytes missing from menu")
+	}
+	detach()
+	clear()
+	if !strings.Contains(feedback, "已清理 4 B") || cache().title != "缓存 · 0 B" {
+		t.Fatal(feedback, cache().title)
+	}
+	clear()
+	if feedback != "暂无可清理的缓存。" {
+		t.Fatal(feedback)
+	}
+}
+
+func TestTrayCacheLockedFile(t *testing.T) {
+	f := newStageTest(t)
+	var calls []string
+	opts := testTray(t, f.s, &calls)
+	var feedback string
+	opts.notify = func(msg string) { feedback = msg }
+	rc := f.s.cache
+	if err := rc.SetRoot(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	storeTinyClip(t, rc, "idle", "clip")
+	rc.mu.Lock()
+	rc.removeFn = func(path string) error {
+		if strings.HasSuffix(path, ".media") {
+			return os.ErrPermission
+		}
+		return os.Remove(path)
+	}
+	rc.mu.Unlock()
+	runTrayItem(t, opts.items(t.Context())[5].children[1])
+	if !strings.Contains(feedback, "自动重试") || strings.Contains(feedback, "已清理") || rc.Stats().PendingDeletes != 1 {
+		t.Fatal(feedback)
+	}
+	children := opts.items(t.Context())[5].children
+	if children[len(children)-1].title != "等待删除 · 1 个文件" {
+		t.Fatal(children)
+	}
+	rc.mu.Lock()
+	rc.removeFn = nil
+	rc.mu.Unlock()
+	runTrayItem(t, opts.items(t.Context())[5].children[1])
+	expectMedia(t, rc, "idle", "clip", false)
+}
+
+func TestTrayCacheStagingRefusal(t *testing.T) {
+	f := newStageTest(t)
+	var calls []string
+	opts := testTray(t, f.s, &calls)
+	var feedback string
+	opts.notify = func(msg string) { feedback = msg }
+	stage := f.write(stageWriteRequest{f.key, stagePrivate, "B.mp4"})
+	path := f.s.staging.path(stage.ID, ".mp4")
+	before := opts.items(t.Context())[5]
+	stamp := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(path, stamp, stamp); err != nil {
+		t.Fatal(err)
+	}
+	runTrayItem(t, before.children[1])
+	if !strings.Contains(feedback, "无法清理") || strings.Contains(feedback, "已清理") || opts.items(t.Context())[5].title != before.title {
+		t.Fatal(feedback)
+	}
+	f.assertFile(path)
+}
+
+func TestTrayCacheSizes(t *testing.T) {
+	for n, want := range map[int64]string{0: "0 B", 4: "4 B", 612025485: "612.0 MB", 524698663: "524.7 MB", 1136724148: "1.14 GB"} {
+		if got := cacheBytes(n); got != want {
+			t.Fatalf("%d: %s, want %s", n, got, want)
+		}
 	}
 }

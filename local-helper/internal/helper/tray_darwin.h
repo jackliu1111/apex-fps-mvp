@@ -12,7 +12,7 @@
 void apexMenuRun(uintptr_t handle, const char *tooltip);
 void apexMenuStop(void);
 void *apexMenuAdd(void *menu, const char *title, int tag);
-void apexMenuError(const char *message);
+void apexMenuMessage(const char *message);
 
 extern void apexMenuPopulate(uintptr_t handle, void *menu);
 extern void apexMenuAction(uintptr_t handle, int tag);

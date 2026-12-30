@@ -32,25 +32,30 @@ func TestTrayRoomSelection(t *testing.T) {
 	}
 	post("member-A", "tab-a", "announce")
 	items := opts.items(t.Context())
-	room := items[len(items)-4]
+	room := items[0].children[0]
 	if !strings.Contains(room.title, "ROOM1234") || !strings.Contains(room.title, "同名") {
 		t.Fatal("online viewer missing before binding", room.title)
 	}
-	runTrayItem(t, items[len(items)-5])
+	runTrayItem(t, items[1].children[0])
 	runTrayItem(t, room)
 	workspace, _ := url.Parse(calls[0])
 	back, _ := url.Parse(calls[1])
+	if workspace.Query().Get("recording") != f.s.offline.TrayStatus().Jobs[0].ID {
+		t.Fatal("room selection did not open the requested recording")
+	}
 	if workspace.Query().Get("seat") != "member-A" || workspace.Query().Get("room") != "ROOM1234" || back.Query().Get("room") != "ROOM1234" || !strings.HasPrefix(back.Fragment, "viewer=") || strings.Contains(strings.Join(calls, " "), "private-grant") {
 		t.Fatal("wrong tray links")
 	}
 	post("member-B", "tab-b", "announce")
 	items = opts.items(t.Context())
-	for _, item := range []trayItem{items[len(items)-4], items[len(items)-5], items[2]} {
+	recent := items[1].children
+	all := recent[len(recent)-1]
+	for _, item := range []trayItem{items[0], recent[0], all, items[3]} {
 		if item.run != nil || len(item.children) < 2 || item.children[0].title == item.children[1].title {
 			t.Fatal("ambiguous tray item", item.title)
 		}
 	}
-	runTrayItem(t, items[len(items)-5].children[1])
+	runTrayItem(t, all.children[1])
 	if !strings.Contains(calls[2], "seat=member-B") {
 		t.Fatal(calls[2])
 	}

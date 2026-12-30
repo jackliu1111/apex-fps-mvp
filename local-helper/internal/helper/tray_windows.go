@@ -279,7 +279,7 @@ func showTrayContextMenu(tr *trayRuntime) {
 	defer procDestroyMenu.Call(menu)
 
 	var actions []func() error
-	populateTrayMenu(menu, tr.opts.menu(tr.ctx, true), &actions)
+	populateTrayMenu(menu, tr.opts.items(tr.ctx), &actions)
 
 	var pt winPoint
 	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -396,6 +396,13 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 		return fmt.Errorf("create tray window: %w", callErr)
 	}
 
+	if opts.notify == nil {
+		opts.notify = func(message string) {
+			body, _ := syscall.UTF16PtrFromString(message)
+			title, _ := syscall.UTF16PtrFromString("Apex 桌面助手 · 清理缓存")
+			user32Tray.NewProc("MessageBoxW").Call(hwnd, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), 0x40)
+		}
+	}
 	tr := &trayRuntime{
 		ctx:              ctx,
 		opts:             opts,

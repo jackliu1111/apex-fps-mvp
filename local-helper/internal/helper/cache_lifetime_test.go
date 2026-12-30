@@ -52,8 +52,9 @@ func TestCacheGracePeriodSurvivesRejoinAndRestart(t *testing.T) {
 	storeTinyClip(t, rc, "r", "clip")
 	rc.expire(time.Now().Add(48 * time.Hour))
 	expectMedia(t, rc, "r", "clip", true)
+	disconnected := time.Now()
 	view()
-	rc.expire(time.Now().Add(9*time.Minute + 59*time.Second))
+	rc.expire(disconnected.Add(9*time.Minute + 59*time.Second))
 	expectMedia(t, rc, "r", "clip", true)
 	rejoin, err := rc.watchRoom("r", "rejoin")
 	if err != nil {
@@ -102,9 +103,10 @@ func TestCacheLeaveOneOfTwoTabsAndClearOnlyIdle(t *testing.T) {
 func TestCacheOldClientsExpiryAndOpenReader(t *testing.T) {
 	dir := t.TempDir()
 	rc := testCache(t, dir)
+	started := time.Now()
 	storeTinyClip(t, rc, "legacy", "video")
 	storeTinyClip(t, rc, "legacy", "other")
-	rc.expire(time.Now().Add(24*time.Hour - time.Second))
+	rc.expire(started.Add(24*time.Hour - time.Second))
 	expectMedia(t, rc, "legacy", "video", true)
 	_, _, release, err := rc.OpenForRead("legacy", "video")
 	if err != nil {
@@ -217,10 +219,15 @@ func TestCacheHTTPRequiresTokenAndKeepsBusyRooms(t *testing.T) {
 	res := doReq(t, h, "DELETE", "/local-api/cache/idle", nil, nil)
 	var result struct {
 		CacheStats
-		Removed int
+		Removed        int
+		CleanupMessage string
+		CleanupFailed  bool
 	}
 	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &result) != nil || result.Removed != 1 || result.ClipCount != 1 || result.ActiveClips != 1 || strings.Contains(res.Body.String(), rc.root) {
 		t.Fatal(res.Code, res.Body.String())
+	}
+	if result.CleanupFailed || !strings.Contains(result.CleanupMessage, "已清理 4 B") || !strings.Contains(result.CleanupMessage, "4 B 正在使用") {
+		t.Fatal(result)
 	}
 	expectMedia(t, rc, "a", "one", true)
 	expectMedia(t, rc, "b", "two", false)

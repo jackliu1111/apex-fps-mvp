@@ -41,6 +41,9 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 			quit()
 		}
 	}
+	if opts.notify == nil {
+		opts.notify = macTrayMessage
+	}
 	tooltip := C.CString(trayTooltip)
 	defer C.free(unsafe.Pointer(tooltip))
 	handle := cgo.NewHandle(&macTray{ctx: ctx, opts: opts})
@@ -70,12 +73,16 @@ func apexMenuAction(handle C.uintptr_t, tag C.int) {
 		action := tray.actions[tag-1]
 		go func() {
 			if err := action(); err != nil && tray.ctx.Err() == nil {
-				message := C.CString(strings.ToValidUTF8(err.Error(), "�"))
-				defer C.free(unsafe.Pointer(message))
-				C.apexMenuError(message)
+				macTrayMessage(err.Error())
 			}
 		}()
 	}
+}
+
+func macTrayMessage(text string) {
+	message := C.CString(strings.ToValidUTF8(text, "�"))
+	defer C.free(unsafe.Pointer(message))
+	C.apexMenuMessage(message)
 }
 
 func (t *macTray) populate(menu unsafe.Pointer, items []trayItem) {

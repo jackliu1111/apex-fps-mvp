@@ -145,7 +145,7 @@ func winRenderMenu(t *testing.T, opts TrayOptions) (uintptr, []func() error) {
 	}
 	t.Cleanup(func() { procDestroyMenu.Call(m) })
 	var actions []func() error
-	populateTrayMenu(m, opts.menu(t.Context(), true), &actions)
+	populateTrayMenu(m, opts.items(t.Context()), &actions)
 	return m, actions
 }
 func winInvokeMenu(t *testing.T, menu uintptr, actions []func() error, pos uintptr) {
@@ -192,13 +192,13 @@ func TestWin32TrayMenu(t *testing.T) {
 	menu, actions := winRenderMenu(t, opts)
 	titles := winMenuItems(t, menu)
 	t.Log("Win32 popup", titles)
-	if len(titles) != 9 || titles[0] != "去本地选片" || titles[1] != "最近录像" ||
-		titles[2] != "打开复盘房" || titles[5] != "开启自动上传…" || titles[8] != "退出助手" {
+	if len(titles) != 8 || titles[0] != "打开复盘房" || titles[1] != "最近录像" ||
+		titles[3] != "开启自动上传…" || titles[7] != "退出助手" {
 		t.Fatal(titles)
 	}
 	recent := winSubmenu(t, menu, 1)
 	names := winMenuItems(t, recent)
-	if len(names) != 5 {
+	if len(names) != 7 || names[6] != "查看全部录像" {
 		t.Fatal(names)
 	}
 	for i := range 5 {
@@ -219,13 +219,15 @@ func TestWin32TrayMenu(t *testing.T) {
 	if f.s.offline.TrayStatus().Paused {
 		t.Fatal("did not resume")
 	}
-	sub := winSubmenu(t, menu, 6)
-	if sub == 0 || !slices.Equal(winMenuItems(t, sub), []string{"更换缓存目录", "清理缓存"}) {
+	sub := winSubmenu(t, menu, 5)
+	if sub == 0 || !slices.Equal(winMenuItems(t, sub), []string{"更换缓存目录", "清理缓存", "", "复盘房缓存 · 0 B", "上传暂存 · 0 B"}) {
 		t.Fatal("cache submenu missing")
 	}
 	winInvokeMenu(t, sub, actions, 1)
 	winInvokeMenu(t, recent, actions, 0)
-	for _, pos := range []uintptr{5, 0, 2, 8} {
+	winInvokeMenu(t, menu, actions, 3)
+	winInvokeMenu(t, recent, actions, 6)
+	for _, pos := range []uintptr{0, 7} {
 		winInvokeMenu(t, menu, actions, pos)
 	}
 	if len(launched) != 5 || !strings.HasSuffix(launched[0], "&recording="+f.s.offline.TrayStatus().Jobs[6].ID) ||
@@ -266,10 +268,10 @@ func TestWin32TrayBrowser(t *testing.T) {
 		next, jobs := winRenderMenu(t, opts)
 		labels := winMenuItems(t, next)
 		t.Log("bound Win32 menu", labels)
-		if !slices.Contains(winMenuItems(t, winSubmenu(t, next, 1)), "B.mp4\t1 段待选") || labels[5] != "自动上传 · 已开启" {
+		if !slices.Contains(winMenuItems(t, winSubmenu(t, next, 1)), "B.mp4\t1 段待选") || labels[3] != "自动上传 · 已开启" {
 			t.Fatal("native menu did not follow browser state")
 		}
-		auto := winSubmenu(t, next, 5)
+		auto := winSubmenu(t, next, 3)
 		if !slices.Equal(winMenuItems(t, auto), []string{"房间号：" + s.AutoUploadStatus().RoomID, "上传身份 · 托盘联调", "", "停止自动上传"}) {
 			t.Fatal("incorrect binding submenu")
 		}

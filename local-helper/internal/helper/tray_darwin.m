@@ -99,7 +99,7 @@ void *apexMenuAdd(void *parent, const char *title, int tag) {
     return item.submenu;
 }
 
-void apexMenuError(const char *message) {
+void apexMenuMessage(const char *message) {
     @autoreleasepool {
         // Directory picks and cache operations finish on a Go worker thread.
         NSString *body = @(message);

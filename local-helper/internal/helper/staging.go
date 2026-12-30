@@ -445,29 +445,43 @@ func (e *stageEntry) busy(rooms map[string]bool) bool {
 }
 
 func (a *stagingArea) sweep(now time.Time, force bool) int {
+	var result cacheCleanup
+	a.sweepInto(now, force, &result)
+	return result.removed
+}
+
+func (a *stagingArea) sweepInto(now time.Time, force bool, result *cacheCleanup) {
 	a.mu.Lock()
 	var stale []*stageWrite
 	for _, w := range a.writes {
-		if now.Sub(w.lastUse) >= roomDisconnectGrace {
+		if force {
+			// Manual cleanup leaves in-progress writes to their owner.
+			result.protected += w.reserved
+		} else if now.Sub(w.lastUse) >= roomDisconnectGrace {
 			stale = append(stale, w)
 		}
 	}
-	removed := 0
 	a.trimJobsLocked(now)
 	busy := a.busyRoomsLocked()
 	for _, e := range a.entries {
-		if e.Saved || e.refs > 0 || (!force && now.Sub(e.lastUse) < roomDisconnectGrace) || e.busy(busy) {
+		if e.Saved || (!force && now.Sub(e.lastUse) < roomDisconnectGrace) {
+			continue
+		}
+		if e.refs > 0 || e.busy(busy) {
+			result.protected += e.Size
 			continue
 		}
 		if a.removeLocked(e) {
-			removed++
+			result.removed++
+			result.bytes += e.Size
+		} else if a.entries[e.ID] != nil {
+			result.failed = true
 		}
 	}
 	a.mu.Unlock()
 	for _, w := range stale {
 		w.abortIdle(now)
 	}
-	return removed
 }
 
 func (a *stagingArea) removeLocked(e *stageEntry) bool {
@@ -481,6 +495,9 @@ func (a *stagingArea) removeLocked(e *stageEntry) bool {
 			return false
 		}
 		deleted = true
+	} else if _, statErr := os.Lstat(a.path(e.ID, ".mp4")); !errors.Is(statErr, os.ErrNotExist) {
+		// An unreadable or replaced file is not proof that bytes were freed.
+		return false
 	}
 	_ = os.Remove(a.path(e.ID, ".json"))
 	delete(a.entries, e.ID)
@@ -509,11 +526,15 @@ func (a *stagingArea) disconnected(id string, detach func()) {
 }
 
 func (s *Server) ClearIdleCache() int {
-	n := s.cache.ClearIdle()
+	return s.clearIdleCache().removed
+}
+
+func (s *Server) clearIdleCache() cacheCleanup {
+	result := s.cache.clearIdle()
 	if s.staging != nil {
-		n += s.staging.sweep(time.Now(), true)
+		s.staging.sweepInto(time.Now(), true, &result)
 	}
-	return n
+	return result
 }
 
 type stageReader struct {

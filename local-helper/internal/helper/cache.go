@@ -565,6 +565,10 @@ func (rc *RoomCache) scheduleEntryFilesDeleteLocked(e *cacheEntry) {
 func (rc *RoomCache) FlushPendingDeletes() int {
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
+	return rc.flushPendingDeletesLocked()
+}
+
+func (rc *RoomCache) flushPendingDeletesLocked() int {
 	// Open cancels pending paths under the same lock. Do not unlink a file
 	// from a stale snapshot after it has been reopened by a new download.
 	for path, folder := range rc.pendingDeletes {

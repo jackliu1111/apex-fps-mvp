@@ -28,25 +28,25 @@ func TestAppKitTrayBrowser(t *testing.T) {
 			t.Error("AppKit did not exit")
 		}
 	}()
-	menu := func(index int) []string {
+	menu := func(parent, index int) []string {
 		t.Helper()
 		var labels []string
-		if err := json.Unmarshal([]byte(appKitMenu(-1, index)), &labels); err != nil {
+		if err := json.Unmarshal([]byte(appKitMenu(parent, index)), &labels); err != nil {
 			t.Fatalf("could not read NSMenu or dispatch item %d: %v", index, err)
 		}
 		return labels
 	}
-	invoke := func(title string) {
+	invoke := func(parent int, title string) {
 		t.Helper()
-		idx := slices.Index(menu(-1), title)
-		if idx < 0 || menu(idx)[idx] != title {
+		idx := slices.Index(menu(parent, -1), title)
+		if idx < 0 || menu(parent, idx)[idx] != title {
 			t.Fatalf("missing menu item %s", title)
 		}
 		t.Log("NSMenu action", title)
 	}
-	open := func(title string) string {
+	open := func(parent int, title string) string {
 		t.Helper()
-		invoke(title)
+		invoke(parent, title)
 		select {
 		case target := <-opened:
 			return target
@@ -55,16 +55,16 @@ func TestAppKitTrayBrowser(t *testing.T) {
 			return ""
 		}
 	}
-	history := open("B.mp4 · 未分析")
-	bind := open("自动上传 · 未开启")
-	room := open("打开复盘房")
+	history := open(1, "B.mp4 · 未分析")
+	bind := open(-1, "开启自动上传…")
+	room := open(-1, "打开复盘房")
 	exerciseTrayBrowser(t, s, history, bind, room, func() {
-		if !slices.Contains(menu(-1), "B.mp4 · 1 段待选") {
+		if !slices.Contains(menu(1, -1), "B.mp4 · 1 段待选") {
 			t.Fatal("selection count did not refresh in NSMenu")
 		}
-		invoke("✓ 自动上传中 · 托盘联调 · 房间号：" + s.AutoUploadStatus().RoomID + "（点击停止）")
+		invoke(3, "停止自动上传")
 	})
-	if !slices.Contains(menu(-1), "自动上传 · 未开启") {
+	if !slices.Contains(menu(-1, -1), "开启自动上传…") {
 		t.Fatal("NSMenu still shows an active binding")
 	}
 }
