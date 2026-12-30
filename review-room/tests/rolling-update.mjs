@@ -76,6 +76,20 @@ async function showVersions(page, expected) {
     !document.querySelector("#checkVersion").disabled, expected);
 }
 
+async function checkHelperAssets(page, version) {
+  await page.click("#localHelperToggle");
+  await page.locator("#localHelperDialog").waitFor();
+  const paths = await page.evaluate(() => performance.getEntriesByType("resource")
+    .map(entry => new URL(entry.name).pathname).filter(path => path.includes("/cut/")));
+  const prefix = "/_web/" + version + "/cut/";
+  for (const module of ["local-helper-client.mjs", "recording-client.mjs", "recording-delivery-status.mjs"]) {
+    assert(paths.includes(prefix + module), "missing " + prefix + module);
+  }
+  for (const path of paths) assert(path.startsWith(prefix), path);
+  await page.locator("#localHelperDialog [data-close]").click();
+  console.log("PASS helper modules follow the loaded page", version);
+}
+
 async function checkExample() {
   const sharer = await open("示例分享者");
   const {page} = sharer;
@@ -258,7 +272,7 @@ try {
   await page.click("#versionDialog [data-close]");
   console.log("PASS old room continues playback and relay transfers across cutover, update blocked during both");
   await checkNarrowScreens(second.page);
-  await assertDeferredCut(page, recording("B"), "a/web-A", true);
+  await checkHelperAssets(page, "a/web-A");
 
   await showVersions(first.page, "web-B");
   await first.page.click("#applyUpdate");
@@ -338,6 +352,7 @@ try {
   await shot(page, "returned");
   await page.click("#versionDialog [data-close]");
   console.log("PASS reader updated to web-B on srv-A with identity, clip, rate, time, pin, checks, compact and grouping retained");
+  await checkHelperAssets(page, "b/web-B");
   const newer = await open("新房主");
   await showVersions(newer.page, "web-B");
   assert.equal(await newer.page.innerText("#roomServiceVersion"), "srv-B");
