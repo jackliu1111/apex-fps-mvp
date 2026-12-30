@@ -49,7 +49,7 @@ try {
   await r.click('#localHelperPickCache');
   await r.locator('#localHelperCacheDir').filter({hasText:'Received'}).waitFor();
   await r.click('#localHelperClearCache');
-  await r.locator('#localHelperCacheResult').filter({hasText:/已清理|占用/}).waitFor();
+  await r.locator('#localHelperCacheResult').filter({hasText:'暂无可清理的缓存'}).waitFor();
   await r.click('#localHelperDialog [data-close]');
   await r.click('#leave');
 

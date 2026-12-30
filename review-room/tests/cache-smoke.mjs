@@ -61,12 +61,12 @@ try {
     await page.waitForSelector("#localHelperDialog");
     return page;
   }
-  async function clearIdle(page, button, result) {
+  async function clearIdle(page, button, result, expected = "已清理") {
     const prompts = [];
     const onPrompt = async dialog => { prompts.push(dialog.type()); await dialog.dismiss(); };
     page.on("dialog", onPrompt);
     await page.click(button);
-    await page.locator(result).filter({hasText: "已清理"}).waitFor();
+    await page.locator(result).filter({hasText: expected}).waitFor();
     page.off("dialog", onPrompt);
     assert.deepEqual(prompts, []);
   }
@@ -120,7 +120,7 @@ try {
   await disk.waitForFunction(() => document.querySelector("#localHelperCacheStats").textContent.includes("使用中"));
   // Cache cleanup may also collect idle staging files. It must preserve
   // the active video even when another tab triggers the cleanup.
-  await clearIdle(disk, "#localHelperClearCache", "#localHelperCacheResult");
+  await clearIdle(disk, "#localHelperClearCache", "#localHelperCacheResult", "正在使用");
   assert.equal((await files()).length, 2);
   assert.equal((await readStats()).activeClips, 1);
   await receiver.close();
@@ -132,6 +132,8 @@ try {
   await disk.click("#localHelperToggle");
   await disk.waitForSelector("#localHelperClearCache:enabled");
   await clearIdle(disk, "#localHelperClearCache", "#localHelperCacheResult");
+  assert.deepEqual(await files(), []);
+  await clearIdle(disk, "#localHelperClearCache", "#localHelperCacheResult", "暂无可清理的缓存");
   assert.deepEqual(await files(), []);
   console.log("PASS shared cache, one viewer leaving, reload without downloads, active protection and idle cleanup");
 
