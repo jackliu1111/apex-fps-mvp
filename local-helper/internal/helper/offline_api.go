@@ -1,87 +1,31 @@
 package helper
 
 import (
-	"errors"
+	"encoding/json"
+	"fmt"
+	"io"
 	"net/http"
 	"net/url"
-	"path/filepath"
+	"os"
+	"slices"
 	"strconv"
+	"time"
 )
 
-var (
-	errRoomWatching    = errors.New("复盘房正在监听，请先在房间停止监听")
-	errOfflineWatching = errors.New("本机剪辑正在运行，请先在桌面助手中停止")
-)
-
-func (q *offlineQueue) enabled() bool {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	return q.state.Enabled || q.diskEnabled
-}
-
-func (s *Server) beginRoomWatch() bool {
-	s.cutMu.Lock()
-	defer s.cutMu.Unlock()
-	if s.offline != nil && s.offline.enabled() {
-		return false
-	}
-	s.roomWatches++
-	return true
-}
-
-func (s *Server) endRoomWatch() {
-	s.cutMu.Lock()
-	defer s.cutMu.Unlock()
-	s.roomWatches--
-}
-
-// Called with cutMu held or with a reservation that prevents setScope.
 func (s *Server) sameRoomFolder() bool {
 	root, err := s.scopes.Get(ScopeRoomAutoCut)
 	return err == nil && s.cutRootID != "" && recordingDirectoryID(root) == s.cutRootID
 }
 
-// Legacy pages can keep watching the initial folder. After any selection,
-// only a client that confirmed the current revision may open or list it.
-// Already saved clip descriptors remain readable through their own checks.
-func (s *Server) useRoomFolder(r *http.Request) (func(), error) {
-	values, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return nil, errRoomFolderChanged
-	}
-	revisions, versioned := values["cutRevision"]
-	if !s.beginRoomWatch() {
-		if versioned {
-			return nil, errRoomFolderPrivate
-		}
-		return nil, errOfflineWatching
-	}
-	// The initial selection has revision zero, including for older clients.
-	var revision uint64
-	if versioned {
-		revision, err = strconv.ParseUint(revisions[0], 10, 64)
-	}
-	if err != nil || len(revisions) > 1 || revision != s.cutRevision || !s.sameRoomFolder() {
-		s.endRoomWatch()
-		return nil, errRoomFolderChanged
-	}
-	return s.endRoomWatch, nil
-}
-
 func (s *Server) requestScope(r *http.Request, scope string) (string, error) {
-	if scope == ScopeRoomAutoCut {
-		if isSavedClipRead(r) {
-			s.cutMu.Lock()
-			defer s.cutMu.Unlock()
-			if !s.sameRoomFolder() {
-				return "", errRoomFolderChanged
-			}
-		} else {
-			release, err := s.useRoomFolder(r)
-			if err != nil {
-				return "", err
-			}
-			defer release()
+	if s.offline != nil && (scope == ScopeWatch || scope == ScopeRoomAutoCut) {
+		if scope != ScopeRoomAutoCut || !isSavedClipRead(r) && !(r.Method == http.MethodGet && r.URL.Path == "/local-api/room-auto-cut/exists") {
+			return "", errScopeReadOnly
+		}
+		s.cutMu.Lock()
+		defer s.cutMu.Unlock()
+		if !s.sameRoomFolder() {
+			return "", errRoomFolderChanged
 		}
 	}
 	return s.scopes.Get(scope)
@@ -100,75 +44,80 @@ func isSavedClipRead(r *http.Request) bool {
 }
 
 func (s *Server) requestSnapshot(r *http.Request, scope string, broker *watchBroker) (WatchSnapshot, error) {
-	if scope == ScopeRoomAutoCut {
-		release, err := s.useRoomFolder(r)
-		if err != nil {
-			return WatchSnapshot{}, err
-		}
-		defer release()
-	}
-	if _, err := s.scopes.Get(scope); err != nil {
+	if _, err := s.requestScope(r, scope); err != nil {
 		return WatchSnapshot{}, err
 	}
 	return broker.Snapshot(), nil
 }
 
-func (s *Server) startOffline(origin string, revision uint64) error {
-	s.cutMu.Lock()
-	defer s.cutMu.Unlock()
-	if s.roomWatches > 0 {
-		return errRoomWatching
-	}
-	if s.cutRevision != revision || !s.sameRoomFolder() {
-		return errors.New("录像监听目录刚刚变更，请确认目录后再开启")
-	}
-	return s.offline.Start(origin)
-}
-
-type offlineView struct {
+type recordingView struct {
 	offlineStatus
-	Available    bool   `json:"available"`
-	RoomWatching bool   `json:"roomWatching"`
-	Revision     uint64 `json:"revision"`
+	Available bool `json:"available"`
 }
 
-func (s *Server) handleOfflineCuts(w http.ResponseWriter, r *http.Request) {
-	if !TokensEqual(r.Header.Get("X-Helper-Token"), s.cfg.Token) {
-		w.WriteHeader(http.StatusUnauthorized)
-		return
+func (s *Server) authorizeHeader(r *http.Request, strictOrigin bool) int {
+	if len(r.Header.Values("X-Helper-Token")) != 1 || !TokensEqual(r.Header.Get("X-Helper-Token"), s.cfg.Token) {
+		return http.StatusUnauthorized
 	}
 	origin := r.Header.Get("Origin")
-	if len(r.Header.Values("Origin")) != 1 || !AllowedOrigin(origin, s.cfg.ExtraOrigins) {
-		w.WriteHeader(http.StatusForbidden)
-		return
+	allowed := AllowedOrigin(origin, s.cfg.ExtraOrigins)
+	if strictOrigin {
+		allowed = validUploadOrigin(origin, s.cfg.ExtraOrigins)
+	}
+	if len(r.Header.Values("Origin")) != 1 || !allowed {
+		return http.StatusForbidden
+	}
+	return 0
+}
+
+func (s *Server) authorizeRecordings(w http.ResponseWriter, r *http.Request) bool {
+	if status := s.authorizeHeader(r, false); status != 0 {
+		w.WriteHeader(status)
+		return false
 	}
 	if s.offline == nil {
 		w.WriteHeader(http.StatusServiceUnavailable)
+		return false
+	}
+	return true
+}
+
+func (s *Server) recordingSnapshot() (recordingView, <-chan struct{}) {
+	q := s.offline
+	q.mu.Lock()
+	status, changed := q.statusLocked(), q.changed
+	if q.closed {
+		changed = nil
+	}
+	q.mu.Unlock()
+	slices.Reverse(status.Jobs)
+	return recordingView{offlineStatus: status, Available: offlineBrowser() != ""}, changed
+}
+
+func (s *Server) handleRecordings(w http.ResponseWriter, r *http.Request) {
+	if !s.authorizeRecordings(w, r) {
 		return
 	}
-	available := offlineBrowser() != ""
 	if r.Method == http.MethodPost {
 		var input struct {
-			Action   string `json:"action"`
-			ID       string `json:"id,omitempty"`
-			Revision uint64 `json:"revision,omitempty"`
+			Action        string `json:"action"`
+			ID            string `json:"id,omitempty"`
+			WatchRevision uint64 `json:"watchRevision"`
 		}
-		if !decodeUpload(w, r, &input) {
+		if !decodeUpload(w, r, &input) || input.WatchRevision == 0 {
 			w.WriteHeader(http.StatusBadRequest)
 			return
 		}
 		var err error
 		switch input.Action {
-		case "stop":
-			err = s.offline.Stop(origin)
-		case "retry", "start":
-			if !available {
-				err = errors.New("需要在电脑上安装 Chrome 或 Edge")
-			} else if input.Action == "retry" {
-				err = s.offline.Retry(origin, input.ID)
-			} else {
-				err = s.startOffline(origin, input.Revision)
+		case "pause", "resume":
+			err = s.offline.setPaused(input.Action == "pause", input.WatchRevision)
+		case "analyze", "retry":
+			if input.ID == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
 			}
+			err = s.offline.enqueue(input.ID, input.WatchRevision, input.Action == "retry")
 		default:
 			w.WriteHeader(http.StatusBadRequest)
 			return
@@ -178,15 +127,111 @@ func (s *Server) handleOfflineCuts(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	s.cutMu.Lock()
-	view := offlineView{offlineStatus: s.offline.Status(origin), Available: available,
-		RoomWatching: s.roomWatches > 0, Revision: s.cutRevision}
-	if !view.Enabled && !view.Locked {
-		view.Folder = ""
-		if root, err := s.scopes.Get(ScopeRoomAutoCut); err == nil {
-			view.Folder = filepath.Base(root)
+	view, _ := s.recordingSnapshot()
+	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) handleRecordingEvents(w http.ResponseWriter, r *http.Request) {
+	if !s.authorizeRecordings(w, r) {
+		return
+	}
+	flusher, ok := w.(http.Flusher)
+	if !ok {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-cache, no-store")
+	w.Header().Set("X-Accel-Buffering", "no")
+	keepalive := time.NewTicker(20 * time.Second)
+	defer keepalive.Stop()
+	rooms := s.viewers.subscribe()
+	for {
+		view, changed := s.recordingSnapshot()
+		if changed == nil {
+			return
+		}
+		data, err := json.Marshal(view)
+		if err != nil {
+			return
+		}
+		if _, err := fmt.Fprintf(w, "event: snapshot\ndata: %s\n\n", data); err != nil {
+			return
+		}
+		flusher.Flush()
+	wait:
+		for {
+			select {
+			case <-r.Context().Done():
+				return
+			case <-keepalive.C:
+				break wait
+			case <-changed:
+				break wait
+			case <-rooms:
+				rooms = s.viewers.subscribe()
+				if _, err := io.WriteString(w, "event: room-change\ndata: {}\n\n"); err != nil {
+					return
+				}
+				flusher.Flush()
+			}
 		}
 	}
-	s.cutMu.Unlock()
-	writeJSON(w, http.StatusOK, view)
+}
+
+func (s *Server) requestRecording(w http.ResponseWriter, r *http.Request) (offlineInput, bool) {
+	if !s.authorizeRecordings(w, r) {
+		return offlineInput{}, false
+	}
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	revision, parseErr := strconv.ParseUint(query.Get("watchRevision"), 10, 64)
+	if err != nil || parseErr != nil || revision == 0 || len(query["watchRevision"]) != 1 {
+		w.WriteHeader(http.StatusBadRequest)
+		return offlineInput{}, false
+	}
+	in, err := s.offline.Recording(r.PathValue("id"), revision)
+	if err != nil {
+		writeJSON(w, http.StatusConflict, map[string]string{"error": err.Error()})
+		return offlineInput{}, false
+	}
+	return in, true
+}
+
+func (s *Server) handleRecordingSource(w http.ResponseWriter, r *http.Request) {
+	in, ok := s.requestRecording(w, r)
+	if !ok {
+		return
+	}
+	file, err := in.openRecording()
+	if err != nil {
+		s.offline.unavailable(in)
+		writeJSON(w, http.StatusConflict, map[string]string{"error": errRecordingUnavailable.Error()})
+		return
+	}
+	defer file.Close()
+	reader := &recordingReader{file: file, in: in}
+	http.ServeContent(w, r, in.Name, time.UnixMilli(in.ModTimeMs), reader)
+}
+
+type recordingReader struct {
+	file       *os.File
+	in         offlineInput
+	sinceCheck int
+}
+
+func (r *recordingReader) Seek(off int64, whence int) (int64, error) { return r.file.Seek(off, whence) }
+
+func (r *recordingReader) Read(buf []byte) (int, error) {
+	if !r.in.authorized() {
+		return 0, errRecordingUnavailable
+	}
+	if r.sinceCheck >= 4<<20 {
+		if !r.in.Valid() {
+			return 0, errRecordingUnavailable
+		}
+		r.sinceCheck = 0
+	}
+	n, err := r.file.Read(buf)
+	r.sinceCheck += n
+	return n, err
 }

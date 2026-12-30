@@ -249,8 +249,9 @@ func TestDeferredPageKeepsItsAssetsAcrossCutover(t *testing.T) {
 	old := openPage("a")
 	current := openPage("b")
 	for _, name := range []string{
-		"room.js", "room.css", "opfs-worker.mjs", "upload-worker.mjs", "manual-cut-engine.mjs",
-		"auto-cut-engine.mjs", "cut/inference-worker.js", "assets/efficientsed/model.json",
+		"room.js", "room.css", "opfs-worker.mjs", "upload-worker.mjs",
+		"cut/local-helper-client.mjs", "cut/recording-client.mjs",
+		"cut/recording-delivery-status.mjs", "cut/media-time.mjs", "cut/ui-feedback.mjs",
 	} {
 		if !bytes.Equal(get(old+name), get(current+name)) {
 			t.Errorf("the same build served different %s", name)
@@ -260,6 +261,8 @@ func TestDeferredPageKeepsItsAssetsAcrossCutover(t *testing.T) {
 	for _, path := range []string{
 		"/_web/a/retired/room.js", "/_web/x/version/room.js", old + "api/version",
 		old + "internal/review-slot", old + "index.html", old + "cut%2Finference-worker.js",
+		old + "manual-cut-engine.mjs", old + "auto-cut-engine.mjs",
+		old + "cut/inference-worker.js", old + "assets/efficientsed/model.json",
 	} {
 		clipRequest(t, f, "GET", path, "", nil, 404)
 	}

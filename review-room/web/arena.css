@@ -61,6 +61,8 @@ body {min-height:100dvh; background:var(--bg)}
 .chapters button:hover:not(:disabled) {background:#eff1f5; color:var(--text)}
 .chapters button[aria-pressed=true] {background:#e8eeff; color:#2754d0}
 .admission {min-width:0}
+#recoverSeat {display:grid;gap:8px;margin-block:14px}
+#recoverSeat button {white-space:normal;overflow-wrap:anywhere;min-height:42px}
 .tabs {
   display:flex; gap:30px; border-bottom:1px solid var(--line);
   font-size:clamp(19px,1.55vw,24px); letter-spacing:-.025em; font-weight:600;

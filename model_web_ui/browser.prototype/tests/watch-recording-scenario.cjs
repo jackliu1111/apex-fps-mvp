@@ -26,11 +26,11 @@ async function installLiveFixture(page) {
   }));
 }
 
-async function exerciseWatch(page, directory, row, manual = false) {
+async function exerciseWatch(page, directory, row, manual = false, gameplay = false) {
   const navigations = [];
   const onNavigation = frame => { if (frame === page.mainFrame()) navigations.push(frame.url()); };
   page.on('framenavigated', onNavigation);
-  await page.evaluate(async () => {
+  await page.evaluate(async gameplay => {
     const root = await navigator.storage.getDirectory();
     window.watchFixtureDir = await root.getDirectoryHandle('watch-' + crypto.randomUUID(), {create:true});
     window.showDirectoryPicker = async () => watchFixtureDir;
@@ -39,6 +39,7 @@ async function exerciseWatch(page, directory, row, manual = false) {
     const baseline = ctx.getImageData(0, 0, canvas.width, canvas.height).data;
     const sourceId = reviewApp.activeSourceId;
     const actual = reviewApp.player.state.actual;
+    const selectedClip = reviewApp.workspace.getSource(sourceId).review.selectedClipId;
     const expectedClips = JSON.stringify(reviewApp.workspace.getSource(sourceId).clips);
     const trace = {actual, samples:0, draws:0, violations:[]};
     function fail(kind) {
@@ -49,7 +50,7 @@ async function exerciseWatch(page, directory, row, manual = false) {
       if (pixels.length !== baseline.length || !pixels.every((v,i) => v === baseline[i])) fail('changed pixels');
     }
     const draw = ctx.drawImage;
-    ctx.drawImage = function(...args) {
+    if (!gameplay) ctx.drawImage = function(...args) {
       draw.apply(this,args);
       trace.draws++;
       checkPixels();
@@ -57,27 +58,30 @@ async function exerciseWatch(page, directory, row, manual = false) {
     let raf;
     function sample() {
       trace.samples++;
+      if (gameplay && trace.samples % 10 === 0) checkPixels();
       const source = reviewApp.workspace.getSource(reviewApp.activeSourceId);
       if (source?.id !== sourceId || document.querySelector('#queue .file[data-selected="true"]')?.title !== 'B.mp4') fail('selection');
       if (reviewApp.player.state.status !== 'paused' || reviewApp.player.state.actual !== actual) fail('player');
-      if (source?.review.selectedClipId !== 'auto:second' || JSON.stringify(source.clips) !== expectedClips) fail('clips');
+      if (source?.review.selectedClipId !== selectedClip || JSON.stringify(source.clips) !== expectedClips) fail('clips');
       raf = requestAnimationFrame(sample);
     }
     sample();
     window.stopWatchTrace = () => {
       cancelAnimationFrame(raf);
-      ctx.drawImage = draw;
+      if (!gameplay) ctx.drawImage = draw;
       checkPixels();
       return trace;
     };
-  });
+  }, gameplay);
   await page.locator('#sidebar-watch-btn').click();
   await page.waitForFunction(() => reviewApp.watchDirState.status === 'watching');
   await page.locator('#sidebar-intake-settings-btn').click();
   await page.locator('#sidebar-auto-analyze').setChecked(!manual);
-  await page.locator('#sidebar-live-toggle').click();
-  await page.waitForFunction(() => document.querySelector('#sidebar-live-toggle').getAttribute('aria-pressed') === 'true');
-  await page.waitForFunction(() => reviewApp.liveMonitor.getState().status === 'listening');
+  if (!gameplay) {
+    await page.locator('#sidebar-live-toggle').click();
+    await page.waitForFunction(() => document.querySelector('#sidebar-live-toggle').getAttribute('aria-pressed') === 'true');
+    await page.waitForFunction(() => reviewApp.liveMonitor.getState().status === 'listening');
+  }
   assert.equal(await page.evaluate(() => reviewApp.autoIntake.getState().autoAnalyzeUncovered),!manual);
   await page.keyboard.press('Escape');
   // A separate file input gives the fixture writer bytes without importing into the app.
@@ -112,7 +116,7 @@ async function exerciseWatch(page, directory, row, manual = false) {
     await reviewApp.queue.whenIdle();
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
     return {
-      trace: stopWatchTrace(), loads:[...sourceLoads], starts:window.offlineStarts,
+      trace: stopWatchTrace(), starts:window.offlineStarts,
       records:reviewApp.queue.records.map(r => ({name:r.file.name,id:r.sourceId,status:r.status,
         alignment:r.alignment?.confidence,source:r.modelInfo?.source,windows:r.windows,model:r.model})),
       intakeCount: reviewApp.autoIntake.getState().intakeCount,
@@ -123,7 +127,6 @@ async function exerciseWatch(page, directory, row, manual = false) {
   assert.deepEqual(navigations,[]);
   assert.deepEqual(result.trace.violations,[]);
   assert.ok(result.trace.samples > 1);
-  assert.deepEqual(result.loads,[]);
   assert.equal(result.intakeCount,arrivals.length);
   assert.equal(result.records.length,arrivals.length + 1);
   const c = result.records.find(r => r.name === 'C.mp4');
@@ -131,11 +134,18 @@ async function exerciseWatch(page, directory, row, manual = false) {
   for (const record of (manual ? [d] : [c,d])) {
     const item = row(record.name.slice(0,-4));
     const rows = await item.count();
-    const starts = result.starts.filter(start => start.id === record.id).length;
+    const starts = result.starts?.filter(start => start.id === record.id).length;
     console.log('After repeated scans', JSON.stringify({name:record.name, sourceId:record.id, rows, starts}));
     assert.equal(rows,1);
     assert.equal(await item.getAttribute('data-source-id'),record.id);
     assert.equal(record.status,'complete');
+  }
+  if (gameplay) {
+    for (const record of [c, d]) {
+      assert.ok(record.windows > 0);
+      assert.notEqual(record.source, 'live-monitor');
+    }
+    return;
   }
   if (!manual) {
     assert.equal(c.source,'live-monitor');

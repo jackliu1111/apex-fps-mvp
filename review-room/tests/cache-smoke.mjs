@@ -8,7 +8,6 @@ import {tmpdir} from "node:os";
 import {join} from "node:path";
 import {createInterface} from "node:readline";
 import {chromium} from "playwright-core";
-import {DEFAULT_STORAGE_KEY} from "../../site/local-helper-client.mjs";
 import {formatBytes} from "../web/clip-status.mjs";
 
 const base = new URL(process.argv[2]);
@@ -42,12 +41,11 @@ try {
       if (pairing && api.pathname === "/local-api/pair/auto") await pairing.promise;
       return route.continue();
     });
-    if (disk) await context.addInitScript(({key, origin}) => {
-      if (!localStorage.getItem(key)) localStorage.setItem(key, JSON.stringify({origin, everConnected: true}));
-    }, {key: DEFAULT_STORAGE_KEY, origin});
+    const url = new URL(invite?.url ?? base.href);
+    if (disk) url.searchParams.set("helper", addr);
     const page = await context.newPage();
     page.on("pageerror", error => errors.push(error.message));
-    await page.goto(invite?.url ?? base.href);
+    await page.goto(url.href);
     await page.uncheck("#directEnabled");
     await page.fill("#name", name);
     if (invite) await page.fill("#pass", invite.pass);
@@ -63,10 +61,14 @@ try {
     await page.waitForSelector("#localHelperDialog");
     return page;
   }
-  async function confirmClear(page, button, result, accept = true) {
-    page.once("dialog", d => accept ? d.accept() : d.dismiss());
+  async function clearIdle(page, button, result) {
+    const prompts = [];
+    const onPrompt = async dialog => { prompts.push(dialog.type()); await dialog.dismiss(); };
+    page.on("dialog", onPrompt);
     await page.click(button);
-    if (accept) await page.waitForFunction(id => document.querySelector(id).textContent.includes("1 段"), result);
+    await page.locator(result).filter({hasText: "已清理"}).waitFor();
+    page.off("dialog", onPrompt);
+    assert.deepEqual(prompts, []);
   }
 
   const host = await enter("房主");
@@ -116,7 +118,11 @@ try {
   assert.deepEqual(requests, [], "reload must reuse the cached copy");
   const disk = await manager(receiver.context());
   await disk.waitForFunction(() => document.querySelector("#localHelperCacheStats").textContent.includes("使用中"));
-  assert.ok(await disk.isDisabled("#localHelperClearCache"));
+  // Cache cleanup may also collect idle staging files. It must preserve
+  // the active video even when another tab triggers the cleanup.
+  await clearIdle(disk, "#localHelperClearCache", "#localHelperCacheResult");
+  assert.equal((await files()).length, 2);
+  assert.equal((await readStats()).activeClips, 1);
   await receiver.close();
   for (let i = 0; i < 100 && (await readStats()).activeClips; i++) {
     await new Promise(resolve => setTimeout(resolve, 40));
@@ -125,11 +131,9 @@ try {
   await disk.click("#localHelperDialog [data-close]");
   await disk.click("#localHelperToggle");
   await disk.waitForSelector("#localHelperClearCache:enabled");
-  await confirmClear(disk, "#localHelperClearCache", null, false);
-  assert.equal((await files()).length, 2);
-  await confirmClear(disk, "#localHelperClearCache", "#localHelperCacheResult");
+  await clearIdle(disk, "#localHelperClearCache", "#localHelperCacheResult");
   assert.deepEqual(await files(), []);
-  console.log("PASS shared cache, one viewer leaving, reload without downloads, idle cleanup and cancellation");
+  console.log("PASS shared cache, one viewer leaving, reload without downloads, active protection and idle cleanup");
 
   const opfs = await manager(guest.context());
   await opfs.waitForFunction(() => document.querySelector("#browserCacheStats").textContent.includes("已跳过"));
@@ -138,7 +142,7 @@ try {
   await opfs.click("#localHelperDialog [data-close]");
   await opfs.click("#localHelperToggle");
   await opfs.waitForSelector("#browserCacheClear:enabled");
-  await confirmClear(opfs, "#browserCacheClear", "#browserCacheResult");
+  await clearIdle(opfs, "#browserCacheClear", "#browserCacheResult");
   assert.equal(await opfs.evaluate(async () => {
     const {inspectBrowserCache} = await import("/browser-room-cache.mjs");
     return (await inspectBrowserCache()).clips;

@@ -129,23 +129,6 @@ func (s *server) markFileUnlinkedLocked(cf *clipFile) {
 	s.releaseFileStorageLocked(cf)
 }
 
-// Compatibility helpers for tests/callers referencing clip storage directly.
-func (s *server) reserveClipStorageLocked(c *clip) {
-	if c.file == nil {
-		s.fileSeq++
-		c.file = &clipFile{seq: s.fileSeq, gen: c.CloudGen, path: c.path, size: c.Size, source: c.source, room: c.room}
-	}
-	s.reserveFileStorageLocked(c.file)
-}
-
-func (s *server) closeClipFileLocked(c *clip) {
-	s.closeBackingFileLocked(c.file)
-}
-
-func (s *server) markUnlinkedLocked(c *clip) {
-	s.markFileUnlinkedLocked(c.file)
-}
-
 type retiredStorage struct {
 	dir   string
 	files []*clipFile
@@ -185,6 +168,11 @@ func (r *room) isActivelyWatched(c *clip) bool {
 	if r.activeClip != c.ID {
 		return false
 	}
+	// The first registration is selected automatically. An expired
+	// assistant without a single chunk has no playable bytes to protect.
+	if c.ingestClaim != "" && r.interrupted(c) && !slices.Contains(c.Ready, true) {
+		return false
+	}
 	for _, m := range r.members {
 		if m.peer != nil && c.Progress[m.ID] < 1 {
 			return true
@@ -193,8 +181,22 @@ func (r *room) isActivelyWatched(c *clip) bool {
 	return false
 }
 
+func (r *room) canPurgeRelay(c *clip) bool {
+	if c.assisted() || c.removing || c.CloudPurged || c.file == nil || c.file.unlinked || c.file.deleting || c.file.openFiles > 0 {
+		return false
+	}
+	if c.HasSource && !c.fullyUploaded() {
+		for _, ing := range r.ingests {
+			if ing.assistantIngest() && c.isSourceOwner(ing) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 func (r *room) allMembersReady(c *clip) bool {
-	if len(r.members) < 2 || c.assisted() || c.removing || c.CloudPurged || c.file == nil || c.file.unlinked || c.file.deleting || c.file.openFiles > 0 {
+	if len(r.members) < 2 || !r.canPurgeRelay(c) {
 		return false
 	}
 	for _, m := range r.members {
@@ -259,7 +261,7 @@ func (s *server) nextEvictVictimLocked(excludeClip *clip, preferRoom *room, pref
 			continue
 		}
 		for _, c := range rm.clips {
-			if c == excludeClip || c.assisted() || c.removing || c.CloudPurged || c.file == nil || c.file.unlinked || c.file.deleting || c.file.openFiles > 0 {
+			if c == excludeClip || !rm.canPurgeRelay(c) {
 				continue
 			}
 			if !needGlobal && !needRoom && needSource && c.file.source != preferSource {
@@ -326,7 +328,7 @@ func (s *server) ensureStorageForLocked(r *room, m *member, excludeClip *clip, s
 	s.mu.Unlock()
 	s.cleanupStorage()
 	s.mu.Lock()
-	if s.rooms[r.id] != r || (m != nil && (r.session(m.token) != m || m.peer == nil)) {
+	if s.rooms[r.id] != r || (m != nil && (r.session(m.token) != m || !m.mediaConnected(s.now()))) {
 		return false
 	}
 
@@ -343,7 +345,7 @@ func (s *server) ensureStorageForLocked(r *room, m *member, excludeClip *clip, s
 		s.mu.Unlock()
 		ok := s.purgeClipFile(victim, cf, "evicted")
 		s.mu.Lock()
-		if s.rooms[r.id] != r || (m != nil && (r.session(m.token) != m || m.peer == nil)) {
+		if s.rooms[r.id] != r || (m != nil && (r.session(m.token) != m || !m.mediaConnected(s.now()))) {
 			return false
 		}
 		if !ok {
@@ -407,10 +409,6 @@ func (s *server) runDueAutoPurges() {
 	for _, job := range jobs {
 		s.purgeClipFile(job.clip, job.file, "all_downloaded")
 	}
-}
-
-func (s *server) deleteClip(r *room, m *member, p *peer, id string) {
-	s.deleteClips(r, m, p, roomCommand{Type: "delete_clip", ClipID: id})
 }
 
 // Validate and reserve the entire selection under the room lock. The files

@@ -7,6 +7,7 @@ import (
 )
 
 var (
+	errFolderOverlap       = errors.New("请将录像监听目录与输出目录、缓存目录分开选择")
 	errInvalidScope        = errors.New("invalid directory scope")
 	errRoomFolderChanged   = errors.New("录像目录已更改，请刷新复盘页并重新确认目录")
 	errRoomFolderPrivate   = errors.New("该目录正在用于本机剪辑，请先在桌面助手中停止")
@@ -29,9 +30,10 @@ var (
 )
 
 type apiError struct {
-	OK    bool   `json:"ok"`
-	Code  string `json:"code"`
-	Error string `json:"error"`
+	OK          bool   `json:"ok"`
+	Code        string `json:"code"`
+	Error       string `json:"error"`
+	WriteClosed bool   `json:"writeClosed,omitempty"`
 }
 
 // writeMappedError translates internal/OS errors into sanitized HTTP responses
@@ -43,12 +45,12 @@ func writeMappedError(w http.ResponseWriter, err error) {
 
 func mapError(err error) (int, string, string) {
 	switch {
+	case errors.Is(err, errFolderOverlap):
+		return http.StatusConflict, "directory_overlap", err.Error()
 	case errors.Is(err, errRoomFolderChanged):
 		return http.StatusConflict, "room_folder_changed", err.Error()
 	case errors.Is(err, errRoomFolderPrivate):
 		return http.StatusConflict, "offline_watching", err.Error()
-	case errors.Is(err, errRoomWatching), errors.Is(err, errOfflineWatching):
-		return http.StatusConflict, "watch_in_use", err.Error()
 	case err == nil:
 		return http.StatusOK, "", ""
 	case errors.Is(err, errInvalidScope):
@@ -85,5 +87,51 @@ func mapError(err error) (int, string, string) {
 		return http.StatusNotFound, "not_found", "file or directory not found"
 	default:
 		return http.StatusInternalServerError, "io_error", "local file operation failed"
+	}
+}
+
+func deliveryReason(err error) string {
+	switch {
+	case errors.Is(err, errStageMissing):
+		return errStageMissing.Error()
+	case errors.Is(err, errStageUnavailable):
+		return errStageUnavailable.Error()
+	case errors.Is(err, errUploadGone):
+		return uploadExpired
+	case errors.Is(err, errUploadQuota):
+		return uploadRoomFull
+	case errors.Is(err, errUploadOffline), errors.Is(err, errUploadWaiting):
+		return "暂时无法连接复盘房，请稍后重试"
+	default:
+		return uploadRejected
+	}
+}
+
+func mapDeliveryError(err error) (int, string, string) {
+	switch {
+	case errors.Is(err, errStageMissing):
+		return http.StatusNotFound, "artifact_missing", errStageMissing.Error()
+	case errors.Is(err, errStageUnavailable):
+		return http.StatusGone, "recording_unavailable", errStageUnavailable.Error()
+	case errors.Is(err, errStageBusy):
+		return http.StatusConflict, "busy", errStageBusy.Error()
+	case errors.Is(err, errStageIncomplete):
+		return http.StatusUnprocessableEntity, "incomplete", errStageIncomplete.Error()
+	case errors.Is(err, os.ErrExist):
+		return http.StatusConflict, "file_exists", "同名成片已存在，请重新选择输出目录"
+	case errors.Is(err, errBindingChanged):
+		return http.StatusConflict, "binding_changed", errBindingChanged.Error()
+	case errors.Is(err, errBindingWatch):
+		return http.StatusConflict, "watch_required", errBindingWatch.Error()
+	case errors.Is(err, errUploadGone):
+		return http.StatusGone, "room_expired", uploadExpired
+	case errors.Is(err, errUploadQuota):
+		return http.StatusInsufficientStorage, "room_quota", uploadRoomFull
+	case errors.Is(err, errUploadRejected):
+		return http.StatusBadRequest, "invalid_delivery", uploadRejected
+	case errors.Is(err, errUploadWaiting), errors.Is(err, errUploadOffline):
+		return http.StatusServiceUnavailable, "room_unavailable", deliveryReason(err)
+	default:
+		return mapError(err)
 	}
 }

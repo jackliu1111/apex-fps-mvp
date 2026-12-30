@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"time"
 )
@@ -12,6 +13,7 @@ import (
 const (
 	handoffTTL        = 5 * time.Minute
 	maxIngestsPerRoom = 6
+	assistantLease    = 90 * time.Second
 )
 
 type hostHandoff struct {
@@ -25,6 +27,12 @@ type workspaceAdmission struct {
 	admission
 	Handoff    string `json:"handoff,omitempty"`
 	HandoffURL string `json:"handoffUrl,omitempty"`
+}
+
+type ingestAdmission struct {
+	Owner string `json:"owner,omitempty"`
+	admission
+	ClaimToken string `json:"claimToken,omitempty"`
 }
 
 func (r *room) hasLiveHandoff(now time.Time) bool {
@@ -166,16 +174,38 @@ func (s *server) joinWorkspaceIngest(w http.ResponseWriter, req *http.Request) {
 	}
 	key := admissionKey{source: source, room: r.id}
 	now := s.now()
-	if wait := s.admissionLimits.passcode.retryAfter(key, now); wait > 0 {
-		s.mu.Unlock()
-		rejectLimitedAdmission(w, wait)
-		return
-	}
-	if !secretEqual(pass, r.pass) {
-		s.admissionLimits.passcode.record(key, now)
-		s.mu.Unlock()
-		reject(w, http.StatusForbidden, "房间口令错误")
-		return
+	var owner string
+	var grantOnly bool
+	if input.Assistant && req.Header.Get("Authorization") != "" {
+		token, bearer := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
+		m := r.session(token)
+		if m == nil && bearer && token != "" {
+			for _, seat := range r.members {
+				if seat.viewerGrant != "" && secretEqual(seat.viewerGrant, token) {
+					m = seat
+					grantOnly = true
+					break
+				}
+			}
+		}
+		if !bearer || m == nil || m.ingest || m.peer == nil {
+			s.mu.Unlock()
+			reject(w, http.StatusUnauthorized, "请重新连接复盘房")
+			return
+		}
+		input.Name, owner = m.Name, m.ID
+	} else {
+		if wait := s.admissionLimits.passcode.retryAfter(key, now); wait > 0 {
+			s.mu.Unlock()
+			rejectLimitedAdmission(w, wait)
+			return
+		}
+		if !secretEqual(pass, r.pass) {
+			s.admissionLimits.passcode.record(key, now)
+			s.mu.Unlock()
+			reject(w, http.StatusForbidden, "房间口令错误")
+			return
+		}
 	}
 	if len(r.ingests) >= maxIngestsPerRoom {
 		s.mu.Unlock()
@@ -183,7 +213,20 @@ func (s *server) joinWorkspaceIngest(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	ing := r.admitIngest(input.Name, now)
-	res := newAdmission(r, ing)
+	if input.Assistant {
+		ing.manual = input.Manual
+		ing.ingestClaim = randomID(32)
+		if v := r.identities[owner]; v != nil {
+			ing.operations = v.uploads
+		}
+		ing.claimedBy = owner
+		ing.pinned = owner != ""
+		ing.graceUntil = now.Add(assistantLease)
+	}
+	res := ingestAdmission{admission: newAdmission(r, ing), ClaimToken: ing.ingestClaim, Owner: owner}
+	if grantOnly {
+		res.Pass = ""
+	}
 	s.mu.Unlock()
 	reply(w, http.StatusCreated, res)
 }
@@ -208,6 +251,7 @@ func (s *server) claimHostHandoff(w http.ResponseWriter, req *http.Request) {
 	if input.Attempt != "" {
 		for _, holder := range r.members {
 			if !holder.everConnected && now.Before(holder.claimUntil) && secretEqual(input.Attempt, holder.claimAttempt) && secretEqual(input.Code, holder.claimCode) {
+				r.remember(w, req, holder)
 				res := newAdmission(r, holder)
 				s.mu.Unlock()
 				reply(w, 201, res)
@@ -221,6 +265,11 @@ func (s *server) claimHostHandoff(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	h := r.handoff
+	if len(r.identities) >= maxRoomIdentities {
+		s.mu.Unlock()
+		reject(w, 429, "本房间的成员记录已满")
+		return
+	}
 	m := r.admit(h.name, now)
 	if m == nil {
 		s.mu.Unlock()
@@ -235,25 +284,17 @@ func (s *server) claimHostHandoff(w http.ResponseWriter, req *http.Request) {
 		m.claimCode, m.claimAttempt, m.claimUntil = h.code, input.Attempt, h.expiresAt
 		m.graceUntil = h.expiresAt
 	}
-	for _, ing := range r.ingests {
-		if ing.ID == h.ownerID {
-			ing.claimedBy = m.ID
-		}
-	}
-	for _, c := range r.clips {
-		if c.ingestOwner == h.ownerID || c.Uploader == h.ownerID {
-			c.Uploader = m.ID
-		}
-	}
+	r.assignIngest(h.ownerID, m.ID)
 	s.publishLocked(r, false)
+	r.remember(w, req, m)
 	res := newAdmission(r, m)
 	s.mu.Unlock()
 	reply(w, http.StatusCreated, res)
 }
 
-// Operations are scoped to a single authenticated seat or ingest. Keep tombstones so a
+// Authenticated assistant sessions share their author’s operations. Keep tombstones so a
 // late registration cannot undo a cancellation or an explicit playlist deletion.
-func (s *server) replayRegistration(w http.ResponseWriter, r *room, m *member, op, fingerprint string) bool {
+func (s *server) replayRegistration(w http.ResponseWriter, r *room, m *member, op, fingerprint string, metadata clipMetadata, cut *cutRange) bool {
 	id, ok := m.operations[op]
 	if !ok {
 		if len(m.operations) < 4096 {
@@ -264,15 +305,34 @@ func (s *server) replayRegistration(w http.ResponseWriter, r *room, m *member, o
 		return true
 	}
 	c := r.clip(id)
-	if c == nil || c.removing || (m.ingest && c.ingestOwner != m.ID) || (!m.ingest && c.Uploader != m.ID) {
+	sameAuthor := m.pinned && m.claimedBy != "" && c != nil && c.Uploader == m.claimedBy && c.pinnedAuthor
+	if c == nil || c.removing || (m.ingest && c.ingestOwner != m.ID && !sameAuthor) || (!m.ingest && c.Uploader != m.ID) {
 		s.mu.Unlock()
 		reject(w, 404, "原片段已删除")
 		return true
 	}
-	if c.fingerprint != fingerprint {
+	if c.fingerprint != fingerprint || (m.assistantIngest() && (metadata != c.clipMetadata || !reflect.DeepEqual(cut, c.AutoCut))) {
 		s.mu.Unlock()
 		reject(w, 409, "原片段指纹不匹配")
 		return true
+	}
+	if sameAuthor && c.ingestOwner != m.ID && !c.committed && !c.fullyUploaded() {
+		for _, other := range r.ingests {
+			if other.ID == c.ingestOwner {
+				s.mu.Unlock()
+				reject(w, 409, "原投递仍在进行")
+				return true
+			}
+		}
+		if c.activeRestorer != "" || c.CloudPurged {
+			s.mu.Unlock()
+			reject(w, 409, "请等待原投递恢复")
+			return true
+		}
+		c.ingestOwner = m.ID
+		c.ingestClaim = m.ingestClaim
+		c.HasSource = true
+		s.publishLocked(r, false)
 	}
 	view := r.clipView(c)
 	s.mu.Unlock()

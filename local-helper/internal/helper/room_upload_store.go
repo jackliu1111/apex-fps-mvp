@@ -182,7 +182,7 @@ func (q *uploadQueue) authorizedRoot(root string) bool {
 }
 
 func (q *uploadQueue) markCommit(origin string, res CommitResult) bool {
-	if !validUploadOrigin(origin) || res.Size <= 0 || res.Size > maxUploadSize || !q.authorizedRoot(res.root) {
+	if !validUploadOrigin(origin, nil) || res.Size <= 0 || res.Size > maxUploadSize || !q.authorizedRoot(res.root) {
 		return false
 	}
 	f, err := os.OpenInRoot(res.root, filepath.FromSlash(res.RelPath))

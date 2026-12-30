@@ -243,6 +243,15 @@ func TestRoomCacheLRUEvictionAndStartupOrphanSweep(t *testing.T) {
 
 	// Plant crash orphans (.part, .bitmap, .tmp, corrupt .meta.json) and verify startup sweep.
 	sub := filepath.Join(cacheDir, RoomCacheSubdirName)
+	if entries, err := os.ReadDir(sub); err != nil {
+		t.Fatalf("ReadDir %s: %v", sub, err)
+	} else {
+		for _, entry := range entries {
+			if filepath.Ext(entry.Name()) == ".bitmap" {
+				t.Fatalf("unexpected .bitmap file created during caching: %s", entry.Name())
+			}
+		}
+	}
 	orphans := []string{
 		filepath.Join(sub, "crash__c9.part"),
 		filepath.Join(sub, "crash__c9.bitmap"),
@@ -276,5 +285,8 @@ func TestRoomCacheLRUEvictionAndStartupOrphanSweep(t *testing.T) {
 	}
 	if st := rc2.Stats(); st.ClipCount != 2 || st.UsedBytes != 2*1024*1024 {
 		t.Fatalf("expected 2 valid clips recovered on restart, got %+v", st)
+	}
+	if snap := rc2.StatsSnapshot(); !snap.Configured || snap.ClipCount != 2 || snap.UsedBytes != 2*1024*1024 {
+		t.Fatalf("unexpected in-memory StatsSnapshot: %+v", snap)
 	}
 }

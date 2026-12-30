@@ -8,11 +8,11 @@ import {
   LIBRARY_STATUSES,
   extractBasename,
   formatClockTime,
-  formatDuration,
   formatFileSize,
   projectRecordingStatus,
   projectRecordingLibrary,
 } from '../../../site/recording-library-projection.mjs';
+import { formatDuration } from '../../../site/media-time.mjs';
 import { createRecordingLibraryView } from '../../../site/recording-library-view.mjs';
 import {
   LIBRARY_PREVIEW_SCENARIOS,

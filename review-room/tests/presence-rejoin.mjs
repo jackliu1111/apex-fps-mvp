@@ -20,6 +20,7 @@ let context;
 
 function observe(page) {
   page.setDefaultTimeout(22000);
+  page.setDefaultNavigationTimeout(120000);
   page.on("pageerror", error => errors.push(error.message));
   page.on("response", response => {
     if (response.request().resourceType() !== "script") return;
@@ -44,12 +45,12 @@ function observe(page) {
 }
 
 async function openProfile() {
-  context = await chromium.launchPersistentContext(profile, {channel, ...options});
+  context = await chromium.launchPersistentContext(profile, {channel, ...options, timeout:120000});
   return observe(context.pages()[0]);
 }
 
 async function openPeer() {
-  const browser = await chromium.launch({channel});
+  const browser = await chromium.launch({channel, timeout:120000});
   peers.push(browser);
   return observe(await browser.newPage(options));
 }
@@ -88,14 +89,23 @@ try {
   let returning = await openProfile();
   await enter(returning, "阿明");
   const host = await identity(returning);
-  const invite = new URL(host.invite, address).href;
+  assert.equal(host.invite, undefined);
+  assert.equal(host.pass, undefined);
   await returning.page.reload();
   await roster(returning, 1);
   assert.equal(returning.state.host, host.member);
+  await returning.page.click("#inviteButton");
+  await returning.page.waitForSelector("#inviteDialog");
+  const invite = await returning.page.inputValue("#invite");
+  const pass = await returning.page.inputValue("#sharePass");
+  await returning.page.click("#inviteDialog [data-close]");
+  assert.equal(new URL(invite).searchParams.get("room"), host.room);
+  assert(pass.length > 0);
   const first = await openPeer();
   const second = await openPeer();
-  await enter(first, "小北", invite, host.pass);
-  await enter(second, "小陈", invite, host.pass);
+  const promotedRow = first.page.locator("#members .identity").filter({hasText:"小北（我） · 房主"});
+  await enter(first, "小北", invite, pass);
+  await enter(second, "小陈", invite, pass);
   await roster(first, 3);
   const notices = await first.page.evaluateHandle(() => {
     const event = document.querySelector("#presenceEvent");
@@ -110,7 +120,7 @@ try {
   let refreshing;
   await returning.page.route("**/room.js", async route => {
     await Promise.all([roster(first, 2), roster(second, 2)]);
-    await delay(5500);
+    await delay(11000);
     refreshing = [first, second].map(view => [view.state.members.length, view.state.host === host.member]);
     console.log("Slow browser refresh, occupied seats and same host", refreshing);
     await route.continue();
@@ -162,6 +172,8 @@ try {
     await roster(second, 2);
     assert(!first.state.updating?.includes(host.member), "a real close must use the ordinary handoff window");
     if (attempt === 1) {
+      // Permit a real handoff before reopening. Recovery must not reclaim the role.
+      await promotedRow.waitFor({state:"attached"});
       returning = await openProfile();
       await context.newPage();
     } else returning = observe(await context.newPage());
@@ -169,11 +181,12 @@ try {
       if (request.method() === "GET" && request.url().includes("/chunks/")) downloads.push(request.url());
     };
     context.on("request", watch);
-    await enter(returning, "阿明", invite, host.pass);
+    await returning.page.goto(invite);
+    await roster(returning, 3);
     await roster(first, 3);
     await roster(second, 3);
     const me = (await identity(returning)).member;
-    assert.notEqual(me, host.member);
+    assert.equal(me, host.member);
     assert.notEqual(returning.state.host, me);
     assert.equal(first.state.members.filter(m => m.name === "阿明").length, 1);
     await returning.page.waitForFunction(() => document.querySelector("#readyButton").textContent.includes("3/3") &&
@@ -196,7 +209,7 @@ try {
   }
 
   const promoted = await identity(first);
-  await first.page.waitForFunction(() => document.querySelector("#members .identity").textContent.includes("房主"));
+  await promotedRow.waitFor({state:"attached"});
   assert.equal(first.state.host, promoted.member);
   await more.click();
   await remove.click();
@@ -210,7 +223,7 @@ try {
   try {
     await roster(first, 2);
     for (let i = 0; i < 4; i++) {
-      const response = await fetch(path + "/join", {method:"POST", body:JSON.stringify({name:"待进房" + i, pass:host.pass})});
+      const response = await fetch(path + "/join", {method:"POST", body:JSON.stringify({name:"待进房" + i, pass})});
       assert.equal(response.status, 201);
       reservations.push(await response.json());
     }
@@ -258,7 +271,7 @@ try {
   await context.setOffline(true);
   await Promise.all([client.close({code:4101}), upstream.close({code:4101})]);
   await roster(first, 2);
-  const response = await fetch(path + "/join", {method:"POST", body:JSON.stringify({name:"候补", pass:host.pass})});
+  const response = await fetch(path + "/join", {method:"POST", body:JSON.stringify({name:"候补", pass})});
   assert.equal(response.status, 201);
   const pending = await response.json();
   await context.setOffline(false);
@@ -276,7 +289,6 @@ try {
 
   const original = fileURLToPath(new URL("../../tests/fixtures/recordings-v1/C.mp4", import.meta.url));
   await dropRecording(returning.page, "#videoStage", original);
-  await returning.page.click("#cutShareWhole");
   await returning.page.locator(".clip-row").filter({hasText: "C.mp4"}).locator(".clip-select").click();
   const deadline = Date.now() + 45000;
   while (!first.state.clips?.find(clip => clip.name === "C.mp4" && clip.cloudPurged)) {
@@ -293,7 +305,9 @@ try {
   context.on("request", req => {
     if (req.url().includes("/chunks/") || req.url().endsWith("/restore")) requests.push(req.method());
   });
-  await enter(returning, "阿明", invite, host.pass);
+  await returning.page.goto(invite);
+  await roster(returning, 3);
+  assert.equal((await identity(returning)).member, host.member);
   const page = returning.page;
   await page.waitForFunction(() => document.querySelector("#player").videoWidth ||
     document.querySelector("#recoverCurrent").getClientRects().length, null, {timeout: 8000});

@@ -4,7 +4,7 @@ import { getLang, onLanguageChange, setLang, t } from '../i18n.js';
 import { createLocalHelperClient, helperDownload } from '../local-helper-client.mjs';
 import { mountLocalHelperUI } from '../local-helper-ui.mjs';
 
-test('a 0.6.0 user can see the 0.6.1 update in either language without reconnecting', async context => {
+test('a 0.6 user can see the 0.7 update in either language without reconnecting', async context => {
   const initialLanguage = getLang();
   const previousDocument = globalThis.document;
   const download = {dataset: {i18n: 'helper_download_link'}};
@@ -44,25 +44,30 @@ test('a 0.6.0 user can see the 0.6.1 update in either language without reconnect
   mountLocalHelperUI({client, t, onLanguageChange(fn) { unsubscribe = onLanguageChange(fn); }});
   assert.equal(attempts, 0);
   assert.equal(download.href, helperDownload().url);
-  assert.match(download.href, /local-helper-v0\.6\.1\//);
+  assert.match(download.href, /local-helper-v0\.7\.0\//);
   await client.autoConnect();
   assert.equal(download.hidden, false);
-  assert.match(download.textContent, /Download.*0\.6\.1/);
+  assert.match(download.textContent, /Download.*0\.7\.0/);
   assert.equal(intro.hidden, false);
-  assert.match(intro.textContent, /local.*duration/i);
+  assert.match(intro.textContent, /choose clips.*save or upload/i);
   setLang('zh');
-  assert.match(download.textContent, /下载.*0\.6\.1/);
-  assert.match(intro.textContent, /本机剪辑.*时长/);
+  assert.match(download.textContent, /下载.*0\.7\.0/);
+  assert.match(intro.textContent, /停录.*选片.*保存或上传/);
   assert.match(elements['local-helper-state-badge'].textContent, /已连接.*0\.6\.0/);
   setLang('en');
-  assert.match(download.textContent, /Download.*0\.6\.1/);
-  assert.match(intro.textContent, /local.*duration/i);
+  assert.match(download.textContent, /Download.*0\.7\.0/);
+  assert.match(intro.textContent, /choose clips.*save or upload/i);
   assert.equal(attempts, 1);
 
   client.disconnect();
   assert.equal(download.textContent, t(download.dataset.i18n));
   assert.equal(intro.textContent, t(intro.dataset.i18n));
-  for (version of ['0.6.1', '0.6.10', '', 'dev']) {
+  for (version of ['0.6.1', '0.6.10']) {
+    await client.autoConnect();
+    assert.equal(download.hidden, false);
+    assert.equal(intro.hidden, false);
+  }
+  for (version of ['0.7.0', '0.7.1', '', 'dev']) {
     await client.autoConnect();
     assert.equal(download.hidden, true);
     assert.equal(intro.hidden, true);

@@ -1,7 +1,9 @@
-import { createLocalHelperClient, hasLocalCutUpdate, helperDownload, HELPER_VERSION } from './local-helper-client.mjs';
+import { dismissOnBackdrop } from './ui-feedback.mjs';
+import { createLocalHelperClient, hasLocalCutUpdate, helperDownload, HELPER_VERSION, usePreviewDownload } from './local-helper-client.mjs';
 
 export function mountLocalHelperUI({
-  client = createLocalHelperClient(),
+  candidate,
+  client = createLocalHelperClient(candidate ? {rememberedPairTimeoutMs: 15000} : undefined),
   t,
   onLanguageChange,
   onStatusChange,
@@ -142,11 +144,14 @@ export function mountLocalHelperUI({
     onStatusChange?.(state);
   }
 
+  const pair = () => client.autoConnect(candidate && client.getState().status !== 'connecting'
+    ? {candidates: [candidate]} : undefined);
   toggleBtn.addEventListener('click', () => {
     render();
     if (!dialog.open) dialog.showModal();
+    if (!download.hidden) void usePreviewDownload(download);
     if (client.hasPreviousConnection() && !client.isConnected()) {
-      void client.autoConnect();
+      void pair();
     }
   });
 
@@ -154,20 +159,13 @@ export function mountLocalHelperUI({
     closeBtn.addEventListener('click', () => dialog.close());
   }
 
-  dialog.addEventListener('click', (event) => {
-    if (event.target !== dialog) return;
-    const rect = dialog.getBoundingClientRect();
-    if (event.clientX < rect.left || event.clientX > rect.right ||
-        event.clientY < rect.top || event.clientY > rect.bottom) {
-      dialog.close();
-    }
-  });
+  dismissOnBackdrop(dialog);
 
   if (form) {
     form.addEventListener('submit', async (event) => {
       event.preventDefault();
       if (client.isConnected() || client.getState().status === 'connecting') return;
-      await client.autoConnect();
+      await pair();
     });
   }
 

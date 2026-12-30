@@ -19,7 +19,7 @@ import (
 const (
 	DefaultAddr = "127.0.0.1:18794"
 	Scheme      = "A"
-	Version     = "0.6.1"
+	Version     = "0.7.0"
 )
 
 // Config controls how a local helper HTTP server listens and authenticates requests.
@@ -28,6 +28,7 @@ type Config struct {
 	StrictAddr        bool
 	Token             string
 	ExtraOrigins      []string
+	Pages             LaunchPages
 	Version           string
 	ConfigPath        string
 	DisableConfig     bool
@@ -59,24 +60,27 @@ type HealthResponse struct {
 	Authenticated bool                   `json:"authenticated"`
 	Capabilities  []string               `json:"capabilities"`
 	Scopes        map[string]ScopeStatus `json:"scopes,omitempty"`
+	WorkspaceURL  string                 `json:"workspaceUrl,omitempty"`
 }
 
 // Server implements the loopback local helper HTTP API.
 type Server struct {
-	cfg         Config
-	mu          sync.RWMutex
-	listenAddr  string
-	scopes      *ScopeStore
-	writes      *writeManager
-	cache       *RoomCache
-	uploads     *uploadQueue
-	offline     *offlineQueue
-	cutMu       sync.Mutex
-	roomWatches int
-	cutRevision uint64
-	cutRootID   string
-	watchers    map[string]*watchBroker
-	pickDir     func(ctx context.Context, prompt string) (string, error)
+	cfg        Config
+	mu         sync.RWMutex
+	listenAddr string
+	scopes     *ScopeStore
+	writes     *writeManager
+	cache      *RoomCache
+	uploads    *uploadQueue
+	offline    *offlineQueue
+	staging    *stagingArea
+	binding    *autoBinding
+	viewers    viewerRegistry
+	cutMu      sync.Mutex
+	pickMu     sync.Mutex
+	cutRootID  string
+	watchers   map[string]*watchBroker
+	pickDir    func(ctx context.Context, prompt string) (string, error)
 }
 
 // NewServer constructs a validated Server instance.
@@ -146,7 +150,9 @@ func NewServer(cfg Config) (*Server, error) {
 	var cutRootID string
 	if cutDir, err := scopes.Get(ScopeRoomAutoCut); err == nil {
 		cutRootID = recordingDirectoryID(cutDir)
-		watchers[ScopeRoomAutoCut].SetDir(cutDir)
+		if cfgPath == "" {
+			watchers[ScopeRoomAutoCut].SetDir(cutDir)
+		}
 	}
 
 	pickFn := cfg.PickDirFunc
@@ -157,7 +163,7 @@ func NewServer(cfg Config) (*Server, error) {
 		cfg:        cfg,
 		listenAddr: cfg.Addr,
 		scopes:     scopes,
-		writes:     newWriteManager(cfg.ReplaceFunc),
+		writes:     newWriteManager(scopes, cfg.ReplaceFunc),
 		cache:      roomCache,
 		uploads:    newUploadQueue(scopes, cfg.ReplaceFunc),
 		watchers:   watchers,
@@ -165,13 +171,38 @@ func NewServer(cfg Config) (*Server, error) {
 		pickDir:    pickFn,
 	}
 	if cfgPath != "" {
-		s.offline = newOfflineQueue(scopes, watchers[ScopeRoomAutoCut], s.runOfflineCut, cfg.ExtraOrigins...)
+		s.offline = makeOfflineQueue(scopes, watchers[ScopeWatch], s.runOfflineAnalysis, cfg.ExtraOrigins...)
+	}
+	if cfgPath != "" && s.uploads != nil {
+		s.staging = newStagingArea(s, cfgPath, func(id string, revision uint64) bool {
+			_, err := s.offline.Recording(id, revision)
+			return err == nil
+		})
+		if s.staging != nil {
+			s.staging.taskInfo = s.offline.taskTimes
+		}
+	}
+	if s.offline != nil {
+		if s.staging != nil {
+			s.binding = newAutoBinding(s)
+			s.loadRecentRooms(cfgPath)
+			s.startHistoryChecks()
+		}
+		s.offline.initializeQueue()
+		s.offline.restoreAnalysis()
 	}
 	return s, nil
 }
 
 // Close releases active resources and removes any uncommitted write temp files.
 func (s *Server) Close() {
+	s.viewers.close()
+	if s.binding != nil {
+		s.binding.close()
+	}
+	if s.staging != nil {
+		s.staging.close()
+	}
 	if s.offline != nil {
 		s.offline.Close()
 	}
@@ -237,9 +268,13 @@ func (s *Server) Listen() (net.Listener, string, error) {
 // Handler builds the hardened HTTP handler for the local helper.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
+	mux.Handle("/local-api/staging/", s.stagingHandler())
+	mux.HandleFunc("POST /local-api/room-viewer", s.handleRoomViewer)
+	mux.HandleFunc("POST /local-api/bound-room", s.enterBoundRoom)
+	mux.HandleFunc("GET /local-api/auto-upload", s.handleAutoUpload)
+	mux.HandleFunc("POST /local-api/auto-upload", s.handleAutoUpload)
 	mux.HandleFunc("GET /local-api/health", s.handleHealth)
 	mux.HandleFunc("POST /local-api/pair/auto", s.handleAutoPair)
-	mux.HandleFunc("POST /local-api/pair/verify", s.requireAuth(s.handlePairVerify))
 	mux.HandleFunc("POST /local-api/pick-dir", s.requireAuth(s.handlePickDir))
 	mux.HandleFunc("POST /local-api/scopes/{scope}", s.requireAuth(s.handleSetScope))
 	mux.HandleFunc("GET /local-api/files", s.requireAuth(s.handleListFiles))
@@ -250,8 +285,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /local-api/room-uploads", s.handleRoomUploads)
 	mux.HandleFunc("GET /local-api/room-uploads", s.handleRoomUploads)
 	mux.HandleFunc("POST /local-api/room-uploads/{id}", s.handleRoomUploads)
-	mux.HandleFunc("GET /local-api/offline-cuts", s.handleOfflineCuts)
-	mux.HandleFunc("POST /local-api/offline-cuts", s.handleOfflineCuts)
+	mux.HandleFunc("GET /local-api/recordings", s.handleRecordings)
+	mux.HandleFunc("POST /local-api/recordings", s.handleRecordings)
+	mux.HandleFunc("GET /local-api/recordings/events", s.handleRecordingEvents)
+	mux.HandleFunc("GET /local-api/recordings/{id}/source", s.handleRecordingSource)
+	mux.HandleFunc("GET /local-api/recordings/{id}/analysis", s.handleRecordingAnalysis)
 	mux.HandleFunc("POST /local-api/writes", s.requireAuth(s.handleCreateWrite))
 	mux.HandleFunc("PUT /local-api/writes/{id}", s.requireAuth(s.handleWriteChunk))
 	mux.HandleFunc("POST /local-api/writes/{id}/commit", s.requireAuth(s.handleCommitWrite))
@@ -268,7 +306,6 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /local-api/cache/rooms/{room}/clips/{clip}", s.requireAuth(s.handleCacheReadClip))
 	mux.HandleFunc("DELETE /local-api/cache/rooms/{room}/clips/{clip}", s.requireAuth(s.handleCacheDeleteClip))
 	mux.HandleFunc("DELETE /local-api/cache/rooms/{room}", s.requireAuth(s.handleCacheDeleteRoom))
-	mux.HandleFunc("POST /local-api/shutdown", s.requireAuth(s.handleShutdown))
 	mux.HandleFunc("/local-api/", s.requireAuth(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusNotFound, map[string]string{"error": "endpoint not found"})
 	}))
@@ -330,12 +367,18 @@ func (s *Server) requireAuth(next http.HandlerFunc) http.HandlerFunc {
 }
 
 func (s *Server) capabilities() []string {
-	capabilities := []string{"pair-health", "auto-pair", "pick-dir", "export-write", "watch-sse", "range-read", "room-auto-cut", "room-cache", "room-cache-lifetime"}
+	capabilities := []string{"pair-health", "auto-pair", "pick-dir", "export-write", "range-read", "room-cache", "room-cache-lifetime"}
 	if s.uploads != nil {
 		capabilities = append(capabilities, "room-upload")
 	}
 	if s.offline != nil {
-		capabilities = append(capabilities, "offline-cut")
+		capabilities = append(capabilities, "recording-watch")
+	}
+	if s.staging != nil {
+		capabilities = append(capabilities, "staging")
+	}
+	if s.binding != nil {
+		capabilities = append(capabilities, "auto-upload", "room-viewer", "room-events", "room-identity")
 	}
 	return capabilities
 }
@@ -352,7 +395,7 @@ func (s *Server) handleAutoPair(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "pair header required"})
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	resp := map[string]any{
 		"ok":            true,
 		"scheme":        Scheme,
 		"version":       s.cfg.Version,
@@ -361,14 +404,11 @@ func (s *Server) handleAutoPair(w http.ResponseWriter, r *http.Request) {
 		"token":         s.Token(),
 		"capabilities":  s.capabilities(),
 		"scopes":        s.scopeSnapshot(),
-	})
-}
-
-func (s *Server) handleShutdown(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
-	if s.cfg.OnShutdown != nil {
-		go s.cfg.OnShutdown()
 	}
+	if workspaceURL := s.cfg.Pages.WorkspaceBaseURL(); workspaceURL != "" {
+		resp["workspaceUrl"] = workspaceURL
+	}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 // PickDirectory invokes the native folder picker for scope and persists the choice.
@@ -385,17 +425,21 @@ type scopeChoice struct {
 }
 
 func (s *Server) pickScope(ctx context.Context, scope, prompt string) (scopeChoice, bool, error) {
-	if !ValidateScope(scope) {
+	if !ValidateScope(scope) || scope == ScopeRoomAutoCut {
 		return scopeChoice{}, false, errInvalidScope
+	}
+	s.pickMu.Lock()
+	defer s.pickMu.Unlock()
+	if err := ctx.Err(); err != nil {
+		return scopeChoice{}, false, err
+	}
+	if scope == ScopeWatch {
+		prompt = "选择只读录像监听目录"
 	}
 	if strings.TrimSpace(prompt) == "" {
 		switch scope {
-		case ScopeWatch:
-			prompt = "选择只读录像监听目录"
 		case ScopeExport:
 			prompt = "选择导出输出目录"
-		case ScopeRoomAutoCut:
-			prompt = "选择录像监听目录，成片将保存到其中的 ApexLocalCut 文件夹"
 		case ScopeRoomCache:
 			prompt = "选择复盘房媒体缓存目录（推荐非 C 盘，可随时清理）"
 		}
@@ -405,6 +449,9 @@ func (s *Server) pickScope(ctx context.Context, scope, prompt string) (scopeChoi
 		if errors.Is(err, errPickerCancelled) {
 			return scopeChoice{}, true, nil
 		}
+		return scopeChoice{}, false, err
+	}
+	if err := ctx.Err(); err != nil {
 		return scopeChoice{}, false, err
 	}
 	choice, err := s.setScope(scope, selected)
@@ -419,57 +466,65 @@ func (s *Server) scopeSnapshot() map[string]ScopeStatus {
 
 func (s *Server) scopeSnapshotLocked() map[string]ScopeStatus {
 	scopes := s.scopes.StatusMap()
-	if room := scopes["roomAutoCut"]; room.Configured {
-		revision := s.cutRevision
-		room.Revision = &revision
-		scopes["roomAutoCut"] = room
+	delete(scopes, "roomAutoCut")
+	if selected := scopes["roomCache"]; selected.Configured {
+		cache := s.cache.Stats()
+		if cache.Configured {
+			selected.Revision = &cache.Revision
+		} else {
+			selected = ScopeStatus{}
+		}
+		scopes["roomCache"] = selected
 	}
 	return scopes
 }
 
 func (s *Server) setScope(scope, path string) (scopeChoice, error) {
+	resolvedPath, err := ResolveDirectory(path)
+	if err != nil {
+		return scopeChoice{}, err
+	}
+	s.cutMu.Lock()
+	defer s.cutMu.Unlock()
+	s.scopes.mu.RLock()
+	overlap := s.scopes.overlapsWatchLocked(scope, resolvedPath)
+	firstExport := scope == ScopeExport && s.scopes.dirs[ScopeExport] == ""
+	s.scopes.mu.RUnlock()
+	if overlap {
+		return scopeChoice{}, errFolderOverlap
+	}
 	if scope == ScopeRoomCache {
-		if err := s.cache.SetRoot(path); err != nil {
+		if err := s.cache.SetRoot(resolvedPath); err != nil {
 			return scopeChoice{}, err
 		}
 	}
-	if scope == ScopeRoomAutoCut {
-		s.cutMu.Lock()
-		defer s.cutMu.Unlock()
-		if s.roomWatches > 0 {
-			return scopeChoice{}, errRoomWatching
-		}
-		if s.offline != nil && s.offline.enabled() {
-			return scopeChoice{}, errOfflineWatching
-		}
+	// Before the first grant no write can exist in this scope. Reselecting
+	// it can race an active stream, including the browser's staged save.
+	if firstExport {
+		SweepStaleTemps(resolvedPath)
 	}
-	resolved, err := s.scopes.Set(scope, path)
+	resolved, err := s.scopes.Set(scope, resolvedPath)
 	if err != nil {
 		return scopeChoice{}, err
 	}
 	s.scopeChanged(scope, resolved)
 	choice := scopeChoice{OK: true, Scope: scope, Name: filepath.Base(resolved)}
 	if scope == ScopeRoomAutoCut {
-		s.cutRevision++
 		s.cutRootID = recordingDirectoryID(resolved)
-		choice.Scopes = s.scopeSnapshotLocked()
-	} else {
-		choice.Scopes = s.scopeSnapshot()
 	}
+	choice.Scopes = s.scopeSnapshotLocked()
 	return choice, nil
 }
 
 func (s *Server) scopeChanged(scope, resolved string) {
-	if scope == ScopeRoomAutoCut && s.offline != nil {
-		s.offline.ScopeChanged()
-	}
 	if scope == ScopeRoomAutoCut && s.uploads != nil {
 		s.uploads.scopeChanged(resolved)
 	}
-	if scope == ScopeExport {
-		SweepStaleTemps(resolved)
-	} else if b, ok := s.watchers[scope]; ok {
+	if b, ok := s.watchers[scope]; ok {
 		b.SetDir(resolved)
+	}
+	if scope == ScopeWatch && s.offline != nil {
+		s.offline.ScopeChanged()
 	}
 }
 
@@ -483,24 +538,12 @@ func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 		AuthRequired:  true,
 		Authenticated: authed,
 		Capabilities:  s.capabilities(),
+		WorkspaceURL:  s.cfg.Pages.WorkspaceBaseURL(),
 	}
 	if authed {
 		resp.Scopes = s.scopeSnapshot()
 	}
 	writeJSON(w, http.StatusOK, resp)
-}
-
-func (s *Server) handlePairVerify(w http.ResponseWriter, r *http.Request) {
-	writeJSON(w, http.StatusOK, HealthResponse{
-		OK:            true,
-		Scheme:        Scheme,
-		Version:       s.cfg.Version,
-		Platform:      runtime.GOOS,
-		AuthRequired:  true,
-		Authenticated: true,
-		Capabilities:  s.capabilities(),
-		Scopes:        s.scopeSnapshot(),
-	})
 }
 
 func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
@@ -509,11 +552,18 @@ func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
 		Prompt string `json:"prompt"`
 	}
 	if r.Body != nil {
-		_ = json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body)
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8192)).Decode(&body); err != nil {
+			writeJSON(w, http.StatusBadRequest, apiError{Code: "invalid_json", Error: "invalid request body"})
+			return
+		}
 	}
 	scope := strings.TrimSpace(body.Scope)
 	if scope == "" {
 		scope = ScopeExport
+	}
+	if scope == ScopeWatch && (!TokensEqual(r.Header.Get("X-Helper-Token"), s.cfg.Token) || !AllowedOrigin(r.Header.Get("Origin"), s.cfg.ExtraOrigins)) {
+		w.WriteHeader(http.StatusForbidden)
+		return
 	}
 	choice, cancelled, err := s.pickScope(r.Context(), scope, strings.TrimSpace(body.Prompt))
 	if err != nil {
@@ -528,6 +578,10 @@ func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleSetScope(w http.ResponseWriter, r *http.Request) {
+	if s.offline != nil {
+		writeMappedError(w, errScopeReadOnly)
+		return
+	}
 	scope := r.PathValue("scope")
 	if !ValidateScope(scope) {
 		writeMappedError(w, errInvalidScope)
@@ -612,13 +666,9 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) handleWatchSSE(w http.ResponseWriter, r *http.Request) {
 	scope := strings.TrimSpace(r.URL.Query().Get("scope"))
-	if scope == ScopeRoomAutoCut {
-		release, err := s.useRoomFolder(r)
-		if err != nil {
-			writeMappedError(w, err)
-			return
-		}
-		defer release()
+	if s.offline != nil {
+		writeMappedError(w, errScopeReadOnly)
+		return
 	}
 	if scope == "" {
 		scope = ScopeWatch
@@ -776,7 +826,7 @@ func (s *Server) handleRoomAutoCutExists(w http.ResponseWriter, r *http.Request)
 		kind = "directory"
 	}
 	roomUploadReady := false
-	if s.uploads != nil && kind == "file" && isRoomVideo(filepath.Base(target)) && validUploadOrigin(r.Header.Get("Origin")) {
+	if s.uploads != nil && kind == "file" && isRoomVideo(filepath.Base(target)) && validUploadOrigin(r.Header.Get("Origin"), s.cfg.ExtraOrigins) {
 		record := uploadRecord{Root: scopeDir, Origin: r.Header.Get("Origin")}
 		record.FileToken, record.Size, record.Name = EncodeRelPathToken(cleanRel), linfo.Size(), filepath.Base(target)
 		if f, err := s.uploads.openFile(record); err == nil {
@@ -1097,14 +1147,4 @@ func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
-}
-
-// Serve runs the HTTP server until stopped or an unrecoverable error occurs.
-func Serve(ln net.Listener, h http.Handler) error {
-	srv := &http.Server{Handler: h}
-	err := srv.Serve(ln)
-	if errors.Is(err, http.ErrServerClosed) {
-		return nil
-	}
-	return err
 }

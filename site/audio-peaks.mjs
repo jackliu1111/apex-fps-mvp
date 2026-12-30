@@ -68,9 +68,10 @@ export function waveformColumns(wave, start, end, width) {
   const columns = new Array(Math.max(0, width)).fill(null);
   if (!wave || !(end > start) || !(width > 0)) return columns;
   const span = end - start;
+  const localStart = start - (wave.start ?? 0);
   for (let x = 0; x < width; x++) {
-    const colStart = start + (x / width) * span;
-    const colEnd = start + ((x + 1) / width) * span;
+    const colStart = localStart + (x / width) * span;
+    const colEnd = localStart + ((x + 1) / width) * span;
     const low = Math.max(0, Math.floor(colStart / wave.step + 1e-9));
     const high = Math.min(wave.peaks.length, Math.ceil(colEnd / wave.step - 1e-9));
     if (high > low) columns[x] = queryPeakRange(wave, low, high);

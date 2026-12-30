@@ -2,7 +2,6 @@ package helper
 
 import (
 	"context"
-	"errors"
 	"io"
 	"log"
 	"net"
@@ -44,15 +43,21 @@ func offlineBrowser() string {
 
 // Each job uses an isolated, short-lived browser profile. The helper never opens
 // a room, shares the user's browser profile, or passes its pairing token to it.
-func (s *Server) runOfflineCut(parent context.Context, in offlineInput, report func(string, int)) (offlineResult, error) {
+func (s *Server) runOfflineAnalysis(parent context.Context, in offlineInput, report func(string, int)) (offlineResult, error) {
 	var empty offlineResult
+	if !in.Valid() {
+		return empty, errRecordingUnavailable
+	}
+	if previous, err := loadAnalysis(in); err == nil {
+		return previous.result(), nil
+	}
 	browser := offlineBrowser()
 	if browser == "" {
-		return empty, errors.New("未找到 Chrome 或 Edge")
+		return empty, errNoBrowser
 	}
 	profile, err := os.MkdirTemp("", "apex-clip-worker-")
 	if err != nil {
-		return empty, errors.New("无法创建剪辑临时目录")
+		return empty, errBrowserProfile
 	}
 	defer func() {
 		// A browser subprocess on Windows may briefly hold profile files open.
@@ -64,12 +69,12 @@ func (s *Server) runOfflineCut(parent context.Context, in offlineInput, report f
 	defer cancel()
 	worker, err := newOfflineSession(ctx, in, report)
 	if err != nil {
-		return empty, err
+		return empty, errAnalysisStart
 	}
-	defer worker.local.writes.CloseAll()
+	worker.auto = s.binding.plan(in)
 	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
-		return empty, errors.New("无法启动本机剪辑")
+		return empty, errAnalysisStart
 	}
 	host := ln.Addr().String()
 	url := "http://" + host + "/#" + worker.key
@@ -85,8 +90,7 @@ func (s *Server) runOfflineCut(parent context.Context, in offlineInput, report f
 	defer func() {
 		cancel()
 		server.Close()
-		// Close drops the sockets, but a handler may still be opening a write.
-		// Wait for it to register the temp file before CloseAll removes it.
+		// A result handler can still be publishing its record after the socket closes.
 		requests.Lock()
 		requests.Unlock()
 	}()
@@ -95,10 +99,15 @@ func (s *Server) runOfflineCut(parent context.Context, in offlineInput, report f
 		"--disable-extensions", "--disable-sync", "--disable-background-networking",
 		"--disable-component-update", "--disable-domain-reliability", "--no-proxy-server",
 		"--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1",
-		"--disk-cache-size=16777216", "--user-data-dir="+profile, url)
+		"--disk-cache-size=16777216", "--user-data-dir="+profile)
+	if runtime.GOOS == "darwin" {
+		// A missing login keychain can block Chrome on interactive authorization before /begin.
+		cmd.Args = append(cmd.Args, "--use-mock-keychain")
+	}
+	cmd.Args = append(cmd.Args, url)
 	hideCutWindow(cmd)
 	if err := cmd.Start(); err != nil {
-		return empty, errors.New("无法启动浏览器剪辑，请检查 Chrome 或 Edge")
+		return empty, errBrowserStart
 	}
 	exit := make(chan struct{})
 	go func() { _ = cmd.Wait(); close(exit) }()
@@ -114,9 +123,9 @@ func (s *Server) runOfflineCut(parent context.Context, in offlineInput, report f
 	case <-ctx.Done():
 		return empty, ctx.Err()
 	case <-exit:
-		return empty, errors.New("本机剪辑已退出")
+		return empty, errBrowserStart
 	case <-timeout.C:
-		return empty, errors.New("本机剪辑启动超时")
+		return empty, errBrowserStartTimeout
 	}
 	for {
 		timeout.Reset(10 * time.Minute)
@@ -124,16 +133,22 @@ func (s *Server) runOfflineCut(parent context.Context, in offlineInput, report f
 		case <-ctx.Done():
 			return empty, ctx.Err()
 		case <-exit:
-			return empty, errors.New("本机剪辑已退出")
+			return empty, errAnalysisExit
 		case <-timeout.C:
-			return empty, errors.New("本机剪辑长时间没有响应")
+			return empty, errAnalysisTimeout
 		case <-worker.activity:
 			continue
 		case result := <-worker.done:
-			if result.Status == "done" || result.Status == "empty" || result.Status == "pending" {
+			// The recording is already reviewable. A failed or cancelled cut
+			// must not turn a committed analysis into a failed job.
+			worker.waitForCuts(exit, timeout)
+			if result.Status == "ready" || result.Status == "empty" || result.Status == "pending" {
 				return result, nil
 			}
-			return result, errors.New("无法完成剪辑，请检查录像格式和可用空间")
+			if result.Status == "recording_invalid" {
+				return result, errInvalidRecording
+			}
+			return result, errAnalysisFailed
 		}
 	}
 }

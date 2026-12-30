@@ -1,11 +1,13 @@
-export const DEFAULT_HELPER_ADDR = '127.0.0.1:18794';
-export const DEFAULT_HELPER_CANDIDATES = ['127.0.0.1:18794', '127.0.0.1:18795', '127.0.0.1:18796'];
+import { createRecordingClient } from './recording-client.mjs';
+
+const DEFAULT_HELPER_ADDR = '127.0.0.1:18794';
+const DEFAULT_HELPER_CANDIDATES = ['127.0.0.1:18794', '127.0.0.1:18795', '127.0.0.1:18796'];
 export const DEFAULT_STORAGE_KEY = 'apex-local-cut.local-helper.v1';
-export const HELPER_RELEASES_URL = 'https://github.com/jackliu1111/apex-fps-mvp/releases';
-export const HELPER_VERSION = '0.6.1';
+const HELPER_RELEASES_URL = 'https://github.com/jackliu1111/apex-fps-mvp/releases';
+export const HELPER_VERSION = '0.7.0';
 
 export function hasLocalCutUpdate(state) {
-  return state.status === 'connected' && state.version === '0.6.0' && state.capabilities.includes('offline-cut');
+  return state.status === 'connected' && /^0\.6\.\d+$/.test(state.version) && !state.capabilities.includes('recording-watch');
 }
 
 export function helperDownload(platform = globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform) {
@@ -17,13 +19,21 @@ export function helperDownload(platform = globalThis.navigator?.userAgentData?.p
   };
 }
 
-const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
-
-function withCutRevision(url, revision) {
-  if (revision == null) return url;
-  if (!Number.isSafeInteger(revision) || revision < 0) throw new Error('请重新连接桌面助手并确认录像目录。');
-  return url + (url.includes('?') ? '&' : '?') + 'cutRevision=' + revision;
+export async function usePreviewDownload(link, location = globalThis.location, request = globalThis.fetch) {
+  if (location?.protocol !== 'http:' || location.hostname !== '127.0.0.1') return;
+  const {url} = helperDownload();
+  link.href = url;
+  const local = url.replace(HELPER_RELEASES_URL + '/download/', (location.origin || 'http://127.0.0.1:8793') + '/_preview/');
+  try {
+    const response = await request(local, {
+      method: 'HEAD', credentials: 'omit', redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(1500),
+    });
+    if (response.status === 200 && response.headers.get('content-type') === 'application/octet-stream'
+        && Number(response.headers.get('content-length')) > 0) link.href = local;
+  } catch {}
 }
+
+const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost']);
 
 function getDefaultStorage() {
   try {
@@ -70,7 +80,21 @@ export function normalizeHelperOrigin(input) {
   return `${parsed.protocol}//${host}:${port}`;
 }
 
-export function formatHelperAddr(origin) {
+function normalizeWorkspaceUrl(input) {
+  const raw = typeof input === 'string' ? input.trim() : '';
+  if (!raw) return '';
+  let parsed;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return '';
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return '';
+  if (parsed.username || parsed.password) return '';
+  return parsed.href;
+}
+
+function formatHelperAddr(origin) {
   const normalized = normalizeHelperOrigin(origin);
   if (!normalized) return DEFAULT_HELPER_ADDR;
   const parsed = new URL(normalized);
@@ -175,6 +199,7 @@ export function createLocalHelperClient({
     token: stored?.token || '',
     version: '',
     platform: '',
+    workspaceUrl: '',
     capabilities: [],
     scopes: null,
     errorCode: '',
@@ -214,7 +239,6 @@ export function createLocalHelperClient({
     }
     const nextOrigin = parsed.origin || state.origin;
     const nextToken = parsed.token || state.token;
-    writeStoredPairing(storage, storageKey, { origin: nextOrigin, token: nextToken });
     setState({
       status: 'paired_pending',
       origin: nextOrigin,
@@ -291,11 +315,11 @@ export function createLocalHelperClient({
       }
 
       if (!body.authenticated) {
-        writeStoredPairing(storage, storageKey, { origin, token: targetToken });
         setState({
           status: 'auth_required',
           version: body.version || '',
           platform: body.platform || '',
+          workspaceUrl: normalizeWorkspaceUrl(body.workspaceUrl),
           capabilities: Array.isArray(body.capabilities) ? body.capabilities : [],
           scopes: null,
           errorCode: targetToken ? 'invalid_token' : 'token_required',
@@ -305,11 +329,13 @@ export function createLocalHelperClient({
       }
 
       everConnected = true;
-      writeStoredPairing(storage, storageKey, { origin, token: targetToken, everConnected: true });
+      const legacy = /^0\.[1-5]\./.test(body.version || '');
+      writeStoredPairing(storage, storageKey, { origin, token: legacy ? targetToken : undefined, everConnected: true });
       setState({
         status: 'connected',
         version: body.version || '',
         platform: body.platform || '',
+        workspaceUrl: normalizeWorkspaceUrl(body.workspaceUrl),
         capabilities: Array.isArray(body.capabilities) ? body.capabilities : [],
         scopes: body.scopes || null,
         errorCode: '',
@@ -366,7 +392,10 @@ export function createLocalHelperClient({
       const norm = normalizeHelperOrigin(item);
       if (norm && !origins.includes(norm)) origins.push(norm);
     }
-    if (!origins.length) origins.push(`http://${DEFAULT_HELPER_ADDR}`);
+    if (!origins.length) {
+      setState({status: 'error', errorCode: 'invalid_origin', errorDetail: ''});
+      return getState();
+    }
 
     setState({
       status: 'connecting',
@@ -381,7 +410,7 @@ export function createLocalHelperClient({
     let lastErrDetail = '';
 
     for (const origin of origins) {
-      const perAttemptTimeout = origin === pairedOrigin ? rememberedPairTimeoutMs : Math.min(timeoutMs, 1500);
+      const perAttemptTimeout = candidates?.length === 1 || origin === pairedOrigin ? rememberedPairTimeoutMs : Math.min(timeoutMs, 1500);
       const controller = typeof AbortController === 'function' ? new AbortController() : null;
       const timer = controller ? setTimeout(() => controller.abort(), perAttemptTimeout) : null;
       try {
@@ -409,7 +438,7 @@ export function createLocalHelperClient({
         if (res.ok && body?.ok && body.authenticated && typeof body.token === 'string' && body.token.trim()) {
           const nextToken = body.token.trim();
           everConnected = true;
-          writeStoredPairing(storage, storageKey, { origin, token: nextToken, everConnected: true });
+          writeStoredPairing(storage, storageKey, { origin, everConnected: true });
           setState({
             status: 'connected',
             origin,
@@ -417,6 +446,7 @@ export function createLocalHelperClient({
             token: nextToken,
             version: body.version || '',
             platform: body.platform || '',
+            workspaceUrl: normalizeWorkspaceUrl(body.workspaceUrl),
             capabilities: Array.isArray(body.capabilities) ? body.capabilities : [],
             scopes: body.scopes || null,
             errorCode: '',
@@ -456,6 +486,42 @@ export function createLocalHelperClient({
     return getState();
   }
 
+  // Only a user-selected loopback address or a previously paired helper
+  // may reconnect without a fresh click. Never hop to another running app.
+  function followHelper(explicitOrigin) {
+    if (!globalThis.window?.addEventListener) return;
+    let pinned = normalizeHelperOrigin(explicitOrigin) || (everConnected && state.origin);
+    let timer, delay = 1200;
+    const retry = () => {
+      clearTimeout(timer);
+      if (!pinned || isBusy()) return;
+      void autoConnect({candidates:[pinned]});
+    };
+    const isBusy = () => ['connecting','connected'].includes(state.status);
+    subscribe(next => {
+      clearTimeout(timer);
+      if (next.status === 'connected') {
+        pinned = next.origin;
+        delay = 1200;
+      } else if (next.status === 'disconnected') {
+        pinned = null;
+      } else if (next.status === 'error' && pinned && ['unreachable','timeout','lna_blocked_or_not_running'].includes(next.errorCode)) {
+        timer = setTimeout(retry, delay);
+        delay = Math.min(delay * 2, 10000);
+      }
+    });
+    window.addEventListener('storage', event => {
+      if (event.key !== storageKey || isBusy() || pinned) return;
+      const saved = readStoredPairing(storage, storageKey);
+      if (saved?.everConnected) {
+        pinned = saved.origin;
+        retry();
+      }
+    });
+    window.addEventListener('online', retry);
+    window.addEventListener('focus', () => { if (timer) retry(); });
+  }
+
   function syncStoredPairing() {
     if (state.status === 'connected' || state.status === 'connecting') return false;
     const next = readStoredPairing(storage, storageKey);
@@ -484,6 +550,7 @@ export function createLocalHelperClient({
       token: '',
       version: '',
       platform: '',
+      workspaceUrl: '',
       capabilities: [],
       scopes: null,
       errorCode: '',
@@ -499,8 +566,7 @@ export function createLocalHelperClient({
 
   function makeApiError(status, body, fallback) {
     const code = body?.code || '';
-    const reason = code === 'room_folder_changed' ? '录像目录已更改，请点「选择目录并开启」重新确认。' :
-      code === 'offline_watching' ? '要自动分享，请先在桌面助手里停止本机剪辑。' : body?.error;
+    const reason = code === 'room_folder_changed' ? '录像目录已更改，请重新选择录像。' : body?.error;
     const err = new Error(reason || fallback || `HTTP ${status}`);
     err.status = status;
     err.code = code;
@@ -749,10 +815,10 @@ export function createLocalHelperClient({
               if (res.status !== 206 || res.headers.get('Content-Range') !== expected ||
                   Number(res.headers.get('Content-Length')) !== e - s) {
                 await res.body?.cancel().catch(() => {});
-                throw new Error('无法核对成片，请检查文件是否完整。');
+                throw new Error('无法核对文件，请检查文件是否完整。');
               }
               const data = await res.arrayBuffer();
-              if (data.byteLength !== e - s) throw new Error('成片读取不完整。');
+              if (data.byteLength !== e - s) throw new Error('文件读取不完整。');
               return data;
             }
             return res.arrayBuffer();
@@ -802,290 +868,6 @@ export function createLocalHelperClient({
           if (!item.ready) continue;
           const key = item.relPath || item.name;
           const fileObj = makeRangeFile(item, scope);
-          yield [key, {
-            kind: 'file',
-            name: item.name,
-            relPath: key,
-            readyVerified: true,
-            __isLocalHelper: true,
-            async getFile() {
-              return fileObj;
-            },
-          }];
-        }
-      },
-    };
-  }
-
-  function createRoomAutoCutDirectoryHandle({ localOnly = false } = {}) {
-    const scope = 'room-auto-cut';
-    const committedTokens = new Map();
-    const {origin, token} = state;
-    const {name, revision} = state.scopes?.roomAutoCut || {};
-    // Pin this live handle to the pairing and folder that the user confirmed.
-    // Earlier helpers did not return a revision. Keep their URLs unchanged.
-    function checkFolder() {
-      if (state.status !== 'connected' || state.origin !== origin || state.token !== token ||
-          state.scopes?.roomAutoCut?.revision !== revision) {
-        throw makeApiError(409, {code: 'room_folder_changed'});
-      }
-    }
-    function request(url, init) {
-      checkFolder();
-      return fetchImpl(withCutRevision(url, revision), init);
-    }
-
-    function makeOutputFileHandle(relPath, fileName, initialMeta = null) {
-      let committed, checkedCopy;
-      const metadata = () => committed || initialMeta || committedTokens.get(relPath);
-      const isMarker = fileName === '.apex-local-cut-v1';
-      const readWhole = (entry, signal) => readFileFromDescriptor({
-        kind: 'local-helper', scope, token: entry.token, name: fileName, lastModified: entry.modTimeMs,
-      }, request, signal);
-      async function readCommittedVideo(read, signal) {
-        const saved = committed;
-        if (!saved?.token || !(saved.size > 0)) throw new Error('成片尚未写完。');
-        const check = async () => {
-          const current = await checkOutputExists(relPath, signal);
-          checkFolder();
-          if (committed !== saved || !current.exists || current.kind !== 'file' || current.token !== saved.token ||
-              current.size !== saved.size || current.modTimeMs !== saved.modTimeMs ||
-              (saved.roomUploadReady && !current.roomUploadReady)) {
-            throw makeApiError(409, {code: 'saved_clip_changed', error: '成片已更改，请先检查文件。'});
-          }
-        };
-        await check();
-        const result = await read(saved);
-        await check();
-        return result;
-      }
-      return {
-        kind: 'file',
-        name: fileName,
-        relPath,
-        __isLocalHelper: true,
-        toSerializableDescriptor() {
-          const cur = metadata();
-          if (!cur?.token) return null;
-          return {
-            kind: 'local-helper',
-            scope,
-            token: cur.token,
-            ...(cur.roomUploadReady && { roomUploadReady: true }),
-            relPath,
-            name: fileName,
-            size: cur.size,
-            lastModified: cur.modTimeMs,
-          };
-        },
-        async getFile(signal) {
-          if (isMarker) {
-            return new File([''], fileName, { type: 'text/plain', lastModified: Date.now() });
-          }
-          const cur = metadata();
-          if (!cur?.token) {
-            throw new DOMException('File not found', 'NotFoundError');
-          }
-          if (!committed || !/\.(mp4|webm)$/i.test(fileName)) return readWhole(cur, signal);
-          return readCommittedVideo(saved => checkedCopy || readWhole(saved, signal), signal);
-        },
-        async verifySavedVideo(measure, signal) {
-          return readCommittedVideo(async saved => {
-            if (localOnly || saved.roomUploadReady) {
-              return measure(makeRangeFile({ ...saved, name: fileName, relPath }, scope, request, { signal }));
-            }
-            const file = await readWhole(saved, signal);
-            if (file.size !== saved.size) throw new Error('成片读取不完整。');
-            const duration = await measure(file);
-            checkedCopy = file;
-            return duration;
-          }, signal);
-        },
-        async createWritable() {
-          if (isMarker) {
-            return { async write() {}, async close() {}, async abort() {} };
-          }
-          if (state.status !== 'connected') {
-            throw makeApiError(409, { code: 'scope_not_configured', error: 'Local helper is not connected.' });
-          }
-          const cr = await request(`${state.origin}/local-api/writes`, {
-            method: 'POST',
-            mode: 'cors',
-            cache: 'no-store',
-            headers: authHeaders({ 'Content-Type': 'application/json' }),
-            body: JSON.stringify({ scope, relPath, name: fileName }),
-          });
-          let created = null;
-          try { created = await cr.json(); } catch {}
-          if (!cr.ok || !created?.id) {
-            throw makeApiError(cr.status, created, 'Failed to create room auto-cut write session.');
-          }
-          const writeId = created.id;
-          let closed = false;
-          let cursor = 0;
-          return {
-            async write(chunk) {
-              if (closed) throw new Error('Write session already closed.');
-              let offset = cursor;
-              let payload = chunk;
-              if (chunk && typeof chunk === 'object' && chunk.type === 'write') {
-                offset = chunk.position ?? cursor;
-                payload = chunk.data;
-              }
-              if (typeof payload === 'string') {
-                payload = new TextEncoder().encode(payload);
-              }
-              const wr = await fetchImpl(`${state.origin}/local-api/writes/${encodeURIComponent(writeId)}?offset=${offset}`, {
-                method: 'PUT',
-                mode: 'cors',
-                cache: 'no-store',
-                headers: authHeaders(),
-                body: payload,
-              });
-              let wbody = null;
-              try { wbody = await wr.json(); } catch {}
-              if (!wr.ok || !wbody?.ok) {
-                throw makeApiError(wr.status, wbody, 'Failed to write chunk.');
-              }
-              const len = payload?.byteLength ?? payload?.size ?? 0;
-              cursor = offset + len;
-            },
-            async close() {
-              if (closed) return;
-              closed = true;
-              const cm = await fetchImpl(`${state.origin}/local-api/writes/${encodeURIComponent(writeId)}/commit`, {
-                method: 'POST',
-                mode: 'cors',
-                cache: 'no-store',
-                headers: authHeaders(),
-              });
-              let cbody = null;
-              try { cbody = await cm.json(); } catch {}
-              if (!cm.ok || !cbody?.ok) {
-                throw makeApiError(cm.status, cbody, 'Failed to commit file.');
-              }
-              checkedCopy = null;
-              committed = { token: cbody.token, size: cbody.size, modTimeMs: cbody.modTimeMs, roomUploadReady: cbody.roomUploadReady };
-              committedTokens.set(relPath, committed);
-            },
-            async abort() {
-              if (closed) return;
-              closed = true;
-              await fetchImpl(`${state.origin}/local-api/writes/${encodeURIComponent(writeId)}`, {
-                method: 'DELETE',
-                mode: 'cors',
-                cache: 'no-store',
-                headers: authHeaders(),
-              }).catch(() => {});
-            },
-          };
-        },
-      };
-    }
-
-    async function checkOutputExists(relPath, signal) {
-      const res = await request(
-        `${state.origin}/local-api/room-auto-cut/exists?path=${encodeURIComponent(relPath)}`,
-        {
-          method: 'GET',
-          mode: 'cors',
-          cache: 'no-store',
-          headers: authHeaders(),
-          signal,
-        },
-      );
-      let body = null;
-      try { body = await res.json(); } catch {}
-      if (!res.ok || !body?.ok) {
-        throw makeApiError(res.status, body, 'Failed to inspect output path.');
-      }
-      return body;
-    }
-
-    function makeOutputSubdir(prefix) {
-      const name = prefix.split('/').pop() || 'ApexLocalCut';
-      return {
-        kind: 'directory',
-        name,
-        __isLocalHelper: true,
-        async getDirectoryHandle(childName, { create = false } = {}) {
-          const childRel = `${prefix}/${childName}`;
-          if (!create) {
-            const info = await checkOutputExists(childRel);
-            if (!info.exists || info.kind !== 'directory') {
-              throw new DOMException('Directory not found', 'NotFoundError');
-            }
-          }
-          return makeOutputSubdir(childRel);
-        },
-        async getFileHandle(fileName, { create = false } = {}) {
-          const fileRel = `${prefix}/${fileName}`;
-          if (fileName === '.apex-local-cut-v1') {
-            return makeOutputFileHandle(fileRel, fileName, null);
-          }
-          if (!create) {
-            const info = await checkOutputExists(fileRel);
-            if (!info.exists || info.kind !== 'file') {
-              throw new DOMException('File not found', 'NotFoundError');
-            }
-            const existingMeta = { token: info.token, size: info.size, modTimeMs: info.modTimeMs, roomUploadReady: info.roomUploadReady };
-            committedTokens.set(fileRel, existingMeta);
-            return makeOutputFileHandle(fileRel, fileName, existingMeta);
-          }
-          return makeOutputFileHandle(fileRel, fileName, null);
-        },
-        async removeEntry(fileName) {
-          const fileRel = `${prefix}/${fileName}`;
-          const entry = committedTokens.get(fileRel);
-          if (!entry?.token) return;
-          committedTokens.delete(fileRel);
-          await request(`${state.origin}/local-api/files/${encodeURIComponent(entry.token)}?scope=${scope}`, {
-            method: 'DELETE',
-            mode: 'cors',
-            cache: 'no-store',
-            headers: authHeaders(),
-          }).catch(() => {});
-        },
-      };
-    }
-
-    return {
-      kind: 'directory',
-      __isLocalHelper: true,
-      name: name || 'Local Helper',
-      cutRevision: revision,
-      async queryPermission() {
-        return state.status === 'connected' && state.scopes?.roomAutoCut?.configured ? 'granted' : 'prompt';
-      },
-      async requestPermission() {
-        return state.status === 'connected' && state.scopes?.roomAutoCut?.configured ? 'granted' : 'denied';
-      },
-      async getDirectoryHandle(dirName) {
-        if (dirName !== 'ApexLocalCut') {
-          throw new DOMException('Directory not found', 'NotFoundError');
-        }
-        const res = await request(`${state.origin}/local-api/room-auto-cut/open`, {
-          method: 'POST',
-          mode: 'cors',
-          cache: 'no-store',
-          headers: authHeaders(),
-        });
-        let body = null;
-        try { body = await res.json(); } catch {}
-        if (!res.ok || !body?.ok) {
-          if (body?.code === 'foreign_output_dir') {
-            throw new Error('已有同名 ApexLocalCut 目录，未写入。请更换录像目录。');
-          }
-          throw makeApiError(res.status, body, 'Failed to initialize ApexLocalCut directory.');
-        }
-        return makeOutputSubdir('ApexLocalCut');
-      },
-      async *entries() {
-        const items = await listFiles(scope, request);
-        for (const item of items) {
-          if (!item.ready) continue;
-          const key = item.relPath || item.name;
-          const fileObj = makeRangeFile(item, scope, request);
           yield [key, {
             kind: 'file',
             name: item.name,
@@ -1157,6 +939,7 @@ export function createLocalHelperClient({
       origin: state.origin,
       token: state.token,
       dirName: state.scopes.roomCache.name || '',
+      ...(state.scopes.roomCache.revision ? {revision: state.scopes.roomCache.revision} : {}),
     };
   }
 
@@ -1168,6 +951,7 @@ export function createLocalHelperClient({
     if (state.status !== 'connected') {
       throw makeApiError(409, { code: 'scope_not_configured', error: 'Local helper is not connected.' });
     }
+    const pairing = state;
     const res = await fetchImpl(`${state.origin}/local-api/cache/stats`, {
       method: 'GET',
       mode: 'cors',
@@ -1178,6 +962,15 @@ export function createLocalHelperClient({
     try { body = await res.json(); } catch {}
     if (!res.ok || !body?.ok) {
       throw makeApiError(res.status, body, 'Failed to read cache stats.');
+    }
+    // The native menu or the other site can change the cache independently.
+    // Ignore stale replies from an earlier pairing or directory selection.
+    if (pairing === state && typeof body.configured === 'boolean') {
+      const previous = state.scopes?.roomCache;
+      const roomCache = body.configured ? {configured:true, name:body.dirName || previous?.name || ''} : {configured:false};
+      if (body.configured && body.revision) roomCache.revision = body.revision;
+      if (previous?.configured !== roomCache.configured || previous?.name !== roomCache.name ||
+          previous?.revision !== roomCache.revision) setState({scopes:{...state.scopes, roomCache}});
     }
     return body;
   }
@@ -1269,26 +1062,15 @@ export function createLocalHelperClient({
     };
   }
 
-  async function removeCachedClip(roomId, clipId) {
-    if (state.status !== 'connected') return null;
-    const res = await fetchImpl(
-      `${state.origin}/local-api/cache/rooms/${encodeURIComponent(roomId)}/clips/${encodeURIComponent(clipId)}`,
-      {
-        method: 'DELETE',
-        mode: 'cors',
-        cache: 'no-store',
-        headers: authHeaders(),
-      },
-    ).catch(() => null);
-    if (!res?.ok) return null;
-    try { return await res.json(); } catch { return { ok: true }; }
-  }
-
   // One stream per viewing tab. Keeping it open also protects paused rooms
   // when a background browser throttles JavaScript timers.
+  function supportsCacheLifetime() {
+    return state.status === 'connected' && state.capabilities.includes('room-cache-lifetime') &&
+      (state.capabilities.includes('staging') || Boolean(getRoomCacheConfig()));
+  }
+
   function watchRoomCache(roomId, EventSourceImpl = globalThis.EventSource) {
-    if (!getRoomCacheConfig() || !state.capabilities.includes('room-cache-lifetime') ||
-        typeof EventSourceImpl !== 'function') return null;
+    if (!supportsCacheLifetime() || typeof EventSourceImpl !== 'function') return null;
     const viewer = globalThis.crypto.randomUUID();
     const url = `${state.origin}/local-api/cache/rooms/${encodeURIComponent(roomId)}/presence/${viewer}`;
     const stream = new EventSourceImpl(`${url}?token=${encodeURIComponent(state.token)}`);
@@ -1296,9 +1078,8 @@ export function createLocalHelperClient({
   }
 
   async function taskRequest(path, payload) {
-    const offline = path === 'offline-cuts';
-    if (state.status !== 'connected' || !state.capabilities.includes(offline ? 'offline-cut' : 'room-upload')) {
-      throw new Error(offline ? '请先连接支持本机剪辑的桌面助手。' : '请先连接支持后台上传的桌面助手。');
+    if (state.status !== 'connected' || !state.capabilities.includes('room-upload')) {
+      throw new Error('请先连接支持后台上传的桌面助手。');
     }
     const res = await fetchImpl(`${state.origin}/local-api/${path}`, {
       method: payload ? 'POST' : 'GET', mode: 'cors', cache: 'no-store', redirect: 'error',
@@ -1307,7 +1088,7 @@ export function createLocalHelperClient({
       body: payload ? JSON.stringify(payload) : undefined,
     });
     const body = await res.json().catch(() => null);
-    if (!res.ok || !body) throw makeApiError(res.status, body, offline ? '无法读取本机剪辑任务。' : '无法读取后台上传任务。');
+    if (!res.ok || !body) throw makeApiError(res.status, body, '无法读取后台上传任务。');
     return body;
   }
 
@@ -1324,19 +1105,8 @@ export function createLocalHelperClient({
     return taskRequest('room-uploads/' + id, { action });
   }
 
-  async function controlOfflineCuts(action, { id, revision } = {}) {
-    if (action === 'start' && Number.isSafeInteger(revision) && revision >= 0) {
-      return taskRequest('offline-cuts', { action, revision });
-    }
-    if (action === 'stop') return taskRequest('offline-cuts', { action });
-    if (action === 'retry' && typeof id === 'string' && /^[a-f0-9]{32}$/.test(id)) {
-      return taskRequest('offline-cuts', { action, id });
-    }
-    throw new Error('请重新打开桌面助手，确认剪辑任务。');
-  }
-
   async function clearIdleCache() {
-    if (!getRoomCacheConfig() || !state.capabilities.includes('room-cache-lifetime')) {
+    if (!supportsCacheLifetime()) {
       throw new Error('请先连接新版桌面助手再清理缓存。');
     }
     const res = await fetchImpl(`${state.origin}/local-api/cache/idle`, {
@@ -1362,13 +1132,12 @@ export function createLocalHelperClient({
     try { return await res.json(); } catch { return { ok: true }; }
   }
 
-  function subscribeWatch(onEvent, { scope = 'watch', cutRevision, EventSourceImpl = globalThis.EventSource } = {}) {
+  function subscribeWatch(onEvent, { EventSourceImpl = globalThis.EventSource } = {}) {
     if (state.status !== 'connected' || typeof EventSourceImpl !== 'function') {
       return () => {};
     }
-    const url = `${state.origin}/local-api/watch?scope=${encodeURIComponent(scope)}&token=${encodeURIComponent(state.token)}`;
-    const revision = scope === 'room-auto-cut' ? cutRevision ?? state.scopes?.roomAutoCut?.revision : undefined;
-    const es = new EventSourceImpl(withCutRevision(url, revision));
+    const url = `${state.origin}/local-api/watch?scope=watch&token=${encodeURIComponent(state.token)}`;
+    const es = new EventSourceImpl(url);
     const forward = (eventName) => (ev) => {
       try {
         const data = JSON.parse(ev.data);
@@ -1396,32 +1165,27 @@ export function createLocalHelperClient({
 
   return {
     getState,
+    recordings: createRecordingClient({ getState, fetchImpl, makeRangeFile, makeApiError }),
     subscribe,
     connect,
     autoConnect,
     disconnect,
     syncStoredPairing,
-    consumeLocationFragment,
+    followHelper,
     hasPreviousConnection: () => everConnected,
     pickDirectory,
-    listFiles,
     createExportDirectoryHandle,
     createWatchDirectoryHandle,
-    createRoomAutoCutDirectoryHandle,
     readFileFromDescriptor,
     getRoomCacheConfig,
     getRoomCacheStats,
     setRoomCacheMaxBytes,
-    buildRoomCacheClipUrl,
     createCachedClipMedia,
     readCachedClipFile,
-    removeCachedClip,
     watchRoomCache,
     startRoomUpload: payload => taskRequest('room-uploads', payload),
     getRoomUploads,
     controlRoomUpload,
-    getOfflineCuts: () => taskRequest('offline-cuts'),
-    controlOfflineCuts,
     clearIdleCache,
     clearRoomCache,
     subscribeWatch,

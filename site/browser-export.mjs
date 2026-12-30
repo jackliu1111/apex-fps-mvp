@@ -7,10 +7,6 @@ export class UnsupportedOutputCodecError extends Error {
 }
 
 const abortError = () => new DOMException('本批导出已取消', 'AbortError');
-async function directoryOperation(action) {
-  try { return await action(); }
-  catch (error) { if (error.name !== 'AbortError') error.needsDestination = true; throw error; }
-}
 
 async function newOutputFile(directory, proposedName, versioned) {
   for (let attempt = 0; attempt < 100; attempt++) {
@@ -33,6 +29,14 @@ export function createBrowserConverter({ MB, preferPacketCopy = false, outputNam
     signal.throwIfAborted();
     if (!source?.file) throw new Error('原录像暂不可用，请重新关联');
     if (!source.directoryHandle) throw new Error('请先选择输出目录');
+    const staged = !!source.directoryHandle.createClip;
+    async function directoryOperation(action) {
+      try { return await action(); }
+      catch (error) {
+        if (!staged && error.name !== 'AbortError') error.needsDestination = true;
+        throw error;
+      }
+    }
     const format = exportSettings(batch.output).format;
     let name;
     const readSource = createMediaReadSource({ MB, file: source.file, priority: 'export' });
@@ -49,7 +53,11 @@ export function createBrowserConverter({ MB, preferPacketCopy = false, outputNam
       signal.throwIfAborted();
       const actualStart = plan?.actualStart ?? clip.start, actualEnd = plan?.actualEnd ?? clip.end;
       name = outputName?.({ clip: preferPacketCopy ? { ...clip, start: actualStart, end: actualEnd } : clip, index, format }) ?? `${source.file.name.replace(/\.[^.]+$/, '').replace(/[<>:"/\\|?*\x00-\x1f]/g, '_').slice(0, 100)}-${String(index + 1).padStart(2, '0')}-${makeId()}.${format}`;
-      diskFile = await directoryOperation(() => newOutputFile(source.directoryHandle, name, !!outputName)); name = diskFile.name;
+      diskFile = await directoryOperation(() => staged
+        ? source.directoryHandle.createClip({ name, actualRange: { start: actualStart, end: actualEnd },
+          exportMode: plan?.write ? 'copy' : 'transcode', width: video.displayWidth, height: video.displayHeight })
+        : newOutputFile(source.directoryHandle, name, !!outputName));
+      name = diskFile.name;
       onOutputFileCreated(name);
       diskWriter = await directoryOperation(() => diskFile.handle.createWritable());
       const writable = new WritableStream({
@@ -175,6 +183,13 @@ export function createBrowserConverter({ MB, preferPacketCopy = false, outputNam
         try { await diskWriter?.abort(); } catch {}
         try { await source.directoryHandle.removeEntry(name); }
         catch (cleanupError) {
+          if (staged) {
+            const message = cleanupError.code === 'cleanup_failed'
+              ? `${error.message || error}。${cleanupError.message}`
+              : '未能确认临时写入是否已清理，请检查桌面助手连接后重试';
+            throw Object.assign(new Error(message, { cause: error }),
+              { originalError: error, cleanupError });
+          }
           const partialFile = `${source.directoryHandle.name || '所选目录'}/${name}`;
           throw Object.assign(new Error(`${error.message || error}；清理失败：${cleanupError.message || cleanupError}；遗留文件：${partialFile}`, { cause: error }),
             { originalError: error, cleanupError, partialFile, needsDestination: error.needsDestination === true });

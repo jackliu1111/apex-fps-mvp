@@ -21,7 +21,7 @@ func TestRefreshPreservesHostWithoutClaimingSeat(t *testing.T) {
 	if away := readState(t, viewer, host.Member, 1, 1); len(away.Updating) != 0 {
 		t.Fatal("early request marked a live connection")
 	}
-	f.clock.Add(int64(4*time.Second - time.Nanosecond))
+	f.clock.Add(int64(10*time.Second - time.Nanosecond))
 	clipRequest(t, f, "POST", path, host.Token, nil, 204)
 	away := readState(t, viewer, host.Member, 1, 1)
 	if !slices.Equal(away.Updating, []string{host.Member}) || away.Members[0].ID != other.Member {
@@ -40,7 +40,7 @@ func TestRefreshPreservesHostWithoutClaimingSeat(t *testing.T) {
 	if away := readState(t, viewer, host.Member, 1, 1); len(away.Updating) != 0 {
 		t.Fatal("ordinary close inherited refresh intent")
 	}
-	f.clock.Add(int64(4 * time.Second))
+	f.clock.Add(int64(10 * time.Second))
 	clipRequest(t, f, "POST", path, host.Token, nil, 410)
 	readState(t, viewer, other.Member, 1, 1)
 	readState(t, f.connect(t, host), other.Member, 2, 2)
@@ -108,7 +108,7 @@ func TestRefreshRejectsIneligibleSessions(t *testing.T) {
 	page := f.connect(t, host)
 	readState(t, page, host.Member, 1, 2)
 	f.post(t, path+"/leave", host.Token, nil, 204)
-	clipRequest(t, f, "POST", path+"/refresh", host.Token, nil, 401)
+	clipRequest(t, f, "POST", path+"/refresh", host.Token, nil, 404)
 }
 
 func TestRefreshGuestRoutedToExistingSlot(t *testing.T) {

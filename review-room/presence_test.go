@@ -17,7 +17,7 @@ func TestHostRefreshAndLateReturn(t *testing.T) {
 	readState(t, viewer, host.Member, 2, 3)
 	hws.CloseNow()
 	readState(t, viewer, host.Member, 1, 2)
-	f.clock.Add(int64(4*time.Second - time.Nanosecond))
+	f.clock.Add(int64(10*time.Second - time.Nanosecond))
 	hws = f.connect(t, host)
 	readState(t, hws, host.Member, 2, 3)
 	f.clock.Add(int64(time.Second))
@@ -30,7 +30,7 @@ func TestHostRefreshAndLateReturn(t *testing.T) {
 
 	hws.CloseNow()
 	readState(t, other, host.Member, 2, 3)
-	f.clock.Add(int64(4 * time.Second))
+	f.clock.Add(int64(10 * time.Second))
 	readState(t, other, first.Member, 2, 3)
 	late := f.connect(t, host)
 	readState(t, late, first.Member, 3, 4)
@@ -67,7 +67,7 @@ func TestUpdatingHostReclaimsRoleButNotSeat(t *testing.T) {
 	if state := readState(t, viewer, host.Member, 1, 1); len(state.Updating) != 0 {
 		t.Fatal("ordinary close inherited update intent")
 	}
-	f.clock.Add(int64(4 * time.Second))
+	f.clock.Add(int64(10 * time.Second))
 	readState(t, viewer, other.Member, 1, 1)
 }
 

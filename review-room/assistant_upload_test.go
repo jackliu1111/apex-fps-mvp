@@ -160,7 +160,7 @@ func TestAssistantScopedTicket(t *testing.T) {
 	c.issue(t, f, host, "after", 409)
 }
 
-func TestAssistantTakesOverExistingChunksAfterHostLeaves(t *testing.T) {
+func TestAssistantTakesOverExistingChunksAfterHostDisconnects(t *testing.T) {
 	f := setup(t, "")
 	host := f.create(t, "")
 	ws := f.connect(t, host)
@@ -175,7 +175,9 @@ func TestAssistantTakesOverExistingChunksAfterHostLeaves(t *testing.T) {
 	c.checkHandoff(t, f, grant, "", nil, "pending", false, true, false)
 	c.checkHandoff(t, f, grant, "/claim", c.claimBody(false), "active", true, true, false)
 	sendClipCommand(t, ws, map[string]any{"type": "upload_sources", "clipIds": []string{}})
-	f.post(t, "/api/rooms/"+host.Room+"/leave", host.Token, nil, 204)
+	ws.CloseNow()
+	readState(t, receiver, host.Member, 1, 1)
+	f.clock.Add(int64(hostGrace))
 	after := readState(t, receiver, friend.Member, 1, 1)
 	if len(after.Clips) != 1 || after.Clips[0].Uploader != host.Member || after.Clips[0].Sender == host.Member || !after.Clips[0].HasSource || after.Clips[0].Interrupted || after.Clips[0].PreferDirect {
 		t.Fatal("host departure changed the clip or revoked its delegated source")
@@ -245,7 +247,7 @@ func TestAssistantNoViewerRetention(t *testing.T) {
 	clipRequest(t, f, "POST", c.base+"/handoff/claim", pending.Ticket, c.claimBody(false), 401)
 	grant := c.issue(t, f, host, "active", 200)
 	c.checkHandoff(t, f, grant, "/claim", c.claimBody(false), "active", true, false)
-	f.post(t, "/api/rooms/"+host.Room+"/leave", host.Token, nil, 204)
+	ws.CloseNow()
 	f.clock.Add(int64(31 * time.Minute))
 	c.checkHandoff(t, f, grant, "", nil, "active", true, false)
 	clipRequest(t, f, "PUT", c.base+"/handoff/chunks/0", grant.Ticket, c.media, 204)

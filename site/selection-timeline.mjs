@@ -1,3 +1,5 @@
+import {formatTime} from './media-time.mjs';
+import {axisWindow, pointerFraction, positionPlayhead, renderTicks, wheelWindow} from './timeline-scale.mjs';
 import { createSelectionEvidence } from './selection-evidence.mjs';
 import { DISPLAY_GROUPS } from './lab-display-groups.mjs';
 import { DEFAULT_DISPLAY_THRESHOLD, groupScoresAtTime } from './waveform-layers.mjs';
@@ -47,7 +49,7 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
   isActive = () => true, playPause, playRange, toggleMute, toggleFullscreen }) {
   const $ = (id) => document.getElementById(id);
   const axis = $('source-axis'), predictions = $('overview-markers');
-  const stamp = (t, decimals = 1) => `${Math.floor(t / 60).toString().padStart(2, '0')}:${(t % 60).toFixed(decimals).padStart(decimals + 3, '0')}`;
+  const stamp = (seconds, decimals = 1) => formatTime(seconds, decimals, 'minutes');
   const spanDecimals = (span) => (span < 0.5 ? 3 : span < 5 ? 2 : 1);
   const ZOOM_TRANSITION_MS = 220;
   const MIN_ZOOM_SPAN = 0.04;
@@ -71,6 +73,7 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
       groupToggleBar = createGroupToggleBar({
         host,
         enabledGroups,
+        getLang, t,
         onToggle() {
           const current = getSource();
           if (current) {
@@ -93,13 +96,6 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
   const visibleBounds = (source) => {
     const [canonicalLow, canonicalHigh] = windowFor(source);
     return transition ? [displayLow, displayHigh] : [canonicalLow, canonicalHigh];
-  };
-  const ticks = (node, low, high) => {
-    if (!node) return;
-    const decimals = spanDecimals(high - low);
-    const value = [0, 0.5, 1].map((ratio) => stamp(low + ratio * (high - low), decimals));
-    if (node.textContent === value.join('')) return;
-    node.replaceChildren(...value.map((text) => { const span = document.createElement('span'); span.textContent = text; return span; }));
   };
   function syncEvidenceStatus() {
     const strip = $('source-filmstrip');
@@ -364,8 +360,7 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
       : (isZh ? '点击候选开始调整' : 'Select candidate');
     $('selection-readout').dataset.active = String(!!clip);
     const position = drag?.kind === 'head' ? drag.position : source.review.position;
-    $('source-head').hidden = position < low || position > high;
-    $('source-head').style.left = `${percent(position)}%`;
+    positionPlayhead($('source-head'), position, low, high);
     $('source-head').setAttribute('aria-valuemin', canonicalLow);
     $('source-head').setAttribute('aria-valuemax', canonicalHigh);
     $('source-head').setAttribute('aria-valuenow', position);
@@ -410,7 +405,7 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
     paintOverviewDistribution(source);
     paintWaveform(source, low, high);
     paintMarkers(source, low, high);
-    ticks($('source-ticks'), low, high);
+    renderTicks($('source-ticks'), low, high, time => stamp(time, spanDecimals(high - low)));
   }
   function stopTransition(snapToTarget = true) {
     if (transition?.raf) cancelAnimationFrame(transition.raf);
@@ -565,12 +560,10 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
     const source = getSource();
     if (!source) return;
     const [low, high] = windowFor(source);
-    const minSpan = Math.min(source.duration, MIN_ZOOM_SPAN);
-    const newSpan = Math.max(minSpan, Math.min(source.duration, (high - low) * factor));
     const clip = clipFor(source);
     const center = clip ? (clip.start + clip.end) / 2 : (low + high) / 2;
-    const zoomStart = Math.max(0, Math.min(source.duration - newSpan, center - newSpan / 2));
-    workspace.setReview(source.id, { zoomStart, zoomEnd: zoomStart + newSpan });
+    const {start, end} = axisWindow(source.duration, (high - low) * factor, center, 0.5, MIN_ZOOM_SPAN);
+    workspace.setReview(source.id, { zoomStart: start, zoomEnd: end });
   };
   if ($('prediction-zoom')) $('prediction-zoom').onclick = () => run(() => zoomBy(0.5));
   if ($('prediction-zoom-out')) $('prediction-zoom-out').onclick = () => run(() => zoomBy(2));
@@ -581,15 +574,13 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
     overviewTarget = null;
     const [low, high] = windowFor(source);
     if (position < low || position > high) {
-      const length = high - low, zoomStart = Math.max(0, Math.min(source.duration - length, position - length / 2));
-      workspace.setReview(source.id, { zoomStart, zoomEnd: zoomStart + length });
+      const {start, end} = axisWindow(source.duration, high - low, position, 0.5, MIN_ZOOM_SPAN);
+      workspace.setReview(source.id, { zoomStart: start, zoomEnd: end });
     }
     return seek(position);
   });
   const overviewTime = (event, source) => {
-    const box = overviewBar.getBoundingClientRect();
-    const ratio = box.width > 0 ? Math.max(0, Math.min(1, (event.clientX - box.left) / box.width)) : 0;
-    return ratio * source.duration;
+    return pointerFraction(event, overviewBar.getBoundingClientRect()) * source.duration;
   };
   async function previewOverview(gesture) {
     if (gesture.seeking) return;
@@ -663,9 +654,7 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
   };
   const xTime = (event, source) => {
     const box = axis.getBoundingClientRect(), [low, high] = windowFor(source);
-    const left = box.x ?? box.left ?? 0;
-    const width = box.width > 0 ? box.width : 1;
-    return low + Math.max(0, Math.min(1, (event.clientX - left) / width)) * (high - low);
+    return low + pointerFraction(event, box) * (high - low);
   };
   const bounded = (clip, key, value) => key === 'start'
     ? Math.max(0, Math.min(clip.end - 0.1, value))
@@ -814,50 +803,14 @@ export function createSelectionTimeline({ MB, workspace, getSource, getRecord, s
   axis.onpointerup = () => finish(); axis.onpointercancel = () => finish(true); axis.onlostpointercapture = () => finish(true);
   for (const [id, action] of Object.entries({ 'exclude-selection': exclude, 'undo-selection': () => { const s = getSource(); if (s) workspace.undo(s.id); }, 'redo-selection': () => { const s = getSource(); if (s) workspace.redo(s.id); } })) if ($(id)) $(id).onclick = () => run(action);
   if ($('show-excluded')) $('show-excluded').onchange = () => render(getSource());
-  const handleWheelGesture = ({ event, element, low, high, duration, onUpdate }) => {
-    if (!isActive() || !duration) return;
-    const rect = element.getBoundingClientRect();
-    if (rect.width <= 0) return;
-    const ratio = Math.max(0, Math.min(1, (event.clientX - rect.left) / rect.width));
-    const span = high - low;
-    const anchorTime = low + ratio * span;
-    const isHorizontalPan = event.shiftKey || Math.abs(event.deltaX) > Math.abs(event.deltaY);
-
-    if (isHorizontalPan) {
-      event.preventDefault();
-      const delta = event.shiftKey ? (event.deltaY || event.deltaX) : event.deltaX;
-      if (!delta) return;
-      const timeDelta = (delta / rect.width) * span;
-      const newLow = Math.max(0, Math.min(duration - span, low + timeDelta));
-      onUpdate(newLow, newLow + span);
-    } else {
-      event.preventDefault();
-      if (!event.deltaY) return;
-      const factor = Math.max(0.5, Math.min(2.0, 1 + event.deltaY * 0.002));
-      const minSpan = Math.min(duration, MIN_ZOOM_SPAN);
-      const newSpan = Math.max(minSpan, Math.min(duration, span * factor));
-      const newLow = Math.max(0, Math.min(duration - newSpan, anchorTime - ratio * newSpan));
-      onUpdate(newLow, newLow + newSpan);
-    }
+  const wheel = event => {
+    const source = getSource();
+    if (!isActive() || !source) return;
+    const next = wheelWindow(event, axis, ...windowFor(source), source.duration, MIN_ZOOM_SPAN);
+    if (next) workspace.setReview(source.id, { zoomStart: next.start, zoomEnd: next.end });
   };
-  const bindWheel = (element, getBounds, onUpdate) => {
-    if (!element) return;
-    const handler = (event) => {
-      const source = getSource(); if (!source) return;
-      const [low, high] = getBounds(source);
-      handleWheelGesture({
-        event,
-        element,
-        low,
-        high,
-        duration: source.duration,
-        onUpdate,
-      });
-    };
-    if (typeof element.addEventListener === 'function') element.addEventListener('wheel', handler, { passive: false });
-    else element.onwheel = handler;
-  };
-  bindWheel(axis, (source) => windowFor(source), (start, end) => workspace.setReview(getSource().id, { zoomStart: start, zoomEnd: end }));
+  if (axis?.addEventListener) axis.addEventListener('wheel', wheel, { passive: false });
+  else if (axis) axis.onwheel = wheel;
   const keydown = (event) => {
     if (!isActive() || event.defaultPrevented || event.isComposing || !(event.target instanceof Element)) return;
     if (event.target.closest('input,select,textarea,[contenteditable]:not([contenteditable="false"])') || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]:not([hidden]), #room-upload-tray:is(:popover-open)')) return;

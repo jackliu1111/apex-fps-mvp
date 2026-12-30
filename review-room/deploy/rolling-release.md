@@ -21,7 +21,7 @@ go build -trimpath -o room-gateway ./cmd/room-gateway
 REVIEW_ROOM_SLOT=a REVIEW_ROOM_ADDR=127.0.0.1:8081 TMPDIR=/var/lib/review/a ./room-a
 ```
 
-4. 用同一账号初始化选择文件。启动常驻网关，让反代把整个复盘站转到 `127.0.0.1:8080`，包括入口、脚本、`/cut/`、`/assets/` 和 `/api/`。不要让 CDN 固定缓存网页或版本接口。自定义端口时，所有网关命令都要在动作前传相同的 `-addr`、`-a` 和 `-b`。
+4. 用同一账号初始化选择文件。启动常驻网关，让反代把整个复盘站转到 `127.0.0.1:8080`，包括入口、脚本、`/cut/` 和 `/api/`。不要让 CDN 固定缓存网页或版本接口。自定义端口时，所有网关命令都要在动作前传相同的 `-addr`、`-a` 和 `-b`。
 
 ```sh
 ./room-gateway -state "$REVIEW_ROOM_STATE" activate a
@@ -54,6 +54,6 @@ curl -fsS "http://127.0.0.1:8080/api/rooms/$OLD_ROOM_ID/version"
 
 ## 检查延后更新的网页
 
-让反代把 `/_web/` 及后面的完整路径转发给网关。切到 B 后，在仍用 A 版网页的旧房打开**自动剪辑**，选择一条原录像。检查浏览器网络面板里的 `manual-cut-engine.mjs`、推理脚本和模型，请求路径都应以 `/_web/a/<A 的 web 版本>/` 开头。刷新后，网页资源改用 B，房间请求仍交给 A。
+让反代把 `/_web/` 及后面的完整路径转发给网关。切到 B 后，在仍用 A 版网页的旧房打开**桌面助手**弹窗，或在网络面板查看 `/cut/local-helper-client.mjs`、`/cut/recording-delivery-status.mjs` 等共享模块，请求路径都应以 `/_web/a/<A 的 web 版本>/` 开头。刷新后，网页资源改用 B，房间请求仍交给 A。
 
 `drained a` 只检查房间和建房请求。A 停止后，留在建房页的旧标签页或使用 A 版网页进入 B 房的用户可能无法加载剪辑资源。此时刷新页面即可加载当前版本。网关不会将旧地址转给 B。A 启动其他网页版本后，旧地址返回 404。

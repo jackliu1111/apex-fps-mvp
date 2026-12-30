@@ -5,7 +5,7 @@ package helper
 import "context"
 
 // TryActivateExistingInstance is a no-op on non-Windows platforms.
-func TryActivateExistingInstance() (bool, func()) {
+func TryActivateExistingInstance(string) (bool, func()) {
 	return false, func() {}
 }
 

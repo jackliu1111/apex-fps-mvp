@@ -32,8 +32,10 @@ func newOfflineTest(t *testing.T) *offlineTest {
 		t.Fatal(err)
 	}
 	config := filepath.Join(base, "config", "helper.json")
-	scopes := NewScopeStore(config)
-	dir, err := scopes.Set(ScopeRoomAutoCut, root)
+	if err := os.MkdirAll(filepath.Dir(config), 0700); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := ResolveDirectory(root)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -54,22 +56,32 @@ func (h *offlineTest) launch(worker offlineWorker) {
 	h.Helper()
 	h.close()
 	h.scopes = NewScopeStore(h.config)
-	h.broker = newWatchBroker(ScopeRoomAutoCut)
-	root, err := h.scopes.Get(ScopeRoomAutoCut)
-	if err != nil {
-		h.Fatal(err)
+	// Match NewServer: the initial selection and queue creation happen in
+	// the same process. Later launches must recover from the persisted grant.
+	if _, err := os.Stat(h.config); errors.Is(err, os.ErrNotExist) {
+		if _, err := h.scopes.Set(ScopeWatch, h.root); err != nil {
+			h.Fatal(err)
+		}
 	}
-	h.broker.SetDir(root)
+	h.broker = newWatchBroker(ScopeWatch)
+	if root, err := h.scopes.Get(ScopeWatch); err == nil {
+		h.broker.SetDir(root)
+	}
 	h.queue = newOfflineQueue(h.scopes, h.broker, worker)
 }
 
 func (h *offlineTest) add(rel string) string {
 	h.Helper()
+	return h.addFixture(rel, "B.mp4")
+}
+
+func (h *offlineTest) addFixture(rel, fixture string) string {
+	h.Helper()
 	dst := filepath.Join(h.root, filepath.FromSlash(rel))
 	if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
 		h.Fatal(err)
 	}
-	media, err := os.ReadFile("../../../tests/fixtures/recordings-v1/B.mp4")
+	media, err := os.ReadFile(filepath.Join("../../../tests/fixtures/recordings-v1", fixture))
 	if err != nil {
 		h.Fatal(err)
 	}
@@ -107,22 +119,13 @@ func TestOfflineQueueConsentIsolationAndRestart(t *testing.T) {
 	seen := make(chan offlineInput, 16)
 	worker := func(ctx context.Context, input offlineInput, report func(string, int)) (offlineResult, error) {
 		seen <- input
-		report("cutting", 70)
-		return offlineResult{Status: "done", Count: 1, Output: "2026-12-27/" + input.Name}, nil
+		report("analyzing", 70)
+		return offlineResult{Status: "ready", Count: 1, Duration: 60}, nil
 	}
 	h.launch(worker)
-	// The on-disk baseline can be newer than the broker's last snapshot.
-	h.add("just-before-start.mp4")
-	if h.queue.Status(offlineTestOrigin).Enabled {
-		t.Fatal("worker enabled without consent")
-	}
-	if err := h.queue.Start("https://untrusted.invalid"); err == nil {
-		t.Fatal("untrusted origin was accepted")
-	}
-	h.start()
-	const other = "http://127.0.0.1:18936"
-	if h.queue.Start(other) == nil || h.queue.Stop(other) == nil {
-		t.Fatal("a different web origin took over")
+	const other = "https://review.fpslocalcut.top"
+	if !h.queue.Status(offlineTestOrigin).Enabled || h.queue.Start("https://untrusted.invalid") == nil || h.queue.Start(other) != nil {
+		t.Fatal("directory grant or origin verification failed")
 	}
 	for _, path := range []string{"ApexLocalCut/previous.mp4", "a/_recording_obs/raw.mp4", "highlights/game.mp4", "clip__F02__.mp4", "temp/movie.mp4", "match.tmp.mp4"} {
 		h.add(path)
@@ -130,20 +133,20 @@ func TestOfflineQueueConsentIsolationAndRestart(t *testing.T) {
 	_ = os.Symlink(filepath.Join(h.root, "old.mp4"), filepath.Join(h.root, "shortcut.mp4"))
 	created := time.Now().UnixMilli()
 	h.add("2026-12/fresh.mp4")
-	done := h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 1 && s.Jobs[0].Status == "done" })
+	done := h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 2 && s.Jobs[1].Status == "ready" })
 	first := <-seen
-	if first.Origin != offlineTestOrigin || first.Root != h.root || first.Name != "fresh.mp4" || first.RelPath != "2026-12/fresh.mp4" || !first.Ready || first.CompletedAt < created || first.CompletedAt > time.Now().UnixMilli() || first.ID == "" {
+	if first.Root != h.root || first.Name != "fresh.mp4" || first.RelPath != "2026-12/fresh.mp4" || !first.Ready || first.CompletedAt < created || first.CompletedAt > time.Now().UnixMilli() || first.ID == "" {
 		t.Fatalf("unexpected first ready recording %+v", first)
 	}
-	if done.Jobs[0].ID != first.ID || done.Jobs[0].CompletedAt != first.CompletedAt || done.Jobs[0].Percent != 100 || done.Jobs[0].Count != 1 || done.Jobs[0].Output != "2026-12-27/fresh.mp4" {
+	if done.Jobs[1].ID != first.ID || done.Jobs[1].CompletedAt != first.CompletedAt || done.Jobs[1].Percent != 100 || done.Jobs[1].Count != 1 || done.Jobs[1].Duration != 60 {
 		t.Fatal("lost worker result", done)
 	}
-	locked := h.queue.Status(other)
-	if !locked.Enabled || !locked.Locked || locked.Folder != "" || len(locked.Jobs) != 0 || locked.Error != "另一网站正在使用此目录，请从原网站管理" {
-		t.Fatal("another origin saw private recording state")
+	shared := h.queue.Status(other)
+	if !shared.Enabled || shared.Locked || shared.Folder != "Recordings" || len(shared.Jobs) != 2 || shared.Jobs[1] != done.Jobs[1] {
+		t.Fatal("room could not read the same analysis")
 	}
 	payload, _ := json.Marshal(done)
-	for _, private := range []string{first.Root, first.RelPath, first.Token, first.Origin} {
+	for _, private := range []string{first.Root, first.RelPath, first.Token, first.SourceID, first.Sample} {
 		if bytes.Contains(payload, []byte(private)) {
 			t.Fatal("exposed local or private information")
 		}
@@ -153,15 +156,15 @@ func TestOfflineQueueConsentIsolationAndRestart(t *testing.T) {
 	h.add("while-helper-closed.mp4")
 	h.launch(worker)
 	resumed := h.wait(func(s offlineStatus) bool {
-		if len(s.Jobs) != 2 {
-			return false
-		}
-		return s.Jobs[0].Status == "done" && s.Jobs[1].Status == "done"
+		return len(s.Jobs) == 3 && s.Jobs[0].Status == "unanalyzed" && s.Jobs[1].Status == "ready" && s.Jobs[2].Status == "ready"
 	})
-	if len(seen) != 1 || (<-seen).Name != "while-helper-closed.mp4" || !resumed.Enabled {
+	if len(seen) != 1 || !resumed.Enabled {
 		t.Fatal("replayed a consumed recording or lost the downtime recording")
 	}
-	if err := h.queue.Stop(offlineTestOrigin); err != nil {
+	if next := <-seen; next.Name != "while-helper-closed.mp4" || next.StoppedAtMs != 0 {
+		t.Fatal("a downtime recording was marked as a live stop")
+	}
+	if err := h.queue.Stop(other); err != nil {
 		t.Fatal(err)
 	}
 	h.close()
@@ -222,7 +225,7 @@ func TestOfflineQueueRevocationAndScopeSwitchDoNotFollowNewRoot(t *testing.T) {
 			var calls atomic.Int32
 			worker := func(ctx context.Context, input offlineInput, report func(string, int)) (offlineResult, error) {
 				calls.Add(1)
-				report("cutting", 60)
+				report("analyzing", 60)
 				<-ctx.Done()
 				stopped <- struct{}{}
 				return offlineResult{}, ctx.Err()
@@ -230,13 +233,15 @@ func TestOfflineQueueRevocationAndScopeSwitchDoNotFollowNewRoot(t *testing.T) {
 			h.launch(worker)
 			h.start()
 			h.add("active.mp4")
-			h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 1 && s.Jobs[0].Status == "cutting" })
+			h.wait(func(s offlineStatus) bool {
+				return len(s.Jobs) == 1 && s.Jobs[0].Status == "analyzing" && s.Jobs[0].Percent == 60
+			})
 			if change == "switch" {
 				newRoot := filepath.Join(t.TempDir(), "Recordings")
 				if err := os.Mkdir(newRoot, 0700); err != nil {
 					t.Fatal(err)
 				}
-				dir, err := h.scopes.Set(ScopeRoomAutoCut, newRoot)
+				dir, err := h.scopes.Set(ScopeWatch, newRoot)
 				if err != nil {
 					t.Fatal(err)
 				}
@@ -256,23 +261,27 @@ func TestOfflineQueueRevocationAndScopeSwitchDoNotFollowNewRoot(t *testing.T) {
 				t.Fatal("worker was not cancelled")
 			}
 			s := h.queue.Status(offlineTestOrigin)
-			if s.Enabled || s.Jobs[0].Status != "review" || !strings.Contains(s.Jobs[0].Error, "ApexLocalCut") {
-				t.Fatalf("missing review warning %+v", s)
+			if change == "switch" {
+				if !s.Enabled || len(s.Jobs) != 0 || s.WatchRevision != 2 {
+					t.Fatal("switch did not isolate the new directory", s)
+				}
+			} else if s.Enabled || change == "unbind" && s.Jobs[0].Status != "unavailable" || change == "stop" && s.Jobs[0].Status != "failed" {
+				t.Fatalf("interrupted analysis was lost %+v", s)
 			}
 			h.launch(worker)
-			if h.queue.Status(offlineTestOrigin).Enabled || calls.Load() != 1 {
+			if h.queue.Status(offlineTestOrigin).Enabled != (change == "switch") || calls.Load() != 1 {
 				t.Fatal("revoked job restarted")
 			}
 		})
 	}
 }
 
-func TestOfflineQueueManualRetryBeforeCutOnly(t *testing.T) {
+func TestOfflineQueueManualRetryOfFailureOnly(t *testing.T) {
 	h := newOfflineTest(t)
 	var calls atomic.Int32
 	h.launch(func(ctx context.Context, input offlineInput, report func(string, int)) (offlineResult, error) {
 		if calls.Add(1) > 1 {
-			report("cutting", 34)
+			return offlineResult{Status: "ready", Count: 1, Duration: 60}, nil
 		}
 		return offlineResult{}, errors.New("private source /Users/owner/secret-path")
 	})
@@ -282,33 +291,35 @@ func TestOfflineQueueManualRetryBeforeCutOnly(t *testing.T) {
 	if failed.Error == "" || strings.Contains(failed.Error, "private") {
 		t.Fatal("unsanitized or absent worker failure")
 	}
-	if h.queue.Retry("http://localhost:18000", failed.ID) == nil {
-		t.Fatal("cross-origin retry")
+	if h.queue.Retry("https://untrusted.invalid", failed.ID) == nil {
+		t.Fatal("untrusted retry")
 	}
-	if err := h.queue.Retry(offlineTestOrigin, failed.ID); err != nil {
+	if err := h.queue.Retry("https://review.fpslocalcut.top", failed.ID); err != nil {
 		t.Fatal(err)
 	}
-	review := h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 1 && s.Jobs[0].Status == "review" }).Jobs[0]
-	if failed.ID != review.ID || failed.CompletedAt != review.CompletedAt || calls.Load() != 2 || h.queue.Retry(offlineTestOrigin, failed.ID) == nil {
-		t.Fatal("retried an uncertain cut or changed the operation identity")
+	review := h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 1 && s.Jobs[0].Status == "ready" }).Jobs[0]
+	if failed.ID != review.ID || failed.CompletedAt != review.CompletedAt || h.queue.Retry(offlineTestOrigin, failed.ID) != nil || calls.Load() != 2 || h.queue.TrayStatus().Jobs[0].Status != "ready" {
+		t.Fatal("replayed a successful analysis or changed recording identity")
 	}
 }
 
-func TestOfflineQueueInterruptedCutNeedsReviewAfterRestart(t *testing.T) {
+func TestOfflineQueueInterruptedAnalysisNeedsRetryAfterRestart(t *testing.T) {
 	h := newOfflineTest(t)
 	var calls atomic.Int32
 	worker := func(ctx context.Context, input offlineInput, report func(string, int)) (offlineResult, error) {
 		calls.Add(1)
-		report("cutting", 55)
+		report("analyzing", 55)
 		<-ctx.Done()
 		return offlineResult{}, ctx.Err()
 	}
 	h.launch(worker)
 	h.start()
 	h.add("halfway.mp4")
-	first := h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 1 && s.Jobs[0].Status == "cutting" }).Jobs[0]
+	first := h.wait(func(s offlineStatus) bool {
+		return len(s.Jobs) == 1 && s.Jobs[0].Status == "analyzing" && s.Jobs[0].Percent == 55
+	}).Jobs[0]
 	h.close()
-	statePath := h.config + ".offline.json"
+	statePath := h.config + ".recordings.json"
 	info, err := os.Lstat(statePath)
 	if err != nil || !info.Mode().IsRegular() || info.Size() > 4096 {
 		t.Fatal("missing or excessive checkpoint", err)
@@ -321,8 +332,8 @@ func TestOfflineQueueInterruptedCutNeedsReviewAfterRestart(t *testing.T) {
 	}
 	h.launch(worker)
 	s := h.queue.Status(offlineTestOrigin)
-	if !s.Enabled || len(s.Jobs) != 1 || s.Jobs[0].ID != first.ID || s.Jobs[0].Status != "review" || h.queue.Retry(offlineTestOrigin, first.ID) == nil {
-		t.Fatalf("interrupted export was not protected %+v", s)
+	if !s.Enabled || len(s.Jobs) != 1 || s.Jobs[0].ID != first.ID || s.Jobs[0].Status != "failed" {
+		t.Fatalf("interrupted analysis was not retryable %+v", s)
 	}
 	h.close()
 	if err := os.Rename(h.root, h.root+"-old"); err != nil {
@@ -361,7 +372,7 @@ func TestOfflineQueueRechecksQueuedFileBeforeProcessing(t *testing.T) {
 	}
 	_ = os.Symlink(source+".part", source)
 	close(release)
-	h.wait(func(s offlineStatus) bool { return s.Jobs[1].Status == "failed" })
+	h.wait(func(s offlineStatus) bool { return s.Jobs[1].Status == "unavailable" })
 	if calls.Load() != 1 {
 		t.Fatal("a removed or linked source reached the worker")
 	}
@@ -373,13 +384,13 @@ func TestOfflineQueueTrayAccessIsLocalOnly(t *testing.T) {
 		return offlineResult{Status: "empty"}, nil
 	})
 	h.start()
-	for _, origin := range []string{"", "http://localhost:18935", "https://disallowed.invalid"} {
+	for _, origin := range []string{"", "http://localhost:18935/path", "https://disallowed.invalid"} {
 		if h.queue.Stop(origin) == nil {
 			t.Fatal("web stop bypassed queue owner")
 		}
 		s := h.queue.Status(origin)
 		payload, _ := json.Marshal(s)
-		if !s.Enabled || !s.Locked || bytes.Contains(payload, []byte("jobs")) || bytes.Contains(payload, []byte("folder")) {
+		if s.Enabled || !s.Locked || len(s.Jobs) > 0 || bytes.Contains(payload, []byte("folder")) {
 			t.Fatalf("held directory not isolated: %s", payload)
 		}
 	}
@@ -399,7 +410,7 @@ func TestOfflineQueueRejectsBadCheckpoint(t *testing.T) {
 	}
 	t.Run("unwritable", func(t *testing.T) {
 		h := newOfflineTest(t)
-		path := h.config + ".offline.json"
+		path := h.config + ".recordings.json"
 		if err := os.Mkdir(path, 0700); err != nil {
 			t.Fatal(err)
 		}
@@ -417,7 +428,7 @@ func TestOfflineQueueRejectsBadCheckpoint(t *testing.T) {
 		h.launch(worker)
 		h.start()
 		h.close()
-		path := h.config + ".offline.json"
+		path := h.config + ".recordings.json"
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatal(err)
@@ -426,13 +437,10 @@ func TestOfflineQueueRejectsBadCheckpoint(t *testing.T) {
 		if err := json.Unmarshal(raw, &state); err != nil {
 			t.Fatal(err)
 		}
-		e := scanWatchDirEntries(h.root)["old.mp4"]
-		job := &offlineRecord{offlineJob: offlineJob{ID: offlineID(e), Name: e.Name, CompletedAt: time.Now().UnixMilli(), Status: "queued"}, Path: e.RelPath, Size: e.Size, ModTimeMs: e.ModTimeMs}
-		job.SourceID = offlineReadableID(offlineInput{Root: h.root, FileEntry: e})
-		if job.SourceID == "" {
-			t.Fatal("could not identify test source")
+		if len(state.Jobs) != 1 {
+			t.Fatal("missing history")
 		}
-		state.Jobs = []*offlineRecord{job, job}
+		state.Jobs = append(state.Jobs, state.Jobs[0])
 		raw, err = json.Marshal(state)
 		if err != nil || os.WriteFile(path, raw, 0600) != nil {
 			t.Fatal("unable to write bad checkpoint")
@@ -487,7 +495,7 @@ func TestOfflineQueueWillNotCutAChangedSource(t *testing.T) {
 			return offlineResult{}, err
 		}
 		wrote.Store(true)
-		return offlineResult{Status: "done", Count: 1, Output: "2026-12-27/changing"}, nil
+		return offlineResult{Status: "ready", Count: 1}, nil
 	})
 	h.start()
 	source := h.add("changing.mp4")
@@ -497,7 +505,7 @@ func TestOfflineQueueWillNotCutAChangedSource(t *testing.T) {
 	}
 	close(allowCut)
 	s := h.wait(func(s offlineStatus) bool { return s.Jobs[0].Status != "analyzing" && s.Jobs[0].Status != "cutting" })
-	if !s.Enabled || s.Jobs[0].Status != "failed" || wrote.Load() {
+	if !s.Enabled || s.Jobs[0].Status != "unavailable" || wrote.Load() {
 		t.Fatal("queue did not reject a source removed during analysis", s)
 	}
 }
@@ -515,7 +523,7 @@ func TestOfflineQueueUnfinishedVersionWaitsForNextWrite(t *testing.T) {
 	h.start()
 	source := h.add("still-recording.mp4")
 	pending := h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 1 && s.Jobs[0].Status == "pending" }).Jobs[0]
-	if pending.Count != 0 || pending.Output != "" || pending.Error == "" {
+	if pending.Count != 0 || pending.Error == "" {
 		t.Fatal("an unfinished recording was saved")
 	}
 	h.launch(worker)
@@ -572,7 +580,7 @@ func TestOfflineQueueRejectsSameMetadataReplacementAcrossRestart(t *testing.T) {
 	s := h.wait(func(s offlineStatus) bool {
 		return len(s.Jobs) == 2 && s.Jobs[1].Status != "queued" && s.Jobs[1].Status != "analyzing"
 	})
-	if !s.Enabled || s.Jobs[0].Status != "failed" || s.Jobs[1].Status != "failed" || calls.Load() != 0 {
+	if !s.Enabled || s.Jobs[0].Status != "failed" || s.Jobs[1].Status != "unavailable" || calls.Load() != 0 {
 		t.Fatal("interrupted analysis or a swapped input was processed", s)
 	}
 }

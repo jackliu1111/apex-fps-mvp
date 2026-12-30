@@ -40,15 +40,17 @@ export function nextInQueue({clips, activeClip, nextClip}) {
 // Rebase names only when their own target has not changed. A team member
 // uploading another clip need not interrupt the person writing a title.
 export function editStillApplies(before, after, change) {
-  if (before.arrangementVersion === after.arrangementVersion) return true;
-  if (change.op === "delete_batch") {
-    // A new upload must neither cancel the confirmation nor join the batch.
-    return change.clipIds.every(id => {
+  // A claim can change an uploader without changing the layout revision.
+  // Check the exact clips the user saw, even if a new upload arrived meanwhile.
+  if (change.op === "delete_batch" || change.op === "delete") {
+    const ids = change.op === "delete" ? [change.clipId] : change.clipIds;
+    return ids.every(id => {
       const clip = before.clips.find(c => c.id === id);
       return !!clip && after.clips.some(c => c.id === id && c.uploader === clip.uploader &&
         c.displayName === clip.displayName && c.groupId === clip.groupId);
     });
   }
+  if (before.arrangementVersion === after.arrangementVersion) return true;
   if (change.op === "rename") {
     const group = before.groups.find(g => g.id === change.groupId);
     return !!group && after.groups.some(g => g.id === group.id && g.name === group.name);

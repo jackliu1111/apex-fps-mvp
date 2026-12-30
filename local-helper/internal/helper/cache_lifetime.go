@@ -21,7 +21,7 @@ func (rc *RoomCache) watchRoom(room, viewer string) (func(), error) {
 	}
 	rc.mu.Lock()
 	defer rc.mu.Unlock()
-	if rc.root == "" || rc.closed {
+	if rc.closed {
 		return nil, errScopeUnset
 	}
 	tabs := rc.viewers[room]
@@ -80,6 +80,9 @@ func (rc *RoomCache) busyRoomsLocked() map[string]bool {
 // current cache. A reader or writer protects the entire room, including other
 // angles that may be needed for the next playback switch.
 func (rc *RoomCache) clearIdleLocked(now time.Time, force bool) int {
+	if !rc.valid() {
+		return 0
+	}
 	busy := rc.busyRoomsLocked()
 	removed := 0
 	for key, e := range rc.entries {
@@ -108,29 +111,31 @@ func (rc *RoomCache) expire(now time.Time) {
 }
 
 func (rc *RoomCache) ClearIdle() int {
-	removed, _ := rc.clearIdleAt("")
-	return removed
-}
-
-func (rc *RoomCache) clearIdleAt(path string) (int, error) {
 	rc.mu.Lock()
-	if path != "" && path != rc.root {
-		rc.mu.Unlock()
-		return 0, errInvalidDir
-	}
 	removed := rc.clearIdleLocked(time.Now(), true)
 	rc.mu.Unlock()
 	rc.FlushPendingDeletes()
-	return removed, nil
+	return removed
 }
 
 func (s *Server) handleCachePresence(w http.ResponseWriter, r *http.Request) {
-	detach, err := s.cache.watchRoom(r.PathValue("room"), r.PathValue("viewer"))
+	// OPFS receivers still need the helper to retain staged clips for restore.
+	// Presence grants no write access to the receive cache.
+	if s.staging == nil && !s.cache.Stats().Configured {
+		writeMappedError(w, errScopeUnset)
+		return
+	}
+	room := r.PathValue("room")
+	detach, err := s.cache.watchRoom(room, r.PathValue("viewer"))
 	if err != nil {
 		writeMappedError(w, err)
 		return
 	}
-	defer detach()
+	if s.staging != nil {
+		defer s.staging.disconnected(room, detach)
+	} else {
+		defer detach()
+	}
 	w.Header().Set("Content-Type", "text/event-stream")
 	controller := http.NewResponseController(w)
 	tick := time.NewTicker(30 * time.Second)
@@ -150,7 +155,7 @@ func (s *Server) handleCachePresence(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleClearIdleCache(w http.ResponseWriter, r *http.Request) {
-	removed := s.cache.ClearIdle()
+	removed := s.ClearIdleCache()
 	writeJSON(w, http.StatusOK, struct {
 		CacheStats
 		Removed int `json:"removed"`

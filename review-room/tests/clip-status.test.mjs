@@ -1,8 +1,9 @@
+import {formatDuration} from "../../site/media-time.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {clipName} from "../../site/auto-cut-files.mjs";
 import {
-  clipDuration, displayClipName, formatBytes, measureRate, memberTransfer,
+  displayClipName, formatBytes, measureRate, memberTransfer,
   rateLifetime, transferEstimate, uploadedBytes,
 } from "../web/clip-status.mjs";
 
@@ -25,8 +26,8 @@ test("compact labels preserve extensions and real names while removing exported 
   assert.equal(displayClipName("B-01-3e4fe7a9-5697-41ab-95f3-03683a935b7a.mp4"), "B-01.mp4");
   assert.equal(displayClipName("A.mkv"), "A.mkv");
   assert.equal(displayClipName("对局_2026-12-11_18-11-04.webm"), "对局_2026-12-11_18-11-04.webm");
-  assert.equal(clipDuration(2.989), "00:02");
-  assert.equal(clipDuration(3705), "1:01:45");
+  assert.equal(formatDuration(2.989), "00:02");
+  assert.equal(formatDuration(3705), "1:01:45");
   assert.equal(formatBytes(4194304), "4.2 MB");
 });
 

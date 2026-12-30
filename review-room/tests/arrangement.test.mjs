@@ -75,6 +75,18 @@ test("an upload while merging or dissolving a legacy group requires deliberate r
   assert.equal(editStillApplies(before, appended, {op: "dissolve", groupId: "one"}), false);
 });
 
+test("one confirmed deletion stays bound to the claimed author, even across unchanged layout revisions", () => {
+  const before = {arrangementVersion: 3, clips: [{id: "a", uploader: "guest", displayName: "片段"}]};
+  const change = {op: "delete", clipId: "a"};
+  assert.equal(editStillApplies(before, {...before, clips: []}, change), false);
+  for (const patch of [{uploader: "other"}, {displayName: "其他名称"}, {groupId: "two"}]) {
+    const updated = {...before, clips: [{...before.clips[0], ...patch}]};
+    assert.equal(editStillApplies(before, updated, change), false);
+    assert.equal(editStillApplies(before, updated, {op: "delete_batch", clipIds: ["a"]}), false);
+  }
+  assert.equal(editStillApplies(before, {arrangementVersion: 4, clips: [{id: "extra"}, ...before.clips]}, change), true);
+});
+
 test("batch confirmation targets fixed clips across uploads, but expires if a target changes", () => {
   const before = {...state, arrangementVersion: 3};
   const change = {op: "delete_batch", clipIds: ["a", "d"]};

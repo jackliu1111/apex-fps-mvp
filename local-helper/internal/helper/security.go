@@ -64,6 +64,14 @@ func AllowedOrigin(origin string, extra []string) bool {
 	return true
 }
 
+func validUploadOrigin(origin string, extra []string) bool {
+	if !AllowedOrigin(origin, extra) || origin != strings.ToLower(origin) {
+		return false
+	}
+	u, err := url.Parse(origin)
+	return err == nil && origin == u.Scheme+"://"+u.Host && !strings.HasSuffix(origin, ":")
+}
+
 // AllowedHost verifies that the HTTP Host header matches the bound loopback address
 // (127.0.0.1:<port> or localhost:<port>) to block DNS rebinding attacks.
 func AllowedHost(hostHeader, listenAddr string) bool {
@@ -482,4 +490,16 @@ func ResolveScopedFile(scopeDir, token string) (string, string, os.FileInfo, err
 		return "", "", nil, errNotRegular
 	}
 	return resolved, name, info, nil
+}
+
+func openVerifiedRoot(dir string, expected os.FileInfo) (*os.Root, error) {
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	if info, err := root.Stat("."); err != nil || !os.SameFile(info, expected) {
+		root.Close()
+		return nil, errInvalidDir
+	}
+	return root, nil
 }

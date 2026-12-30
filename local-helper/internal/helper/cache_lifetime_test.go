@@ -165,7 +165,6 @@ func TestCacheStartupExpiresOnlyOldRecognizedCopies(t *testing.T) {
 
 func TestCacheRefusesUnknownFolderAndChangedTarget(t *testing.T) {
 	rc := testCache(t, t.TempDir())
-	previous := rc.root
 	for _, marker := range []string{"", "invalid"} {
 		parent := t.TempDir()
 		sub := filepath.Join(parent, RoomCacheSubdirName)
@@ -191,9 +190,6 @@ func TestCacheRefusesUnknownFolderAndChangedTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	storeTinyClip(t, rc, "new", "clip")
-	if n, err := rc.clearIdleAt(previous); n != 0 || err == nil {
-		t.Fatal(n, err)
-	}
 	expectMedia(t, rc, "new", "clip", true)
 }
 
@@ -210,7 +206,7 @@ func TestCacheHTTPRequiresTokenAndKeepsBusyRooms(t *testing.T) {
 			t.Fatal(method, res.Code)
 		}
 	}
-	rc := s.RoomCache()
+	rc := s.cache
 	storeTinyClip(t, rc, "a", "one")
 	storeTinyClip(t, rc, "b", "two")
 	view, err := rc.watchRoom("a", "viewer")
@@ -261,7 +257,7 @@ func TestCacheActiveWriterAndRetiredReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if _, _, err := rc.DeleteRoom("room"); err != nil {
+	if _, _, err := rc.leaveRoom("room", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := rc.Open("room", "one", "different.mp4", 5, 5, 1); err != errLocked {

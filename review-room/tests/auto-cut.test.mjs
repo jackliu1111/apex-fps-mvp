@@ -1,23 +1,7 @@
 import {test} from "node:test";
-import {registerHooks} from "node:module";
 import assert from "node:assert/strict";
 import {clipName, clipProblem, cutMetadata, recordings, openOutput, saveManifest, stem} from "../../site/auto-cut-files.mjs";
 import {createLocalHelperClient} from "../../site/local-helper-client.mjs";
-
-test("both room cutters resolve their shared modules on the /cut/ mount", async t => {
-  const hooks = registerHooks({resolve(specifier, context, resolve) {
-    if (specifier.startsWith("/cut/")) return resolve("../../site/" + specifier.slice(5), context);
-    if (specifier.startsWith("/assets/")) return resolve("../../site" + specifier, context);
-    return resolve(specifier, context);
-  }});
-  t.after(() => hooks.deregister());
-  const {startEngine} = await import("../web/auto-cut-engine.mjs");
-  const {analyzeRecording, trimSelection} = await import("../web/manual-cut-engine.mjs");
-  const signal = AbortSignal.abort();
-  await assert.rejects(startEngine({signal}), {name: "AbortError"});
-  await assert.rejects(analyzeRecording(null, signal), {name: "AbortError"});
-  assert.equal(typeof trimSelection, "function");
-});
 
 test("traceable names use original position, room clock uses exact relative milliseconds", () => {
   const clip = {start:495.123,end:587.9};
@@ -91,26 +75,22 @@ test("preflight catches a locked browser output without replacing its marker", a
   assert.deepEqual({attempts, aborted, closed}, {attempts: 2, aborted: 2, closed: 0});
 });
 
-test("helper preflight writes and discards a staged file, not its virtual ownership marker", async () => {
-  const writes = [];
-  const client = createLocalHelperClient({storage: null, fetchImpl: async (url, {method, body}) => {
-    const path = new URL(url).pathname;
-    if (path === "/local-api/health") return Response.json({ok: true, authenticated: true});
-    if (path === "/local-api/room-auto-cut/open") return Response.json({ok: true});
-    writes.push([method, path]);
-    if (method === "POST") {
-      const {scope, relPath} = JSON.parse(body);
-      assert.equal(scope, "room-auto-cut");
-      assert.match(relPath, /^ApexLocalCut\/[^./][^/]*$/);
-      return Response.json({id: "probe"});
-    }
-    return Response.json({ok: true});
+test("旧版已保存成片仍能凭文件描述符读取，不再试写录像目录", async () => {
+  const calls = [];
+  const raw = await import("node:fs/promises").then(fs => fs.readFile(new URL("../../tests/fixtures/recordings-v1/B.mp4", import.meta.url)));
+  const client = createLocalHelperClient({storage: null, fetchImpl: async (url, {method}) => {
+    const {pathname, search} = new URL(url);
+    if (pathname === "/local-api/health") return Response.json({ok: true, authenticated: true});
+    calls.push([method, pathname, search]);
+    return new Response(raw);
   }});
-  await client.connect();
-  await openOutput(client.createRoomAutoCutDirectoryHandle());
-  assert.deepEqual(writes, [
-    ["POST", "/local-api/writes"], ["PUT", "/local-api/writes/probe"], ["DELETE", "/local-api/writes/probe"],
-  ]);
+  const descriptor = {kind: "local-helper", token: "saved-file", scope: "room-auto-cut", name: "saved.mp4"};
+  await assert.rejects(client.readFileFromDescriptor(descriptor));
+  await client.connect({token: "paired"});
+  const file = await client.readFileFromDescriptor(descriptor);
+  assert.equal(file.name, descriptor.name);
+  assert(raw.equals(Buffer.from(await file.arrayBuffer())));
+  assert.deepEqual(calls, [["GET", "/local-api/files/saved-file", "?scope=room-auto-cut"]]);
 });
 
 test("manifest retries browser write locks and helper commit locks with a fresh stream", async () => {

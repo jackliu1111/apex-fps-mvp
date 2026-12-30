@@ -124,7 +124,7 @@ export function mountViewing({command, position, showNotice}) {
   renderShortcutHints(byId("shortcutHints"), () => byId("shortcuts")?.click());
 
   document.addEventListener("keydown", event => {
-    const roomHidden = byId("room").hidden;
+    const roomHidden = byId("room").hidden || cinema.hidden;
     const modalOpen = Boolean(document.querySelector("dialog[open], :popover-open"));
     if (event.defaultPrevented || event.isComposing || event.altKey || roomHidden || modalOpen) return;
     const target = event.target;

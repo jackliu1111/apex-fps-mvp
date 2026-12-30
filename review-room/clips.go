@@ -72,12 +72,12 @@ type clip struct {
 	handoffOperations    map[string]bool
 	discoveredAt         int64
 	ingestOwner          string
+	ingestClaim          string
+	pinnedAuthor         bool
 	awaitingManualSource bool
 	committed            bool
 	activeRestorer       string
 	file                 *clipFile
-	openFiles            int
-	unlinked             bool
 	removing             bool
 	path                 string
 	purgeAt              time.Time
@@ -139,19 +139,25 @@ func (r *room) snapshotClips() []publicClip {
 
 // lockMediaSession returns with s.mu held on successful authentication.
 func (s *server) lockMediaSession(w http.ResponseWriter, req *http.Request) (*room, *member) {
-	r := s.lockRoom(req.PathValue("id"))
+	r := s.lockStoredRoom(req.PathValue("id"))
 	if r == nil {
 		reject(w, http.StatusNotFound, "房间已销毁或不存在")
 		return nil, nil
 	}
 	token, bearer := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
 	m := r.session(token)
-	if !bearer || m == nil {
+	drainChunk := m != nil && m.draining && req.Method == http.MethodPut && req.PathValue("index") != ""
+	if r.ended && !drainChunk {
+		s.mu.Unlock()
+		reject(w, 404, "房间已结束")
+		return nil, nil
+	}
+	if !bearer || m == nil || (m.draining && !drainChunk) {
 		s.mu.Unlock()
 		reject(w, http.StatusUnauthorized, "会话已失效")
 		return nil, nil
 	}
-	if m.peer == nil {
+	if !m.mediaConnected(s.now()) {
 		s.mu.Unlock()
 		reject(w, http.StatusConflict, "请等待房间重新连接")
 		return nil, nil
@@ -203,7 +209,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		if m.operations == nil {
 			m.operations = make(map[string]string)
 		}
-		if s.replayRegistration(w, r, m, input.OperationID, input.Fingerprint) {
+		if s.replayRegistration(w, r, m, input.OperationID, input.Fingerprint, metadata, input.AutoCut) {
 			return
 		}
 	}
@@ -219,7 +225,12 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 			reject(w, http.StatusConflict, "请等待房间重新连接")
 			return
 		}
-		if retryable && s.replayRegistration(w, r, m, input.OperationID, input.Fingerprint) {
+		if m.draining {
+			s.mu.Unlock()
+			reject(w, 401, "投递已停止")
+			return
+		}
+		if retryable && s.replayRegistration(w, r, m, input.OperationID, input.Fingerprint, metadata, input.AutoCut) {
 			return
 		}
 		if reason := s.storageRefusalLocked(r, source, metadata.Size, true); reason != "" {
@@ -240,10 +251,10 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 	}
 	view := publicClip{
 		clipMetadata: metadata, ID: id, Uploader: uploaderID, UploaderName: m.Name, ChunkSize: chunkBytes,
-		Ready: make([]bool, count), Progress: map[string]float64{}, HasSource: input.Fingerprint == "",
+		Ready: make([]bool, count), Progress: map[string]float64{}, HasSource: input.Fingerprint == "" || m.assistantIngest(),
 		RelayNeeded: make([]bool, count), Routes: map[string]string{},
 	}
-	c := &clip{room: r, source: source, ingestOwner: ingestOwner,
+	c := &clip{room: r, source: source, ingestOwner: ingestOwner, ingestClaim: m.ingestClaim, pinnedAuthor: m.pinned,
 		publicClip: view, writing: make([]bool, count), deferred: make(map[string]bool),
 		fingerprint: input.Fingerprint, requests: make(map[string][]bool),
 	}
@@ -263,7 +274,7 @@ func (s *server) registerClip(w http.ResponseWriter, req *http.Request) {
 		c.awaitingManualSource = !m.ingest && input.AutoCut == nil
 	}
 	r.active = s.now()
-	if !m.ingest {
+	if !m.ingest || m.assistantIngest() {
 		c.describeCut(input.AutoCut)
 		if cut := c.AutoCut; cut != nil && cut.TaskID != "" {
 			// HTTP can overtake the first WebSocket update after a reconnect.
@@ -347,7 +358,7 @@ func (s *server) uploadChunk(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusConflict, "缓存代次已变化，请重新获取上传许可")
 		return
 	}
-	if !c.isSourceOwner(m) || c.Recoverable && c.activeRestorer == "" {
+	if !c.isSourceOwner(m) || c.Recoverable && c.activeRestorer == "" || (m.draining && c.ingestOwner != m.ID) {
 		s.mu.Unlock()
 		reject(w, http.StatusForbidden, "仅上传者可以传输分片")
 		return
@@ -364,7 +375,11 @@ func (sender chunkSender) current(c *clip, now time.Time) bool {
 	if h := sender.ticket; h != nil {
 		return c.handoff == h && h.state == uploadActive && h.generation == c.CloudGen && !h.expired(now)
 	}
-	return c.isSourceOwner(sender.member)
+	m := sender.member
+	if m == nil || c.room.session(m.token) != m || (m.assistantIngest() && !m.mediaConnected(now)) || (m.draining && c.ingestOwner != m.ID) {
+		return false
+	}
+	return c.isSourceOwner(m)
 }
 
 func (s *server) acceptChunkLocked(w http.ResponseWriter, req *http.Request, c *clip, index int, sender chunkSender) {
@@ -532,8 +547,13 @@ func (s *server) acceptChunkLocked(w http.ResponseWriter, req *http.Request, c *
 }
 
 func (s *server) downloadChunk(w http.ResponseWriter, req *http.Request) {
-	r, _, c, index := s.lockChunk(w, req)
+	r, m, c, index := s.lockChunk(w, req)
 	if r == nil {
+		return
+	}
+	if m.assistantIngest() {
+		s.mu.Unlock()
+		reject(w, http.StatusForbidden, "助手投递会话不能下载复盘片段")
 		return
 	}
 	if c.CloudPurged || c.file == nil || c.file.unlinked || c.file.deleting || !c.Ready[index] {

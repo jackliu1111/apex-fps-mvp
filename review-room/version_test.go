@@ -30,13 +30,25 @@ func TestScriptTypesIgnoreHostMIME(t *testing.T) {
 	for _, prefix := range []string{"", "/_web/a/" + build.web} {
 		for _, name := range []string{
 			"/invitation.mjs", "/room.js", "/cut/local-helper-client.mjs",
-			"/cut/inference-worker.js", "/assets/vendor/mediabunny.mjs",
+			"/cut/recording-client.mjs", "/cut/recording-delivery-status.mjs",
+			"/cut/media-time.mjs", "/cut/ui-feedback.mjs",
 		} {
 			rec := httptest.NewRecorder()
 			handler.ServeHTTP(rec, httptest.NewRequest("GET", prefix+name, nil))
 			typ, _, _ := mime.ParseMediaType(rec.Header().Get("Content-Type"))
 			if rec.Code != http.StatusOK || typ != "text/javascript" {
 				t.Errorf("%s%s: got %d %q, want 200 text/javascript", prefix, name, rec.Code, typ)
+			}
+		}
+		for _, removed := range []string{
+			"/cut/inference-worker.js", "/cut/browser-analysis.mjs",
+			"/cut/browser-export.mjs", "/assets/vendor/mediabunny.mjs",
+			"/assets/efficientsed/fmn10-tf256.onnx", "/assets/vendor/ort-wasm-simd-threaded.wasm",
+		} {
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, httptest.NewRequest("GET", prefix+removed, nil))
+			if rec.Code != http.StatusNotFound {
+				t.Errorf("%s%s: got %d, want 404 after removing room cutter assets", prefix, removed, rec.Code)
 			}
 		}
 	}
@@ -66,7 +78,7 @@ func TestPageAndServiceVersions(t *testing.T) {
 		}
 		version = got
 	}
-	for _, path := range []string{"/?room=abcdefghijklmnop", "/cut/local-helper-client.mjs", "/assets/efficientsed/frontend.json"} {
+	for _, path := range []string{"/?room=abcdefghijklmnop", "/cut/local-helper-client.mjs", "/cut/recording-delivery-status.mjs"} {
 		resp, err := http.Get(f.url + path)
 		if err != nil {
 			t.Fatal(err)

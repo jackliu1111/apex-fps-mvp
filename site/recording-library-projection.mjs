@@ -1,3 +1,5 @@
+import {formatDuration} from './media-time.mjs';
+
 // Pure snapshot projector for the Recording Library (ADR 0009 + ADR 0010).
 // Zero DOM dependencies and zero imports from capture, watcher, or alignment engines.
 
@@ -41,18 +43,6 @@ export function formatClockTime(timestampMs) {
   const hours = String(date.getHours()).padStart(2, '0');
   const minutes = String(date.getMinutes()).padStart(2, '0');
   return `${hours}:${minutes}`;
-}
-
-export function formatDuration(seconds) {
-  if (!Number.isFinite(seconds) || seconds < 0) return '';
-  const totalSeconds = Math.floor(seconds);
-  const hours = Math.floor(totalSeconds / 3600);
-  const minutes = Math.floor((totalSeconds % 3600) / 60);
-  const secs = totalSeconds % 60;
-  if (hours > 0) {
-    return `${hours}:${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-  }
-  return `${String(minutes).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
 export function formatFileSize(bytes) {

@@ -25,7 +25,7 @@ export function createTrafficMeter(now = () => performance.now()) {
       if (!bucket.peers.has(memberId)) bucket.peers.set(memberId, {upload: 0, download: 0});
       bucket.peers.get(memberId)[direction] += bytes;
     },
-    read(memberId) {
+    read(memberId, helperUpload = 0) {
       let upload = 0, download = 0;
       const time = now();
       prune(time);
@@ -37,7 +37,8 @@ export function createTrafficMeter(now = () => performance.now()) {
         }
       }
       const seconds = Math.max(0.25, Math.min(windowMs, time - started) / 1000);
-      return {upload: upload / seconds, download: download / seconds};
+      const relay = memberId ? 0 : helperUpload;
+      return {upload: upload / seconds + relay, download: download / seconds};
     },
   };
 }
@@ -98,7 +99,7 @@ export function diagnosis(stats, now = Date.now()) {
   ].join("\n"))].join("\n\n");
 }
 
-export function mountNetwork({memberId, memberRows, status, setMode, details, retry, sample, localTiming}) {
+export function mountNetwork({memberId, memberRows, status, setMode, details, retry, sample, localTiming, helperRate}) {
   const button = byId("network"), dialog = byId("networkDialog");
   const connection = byId("connectionDetails");
   const checkbox = byId("useDirect");
@@ -121,7 +122,8 @@ export function mountNetwork({memberId, memberRows, status, setMode, details, re
   checkbox.onchange = () => setMode(checkbox.checked);
 
   function render() {
-    setText(byId("transferSpeed"), speedText(traffic.read()));
+    const helperUpload = timer ? helperRate?.() : 0;
+    setText(byId("transferSpeed"), speedText(traffic.read(undefined, helperUpload)));
     if (!dialog.open || !connection.open) return;
     sample();
     const stats = peers.map(({id, mode}) => ({mode, ...details(id)}));
@@ -130,7 +132,7 @@ export function mountNetwork({memberId, memberRows, status, setMode, details, re
     const local = timing ? "本机写入（含等流） " + ms(timing.writeMs) + " · 文件可读 " + ms(timing.fileMs) +
       " · 解码 " + ms(timing.decodeMs) + "\n" : "";
     setText(byId("diagnosticText"), local + diagnosis(stats));
-    setText(byId("relaySpeed"), speedText(traffic.read("")));
+    setText(byId("relaySpeed"), speedText(traffic.read("", helperUpload)));
     for (const {speed, id, mode} of peers) {
       const d = details(id);
       const rtt = d.rtt == null ? "未知" : d.rtt + " ms";

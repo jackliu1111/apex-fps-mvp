@@ -45,7 +45,7 @@ func loadBuild() (*webBuild, error) {
 	if err := b.collect(digest, "/", files); err != nil {
 		return nil, err
 	}
-	if err := b.collect(digest, "/cut/", site.CutAssets); err != nil {
+	if err := b.collect(digest, "/cut/", site.RoomCutAssets); err != nil {
 		return nil, err
 	}
 	if b.web == "" {
@@ -95,9 +95,6 @@ func (b *webBuild) collect(digest hash.Hash, prefix string, files fs.FS) error {
 		fmt.Fprintf(digest, "%s%s\x00%x\n", prefix, name, sum)
 		tag := fmt.Sprintf(`"%x"`, sum[:16])
 		b.tags[prefix+name] = tag
-		if prefix == "/cut/" && strings.HasPrefix(name, "assets/") {
-			b.tags["/"+name] = tag
-		}
 		return nil
 	})
 }
@@ -127,7 +124,7 @@ func (s *server) serveBuild(mux *http.ServeMux) {
 	prefix, importMap := "", ""
 	if s.slot != "" {
 		prefix = rollout.WebPath + s.slot + "/" + b.web
-		importMap = fmt.Sprintf(`<script type="importmap">{"imports":{"/cut/":"%s/cut/","/assets/":"%s/assets/"}}</script>`, prefix, prefix)
+		importMap = fmt.Sprintf(`<script type="importmap">{"imports":{"/cut/":"%s/cut/"}}</script>`, prefix)
 	}
 	entry := bytes.ReplaceAll(b.entry, []byte("__REVIEW_ASSETS__"), []byte(prefix))
 	entry = bytes.Replace(entry, []byte("<!--REVIEW_IMPORTMAP-->"), []byte(importMap), 1)
@@ -139,7 +136,7 @@ func (s *server) serveBuild(mux *http.ServeMux) {
 		http.ServeContent(w, r, "index.html", time.Time{}, bytes.NewReader(entry))
 	})
 	static := http.FileServerFS(b.webFS)
-	cut := http.FileServerFS(site.CutAssets)
+	cut := http.FileServerFS(site.RoomCutAssets)
 	cutFiles := http.StripPrefix("/cut", cut)
 	files := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-cache")
@@ -150,12 +147,9 @@ func (s *server) serveBuild(mux *http.ServeMux) {
 				w.Header().Set("Content-Type", "text/javascript; charset=utf-8")
 			}
 		}
-		switch {
-		case strings.HasPrefix(r.URL.Path, "/cut/"):
+		if strings.HasPrefix(r.URL.Path, "/cut/") {
 			cutFiles.ServeHTTP(w, r)
-		case strings.HasPrefix(r.URL.Path, "/assets/"):
-			cut.ServeHTTP(w, r)
-		default:
+		} else {
 			static.ServeHTTP(w, r)
 		}
 	})

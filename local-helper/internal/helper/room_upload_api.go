@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/url"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -50,14 +49,6 @@ type uploadView struct {
 	Error     string      `json:"error,omitempty"`
 }
 
-func validUploadOrigin(origin string) bool {
-	if !AllowedOrigin(origin, nil) || origin != strings.ToLower(origin) {
-		return false
-	}
-	u, err := url.Parse(origin)
-	return err == nil && origin == u.Scheme+"://"+u.Host && !strings.HasSuffix(origin, ":")
-}
-
 func (req uploadRequest) valid() bool {
 	if !uploadIDPattern.MatchString(req.Room) || !uploadIDPattern.MatchString(req.Clip) || !uploadIDPattern.MatchString(req.OperationID) ||
 		!uploadFingerprintPattern.MatchString(req.Fingerprint) || (req.BasePath != "" && req.BasePath != "/review") ||
@@ -95,11 +86,11 @@ func decodeUpload(w http.ResponseWriter, r *http.Request, v any) bool {
 
 func (s *Server) handleRoomUploads(w http.ResponseWriter, r *http.Request) {
 	origin := r.Header.Get("Origin")
-	switch {
-	case !TokensEqual(r.Header.Get("X-Helper-Token"), s.cfg.Token):
+	switch status := s.authorizeHeader(r, true); {
+	case status == http.StatusUnauthorized:
 		writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "unauthorized"})
 		return
-	case len(r.Header.Values("Origin")) != 1 || !validUploadOrigin(origin):
+	case status == http.StatusForbidden:
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin not allowed"})
 		return
 	case s.uploads == nil:

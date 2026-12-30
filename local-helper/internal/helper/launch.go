@@ -2,9 +2,11 @@ package helper
 
 import (
 	"fmt"
+	"net/netip"
 	"net/url"
 	"os/exec"
 	"runtime"
+	"strconv"
 	"strings"
 )
 
@@ -17,48 +19,79 @@ const (
 	AltReviewRoomURL     = "https://review.fpslocalcut.top/"
 )
 
-// PairingURL builds an allowlisted web URL carrying loopback pairing parameters
-// in its fragment (#helper_addr=...&helper_token=...) so credentials are never
-// sent to remote web servers.
-func PairingURL(targetURL, listenAddr, token string, extraAllowedOrigins []string) (string, error) {
-	if listenAddr == "" || token == "" {
-		return "", fmt.Errorf("listen address and token are required")
-	}
-	if err := ValidateLoopbackListenAddr(listenAddr); err != nil {
-		return "", err
-	}
-	parsed, err := url.Parse(strings.TrimSpace(targetURL))
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
-		return "", fmt.Errorf("invalid target URL %q", targetURL)
-	}
-	origin := strings.ToLower(parsed.Scheme) + "://" + strings.ToLower(parsed.Host)
-	if !AllowedOrigin(origin, extraAllowedOrigins) {
-		return "", fmt.Errorf("target origin %q is not allowlisted", origin)
-	}
-	fragParams, err := url.ParseQuery(parsed.Fragment)
-	if err != nil {
-		fragParams = url.Values{}
-	}
-	fragParams.Set("helper_addr", listenAddr)
-	fragParams.Set("helper_token", token)
-	encodedFrag := fragParams.Encode()
-	parsed.RawFragment = encodedFrag
-	if decodedFrag, err := url.PathUnescape(encodedFrag); err == nil {
-		parsed.Fragment = decodedFrag
-	} else {
-		parsed.Fragment = encodedFrag
-	}
-	return parsed.String(), nil
+// LaunchPages contains only trusted entry points, without query strings,
+// fragments, invitations or credentials. Test builds can target local servers.
+type LaunchPages struct {
+	workspace, room string
 }
+
+func NewLaunchPages(workspace, room string) (LaunchPages, error) {
+	allowed := func(raw string, review bool) bool {
+		if review && (raw == DefaultReviewRoomURL || raw == AltReviewRoomURL) || !review && (raw == DefaultWorkspaceURL || raw == AltWorkspaceURL) {
+			return true
+		}
+		u, err := url.Parse(raw)
+		if err != nil || u.Scheme != "http" && u.Scheme != "https" || u.Hostname() != "127.0.0.1" && u.Hostname() != "localhost" {
+			return false
+		}
+		port, err := strconv.ParseUint(u.Port(), 10, 16)
+		if err != nil || port == 0 {
+			return false
+		}
+		root := u.Scheme + "://" + u.Host + "/"
+		return raw == root || review && raw == root+"review/"
+	}
+	workspace = strings.TrimSuffix(workspace, "/") + "/"
+	room = strings.TrimSuffix(room, "/") + "/"
+	if !allowed(workspace, false) || !allowed(room, true) {
+		return LaunchPages{}, fmt.Errorf("请使用主站、复盘房或本机测试地址")
+	}
+	return LaunchPages{workspace: workspace, room: room}, nil
+}
+
+// TrayInstanceSuffix keeps the installed helper's original Windows singleton
+// names. A test process must never wake that helper or claim its window.
+func TrayInstanceSuffix(addr string) (string, error) {
+	if addr == DefaultAddr {
+		return "", nil
+	}
+	ap, err := netip.ParseAddrPort(addr)
+	if err != nil || ap.Addr().String() != "127.0.0.1" {
+		return "", fmt.Errorf("请使用 127.0.0.1 和有效端口")
+	}
+	return fmt.Sprintf("-%d", ap.Port()), nil
+}
+
+func (p LaunchPages) WorkspaceBaseURL() string { return p.workspace }
+func (p LaunchPages) WorkspaceURL(addr string) string {
+	target := p.workspace + "?helper=" + addr
+	if p.room == DefaultReviewRoomURL || p.room == AltReviewRoomURL || p.room == "http://127.0.0.1:18811/" {
+		return target
+	}
+	if room, err := url.Parse(p.room); err == nil && room.Host != "" {
+		target += "&reviewRoomOrigin=" + url.QueryEscape(room.Scheme+"://"+room.Host)
+		if room.Path == "/review/" {
+			target += "&roomPath=/review"
+		}
+	}
+	return target
+}
+func (p LaunchPages) RoomURL(addr string) string { return p.room + "?helper=" + addr }
 
 // OpenBrowser opens targetURL using the platform's default browser handler.
 func OpenBrowser(targetURL string) error {
+	var cmd *exec.Cmd
 	switch runtime.GOOS {
 	case "windows":
-		return exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", targetURL).Start()
+		cmd = exec.Command("rundll32.exe", "url.dll,FileProtocolHandler", targetURL)
 	case "darwin":
-		return exec.Command("open", targetURL).Start()
+		cmd = exec.Command("open", targetURL)
 	default:
-		return exec.Command("xdg-open", targetURL).Start()
+		cmd = exec.Command("xdg-open", targetURL)
 	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	go cmd.Wait()
+	return nil
 }

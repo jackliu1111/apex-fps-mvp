@@ -5,7 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -102,7 +102,7 @@ func TestServerSecurityAndHealth(t *testing.T) {
 	}
 
 	// 3. Preflight OPTIONS reflects allowed Origin + CORP + PNA
-	req = httptest.NewRequest(http.MethodOptions, "http://127.0.0.1:18794/local-api/pair/verify", nil)
+	req = httptest.NewRequest(http.MethodOptions, "http://127.0.0.1:18794/local-api/health", nil)
 	req.Host = "127.0.0.1:18794"
 	req.Header.Set("Origin", "https://www.fpslocalcut.top")
 	req.Header.Set("Access-Control-Request-Private-Network", "true")
@@ -151,27 +151,14 @@ func TestServerSecurityAndHealth(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &authed); err != nil {
 		t.Fatalf("decode auth health: %v", err)
 	}
-	if !authed.Authenticated || len(authed.Scopes) != 4 {
+	if !authed.Authenticated || len(authed.Scopes) != 3 {
 		t.Fatalf("unexpected auth health payload: %+v", authed)
 	}
 
-	// 6. Pair verify requires valid token
-	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18794/local-api/pair/verify", nil)
-	req.Host = "127.0.0.1:18794"
-	req.Header.Set("X-Helper-Token", "wrong")
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusUnauthorized {
-		t.Fatalf("bad token verify status = %d, want 401", rec.Code)
-	}
-
-	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18794/local-api/pair/verify", nil)
-	req.Host = "127.0.0.1:18794"
-	req.Header.Set("X-Helper-Token", "secret-token-123")
-	rec = httptest.NewRecorder()
-	handler.ServeHTTP(rec, req)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("valid token verify status = %d, want 200", rec.Code)
+	for _, scope := range []string{"watch", "export", "roomCache"} {
+		if _, ok := authed.Scopes[scope]; !ok {
+			t.Errorf("missing %s grant in authenticated health", scope)
+		}
 	}
 }
 
@@ -199,39 +186,115 @@ func TestListenFallbackWhenPortBusy(t *testing.T) {
 	}
 }
 
-func TestPairingURLPreservesFragmentAndRejectsEvilOrigin(t *testing.T) {
-	for _, target := range []string{
-		DefaultLandingURL,
-		AltLandingURL,
-		DefaultWorkspaceURL,
-		DefaultReviewRoomURL,
-		AltWorkspaceURL,
-		AltReviewRoomURL,
-		"https://112.126.89.38/?room=abc#handoff=xyz",
-		"https://review.fpslocalcut.top/?room=abc#handoff=xyz",
+func TestHealthIncludesWorkspaceURL(t *testing.T) {
+	unset, err := NewServer(Config{Addr: "127.0.0.1:18794", Token: "tok", DisableConfig: true})
+	if err != nil {
+		t.Fatalf("NewServer unset: %v", err)
+	}
+	defer unset.Close()
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18794/local-api/health", nil)
+	req.Host = "127.0.0.1:18794"
+	unset.Handler().ServeHTTP(rec, req)
+	var raw map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &raw); err != nil {
+		t.Fatalf("decode unset health: %v", err)
+	}
+	if _, exists := raw["workspaceUrl"]; exists {
+		t.Fatalf("expected workspaceUrl omitted when unset, got %v", raw["workspaceUrl"])
+	}
+
+	pages, err := NewLaunchPages("http://127.0.0.1:8793/", "http://127.0.0.1:18811/")
+	if err != nil {
+		t.Fatalf("NewLaunchPages: %v", err)
+	}
+	configured, err := NewServer(Config{Addr: "127.0.0.1:18794", Token: "secret-tok", Pages: pages, DisableConfig: true})
+	if err != nil {
+		t.Fatalf("NewServer configured: %v", err)
+	}
+	defer configured.Close()
+	for _, token := range []string{"", "secret-tok"} {
+		rec = httptest.NewRecorder()
+		req = httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18794/local-api/health", nil)
+		req.Host = "127.0.0.1:18794"
+		if token != "" {
+			req.Header.Set("X-Helper-Token", token)
+		}
+		configured.Handler().ServeHTTP(rec, req)
+		var resp HealthResponse
+		if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+			t.Fatalf("decode health: %v", err)
+		}
+		if resp.WorkspaceURL != "http://127.0.0.1:8793/" || strings.Contains(rec.Body.String(), "secret-tok") {
+			t.Fatalf("unexpected workspaceUrl payload (token=%q): %s", token, rec.Body.String())
+		}
+	}
+	rec = httptest.NewRecorder()
+	req = httptest.NewRequest(http.MethodPost, "http://127.0.0.1:18794/local-api/pair/auto", nil)
+	req.Host = "127.0.0.1:18794"
+	req.Header.Set("Origin", "http://127.0.0.1:18811")
+	req.Header.Set("X-Apex-Helper-Pair", "1")
+	configured.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("pair/auto status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var pair map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &pair); err != nil {
+		t.Fatalf("decode pair/auto: %v", err)
+	}
+	if pair["workspaceUrl"] != "http://127.0.0.1:8793/" {
+		t.Fatalf("pair/auto workspaceUrl = %v, want http://127.0.0.1:8793/", pair["workspaceUrl"])
+	}
+}
+
+func TestExtraOriginsAllowedOnStagingAndAutoUpload(t *testing.T) {
+	const customOrigin = "https://private.example"
+	srv, err := NewServer(Config{
+		Addr:         "127.0.0.1:18794",
+		Token:        "tok-extra",
+		ExtraOrigins: []string{customOrigin},
+		ConfigPath:   filepath.Join(t.TempDir(), "helper.json"),
+		WatchDir:     t.TempDir(),
+	})
+	if err != nil {
+		t.Fatalf("NewServer: %v", err)
+	}
+	defer srv.Close()
+	h := srv.Handler()
+
+	// Custom ExtraOrigins passes staging and auto-upload guards (and roomAddress validation on claims).
+	for _, tc := range []struct {
+		method, path string
+		want         int
+	}{
+		{http.MethodGet, "/local-api/staging/deliveries", http.StatusOK},
+		{http.MethodGet, "/local-api/staging/claims?roomId=room_extra", http.StatusOK},
+		{http.MethodGet, "/local-api/auto-upload", http.StatusOK},
 	} {
-		got, err := PairingURL(target, "127.0.0.1:18794", "tok123", nil)
-		if err != nil {
-			t.Fatalf("PairingURL(%q): %v", target, err)
-		}
-		if strings.Contains(got, "%25") {
-			t.Fatalf("double-encoded fragment in %q", got)
-		}
-		parsed, err := url.Parse(got)
-		if err != nil {
-			t.Fatalf("parse result for %q: %v", target, err)
-		}
-		frag, _ := url.ParseQuery(parsed.Fragment)
-		if frag.Get("helper_addr") != "127.0.0.1:18794" || frag.Get("helper_token") != "tok123" {
-			t.Fatalf("unexpected fragment for %q: %v", target, frag)
-		}
-		if strings.Contains(target, "handoff=xyz") && frag.Get("handoff") != "xyz" {
-			t.Fatalf("handoff fragment lost for %q: %v", target, frag)
+		req := httptest.NewRequest(tc.method, "http://127.0.0.1:18794"+tc.path, nil)
+		req.Host = "127.0.0.1:18794"
+		req.Header.Set("X-Helper-Token", "tok-extra")
+		req.Header.Set("Origin", customOrigin)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Fatalf("%s %s with ExtraOrigins = %d, want %d; body=%s", tc.method, tc.path, rec.Code, tc.want, rec.Body.String())
 		}
 	}
 
-	if _, err := PairingURL("https://evil.example/", "127.0.0.1:18794", "tok123", nil); err == nil {
-		t.Fatalf("expected evil origin to be rejected")
+	// Disallowed, wildcard, uppercase, and path origins are still rejected with 403.
+	for _, path := range []string{"/local-api/staging/deliveries", "/local-api/auto-upload"} {
+		for _, badOrigin := range []string{"https://evil.example", "*", "https://PRIVATE.example", customOrigin + "/path"} {
+			req := httptest.NewRequest(http.MethodGet, "http://127.0.0.1:18794"+path, nil)
+			req.Host = "127.0.0.1:18794"
+			req.Header.Set("X-Helper-Token", "tok-extra")
+			req.Header.Set("Origin", badOrigin)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, req)
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("%s with bad origin %q = %d, want 403", path, badOrigin, rec.Code)
+			}
+		}
 	}
 }
 

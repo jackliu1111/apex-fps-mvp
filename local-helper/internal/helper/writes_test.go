@@ -33,6 +33,15 @@ func doReq(t *testing.T, h http.Handler, method, target string, body []byte, hdr
 	return rec
 }
 
+func canonicalTestDir(t *testing.T, path string) string {
+	t.Helper()
+	dir, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return dir
+}
+
 func TestPickDirPersistenceAndRandomOffsetWriteCommit(t *testing.T) {
 	base := t.TempDir()
 	exportDir := filepath.Join(base, "MyExports")
@@ -154,6 +163,43 @@ func TestPickDirPersistenceAndRandomOffsetWriteCommit(t *testing.T) {
 	rec = doReq(t, h2, http.MethodGet, "/local-api/files/"+commit.Token+"?scope=export", nil, map[string]string{"Range": "bytes=0-4095"})
 	if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), expected[:4096]) {
 		t.Fatalf("range readback mismatch: status=%d len=%d", rec.Code, rec.Body.Len())
+	}
+}
+
+func TestWriteRejectsChangedExportGrant(t *testing.T) {
+	data, err := os.ReadFile("../../../site/demo-apex-clip.mp4")
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, next := t.TempDir(), t.TempDir()
+	s, err := NewServer(Config{Token: "tok-143", DisableConfig: true, ExportDir: first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	h := s.Handler()
+	start := doReq(t, h, "POST", "/local-api/writes", []byte(`{"scope":"export","name":"demo.mp4"}`), nil)
+	var write struct{ ID string }
+	if start.Code != http.StatusCreated || json.Unmarshal(start.Body.Bytes(), &write) != nil || write.ID == "" {
+		t.Fatalf("create write: %d %s", start.Code, start.Body.String())
+	}
+	url := "/local-api/writes/" + write.ID
+	if r := doReq(t, h, "PUT", url+"?offset=0", data[:4096], nil); r.Code != http.StatusOK {
+		t.Fatalf("initial write: %d %s", r.Code, r.Body.String())
+	}
+	if _, err := s.setScope(ScopeExport, next); err != nil {
+		t.Fatal(err)
+	}
+	if r := doReq(t, h, "PUT", url+"?offset=4096", data[4096:8192], nil); r.Code != http.StatusForbidden {
+		t.Fatalf("stale write: %d %s", r.Code, r.Body.String())
+	}
+	if r := doReq(t, h, "POST", url+"/commit", nil, nil); r.Code != http.StatusForbidden {
+		t.Fatalf("stale commit: %d %s", r.Code, r.Body.String())
+	}
+	for _, dir := range []string{first, next} {
+		if files, err := os.ReadDir(dir); err != nil || len(files) != 0 {
+			t.Fatalf("files after rejected commit: %v %v", files, err)
+		}
 	}
 }
 

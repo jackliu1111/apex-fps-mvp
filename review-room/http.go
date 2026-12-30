@@ -23,7 +23,16 @@ func (s *server) handler() http.Handler {
 	mux.HandleFunc("POST /api/rooms/workspace", s.trackCreationOnActiveSlot(s.createWorkspaceRoom))
 	mux.HandleFunc("POST /api/rooms/{id}/join", s.joinRoom)
 	mux.HandleFunc("POST /api/rooms/{id}/ingest", s.joinWorkspaceIngest)
+	mux.HandleFunc("POST /api/rooms/{id}/ingest/claim", s.claimIngest)
+	mux.HandleFunc("POST /api/rooms/{id}/ingest/pulse", s.pulseIngest)
 	mux.HandleFunc("POST /api/rooms/{id}/handoff", s.claimHostHandoff)
+	mux.HandleFunc("POST /api/rooms/{id}/viewer-grant", s.viewerGrant)
+	mux.HandleFunc("POST /api/rooms/{id}/viewer-check", s.viewerCheck)
+	mux.HandleFunc("POST /api/rooms/{id}/viewer-status", s.viewerStatus)
+	mux.HandleFunc("POST /api/rooms/{id}/remember", s.remember)
+	mux.HandleFunc("GET /api/rooms/{id}/recover", s.recoverViewer)
+	mux.HandleFunc("POST /api/rooms/{id}/recover", s.recoverViewer)
+	mux.HandleFunc("GET /api/rooms/{id}/invitation", s.invitation)
 	mux.HandleFunc("POST /api/rooms/{id}/refresh", s.refresh)
 	mux.HandleFunc("POST /api/rooms/{id}/leave", s.leave)
 	mux.HandleFunc("GET /api/rooms/{id}/socket", s.socket)
@@ -56,6 +65,7 @@ func reject(w http.ResponseWriter, status int, message string) {
 }
 
 type admission struct {
+	Epoch  uint64 `json:"epoch"`
 	Room   string `json:"room"`
 	Invite string `json:"invite"`
 	Pass   string `json:"pass"`
@@ -64,7 +74,11 @@ type admission struct {
 }
 
 func newAdmission(r *room, m *member) admission {
-	return admission{
+	var epoch uint64
+	if v := r.identities[m.ID]; v != nil {
+		epoch = v.epoch
+	}
+	return admission{Epoch: epoch,
 		Room:   r.id,
 		Invite: "/?room=" + r.id,
 		Pass:   r.pass,
@@ -74,15 +88,23 @@ func newAdmission(r *room, m *member) admission {
 }
 
 type admissionInput struct {
-	Name string
-	Key  string
-	Pass string
+	Attempt    string
+	Manual     bool
+	ClaimToken string
+	Assistant  bool
+	Name       string
+	Key        string
+	Pass       string
 }
 
 func decodeAdmission(w http.ResponseWriter, req *http.Request) (admissionInput, bool) {
 	var input admissionInput
 	if json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&input) != nil {
 		reject(w, http.StatusBadRequest, "请求格式错误")
+		return input, false
+	}
+	if input.Attempt != "" && (len(input.Attempt) < 16 || len(input.Attempt) > 80) {
+		reject(w, 400, "无效的请求标识")
 		return input, false
 	}
 	input.Name = strings.TrimSpace(input.Name)
@@ -98,9 +120,17 @@ func (s *server) createRoom(w http.ResponseWriter, req *http.Request) {
 	if !ok {
 		return
 	}
+	if input.Attempt != "" {
+		s.createMu.Lock()
+		defer s.createMu.Unlock()
+	}
 	key := admissionKey{source: admissionSource(req)}
 	s.mu.Lock()
 	now := s.now()
+	if s.replayAdmission(w, req, input, now) {
+		s.mu.Unlock()
+		return
+	}
 	wait := s.admissionLimits.create.retryAfter(key, now)
 	if wait == 0 {
 		s.admissionLimits.create.record(key, now)
@@ -127,6 +157,7 @@ func (s *server) createRoom(w http.ResponseWriter, req *http.Request) {
 	s.rooms[r.id] = r
 	m := r.admit(input.Name, s.now())
 	r.host = m.ID
+	s.recordAdmission(w, req, input, r, m)
 	res := newAdmission(r, m)
 	s.mu.Unlock()
 	reply(w, http.StatusCreated, res)
@@ -157,15 +188,44 @@ func (s *server) joinRoom(w http.ResponseWriter, req *http.Request) {
 		reject(w, http.StatusForbidden, "房间口令错误")
 		return
 	}
+	if s.replayAdmission(w, req, input, now) {
+		s.mu.Unlock()
+		return
+	}
+	// An invitation-bound helper may redeem exactly its own running upload.
+	var author *member
+	if input.ClaimToken != "" {
+		for _, ing := range r.ingests {
+			if ing.assistantIngest() && secretEqual(ing.ingestClaim, input.ClaimToken) && ing.claimedBy == "" && ing.Name == input.Name {
+				author = ing
+				break
+			}
+		}
+		if author == nil || r.pendingClaim(author.ID) {
+			s.mu.Unlock()
+			reject(w, http.StatusConflict, "上传身份已变化，请重新选择房间")
+			return
+		}
+	}
+	if len(r.identities) >= maxRoomIdentities {
+		s.mu.Unlock()
+		reject(w, 429, "本房间的成员记录已满")
+		return
+	}
 	m := r.admit(input.Name, now)
 	if m == nil {
 		s.mu.Unlock()
 		reject(w, http.StatusConflict, "房间已满")
 		return
 	}
+	if author != nil {
+		// Do not assign clips to an admission that may never reach the socket.
+		m.pendingIngest = author.ID
+	}
 	for _, c := range r.clips {
 		s.refreshAutoPurgeLocked(r, c, now)
 	}
+	s.recordAdmission(w, req, input, r, m)
 	s.publishLocked(r, false)
 	res := newAdmission(r, m)
 	s.mu.Unlock()
@@ -214,6 +274,13 @@ func (s *server) refresh(w http.ResponseWriter, req *http.Request) {
 }
 
 func (s *server) leave(w http.ResponseWriter, req *http.Request) {
+	var offline returnRequest
+	if req.Header.Get("X-Room-Recover") != "" {
+		if !recoveryRequest(req) || json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&offline) != nil || offline.Member == "" {
+			reject(w, 403, "无法验证退出请求")
+			return
+		}
+	}
 	token, bearer := strings.CutPrefix(req.Header.Get("Authorization"), "Bearer ")
 	r := s.lockRoom(req.PathValue("id"))
 	if r == nil {
@@ -221,12 +288,40 @@ func (s *server) leave(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	m := r.session(token)
-	if !bearer || m == nil {
+	if offline.Member != "" {
+		var v *viewerIdentity
+		if bearer && m != nil && !m.ingest && m.ID == offline.Member {
+			v = r.identities[m.ID]
+		} else {
+			v = r.browserIdentity(req, offline.Member)
+		}
+		if v == nil {
+			s.mu.Unlock()
+			reject(w, 401, "会话已失效")
+			return
+		}
+		if offline.Epoch == nil || v.epoch != *offline.Epoch {
+			s.mu.Unlock()
+			reject(w, 410, "已在其他页面恢复")
+			return
+		}
+	} else if !bearer || m == nil {
 		s.mu.Unlock()
-		reject(w, http.StatusUnauthorized, "会话已失效")
+		reject(w, 401, "会话已失效")
 		return
+	} else if m.ingest {
+		r.remove(m)
+	} else if v := r.identities[m.ID]; v != nil && v.versioned {
+		s.mu.Unlock()
+		reject(w, 410, "请核对当前连接版本")
+		return
+	} else {
+		offline.Member = m.ID
 	}
-	r.remove(m)
+	if offline.Member != "" {
+		r.revokeViewer(offline.Member)
+		http.SetCookie(w, recoveryCookie(req, r.id, offline.Member, ""))
+	}
 	now := s.now()
 	r.active = now
 	if r.shouldDestroy(now) {

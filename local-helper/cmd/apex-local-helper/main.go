@@ -31,14 +31,25 @@ func main() {
 	roomCacheDir := flag.String("room-cache-dir", "", "Optional preconfigured review-room media cache directory")
 	roomCacheMaxMB := flag.Int64("room-cache-max-mb", 0, "Optional review-room media cache capacity limit in MiB (default 8192)")
 	openTarget := flag.String("open", "none", "Optional page to launch: none, room, workspace, landing, alt-room, alt-workspace, or an allowlisted URL")
+	tray := flag.Bool("tray", false, "Also enable the system tray for a custom helper port")
+	workspaceURL := flag.String("workspace-url", helper.DefaultWorkspaceURL, "Workspace entry point (product or loopback)")
+	roomURL := flag.String("room-url", helper.DefaultReviewRoomURL, "Room entry point (product or loopback)")
 	noTray := flag.Bool("no-tray", false, "Disable native system tray and single-instance wake-up")
 	printJSON := flag.Bool("print-json", false, "Emit a single JSON startup summary line to stdout")
 	flag.Parse()
 
+	pages, err := helper.NewLaunchPages(*workspaceURL, *roomURL)
+	if err != nil {
+		log.Fatal(err)
+	}
+	suffix, err := helper.TrayInstanceSuffix(*addr)
+	if err != nil {
+		log.Fatal(err)
+	}
 	envNoTray := strings.TrimSpace(os.Getenv("APEX_HELPER_NO_TRAY")) == "1"
-	useTray := !*noTray && !*printJSON && !envNoTray && *addr == helper.DefaultAddr
+	useTray := !*noTray && !*printJSON && !envNoTray && (*tray || *addr == helper.DefaultAddr)
 	if useTray {
-		activated, release := helper.TryActivateExistingInstance()
+		activated, release := helper.TryActivateExistingInstance(suffix)
 		if activated {
 			return
 		}
@@ -46,6 +57,9 @@ func main() {
 	}
 	if *configPath == "" {
 		*configPath = helper.DefaultConfigPath()
+	}
+	if err := helper.ValidateWatchLocation(*watchDir, *configPath); err != nil {
+		log.Fatal("录像监听目录与助手配置目录必须分开，请检查目录及访问权限。")
 	}
 	// Acquire ownership before NewServer can resume any saved work. The
 	// listening port can change, so it cannot guard the on-disk queues.
@@ -78,6 +92,7 @@ func main() {
 		Addr:              *addr,
 		StrictAddr:        *strictAddr,
 		Token:             *token,
+		Pages:             pages,
 		ConfigPath:        *configPath,
 		ExportDir:         *exportDir,
 		WatchDir:          *watchDir,
@@ -100,8 +115,8 @@ func main() {
 			"addr":         actualAddr,
 			"token":        srv.Token(),
 			"version":      helper.Version,
-			"roomUrl":      helper.DefaultReviewRoomURL,
-			"workspaceUrl": helper.DefaultWorkspaceURL,
+			"roomUrl":      *roomURL,
+			"workspaceUrl": *workspaceURL,
 		})
 	} else {
 		fmt.Printf("Apex Desktop Helper v%s (Scheme %s)\n", helper.Version, helper.Scheme)
@@ -131,13 +146,13 @@ func main() {
 		case "alt-landing", "domain-landing":
 			launchURL = helper.AltLandingURL
 		case "workspace":
-			launchURL = helper.DefaultWorkspaceURL
+			launchURL = pages.WorkspaceURL(actualAddr)
 		case "room":
-			launchURL = helper.DefaultReviewRoomURL
+			launchURL = pages.RoomURL(actualAddr)
 		case "alt-workspace", "domain-workspace":
-			launchURL = helper.AltWorkspaceURL
+			launchURL = helper.AltWorkspaceURL + "?helper=" + actualAddr
 		case "alt-room", "domain-room":
-			launchURL = helper.AltReviewRoomURL
+			launchURL = helper.AltReviewRoomURL + "?helper=" + actualAddr
 		default:
 			if helper.AllowedOrigin(target, nil) {
 				launchURL = target
@@ -160,26 +175,11 @@ func main() {
 		srv.Close()
 	})
 	if useTray {
-		_ = helper.RunTray(ctx, helper.TrayOptions{
-			Tooltip: "Apex 桌面助手（运行中）",
-			Cache:   srv.RoomCache(),
-			Uploads: srv.RoomUploads(),
-			Offline: srv.OfflineCuts(),
-			OnPickCacheDir: func() (string, error) {
-				name, cancelled, err := srv.PickDirectory(ctx, helper.ScopeRoomCache, "")
-				if cancelled || err != nil {
-					return "", err
-				}
-				return name, nil
-			},
-			OnOpenRoom: func() {
-				_ = helper.OpenBrowser(helper.DefaultReviewRoomURL)
-			},
-			OnOpenWorkspace: func() {
-				_ = helper.OpenBrowser(helper.DefaultWorkspaceURL)
-			},
-			OnQuit: shutdown,
-		})
+		if err := helper.RunTray(ctx, helper.TrayOptions{
+			Server: srv, Pages: pages, InstanceSuffix: suffix, Open: helper.OpenBrowser, OnQuit: shutdown,
+		}); err != nil {
+			log.Printf("无法启动助手菜单: %v", err)
+		}
 	} else {
 		<-ctx.Done()
 	}

@@ -37,7 +37,7 @@ func newDirWatcher(watchDir string, emit func(FileEvent)) dirWatcher {
 		stopCh:   make(chan struct{}),
 		done:     make(chan struct{}),
 	}
-	for rel, entry := range scanWatchDirEntries(watchDir) {
+	for rel, entry := range scanWatchFiles(watchDir, true) {
 		entry.Ready = entry.Size > 0
 		w.files[rel] = &trackedFile{entry: entry, lastChanged: now.Add(-stableThreshold)}
 	}
@@ -60,7 +60,7 @@ func (w *pollingWatcher) run() {
 }
 
 func (w *pollingWatcher) reconcile() {
-	scanned := scanWatchDirEntries(w.watchDir)
+	scanned := scanWatchFiles(w.watchDir, true)
 	now := time.Now()
 	var events []FileEvent
 
@@ -101,7 +101,7 @@ func (w *pollingWatcher) reconcile() {
 			})
 			continue
 		}
-		if prev.entry.Size != cur.Size || prev.entry.ModTimeMs != cur.ModTimeMs {
+		if prev.entry.Size != cur.Size || prev.entry.ModTimeMs != cur.ModTimeMs || prev.entry.changedAt != cur.changedAt {
 			cur.Ready = false
 			prev.entry = cur
 			prev.lastChanged = now

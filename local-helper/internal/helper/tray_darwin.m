@@ -20,7 +20,7 @@
 
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     // The callback closes the server and its queues before returning.
-    apexMenuAction(self.handle, 0);
+    apexMenuAction(self.handle, APEX_MENU_TAG_QUIT);
     return NSTerminateNow;
 }
 
@@ -28,7 +28,7 @@
     ApexMenuController *controller = (ApexMenuController *)NSApp.delegate;
     [controller.menu cancelTracking];
     if (NSApp.modalWindow) [NSApp stopModalWithCode:NSModalResponseCancel];
-    // Leave any nested confirmation or menu loop before stopping NSApp.
+    // Leave any nested alert or menu loop before stopping NSApp.
     [self performSelector:@selector(stopApplication) withObject:nil afterDelay:0];
 }
 
@@ -87,40 +87,29 @@ void *apexMenuAdd(void *parent, const char *title, int tag) {
         return NULL;
     }
     NSMenuItem *item = [menu addItemWithTitle:@(title) action:NULL keyEquivalent:@""];
-    item.enabled = tag != 0;
-    if (tag < 0) {
+    item.tag = tag;
+    item.enabled = tag == APEX_MENU_TAG_SUBMENU || tag > 0;
+    if (tag == APEX_MENU_TAG_SUBMENU) {
         item.submenu = [[[NSMenu alloc] initWithTitle:item.title] autorelease];
         item.submenu.autoenablesItems = NO;
     } else if (tag > 0) {
         item.target = NSApp.delegate;
         item.action = @selector(performAction:);
-        item.tag = tag;
     }
     return item.submenu;
 }
 
-static BOOL showAlert(NSString *title, NSString *message, NSString *confirm) {
-    NSAlert *alert = [[[NSAlert alloc] init] autorelease];
-    alert.messageText = title;
-    alert.informativeText = message;
-    [alert addButtonWithTitle:confirm.length ? @"返回" : @"好"];
-    if (confirm.length) {
-        alert.alertStyle = NSAlertStyleWarning;
-        NSButton *action = [alert addButtonWithTitle:confirm];
-        if (@available(macOS 11.0, *)) action.hasDestructiveAction = YES;
-    }
-    [NSApp activateIgnoringOtherApps:YES];
-    return [alert runModal] == NSAlertSecondButtonReturn;
-}
-
-int apexMenuAlert(const char *title, const char *message, const char *confirm) {
+void apexMenuError(const char *message) {
     @autoreleasepool {
-        if (*confirm) return showAlert(@(title), @(message), @(confirm));
-        // A picker or disk operation can finish on a Go worker thread.
-        NSString *heading = @(title), *body = @(message);
+        // Directory picks and cache operations finish on a Go worker thread.
+        NSString *body = @(message);
         dispatch_async(dispatch_get_main_queue(), ^{
-            showAlert(heading, body, nil);
+            NSAlert *alert = [[[NSAlert alloc] init] autorelease];
+            alert.messageText = @"Apex 桌面助手";
+            alert.informativeText = body;
+            [alert addButtonWithTitle:@"好"];
+            [NSApp activateIgnoringOtherApps:YES];
+            [alert runModal];
         });
-        return 0;
     }
 }

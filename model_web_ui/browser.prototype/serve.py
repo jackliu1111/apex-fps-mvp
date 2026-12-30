@@ -1,6 +1,7 @@
 """Local static host. No inference, media processing, or upload API."""
 import argparse
 import json
+import os
 import socket
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -12,6 +13,7 @@ from urllib.parse import unquote, urlsplit
 ROOT = Path(__file__).resolve().parent
 SITE_ROOT = ROOT.parents[1] / 'site'
 DEFAULT_ASSETS = SITE_ROOT / 'assets'
+HELPER_PACKAGES = ('Apex-Local-Helper-macOS-arm64.zip', 'Apex-Local-Helper-Windows-x64.exe')
 
 # The browser page imports these before it can render; analysis additionally
 # needs the ONNX Runtime files and the manifest/weights of the chosen model.
@@ -83,6 +85,40 @@ class StaticHandler(SimpleHTTPRequestHandler):
     # Module loading requires JavaScript MIME even on hosts with custom file associations.
     extensions_map = {**SimpleHTTPRequestHandler.extensions_map,
                       '.js': 'text/javascript', '.mjs': 'text/javascript', '.wasm': 'application/wasm'}
+
+    def send_head(self):
+        path = urlsplit(self.path).path
+        if not path.startswith('/_preview/'):
+            return super().send_head()
+        root = self.server.helper_builds
+        name = path.rsplit('/', 1)[-1]
+        origin = self.headers.get('Origin', '')
+        local = origin.startswith('http://127.0.0.1:') and origin.rsplit(':', 1)[-1].isdigit()
+        if origin and not local:
+            self.send_error(403)
+            return None
+        if not root or name not in HELPER_PACKAGES or path != f'/_preview/{root.name}/{name}' or (root / name).is_symlink() or not (root / name).is_file():
+            if self.command == 'HEAD':
+                self.send_response(204)
+                if local:
+                    self.send_header('Access-Control-Allow-Origin', origin)
+                self.end_headers()
+            else:
+                self.send_error(404)
+            return None
+        try:
+            package = (root / name).open('rb')
+        except OSError:
+            self.send_error(404)
+            return None
+        self.send_response(200)
+        if local:
+            self.send_header('Access-Control-Allow-Origin', origin)
+        self.send_header('Content-Type', 'application/octet-stream')
+        self.send_header('Content-Length', str(os.fstat(package.fileno()).st_size))
+        self.send_header('Content-Disposition', f'attachment; filename="{name}"')
+        self.end_headers()
+        return package
 
     def do_GET(self):
         if urlsplit(self.path).path == '/demo/manifest.json':
@@ -156,6 +192,8 @@ if __name__ == '__main__':
         print(f'Background static preview PID: {child.pid}\nhttp://127.0.0.1:{args.port}\nLog: {log}')
         raise SystemExit(0)
     server = StaticServer(('127.0.0.1', args.port), StaticHandler)
+    builds = os.environ.get('APEX_HELPER_PREVIEW_DIR')
+    server.helper_builds = Path(builds) if builds else None
     server.assets = args.assets.resolve()
     server.sample = args.sample
     print(f'Apex Local Cut: http://127.0.0.1:{args.port}' + ('/model-lab.html' if args.model_lab else ''), flush=True)

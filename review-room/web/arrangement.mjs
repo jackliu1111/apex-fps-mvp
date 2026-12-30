@@ -1,5 +1,6 @@
+import {formatDuration} from "/cut/media-time.mjs";
 import {arrangementSections, canSortQueue, editStillApplies, formatTime, moveClips, moveGroup, moveOne} from "./arrangement-model.mjs";
-import {clipDuration, displayClipName} from "./clip-status.mjs";
+import {displayClipName} from "./clip-status.mjs";
 import {icon} from "./icons.mjs";
 
 const byId = id => document.getElementById(id);
@@ -298,15 +299,18 @@ export function mountArrangement({send, rows, showNotice, canRemove, self}) {
       return text(notice, "复盘清单已更新，" + hint);
     }
     const {change} = edit;
-    if (change.op === "delete_batch") {
-      if (remove.disabled) return text(notice, "删除权限已变化，请取消并重新选择。");
+    if (change.op === "delete" || change.op === "delete_batch") {
+      const single = change.op === "delete";
+      const ids = single ? [change.clipId] : change.clipIds;
+      if (state.clips.some(c => ids.includes(c.id) && !canRemove(c))) {
+        return text(notice, "删除权限已变化，请取消并重新选择。");
+      }
+      // Keep the confirmation open until the server acknowledges this edit.
+      // A failed deletion must leave its reason and the exact target visible.
+      text(notice, "");
       pending(++nextEditId);
-      send({type: "delete_clips", clipIds: change.clipIds, arrangementVersion: state.arrangementVersion, editId: edit.id});
-      return;
-    }
-    if (change.op === "delete") {
-      send({type: "delete_clip", clipId: change.clipId});
-      closeEditor();
+      send(single ? {type: "delete_clip", clipId: change.clipId, editId: edit.id}
+        : {type: "delete_clips", clipIds: ids, arrangementVersion: state.arrangementVersion, editId: edit.id});
       return;
     }
     if (!name.hidden) {
@@ -516,7 +520,7 @@ export function mountArrangement({send, rows, showNotice, canRemove, self}) {
     for (const id of selected) if (!rows.has(id) || (!edit && !visible.has(id))) selected.delete(id);
     const members = state.members.filter(m => m.online);
     const total = state.clips.reduce((duration, clip) => duration + clip.duration, 0);
-    text(byId("arrangeStats"), connected ? state.clips.length + " 段 · " + clipDuration(total) : "正在重连");
+    text(byId("arrangeStats"), connected ? state.clips.length + " 段 · " + formatDuration(total) : "正在重连");
     if (updateGroups) updateGrouping();
     const first = state.clips[0];
     panel.querySelector(".queue-foot").hidden = !first;

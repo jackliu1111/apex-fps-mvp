@@ -16,7 +16,7 @@ func TestOfflineMoveWithinRecordingFolderIsNotANewRecording(t *testing.T) {
 	h.launch(runner)
 	h.start()
 	saved := h.add("new.mp4")
-	h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 1 && s.Jobs[0].Status == "empty" })
+	h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 2 && s.Jobs[1].Status == "empty" })
 	h.close()
 	if err := os.Mkdir(filepath.Join(h.root, "matches"), 0700); err != nil {
 		t.Fatal(err)
@@ -36,7 +36,7 @@ func TestOfflineMoveWithinRecordingFolderIsNotANewRecording(t *testing.T) {
 		}
 		return false
 	})
-	if len(result.Jobs) != 2 || result.Jobs[0].Name != "new.mp4" || result.Jobs[1].Name != "next.mp4" {
+	if len(result.Jobs) != 3 || result.Jobs[0].Name != "old.mp4" || result.Jobs[1].Name != "new.mp4" || result.Jobs[2].Name != "next.mp4" {
 		t.Fatalf("requeued an archived or preexisting recording: %+v", result.Jobs)
 	}
 }
@@ -57,8 +57,8 @@ func TestOfflineMoveQueuedRecording(t *testing.T) {
 					}
 				}
 				if in.Name == "renamed.mp4" {
-					report("cutting", 65)
-					return offlineResult{Status: "done", Count: 1, Output: "2026-12-27/renamed"}, nil
+					report("analyzing", 65)
+					return offlineResult{Status: "ready", Count: 1, Duration: 60}, nil
 				}
 				return offlineResult{Status: "empty"}, nil
 			}
@@ -94,11 +94,11 @@ func TestOfflineMoveQueuedRecording(t *testing.T) {
 			}
 			close(release)
 			settled := func(s offlineStatus) bool {
-				return len(s.Jobs) == 2 && (s.Jobs[1].Status == "done" || s.Jobs[1].Status == "failed" || s.Jobs[1].Status == "empty")
+				return len(s.Jobs) == 2 && (s.Jobs[1].Status == "ready" || s.Jobs[1].Status == "unavailable" || s.Jobs[1].Status == "empty")
 			}
 			final := h.wait(settled).Jobs[1]
 			if mode == "ambiguous-then-retry" {
-				if final.Status != "failed" || len(calls) != 0 {
+				if final.Status != "unavailable" || len(calls) != 0 {
 					t.Fatal("an ambiguous hard link reached the worker", final)
 				}
 				if err := os.Remove(alias); err != nil {
@@ -109,17 +109,17 @@ func TestOfflineMoveQueuedRecording(t *testing.T) {
 				}
 				final = h.wait(settled).Jobs[1]
 			}
-			if final.Status != "done" || len(calls) != 1 {
+			if final.Status != "ready" || len(calls) != 1 {
 				t.Fatalf("moved queued recording did not run exactly once: %+v, calls=%d", final, len(calls))
 			}
 			in := <-calls
 			if !in.Ready || in.RelPath != rel || in.Name != "renamed.mp4" || in.Token != EncodeRelPathToken(rel) ||
-				in.ID != offlineID(in.FileEntry) || final.ID != in.ID || final.Name != in.Name ||
+				in.ID != queued.ID || final.ID != in.ID || final.Name != in.Name ||
 				final.CompletedAt != queued.CompletedAt || in.CompletedAt != queued.CompletedAt {
 				t.Fatalf("moved recording lost its first ready time or current source: %+v, %+v", final, in)
 			}
 			h.launch(run)
-			if s := h.queue.TrayStatus(); !s.Enabled || len(s.Jobs) != 2 || s.Jobs[1].ID != final.ID || s.Jobs[1].Status != "done" {
+			if s := h.queue.TrayStatus(); !s.Enabled || len(s.Jobs) != 2 || s.Jobs[1].ID != final.ID || s.Jobs[1].Status != "ready" {
 				t.Fatal("moved record did not survive restart", s)
 			}
 			h.add("next.mp4")

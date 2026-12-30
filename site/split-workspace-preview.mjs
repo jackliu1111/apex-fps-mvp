@@ -2,7 +2,8 @@
 // Populates review-workspace with realistic mock recordings across all 4 merged statuses so
 // desktop visual & interactive inspection works standalone without importing real media.
 
-import { extractBasename, formatDuration } from './recording-library-projection.mjs';
+import { extractBasename } from './recording-library-projection.mjs';
+import { formatDuration } from './media-time.mjs';
 import { t, onLanguageChange } from './i18n.js';
 
 export const WORKSPACE_PREVIEW_SCENARIOS = Object.freeze({

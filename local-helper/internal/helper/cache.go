@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"sync"
@@ -32,7 +33,41 @@ type cacheMeta struct {
 	Disconnected bool   `json:"disconnected,omitempty"`
 }
 
+// Each entry and delayed delete keeps the directory it was issued for. A raw
+// path can name a different directory after a move, even with a valid marker.
+type cacheRoot struct {
+	root                string
+	parent, dir, marker os.FileInfo
+}
+
+func (d cacheRoot) valid() bool {
+	if d.root == "" {
+		return false
+	}
+	parent, err := os.Lstat(filepath.Dir(d.root))
+	if err != nil || !parent.IsDir() || !os.SameFile(parent, d.parent) {
+		return false
+	}
+	dir, err := os.Lstat(d.root)
+	if err != nil || !dir.IsDir() || !os.SameFile(dir, d.dir) {
+		return false
+	}
+	marker, err := os.Lstat(filepath.Join(d.root, RoomCacheMarkerName))
+	return err == nil && marker.Mode().IsRegular() && os.SameFile(marker, d.marker) &&
+		marker.Size() == d.marker.Size() && marker.ModTime().Equal(d.marker.ModTime())
+}
+
+// Use directory-relative operations so a path change during I/O cannot
+// redirect a later open, rename, or removal into the replacement.
+func (d cacheRoot) open() (*os.Root, error) {
+	if !d.valid() {
+		return nil, errInvalidDir
+	}
+	return openVerifiedRoot(d.root, d.dir)
+}
+
 type cacheEntry struct {
+	folder          cacheRoot
 	key             string
 	roomID          string
 	clipID          string
@@ -48,7 +83,6 @@ type cacheEntry struct {
 	disconnected    bool
 	mediaPath       string
 	partPath        string
-	bitmapPath      string
 	metaPath        string
 	inFlightReads   int
 	activeWrites    int
@@ -81,6 +115,7 @@ type CacheChunkResult struct {
 type CacheStats struct {
 	OK             bool   `json:"ok"`
 	Configured     bool   `json:"configured"`
+	Revision       uint64 `json:"revision,omitempty"`
 	DirName        string `json:"dirName,omitempty"`
 	MaxBytes       int64  `json:"maxBytes"`
 	UsedBytes      int64  `json:"usedBytes"`
@@ -102,14 +137,15 @@ type CacheReadMeta struct {
 // reference-counted reads, LRU/room eviction, deferred deletion for Windows
 // file locks (WinError 32), and startup orphan cleanup.
 type RoomCache struct {
-	mu             sync.Mutex
-	root           string
+	mu sync.Mutex
+	cacheRoot
+	revision       uint64
 	dirName        string
 	maxBytes       int64
 	entries        map[string]*cacheEntry
 	viewers        map[string]map[string]int
 	retired        map[*cacheEntry]struct{}
-	pendingDeletes map[string]struct{}
+	pendingDeletes map[string]cacheRoot
 	removeFn       func(string) error
 	replaceFn      func(src, dst string) error
 	stopCh         chan struct{}
@@ -121,10 +157,7 @@ func newRoomCache(maxBytes int64, removeFn func(string) error, replaceFn func(sr
 	if maxBytes < MinRoomCacheMaxBytes {
 		maxBytes = DefaultRoomCacheMaxBytes
 	}
-	if removeFn == nil {
-		removeFn = os.Remove
-	}
-	if replaceFn == nil {
+	if replaceFn == nil && runtime.GOOS == "windows" {
 		replaceFn = atomicReplace
 	}
 	rc := &RoomCache{
@@ -132,7 +165,7 @@ func newRoomCache(maxBytes int64, removeFn func(string) error, replaceFn func(sr
 		entries:        make(map[string]*cacheEntry),
 		viewers:        make(map[string]map[string]int),
 		retired:        make(map[*cacheEntry]struct{}),
-		pendingDeletes: make(map[string]struct{}),
+		pendingDeletes: make(map[string]cacheRoot),
 		removeFn:       removeFn,
 		replaceFn:      replaceFn,
 		stopCh:         make(chan struct{}),
@@ -140,6 +173,25 @@ func newRoomCache(maxBytes int64, removeFn func(string) error, replaceFn func(sr
 	}
 	go rc.sweepLoop()
 	return rc
+}
+
+func (rc *RoomCache) remove(root *os.Root, path string) error {
+	if rc.removeFn != nil {
+		return rc.removeFn(path)
+	}
+	return root.Remove(filepath.Base(path))
+}
+
+func (rc *RoomCache) replace(root *os.Root, src, dst string) error {
+	if rc.replaceFn != nil {
+		return rc.replaceFn(src, dst)
+	}
+	// Root.Rename was added in Go 1.25. Keep Go 1.24 and the Windows
+	// sharing-violation retry path supported.
+	if dir, ok := any(root).(interface{ Rename(string, string) error }); ok {
+		return dir.Rename(filepath.Base(src), filepath.Base(dst))
+	}
+	return atomicReplace(src, dst)
 }
 
 func validateCacheID(id string) bool {
@@ -206,22 +258,20 @@ func (rc *RoomCache) Close() {
 	}
 	clear(rc.viewers)
 
-	var toRemove []string
 	for key, e := range rc.entries {
 		if e.complete && e.lastAccess.After(e.persistedAccess) {
 			_ = rc.writeMetaFile(e)
 		}
 		if !e.complete && e.inFlightReads == 0 && e.activeWrites == 0 {
-			toRemove = append(toRemove, e.partPath, e.bitmapPath, e.metaPath)
+			for _, p := range []string{e.partPath, e.metaPath} {
+				rc.pendingDeletes[p] = e.folder
+			}
 			delete(rc.entries, key)
 		}
 	}
 	rc.mu.Unlock()
 
 	<-rc.doneCh
-	for _, p := range toRemove {
-		_ = rc.removeFn(p)
-	}
 	rc.FlushPendingDeletes()
 }
 
@@ -239,7 +289,12 @@ func (rc *RoomCache) SetRoot(dir string) error {
 	}
 	// A user may already have a directory with this name. Never adopt a
 	// populated, unmarked folder or follow a link for cache cleanup.
-	if info, err := os.Lstat(sub); err != nil || !info.IsDir() {
+	parent, err := os.Lstat(canonical)
+	if err != nil || !parent.IsDir() {
+		return errInvalidDir
+	}
+	info, err := os.Lstat(sub)
+	if err != nil || !info.IsDir() {
 		return errInvalidDir
 	}
 	const marker = "apex-room-cache-v1\n"
@@ -257,14 +312,26 @@ func (rc *RoomCache) SetRoot(dir string) error {
 		return errInvalidDir
 	}
 
+	markerInfo, err := os.Lstat(markerPath)
+	if err != nil {
+		return err
+	}
+	folder := cacheRoot{root: sub, parent: parent, dir: info, marker: markerInfo}
+	if !folder.valid() {
+		return errInvalidDir
+	}
 	// Scan and recover valid completed entries while sweeping crash orphans.
-	recovered, orphans, err := scanCacheSubdir(sub)
+	recovered, orphans, err := scanCacheSubdir(folder)
 	if err != nil {
 		return err
 	}
 
 	rc.mu.Lock()
-	if rc.root == sub {
+	if !folder.valid() {
+		rc.mu.Unlock()
+		return errInvalidDir
+	}
+	if rc.root == sub && rc.valid() {
 		rc.dirName = filepath.Base(canonical)
 		rc.mu.Unlock()
 		return nil
@@ -275,13 +342,32 @@ func (rc *RoomCache) SetRoot(dir string) error {
 			rc.retired[old] = struct{}{}
 		}
 	}
-	rc.root = sub
+	rc.cacheRoot = folder
+	rc.revision++
 	rc.dirName = filepath.Base(canonical)
 	rc.entries = recovered
-	rc.clearIdleLocked(time.Now(), false)
 	for _, p := range orphans {
-		rc.queueDeleteLocked(p)
+		rc.pendingDeletes[p] = folder
 	}
+	// A switch back can find an active download among the apparent crash
+	// orphans. Preserve its bitmap and the original readers' reference counts.
+	for old := range rc.retired {
+		if old.inFlightReads == 0 && old.activeWrites == 0 {
+			delete(rc.retired, old)
+			continue
+		}
+		if !os.SameFile(old.folder.dir, folder.dir) || !old.folder.valid() {
+			continue
+		}
+		rc.cancelDeletesLocked(old)
+		if old.markedForDelete {
+			delete(rc.entries, old.key)
+			continue
+		}
+		rc.entries[old.key] = old
+		delete(rc.retired, old)
+	}
+	rc.clearIdleLocked(time.Now(), false)
 	rc.evictForBudgetLocked("", "", 0)
 	rc.mu.Unlock()
 
@@ -289,7 +375,8 @@ func (rc *RoomCache) SetRoot(dir string) error {
 	return nil
 }
 
-func scanCacheSubdir(sub string) (map[string]*cacheEntry, []string, error) {
+func scanCacheSubdir(folder cacheRoot) (map[string]*cacheEntry, []string, error) {
+	sub := folder.root
 	dirEntries, err := os.ReadDir(sub)
 	if err != nil {
 		return nil, nil, err
@@ -351,6 +438,7 @@ func scanCacheSubdir(sub string) (map[string]*cacheEntry, []string, error) {
 		}
 		key := cacheKey(m.RoomID, m.ClipID)
 		recovered[key] = &cacheEntry{
+			folder:          folder,
 			key:             key,
 			roomID:          m.RoomID,
 			clipID:          m.ClipID,
@@ -366,7 +454,6 @@ func scanCacheSubdir(sub string) (map[string]*cacheEntry, []string, error) {
 			disconnected:    m.Disconnected,
 			mediaPath:       mediaPath,
 			partPath:        filepath.Join(sub, expectedPrefix+".part"),
-			bitmapPath:      filepath.Join(sub, expectedPrefix+".bitmap"),
 			metaPath:        metaPath,
 		}
 		keepFiles[name] = struct{}{}
@@ -415,7 +502,18 @@ func (rc *RoomCache) Stats() CacheStats {
 	return rc.statsLocked()
 }
 
+// StatsSnapshot returns in-memory cache diagnostics without touching disk.
+func (rc *RoomCache) StatsSnapshot() CacheStats {
+	rc.mu.Lock()
+	defer rc.mu.Unlock()
+	return rc.statsLockedWithConfigured(rc.root != "")
+}
+
 func (rc *RoomCache) statsLocked() CacheStats {
+	return rc.statsLockedWithConfigured(rc.valid())
+}
+
+func (rc *RoomCache) statsLockedWithConfigured(configured bool) CacheStats {
 	var used int64
 	inFlight := 0
 	busy := rc.busyRoomsLocked()
@@ -432,7 +530,8 @@ func (rc *RoomCache) statsLocked() CacheStats {
 	}
 	return CacheStats{
 		OK:             true,
-		Configured:     rc.root != "",
+		Configured:     configured,
+		Revision:       rc.revision,
 		DirName:        rc.dirName,
 		MaxBytes:       rc.maxBytes,
 		UsedBytes:      used,
@@ -444,11 +543,10 @@ func (rc *RoomCache) statsLocked() CacheStats {
 	}
 }
 
-func (rc *RoomCache) queueDeleteLocked(path string) {
-	if path == "" {
-		return
-	}
-	rc.pendingDeletes[path] = struct{}{}
+func (rc *RoomCache) cancelDeletesLocked(e *cacheEntry) {
+	delete(rc.pendingDeletes, e.mediaPath)
+	delete(rc.pendingDeletes, e.partPath)
+	delete(rc.pendingDeletes, e.metaPath)
 }
 
 func (rc *RoomCache) scheduleEntryFilesDeleteLocked(e *cacheEntry) {
@@ -457,10 +555,9 @@ func (rc *RoomCache) scheduleEntryFilesDeleteLocked(e *cacheEntry) {
 	if current := rc.entries[e.key]; current != nil && current != e && current.mediaPath == e.mediaPath {
 		return
 	}
-	rc.queueDeleteLocked(e.mediaPath)
-	rc.queueDeleteLocked(e.partPath)
-	rc.queueDeleteLocked(e.bitmapPath)
-	rc.queueDeleteLocked(e.metaPath)
+	for _, p := range []string{e.mediaPath, e.partPath, e.metaPath} {
+		rc.pendingDeletes[p] = e.folder
+	}
 }
 
 // FlushPendingDeletes attempts to remove all queued files immediately.
@@ -470,8 +567,13 @@ func (rc *RoomCache) FlushPendingDeletes() int {
 	defer rc.mu.Unlock()
 	// Open cancels pending paths under the same lock. Do not unlink a file
 	// from a stale snapshot after it has been reopened by a new download.
-	for path := range rc.pendingDeletes {
-		if err := rc.removeFn(path); err == nil || errors.Is(err, os.ErrNotExist) {
+	for path, folder := range rc.pendingDeletes {
+		root, err := folder.open()
+		if err == nil {
+			err = rc.remove(root, path)
+			root.Close()
+		}
+		if err == nil || errors.Is(err, os.ErrNotExist) || errors.Is(err, errInvalidDir) {
 			delete(rc.pendingDeletes, path)
 		}
 	}
@@ -541,12 +643,25 @@ func (rc *RoomCache) writeMetaFile(e *cacheEntry) error {
 	if err != nil {
 		return err
 	}
-	tmpPath := e.metaPath + ".tmp"
-	if err := os.WriteFile(tmpPath, raw, 0o600); err != nil {
+	root, err := e.folder.open()
+	if err != nil {
 		return err
 	}
-	if err := rc.replaceFn(tmpPath, e.metaPath); err != nil {
-		_ = rc.removeFn(tmpPath)
+	defer root.Close()
+	tmpPath := e.metaPath + ".tmp"
+	f, err := root.OpenFile(filepath.Base(tmpPath), os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(raw)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err == nil {
+		err = rc.replace(root, tmpPath, e.metaPath)
+	}
+	if err != nil {
+		_ = rc.remove(root, tmpPath)
 		return err
 	}
 	e.persistedAccess = e.lastAccess
@@ -569,15 +684,19 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 	key := cacheKey(roomID, clipID)
 
 	rc.mu.Lock()
-	if rc.root == "" {
+	if rc.root == "" || rc.closed {
 		rc.mu.Unlock()
 		return CacheOpenResult{}, errScopeUnset
+	}
+	if !rc.valid() {
+		rc.mu.Unlock()
+		return CacheOpenResult{}, errInvalidDir
 	}
 	// A fast rejoin can arrive before the old player's final Range read
 	// releases its handle. Reuse the same immutable clip in that case. A
 	// second writer to that path would either race or fail on Windows.
 	for old := range rc.retired {
-		if old.key != key || !old.markedForDelete || filepath.Dir(old.mediaPath) != rc.root {
+		if old.key != key || !old.markedForDelete || !os.SameFile(old.folder.dir, rc.dir) || !old.folder.valid() {
 			continue
 		}
 		if !old.complete || old.activeWrites != 0 || old.size != size || old.chunkSize != chunkSize || old.chunks != chunks {
@@ -630,6 +749,7 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 	prefix := cachePrefix(roomID, clipID)
 	now := time.Now()
 	entry := &cacheEntry{
+		folder:     rc.cacheRoot,
 		key:        key,
 		roomID:     roomID,
 		clipID:     clipID,
@@ -643,14 +763,10 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 		lastAccess: now,
 		mediaPath:  filepath.Join(rc.root, prefix+".media"),
 		partPath:   filepath.Join(rc.root, prefix+".part"),
-		bitmapPath: filepath.Join(rc.root, prefix+".bitmap"),
 		metaPath:   filepath.Join(rc.root, prefix+".meta.json"),
 	}
 	// Clear any pending delete records for paths we are recreating.
-	delete(rc.pendingDeletes, entry.mediaPath)
-	delete(rc.pendingDeletes, entry.partPath)
-	delete(rc.pendingDeletes, entry.bitmapPath)
-	delete(rc.pendingDeletes, entry.metaPath)
+	rc.cancelDeletesLocked(entry)
 
 	// Reserve entry in map before dropping lock so concurrent opens coalesce.
 	entry.activeWrites++
@@ -659,9 +775,14 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 
 	rc.FlushPendingDeletes()
 
-	// Initialize part and bitmap files on disk.
+	// Initialize part file on disk.
 	initErr := func() error {
-		pf, err := os.OpenFile(entry.partPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+		root, err := entry.folder.open()
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		pf, err := root.OpenFile(filepath.Base(entry.partPath), os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
 		if err != nil {
 			return err
 		}
@@ -669,21 +790,7 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 			_ = pf.Close()
 			return err
 		}
-		if err := pf.Close(); err != nil {
-			return err
-		}
-		bf, err := os.OpenFile(entry.bitmapPath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
-		if err != nil {
-			return err
-		}
-		if err := bf.Truncate(int64(chunks)); err != nil {
-			_ = bf.Close()
-			return err
-		}
-		if err := bf.Close(); err != nil {
-			return err
-		}
-		return nil
+		return pf.Close()
 	}()
 
 	rc.mu.Lock()
@@ -740,6 +847,10 @@ func (rc *RoomCache) WriteChunk(roomID, clipID string, index int, r io.Reader) (
 		return CacheChunkResult{}, errInvalidChunk
 	}
 	if entry.complete {
+		if !entry.folder.valid() {
+			rc.mu.Unlock()
+			return CacheChunkResult{}, errInvalidDir
+		}
 		res := CacheChunkResult{
 			OK:         true,
 			Index:      index,
@@ -757,12 +868,16 @@ func (rc *RoomCache) WriteChunk(roomID, clipID string, index int, r io.Reader) (
 	}
 	expectedLen := end - start
 	partPath := entry.partPath
-	bitmapPath := entry.bitmapPath
 	entry.activeWrites++
 	rc.mu.Unlock()
 
 	writeErr := func() error {
-		pf, err := os.OpenFile(partPath, os.O_RDWR, 0o600)
+		root, err := entry.folder.open()
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		pf, err := root.OpenFile(filepath.Base(partPath), os.O_RDWR, 0o600)
 		if err != nil {
 			return err
 		}
@@ -795,16 +910,10 @@ func (rc *RoomCache) WriteChunk(roomID, clipID string, index int, r io.Reader) (
 			return err
 		}
 
-		bf, err := os.OpenFile(bitmapPath, os.O_RDWR, 0o600)
-		if err != nil {
-			return err
+		if !entry.folder.valid() {
+			return errInvalidDir
 		}
-		_, berr := bf.WriteAt([]byte{1}, int64(index))
-		cerr := bf.Close()
-		if berr != nil {
-			return berr
-		}
-		return cerr
+		return nil
 	}()
 
 	var shouldFinalize bool
@@ -865,11 +974,10 @@ func (rc *RoomCache) WriteChunk(roomID, clipID string, index int, r io.Reader) (
 }
 
 func (rc *RoomCache) finalizeEntry(entry *cacheEntry) error {
-	var finalizeErr error
-	if err := rc.replaceFn(entry.partPath, entry.mediaPath); err != nil {
-		finalizeErr = err
-	} else {
-		_ = rc.removeFn(entry.bitmapPath)
+	root, finalizeErr := entry.folder.open()
+	if finalizeErr == nil {
+		finalizeErr = rc.replace(root, entry.partPath, entry.mediaPath)
+		root.Close()
 	}
 
 	rc.mu.Lock()
@@ -909,6 +1017,10 @@ func (rc *RoomCache) Finalize(roomID, clipID string) (CacheOpenResult, error) {
 		if !ok || entry.markedForDelete {
 			rc.mu.Unlock()
 			return CacheOpenResult{}, os.ErrNotExist
+		}
+		if !entry.folder.valid() {
+			rc.mu.Unlock()
+			return CacheOpenResult{}, errInvalidDir
 		}
 		if entry.complete {
 			entry.lastAccess = time.Now()
@@ -979,7 +1091,13 @@ func (rc *RoomCache) OpenForRead(roomID, clipID string) (*os.File, CacheReadMeta
 	}
 	rc.mu.Unlock()
 
-	f, err := openReadShared(mediaPath)
+	root, err := entry.folder.open()
+	if err != nil {
+		rc.releaseRead(entry)
+		return nil, CacheReadMeta{}, nil, err
+	}
+	f, err := root.Open(filepath.Base(mediaPath))
+	root.Close()
 	if err != nil {
 		rc.releaseRead(entry)
 		return nil, CacheReadMeta{}, nil, err
@@ -1001,10 +1119,12 @@ func (rc *RoomCache) releaseRead(entry *cacheEntry) {
 	if entry.inFlightReads > 0 {
 		entry.inFlightReads--
 	}
-	if entry.markedForDelete && entry.inFlightReads == 0 && entry.activeWrites == 0 {
+	if entry.inFlightReads == 0 && entry.activeWrites == 0 {
 		delete(rc.retired, entry)
-		rc.scheduleEntryFilesDeleteLocked(entry)
-		shouldFlush = true
+		if entry.markedForDelete {
+			rc.scheduleEntryFilesDeleteLocked(entry)
+			shouldFlush = true
+		}
 	}
 	rc.mu.Unlock()
 	if shouldFlush {
@@ -1038,11 +1158,6 @@ func (rc *RoomCache) DeleteClip(roomID, clipID string) (deferred bool, inFlight 
 	inFlight = entry.inFlightReads
 	rc.mu.Unlock()
 	return true, inFlight, nil
-}
-
-// DeleteRoom removes or defers deletion for every cached clip belonging to roomID.
-func (rc *RoomCache) DeleteRoom(roomID string) (removedCount, deferredCount int, err error) {
-	return rc.leaveRoom(roomID, "")
 }
 
 func (rc *RoomCache) leaveRoom(roomID, viewer string) (removedCount, deferredCount int, err error) {

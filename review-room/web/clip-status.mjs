@@ -11,13 +11,6 @@ export function displayClipName(name) {
   return name.replace(/[-_][a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}(?=\.(mp4|mkv|webm)$)/i, "");
 }
 
-export function clipDuration(seconds) {
-  const time = Math.floor(seconds);
-  const two = n => String(n).padStart(2, "0");
-  return (time >= 3600 ? Math.floor(time / 3600) + ":" : "") +
-    two(Math.floor(time / 60) % 60) + ":" + two(time % 60);
-}
-
 export function uploadedBytes(clip) {
   let bytes = 0;
   clip.ready.forEach((ready, index) => {

@@ -13,7 +13,7 @@ const browser = await chromium.launch({channel: "chrome"});
 const clients = [], errors = [], transfers = [];
 const resumeUploads = Promise.withResolvers(), resumeBackground = Promise.withResolvers();
 const pendingChunks = new Set(), uploadPaths = new Set();
-let holdRename = false, sendDelayedRename, reportProgress, createLegacyGroup;
+let holdRename = false, sendDelayedRename, createLegacyGroup;
 const row = (page, id) => page.locator('.clip-row[data-clip-id="' + id + '"]');
 const group = (page, id) => page.locator('.arr-group[data-group-id="' + id + '"]');
 const button = (item, key) => item.locator('[data-action="' + key + '"]');
@@ -60,10 +60,6 @@ async function join(name, url = base.href, pass = "") {
       const server = route.connectToServer();
       createLegacyGroup = (name, clipIds = []) => server.send(JSON.stringify({
         type: "edit_arrangement", op: "create", name, clipIds, arrangementVersion: current().arrangementVersion,
-      }));
-      const completedAt = Date.now();
-      reportProgress = (id, percent) => server.send(JSON.stringify({
-        type: "cut_status", task: {id, completedAt, durationMs: 60000, stage: "analyzing", percent},
       }));
       route.onMessage(message => {
         const cmd = JSON.parse(message.toString());
@@ -586,11 +582,6 @@ try {
   await synchronized("select offscreen clip", s => s.activeClip === lastClip);
   await row(host, lastClip).locator(".clip-select[aria-pressed=true]").waitFor();
   assert(Math.abs(await offset() - top) <= 1, "followed another member's selection");
-  for (const [id, percent] of [["first", 10], ["second", 20], ["first", 80]]) {
-    reportProgress(id, percent);
-    await host.locator("#cutActivity", {hasText: percent + "%"}).waitFor();
-    assert(Math.abs(await offset() - top) <= 1, "progress update moved the playlist");
-  }
 
   const chosen = [...new Map(current().clips.filter(c => c.id !== lastClip).map(c => [c.uploader, c.id])).values()].slice(0, 2);
   assert.equal(chosen.length, 2);

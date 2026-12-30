@@ -160,36 +160,44 @@ func (q *uploadQueue) revoke(ctx context.Context, rec uploadRecord) bool {
 }
 
 func (q *uploadQueue) checkFile(ctx context.Context, rec uploadRecord) ([]string, error) {
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case q.check <- struct{}{}:
-	}
-	defer func() { <-q.check }()
 	f, err := q.openFile(rec)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
+	digest, hashes, err := q.fileFingerprint(ctx, f, rec.Size)
+	if err != nil {
+		return nil, err
+	}
+	if digest != rec.Fingerprint {
+		return nil, errUploadSource
+	}
+	return hashes, nil
+}
+
+func (q *uploadQueue) fileFingerprint(ctx context.Context, f io.Reader, size int64) (string, []string, error) {
+	select {
+	case <-ctx.Done():
+		return "", nil, ctx.Err()
+	case q.check <- struct{}{}:
+	}
+	defer func() { <-q.check }()
 	combined := sha256.New()
 	var hashes []string
-	buf := make([]byte, min(uploadChunkSize, rec.Size))
-	for offset := int64(0); offset < rec.Size; offset += uploadChunkSize {
+	buf := make([]byte, min(uploadChunkSize, size))
+	for offset := int64(0); offset < size; offset += uploadChunkSize {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return "", nil, ctx.Err()
 		}
-		data := buf[:min(uploadChunkSize, rec.Size-offset)]
+		data := buf[:min(uploadChunkSize, size-offset)]
 		if _, err := io.ReadFull(f, data); err != nil {
-			return nil, err
+			return "", nil, err
 		}
 		sum := sha256.Sum256(data)
 		hashes = append(hashes, hex.EncodeToString(sum[:]))
 		combined.Write(sum[:])
 	}
-	if hex.EncodeToString(combined.Sum(nil)) != rec.Fingerprint {
-		return nil, errUploadSource
-	}
-	return hashes, nil
+	return hex.EncodeToString(combined.Sum(nil)), hashes, nil
 }
 
 func (q *uploadQueue) sendChunk(ctx context.Context, rec uploadRecord, index int, hash string) error {

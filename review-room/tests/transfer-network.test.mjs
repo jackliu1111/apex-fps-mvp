@@ -20,6 +20,21 @@ test("pausing one direction preserves both custom limits when the room reopens",
   assert.equal(rateControlBadge(reopened), "暂停自动下载 · ↑0.75MB/s");
 });
 
+test("helper throughput counts once for the room and relay, never for individual peers", () => {
+  let now = 0;
+  const meter = createTrafficMeter(() => now);
+  meter.record({direction: "upload", bytes: 1400, memberId: "direct"});
+  meter.record({direction: "upload", bytes: 1200});
+  meter.record({direction: "download", bytes: 1000});
+  now = 2000;
+  assert.deepEqual(meter.read(undefined, 260000), {upload: 261300, download: 500});
+  assert.deepEqual(meter.read("", 260000), {upload: 260600, download: 500});
+  assert.deepEqual(meter.read("direct", 260000), {upload: 700, download: 0});
+  assert.deepEqual(meter.read(undefined, 0), {upload: 1300, download: 500});
+  now = 4000;
+  assert.deepEqual(meter.read(undefined, 0), {upload: 0, download: 0});
+});
+
 test("actual payload rates count each relay upload once and expire on idle", () => {
   let now = 0;
   const meter = createTrafficMeter(() => now);

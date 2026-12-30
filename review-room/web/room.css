@@ -88,9 +88,8 @@ footer {padding:0 var(--gutter) 10px;gap:16px;color:var(--muted);font-size:12px}
 .room-versions dt {color:var(--muted)}
 .room-versions dd {min-width:0;margin:0;text-align:right;font-family:ui-monospace,monospace;overflow-wrap:anywhere}
 .version-actions {display:flex;gap:8px;justify-content:flex-end;margin-top:20px;flex-wrap:wrap}
-#updateStatus,#updateOutcome,#updateWatch {font-size:14px;line-height:1.6;margin:16px 0}
+#updateStatus,#updateOutcome {font-size:14px;line-height:1.6;margin:16px 0}
 #updateOutcome:empty {display:none}
-#updateWatch {color:var(--accent)}
 #transferSpeed,#relaySpeed,#peerRoutes small {font-variant-numeric:tabular-nums}
 #relaySpeed,#peerRoutes small {white-space:pre-wrap}
 #transferSpeed,.rate-badge {min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -224,7 +223,6 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 #localHelperToggle .icon {width:16px;height:16px}
 #localHelperToggle[data-helper-state="connected"] .icon {color:var(--green)}
 #localHelperDialog {max-width:min(480px,94vw);overflow-wrap:anywhere}
-#localHelperIntro {margin-bottom:12px}
 .helper-row,.helper-actions {display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
 .helper-row {justify-content:space-between}
 #localHelperDialog .helper-actions {margin-left:auto}
@@ -232,45 +230,16 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 .helper-download-link {display:inline-flex;align-items:center;gap:3px;min-height:34px;color:var(--accent);font-size:13px;font-weight:550}
 .helper-download-link .icon {width:14px;height:14px}
 .helper-download-link:hover {text-decoration:underline;text-underline-offset:3px}
-.helper-feedback,#localHelperLnaGuide {margin-top:8px}
+.helper-feedback {margin-top:8px}
 .helper-feedback[data-tone="error"],.helper-cache-result[data-error="true"] {color:var(--error)}
 .helper-cache-section {display:grid;gap:10px;padding-top:16px;margin-top:16px;border-top:1px solid var(--line)}
 .helper-copy {display:grid;gap:3px;min-width:0;flex:1 1 140px}
 .helper-copy h3 {margin:0;font-size:14px;font-weight:600}
-.helper-cache-limit {display:flex;align-items:center;gap:8px;margin:0;font-size:13px;color:var(--muted)}
-.helper-cache-limit select {padding:4px 8px;color:var(--text)}
-#browserCacheStats,#localHelperCacheStats {font-variant-numeric:tabular-nums}
-#localHelperRetention summary {cursor:pointer}
-#localHelperRetention[open] summary {margin-bottom:6px;color:var(--text)}
+#browserCacheStats,#localHelperCacheStats,#cacheDialogStats {font-variant-numeric:tabular-nums}
 .helper-cache-result {font-size:13px;color:var(--green)}
 .transfer-tools {display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin:2px 0 8px}
 .transfer-tools button {font-size:13px;color:var(--accent);min-height:30px}
 #cacheDialog {max-width:min(400px,94vw)}
-#cacheDialog #browserCacheTitle {display:none}
-#leaveUploadsDialog {max-width:min(440px,94vw)}
-#leaveUploadsDialog .helper-actions {margin-top:18px;justify-content:flex-end}
-#assistantOffer {display:grid;gap:8px}
-#assistantOffer summary {font-size:14px;cursor:pointer}
-#assistantConfirm {justify-self:start}
-#assistantFiles {margin:6px 0;padding-left:22px;font-size:13px;color:var(--muted)}
-#localCuts {display:block}
-#localCuts summary {font-size:14px;cursor:pointer}
-#localCuts summary .hint {margin-left:8px}
-#localCutSummary {float:right;max-width:62%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#localCuts[data-active] #localCutSummary {color:var(--green)}
-.local-cut-body {display:grid;gap:10px;padding-top:12px}
-#localCutFolder {flex:1}
-#localCutToggle {justify-self:start}
-#localCutJobs,#assistantJobs {list-style:none;margin:0;padding:0;max-height:220px;overflow:auto}
-#localCutJobs:empty {display:none}
-#assistantJobs:empty,#assistantStatus:empty {display:none}
-:is(#assistantJobs,#localCutJobs) li {display:flex;align-items:center;gap:6px;padding:9px 0}
-:is(#assistantJobs,#localCutJobs) li+li {border-top:1px solid var(--line)}
-:is(#assistantJobs,#localCutJobs) .helper-copy {flex:1}
-:is(#assistantJobs,#localCutJobs) strong {font-weight:500;font-size:13px}
-:is(#assistantJobs,#localCutJobs) button {padding:5px 9px;font-size:13px}
-:is(#assistantJobs,#localCutJobs) :is([data-state="failed"],[data-state="review"]) .hint {color:var(--error)}
-#assistantJobs [data-state="complete"] .hint,#localCutJobs [data-state="done"] .hint {color:var(--green)}
 @media(max-width:720px) {
   .topbar:has(#crew:not([hidden])) #localHelperToggleText {display:none}
   .topbar:has(#crew:not([hidden])) #localHelperToggle {min-width:32px;min-height:34px}
@@ -286,4 +255,24 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
   #localHelperDialog {padding:16px}
   .helper-row,.helper-actions {column-gap:8px}
 }
-.cut-helper-notice {display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;margin:8px 0;font-size:13px;color:var(--muted)}
+.rw-phase {
+  --rw-orange:var(--warning);
+  --rw-green:var(--green);
+}
+.rw-phase[data-stage="scan"] {--rw-state:var(--rw-orange)}
+.rw-phase[data-stage="up"] {--rw-state:var(--rw-green)}
+.rw-phase:not([hidden]) {
+  font-variant-numeric:tabular-nums;
+  display:inline-flex;
+  align-items:center;
+  gap:6px;
+  flex-shrink:0;
+  padding:3px 9px;
+  border-radius:20px;
+  color:var(--rw-state,var(--muted));
+  background:color-mix(in srgb,currentColor 10%,var(--panel));
+  font-size:11.5px;
+  font-weight:620;
+  white-space:nowrap;
+}
+.rw-phase::before {content:"";width:6px;height:6px;background:currentColor;border-radius:50%}

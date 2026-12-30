@@ -28,7 +28,7 @@ func offlineStopPending(t *testing.T, s offlineStatus) bool {
 // replacement without requiring elevated privileges or a platform-specific lock.
 func blockOfflineCheckpoint(t *testing.T, h *offlineTest) func() {
 	t.Helper()
-	path := h.config + ".offline.json"
+	path := h.config + ".recordings.json"
 	saved := path + ".locked"
 	if err := os.Rename(path, saved); err != nil {
 		t.Fatal(err)
@@ -52,14 +52,16 @@ func TestOfflineStopMustRetryUntilSaved(t *testing.T) {
 			h := newOfflineTest(t)
 			cancelled := make(chan struct{})
 			h.launch(func(ctx context.Context, input offlineInput, report func(string, int)) (offlineResult, error) {
-				report("cutting", 60)
+				report("analyzing", 60)
 				<-ctx.Done()
 				close(cancelled)
 				return offlineResult{}, ctx.Err()
 			})
 			h.start()
 			h.add("busy.mp4")
-			h.wait(func(s offlineStatus) bool { return len(s.Jobs) == 1 && s.Jobs[0].Status == "cutting" })
+			h.wait(func(s offlineStatus) bool {
+				return len(s.Jobs) == 1 && s.Jobs[0].Status == "analyzing" && s.Jobs[0].Percent == 60
+			})
 			restore := blockOfflineCheckpoint(t, h)
 			web := func() error { return h.queue.Stop(offlineTestOrigin) }
 			first, retry := web, h.queue.TrayStop
@@ -78,11 +80,11 @@ func TestOfflineStopMustRetryUntilSaved(t *testing.T) {
 				t.Fatal("repeated stop returned success while the enabled record was still on disk")
 			}
 			for _, s := range []offlineStatus{h.queue.TrayStatus(), h.queue.Status(offlineTestOrigin)} {
-				if s.Enabled || !offlineStopPending(t, s) || !strings.Contains(s.Error, "停止") || s.Jobs[0].Status != "review" {
+				if s.Enabled || !offlineStopPending(t, s) || !strings.Contains(s.Error, "停止") || s.Jobs[0].Status != "failed" {
 					t.Fatal("unsaved stop missing", s)
 				}
 			}
-			const other = "http://localhost:18936"
+			const other = "https://untrusted.invalid"
 			if h.queue.Start(offlineTestOrigin) == nil || h.queue.Start(other) == nil || h.queue.Stop(other) == nil {
 				t.Fatal("pending revocation was bypassed")
 			}
@@ -90,13 +92,9 @@ func TestOfflineStopMustRetryUntilSaved(t *testing.T) {
 				t.Fatal("other origin received private state", s)
 			}
 			server := &Server{cfg: Config{Token: "tok-143"}, offline: h.queue, scopes: h.scopes}
-			if server.beginRoomWatch() {
-				t.Fatal("room watch started before the local stop was saved")
-			}
-			res := doReq(t, http.HandlerFunc(server.handleOfflineCuts), "GET", "/local-api/offline-cuts", nil, map[string]string{"Origin": other})
-			var view offlineView
-			if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &view) != nil || !view.Locked || view.Folder != "" {
-				t.Fatal("offline API exposed the locked folder", res.Code, res.Body.String())
+			res := doReq(t, http.HandlerFunc(server.handleRecordings), "GET", "/local-api/recordings", nil, map[string]string{"Origin": other})
+			if res.Code != 403 || res.Body.Len() != 0 {
+				t.Fatal("recordings API exposed the folder", res.Code, res.Body.String())
 			}
 			restore()
 			if err := retry(); err != nil {
@@ -105,12 +103,8 @@ func TestOfflineStopMustRetryUntilSaved(t *testing.T) {
 			if s := h.queue.TrayStatus(); s.Enabled || offlineStopPending(t, s) || s.Error != "" {
 				t.Fatal("retry did not persist stop", s)
 			}
-			if !server.beginRoomWatch() {
-				t.Fatal("room watch still blocked after a successful stop")
-			}
-			server.endRoomWatch()
 			h.launch(offlineNeverRun(t))
-			if s := h.queue.TrayStatus(); s.Enabled || offlineStopPending(t, s) || len(s.Jobs) != 1 || s.Jobs[0].Status != "review" {
+			if s := h.queue.TrayStatus(); s.Enabled || offlineStopPending(t, s) || len(s.Jobs) != 1 || s.Jobs[0].Status != "failed" {
 				t.Fatal("restart changed a revoked task", s)
 			}
 		})
@@ -145,7 +139,7 @@ func TestOfflineStopRestartBeforeCheckpointRetry(t *testing.T) {
 	h.start()
 	h.close()
 	h.launch(offlineNeverRun(t))
-	if s := h.queue.TrayStatus(); !s.Enabled || len(s.Jobs) != 0 {
+	if s := h.queue.TrayStatus(); !s.Enabled || len(s.Jobs) != 1 || s.Jobs[0].Status != "unanalyzed" {
 		t.Fatal("explicit reauthorization did not create a fresh baseline", s)
 	}
 }
@@ -188,7 +182,7 @@ func TestOfflineStopPreservesEditedOrReplacedFiles(t *testing.T) {
 			h.start()
 			grant := strings.HasSuffix(mode, "grant")
 			replace := strings.HasPrefix(mode, "replace")
-			path := h.config + ".offline.json"
+			path := h.config + ".recordings.json"
 			if grant {
 				files, err := filepath.Glob(filepath.Join(filepath.Dir(h.config), ".offline-grant-*"))
 				if err != nil || len(files) != 1 {
@@ -267,7 +261,7 @@ func TestOfflineStopWindowsOpenCheckpoint(t *testing.T) {
 	h := newOfflineTest(t)
 	h.launch(offlineNeverRun(t))
 	h.start()
-	path := h.config + ".offline.json"
+	path := h.config + ".recordings.json"
 	lock, err := os.Open(path)
 	if err != nil {
 		t.Fatal(err)
