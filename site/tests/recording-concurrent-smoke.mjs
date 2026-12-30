@@ -117,6 +117,8 @@ try {
   };
   const links = [];
   async function snapshot(label, expectedRoom) {
+    assert.equal(await page.evaluate(() => !!document.fullscreenElement), false,
+      'double-clicking upload must not put the underlying video in fullscreen');
     assert.equal(await send.count(), 1);
     if (expectedRoom) {
       const href = new URL(await page.locator('#desktop-room').getAttribute('href'));

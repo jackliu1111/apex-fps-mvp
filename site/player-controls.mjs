@@ -48,7 +48,14 @@ export function bindSourceControls({player, frame, canvas, play, mute, volume, f
   }
 
   play.addEventListener('click', toggle, options);
-  canvas.addEventListener('click', toggle, options);
+  // A menu can close on the first click and expose the video to the second.
+  let startedOnVideo = false;
+  document.addEventListener('click', event => {
+    if (event.detail <= 1) startedOnVideo = event.target === canvas;
+  }, {capture: true, signal});
+  canvas.addEventListener('click', () => {
+    if (startedOnVideo) toggle();
+  }, options);
   mute.addEventListener('click', () => player.toggleMute(), options);
   volume.addEventListener('input', () => {
     const {muted, volume: value} = player.setVolume(Number(volume.value));
@@ -57,7 +64,9 @@ export function bindSourceControls({player, frame, canvas, play, mute, volume, f
   fullscreen.hidden = !(document.fullscreenEnabled || document.webkitFullscreenEnabled);
   if (!fullscreen.hidden) {
     fullscreen.addEventListener('click', toggleFullscreen, options);
-    canvas.addEventListener('dblclick', toggleFullscreen, options);
+    canvas.addEventListener('dblclick', () => {
+      if (startedOnVideo) toggleFullscreen();
+    }, options);
     document.addEventListener('fullscreenchange', renderFullscreen, options);
     document.addEventListener('webkitfullscreenchange', renderFullscreen, options);
   }
