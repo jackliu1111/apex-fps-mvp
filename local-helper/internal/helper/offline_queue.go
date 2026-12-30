@@ -597,15 +597,15 @@ func (q *offlineQueue) finish(ctx context.Context, job *offlineRecord, result of
 	q.saveLocked()
 }
 
-func (q *offlineQueue) taskTimes(id string, revision uint64) (int64, int64, int64) {
+func (q *offlineQueue) recordingInfo(id string, revision uint64) offlineJob {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.state.Revision == revision && q.state.Enabled {
 		for _, job := range q.state.Jobs {
 			if job.ID == id && job.Status != "unavailable" {
-				return job.ModTimeMs, int64(job.Duration*1000 + 0.5), job.CompletedAt
+				return job.offlineJob
 			}
 		}
 	}
-	return 0, 0, 0
+	return offlineJob{}
 }

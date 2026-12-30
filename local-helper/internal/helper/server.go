@@ -173,7 +173,7 @@ func NewServer(cfg Config) (*Server, error) {
 			return err == nil
 		})
 		if s.staging != nil {
-			s.staging.taskInfo = s.offline.taskTimes
+			s.staging.taskInfo = s.offline.recordingInfo
 		}
 	}
 	if s.offline != nil {

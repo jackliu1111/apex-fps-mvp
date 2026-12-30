@@ -30,9 +30,9 @@ func TestStagingRealRoom(t *testing.T) {
 		t.Fatal(err)
 	}
 	f.start()
-	f.s.staging.taskInfo = func(string, uint64) (int64, int64, int64) {
+	f.s.staging.taskInfo = func(string, uint64) offlineJob {
 		now := time.Now().UnixMilli()
-		return now - 1000, 60000, now - 500
+		return offlineJob{Name: "B.mp4", ModTimeMs: now - 1000, Duration: 60, CompletedAt: now - 500}
 	}
 	listener, addr, err := f.s.Listen()
 	if err != nil {

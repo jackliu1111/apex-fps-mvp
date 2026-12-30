@@ -99,7 +99,7 @@ type stagingArea struct {
 	dir         string
 	info        os.FileInfo
 	valid       func(string, uint64) bool
-	taskInfo    func(string, uint64) (completedAtMs, durationMs, discoveredAtMs int64)
+	taskInfo    func(string, uint64) offlineJob
 	boundTarget func(roomAddress, uint64) (ingestTarget, bool)
 	ctx         context.Context
 	stop        context.CancelFunc

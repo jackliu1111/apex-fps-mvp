@@ -29,7 +29,13 @@ func (t *deliveryTransfer) check() error {
 	return nil
 }
 
-func (t *deliveryTransfer) run(hashes []string) {
+func (t *deliveryTransfer) run(hashes []string, pending []<-chan struct{}) {
+	for _, done := range pending {
+		select {
+		case <-done:
+		case <-t.ctx.Done():
+		}
+	}
 	var clip ingestClip
 	var registered bool
 	err := t.attempt(0, preparing, func() error {
@@ -52,10 +58,16 @@ func (t *deliveryTransfer) run(hashes []string) {
 		clip, err = t.session.register(t.ctx, t.entry, t.request.OperationID, t.request.RestoreClipID)
 		return err
 	})
+	t.area.mu.Lock()
+	if t.job.registering != nil {
+		close(t.job.registering)
+		t.job.registering = nil
+	}
 	if err == nil {
-		t.area.mu.Lock()
 		t.job.ClipID = clip.ID
-		t.area.mu.Unlock()
+	}
+	t.area.mu.Unlock()
+	if err == nil {
 		sent := int64(0)
 		for index, ready := range clip.Ready {
 			if ready {

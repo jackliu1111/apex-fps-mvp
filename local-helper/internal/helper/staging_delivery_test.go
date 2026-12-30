@@ -656,3 +656,126 @@ func TestAutomaticAckAfterCancellationNeedsReconciliation(t *testing.T) {
 		t.Fatalf("late ACK bypassed room reconciliation: %v", err)
 	}
 }
+
+func TestRecordingRegistrationOrderWhileUploading(t *testing.T) {
+	f := newStageTest(t)
+	a := f.write(stageWriteRequest{f.key, stagePrivate, "clip-a.mp4"})
+	second := f.key
+	second.RequestedRange = stageRange{2, 58}
+	b := f.write(stageWriteRequest{second, stagePrivate, "clip-b.mp4"})
+	firstRequest := make(chan struct{})
+	allowRetry := make(chan struct{})
+	allowChunk := make(chan struct{})
+	secondRegistered := make(chan struct{}, 1)
+	f.s.staging.taskInfo = func(string, uint64) offlineJob {
+		return offlineJob{Name: "20261226 亡灵.mp4"}
+	}
+	var retry atomic.Bool
+	var order []string
+	var mu sync.Mutex
+	target := f.relay(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/rooms/room1/clips":
+			var input struct{ OperationID, RecordingName, Name string }
+			if err := json.NewDecoder(r.Body).Decode(&input); err != nil {
+				t.Error(err)
+				w.WriteHeader(400)
+				return
+			}
+			if input.RecordingName != "20261226 亡灵.mp4" || input.Name == input.RecordingName {
+				t.Errorf("wrong source %q for %q", input.RecordingName, input.Name)
+			}
+			if input.OperationID == "first" && !retry.Swap(true) {
+				close(firstRequest)
+				<-allowRetry
+				w.WriteHeader(502)
+				return
+			}
+			mu.Lock()
+			order = append(order, input.OperationID)
+			mu.Unlock()
+			f.clip(w, input.OperationID)
+			if input.OperationID == "second" {
+				secondRegistered <- struct{}{}
+			}
+		case "/api/rooms/room1/clips/first/chunks/0":
+			readBody(r)
+			<-allowChunk
+			w.WriteHeader(204)
+		case "/api/rooms/room1/clips/second/chunks/0":
+			readBody(r)
+			w.WriteHeader(204)
+		default:
+			t.Errorf("unexpected request %s", r.URL.Path)
+			w.WriteHeader(400)
+		}
+	})
+	unblock := sync.OnceFunc(func() { close(allowRetry) })
+	finish := sync.OnceFunc(func() { close(allowChunk) })
+	defer unblock()
+	defer finish()
+	first := f.submit(a, target, "first")
+	select {
+	case <-firstRequest:
+	case <-time.After(10 * time.Second):
+		t.Fatal("first registration never reached room")
+	}
+	next := f.submit(b, target, "second")
+	unblock()
+	select {
+	case <-secondRegistered:
+	case <-time.After(10 * time.Second):
+		t.Fatal("second registration blocked on first transfer")
+	}
+	finish()
+	f.wait(first.ID, uploadComplete)
+	f.wait(next.ID, uploadComplete)
+	mu.Lock()
+	defer mu.Unlock()
+	if !slices.Equal(order, []string{"first", "second"}) {
+		t.Fatalf("room numbered clips in %v order", order)
+	}
+}
+
+func TestRecordingBatchSurvivesSeparateInvitationTransfers(t *testing.T) {
+	f := newStageTest(t)
+	f.s.staging.taskInfo = func(string, uint64) offlineJob {
+		return offlineJob{Name: "训练场.mp4"}
+	}
+	batches := make(chan string, 3)
+	target := f.relay(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/rooms/room1/clips" {
+			var input struct{ OperationID, RecordingBatch string }
+			data := readBody(r)
+			if json.Unmarshal(data, &input) != nil || bytes.Contains(data, []byte(testControl)) {
+				t.Error("unexpected recording metadata")
+			}
+			select {
+			case batches <- input.RecordingBatch:
+			default:
+				t.Error("unexpected extra registration")
+			}
+			f.clip(w, input.OperationID)
+			return
+		}
+		readBody(r)
+		w.WriteHeader(204)
+	})
+	invitation := target.invitationID()
+	for i, op := range []string{"one", "two", "three"} {
+		if i == 2 {
+			target.Control = strings.Repeat("z", 32)
+		}
+		key := f.key
+		key.RequestedRange.Start += float64(i)
+		a := f.write(stageWriteRequest{key, stagePrivate, op + ".mp4"})
+		f.wait(f.submit(a, target, op).ID, uploadComplete)
+	}
+	if len(batches) != 3 {
+		t.Fatal("missing recording registrations")
+	}
+	first, second, other := <-batches, <-batches, <-batches
+	if len(first) != 64 || first != second || first == other || first == invitation {
+		t.Fatal("same invitation must keep one group, separate invitations must not share it")
+	}
+}

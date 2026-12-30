@@ -3,11 +3,14 @@ package helper
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
 	"math"
 	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -257,7 +260,17 @@ func (s *ingestSession) register(ctx context.Context, e *stageEntry, operation, 
 				"offsetMinutes": zone / 60},
 		}
 		if taskInfo := s.area.taskInfo; taskInfo != nil {
-			completed, duration, discovered := taskInfo(e.RecordingID, e.WatchRevision)
+			job := taskInfo(e.RecordingID, e.WatchRevision)
+			if job.Name != "" {
+				request["recordingName"] = filepath.Base(job.Name)
+				// One invitation selection can span several short-lived ingests.
+				// The room gets a per-recording grouping key, never the control.
+				if target := s.manualTarget; target.member == "" && validControl(target.Control) {
+					batch := sha256.Sum256([]byte("recording-batch\x00" + s.RoomID + "\x00" + e.RecordingID + "\x00" + target.Control))
+					request["recordingBatch"] = hex.EncodeToString(batch[:])
+				}
+			}
+			completed, duration, discovered := job.ModTimeMs, int64(math.Round(job.Duration*1000)), job.CompletedAt
 			if completed > 0 && duration > 0 && discovered > 0 {
 				request["task"] = map[string]any{"id": e.RecordingID, "completedAt": completed, "durationMs": duration,
 					"stage": "done", "percent": 100, "discoveryAgeMs": time.Now().UnixMilli() - discovered}

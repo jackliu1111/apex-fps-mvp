@@ -287,6 +287,34 @@ async function verifyRoomSwitch(guest, owner, addr) {
   await other.browser.close();
 }
 
+async function regroupRecordings(owner, guest, manual, automatic) {
+  const {page, state} = owner;
+  const row = (page, id) => page.locator('.clip-row[data-clip-id="' + id + '"]');
+  for (const [job, name] of [[manual, "B"], [automatic, "B-live"]]) {
+    const clip = state.clips.find(c => c.id === job.clipId);
+    assert.equal(clip.sourceNumber, 1);
+    assert.equal(clip.sourceGroupId, clip.groupId);
+    assert.equal(state.groups.find(g => g.id === clip.groupId).name, name);
+    const item = row(page, job.clipId);
+    assert.equal(await item.locator(".clip-name").textContent(), "片段 01");
+    assert((await item.locator(".clip-select").getAttribute("title")).includes(name + ".mp4"));
+  }
+  const target = state.clips.find(c => c.id === automatic.clipId).groupId;
+  await row(page, manual.clipId).dragTo(row(page, automatic.clipId));
+  for (const participant of [owner, guest]) {
+    await until(() => participant.state.clips.every(c => c.groupId === target), 10_000);
+    assert.equal(participant.state.activeClip, state.activeClip);
+    assert.equal(participant.state.groups.length, 1);
+    assert.equal(participant.state.groups[0].name, "B-live");
+    const moved = row(participant.page, manual.clipId);
+    await moved.locator(".clip-source").waitFor({state:"visible"});
+    assert.match(await moved.locator(".clip-source").textContent(), /B/);
+    assert.equal(await moved.locator(".clip-name").textContent(), "片段 01");
+  }
+  await capture(page, "room-grouped-sources");
+  console.log("PASS manual and automatic source names, overlap moves only the dragged clip, both viewers retain the source");
+}
+
 async function automaticAndRejoin(sender, owner, invitation, addr, manualJob) {
   const {page} = sender;
   await page.click("#roomAutoUpload");
@@ -357,6 +385,7 @@ async function automaticAndRejoin(sender, owner, invitation, addr, manualJob) {
   const back = guest.page;
   await back.waitForSelector('#roomAutoUpload[aria-pressed="true"]');
   await assertSecrets(back, [invitation.pass, control, await roomControl(back)]);
+  await regroupRecordings(owner, guest, manualJob, automatic);
   const label = back.locator("#readinessMembers .ready-name").filter({hasText: "阿夏（我）"});
   await back.click("#clipReadiness summary");
   await label.waitFor({timeout: 5000});

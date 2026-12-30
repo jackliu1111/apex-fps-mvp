@@ -44,6 +44,7 @@ type deliveryView struct {
 
 type deliveryJob struct {
 	deliveryView
+	registering  chan struct{}
 	pendingClaim string // in memory only, until the invitation's first socket
 	cancel       context.CancelFunc
 	drain        *time.Timer
@@ -541,6 +542,18 @@ func (a *stagingArea) submit(ctx context.Context, session *ingestSession, req de
 		ActualRange: e.ActualRange, Fingerprint: e.Fingerprint, Size: e.Size, State: preparing, CreatedAt: time.Now().UnixMilli(),
 		Automatic: authorized != nil, Restoring: req.RestoreClipID != ""}
 	job := &deliveryJob{deliveryView: view, pendingClaim: pendingClaim, cancel: cancel}
+	// Only registration determines the number in the room. Chunks for
+	// earlier clips keep flowing while the next clip registers.
+	var pending []<-chan struct{}
+	if !job.Restoring {
+		job.registering = make(chan struct{})
+		for _, prior := range a.deliveries.jobs {
+			if prior.registering != nil && prior.RecordingID == job.RecordingID &&
+				prior.roomAddress == job.roomAddress && prior.sameAuthor(req.ingestTarget) {
+				pending = append(pending, prior.registering)
+			}
+		}
+	}
 	a.deliveries.jobs = append(a.deliveries.jobs, job)
 	if e.rooms == nil {
 		e.rooms = make(map[roomAddress]bool)
@@ -559,7 +572,7 @@ func (a *stagingArea) submit(ctx context.Context, session *ingestSession, req de
 		}
 		defer session.finish(id)
 		tx := deliveryTransfer{area: a, session: session, job: job, entry: e, request: req, ctx: jobCtx, authorized: authorized}
-		tx.run(hashes)
+		tx.run(hashes, pending)
 	}()
 	return view, nil
 }
