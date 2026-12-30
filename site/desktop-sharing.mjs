@@ -145,7 +145,8 @@ function requestTarget({dialog, client, selectViewer, source, member, proof}, au
   const identity = desktopIdentity(bound, source, member);
   const binding = identity.inviteOnly ? bound : null;
   const choices = roomChoices(bound, source);
-  let known = replacing ? null : identity.viewer || binding || choices.find(v => v.member === member);
+  let known = replacing ? null : identity.viewer || binding || choices.find(v => v.member === member)
+    || (!member && choices.length === 1 ? choices[0] : null);
   const secure = client.getState().capabilities.includes('room-identity');
   const needsProof = v => secure && v?.member && (!v.viewerId || !proof(v));
   if (dialog.open) throw new Error('请先完成当前房间选择');
@@ -372,13 +373,15 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
     choices = roomChoices(binding, source);
     const candidate = viewer || choices.find(v => v.member === pageMember() && sameDestination(v, pageAddress()))
       || (!pageMember() && choices.length === 1 && !inviteOnly ? choices[0] : null);
-    if (candidate && !pageMember() && !dialog.open) selectViewer(candidate);
+    // A recovery suggestion has no live seat. Pinning it here would override
+    // a subsequent invitation even after the helper bound the new room.
+    if (candidate?.viewerId && !pageMember() && !dialog.open) selectViewer(candidate);
     picker.hidden = Boolean(seat) || !choices.length || (choices.length === 1 && !!candidate);
     if (!picker.hidden) identityOptions(picker, binding, choices, candidate, selected ? '原成员已离线，请选择身份' : '选择房间和身份');
     badge.hidden = !picker.hidden || !candidate;
     badge.textContent = badge.hidden ? '' : '当前成员 · ' + displayMember(candidate, binding) + (viewer ? '' : ' · 待恢复');
     const target = inviteOnly ? binding : pageAddress() || (!choices.length && !binding?.active && routes.target(activeId, revision));
-    const room = target || viewer;
+    const room = target || candidate;
     link.hidden = copy.hidden = !room;
     if (!room) {
       link.removeAttribute('href');
@@ -387,7 +390,8 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
     const url = new URL(room.origin + (room.basePath || '') + '/');
     url.searchParams.set('room', room.roomId);
     if (helperOrigin) url.searchParams.set('helper', new URL(helperOrigin).host);
-    if (pageMember()) url.searchParams.set('seat', pageMember());
+    const member = pageMember() || candidate?.member;
+    if (member) url.searchParams.set('seat', member);
     if (viewer) url.hash = 'viewer=' + encodeURIComponent(viewer.viewerId);
     else if (inviteOnly && client.getState().capabilities.includes('room-viewer')) {
       url.hash = 'bound=' + binding.generation;

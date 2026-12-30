@@ -138,15 +138,30 @@ try {
   assert.equal(await member(returned), original, 'returned in another seat');
   assert.equal(await returned.locator('#pass').isVisible(), false);
   assert.equal(new URL(returned.url()).hash, '');
+  await returned.waitForSelector('#openMainWorkspace[href*="#control="]');
   await openRoomMenu(main);
   await main.click('#desktop-auto');
   await openRoomMenu(main);
   await main.waitForSelector('#desktop-auto[aria-pressed=false]');
   await returned.click('#leave');
-  await until(async () => !(await lab.request('auto-upload')).viewers?.length);
+  await until(async () => {
+    const state = await lab.request('auto-upload');
+    return !state.viewers?.length && !state.recentRooms?.some(r => r.roomId === id);
+  });
   console.log('PASS same seat after return, leave revoked upload identity');
 
   await Promise.all([main.close(),returned.close(),owner.close()]);
+  // A disconnected room may be suggested for recovery, but must not capture
+  // the return link when this page explicitly binds a different invitation.
+  const prior = await context.newPage();
+  await prior.goto(roomURL + '/?helper=' + addr);
+  await prior.fill('#name', '待恢复成员');
+  await prior.click('#submit');
+  await prior.waitForSelector('#openMainWorkspace[href*="#control="]');
+  const priorId = new URL(prior.url()).searchParams.get('room');
+  await prior.goto('about:blank');
+  await until(async () => (await lab.request('auto-upload')).recentRooms?.some(r => r.roomId === priorId));
+  await prior.close();
   // The next binding uses an invitation, independent of any online viewer.
   const host = await browser.newPage();
   await host.goto(roomURL);
@@ -167,6 +182,7 @@ try {
   await form.locator('[type=submit]').click();
   await openRoomMenu(direct);
   await direct.waitForSelector('#desktop-auto[aria-pressed=true]');
+  assert.equal((await lab.request('auto-upload')).roomId, invitedId);
   const back = direct.locator('#desktop-room');
   assert.equal(await back.innerText(), '房间号：'+invitedId);
   assert.ok((await back.getAttribute('href')).includes('#bound='));
