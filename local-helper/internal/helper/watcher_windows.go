@@ -4,6 +4,7 @@ package helper
 
 import (
 	"path/filepath"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -28,6 +29,7 @@ const (
 
 	winWaitObject0      = 0x00000000
 	winWaitTimeout      = 0x00000102
+	winWaitFailed       = 0xFFFFFFFF
 	winErrorIOPending   = syscall.Errno(997)
 	winReadyPollMs      = 120
 	winReadBufSizeBytes = 64 * 1024
@@ -121,6 +123,11 @@ func (w *windowsWatcher) run() {
 		}
 	}()
 
+	if w.stopEvent == 0 || w.stopEvent == syscall.InvalidHandle {
+		w.runFallbackPoll()
+		return
+	}
+
 	dirPtr, err := syscall.UTF16PtrFromString(winExtendedPath(w.watchDir))
 	if err != nil {
 		w.runFallbackPoll()
@@ -140,11 +147,18 @@ func (w *windowsWatcher) run() {
 		w.runFallbackPoll()
 		return
 	}
-	defer syscall.CloseHandle(dirHandle)
+	closeDir := func() {
+		if dirHandle != 0 && dirHandle != syscall.InvalidHandle {
+			_ = syscall.CloseHandle(dirHandle)
+			dirHandle = syscall.InvalidHandle
+		}
+	}
+	defer closeDir()
 
 	ioEv, _, _ := procCreateEventW.Call(0, 1, 0, 0)
 	ioEvent := syscall.Handle(ioEv)
 	if ioEvent == 0 || ioEvent == syscall.InvalidHandle {
+		closeDir()
 		w.runFallbackPoll()
 		return
 	}
@@ -154,31 +168,46 @@ func (w *windowsWatcher) run() {
 	filter := uintptr(winFileNotifyChangeFileName | winFileNotifyChangeDirName | winFileNotifyChangeSize | winFileNotifyChangeLastWrite)
 	handles := [2]syscall.Handle{w.stopEvent, ioEvent}
 
+	cancelPendingIO := func(ov *syscall.Overlapped) {
+		_, _, _ = procCancelIoEx.Call(uintptr(dirHandle), uintptr(unsafe.Pointer(ov)))
+		var transferred uint32
+		_, _, _ = procGetOverlappedResult.Call(
+			uintptr(dirHandle),
+			uintptr(unsafe.Pointer(ov)),
+			uintptr(unsafe.Pointer(&transferred)),
+			1, // bWait = TRUE: block until kernel finishes touching buf and ov
+		)
+		runtime.KeepAlive(buf)
+		runtime.KeepAlive(ov)
+	}
+
 	for {
-		var ov syscall.Overlapped
+		ov := new(syscall.Overlapped)
 		ov.HEvent = ioEvent
 		_, _, _ = procResetEvent.Call(uintptr(ioEvent))
 
-		var bytesReturned uint32
 		r1, _, callErr := procReadDirectoryChangesW.Call(
 			uintptr(dirHandle),
 			uintptr(unsafe.Pointer(&buf[0])),
 			uintptr(len(buf)),
 			1, // bWatchSubtree = TRUE (recursively watch nested folders such as YYYY-MM)
 			filter,
-			uintptr(unsafe.Pointer(&bytesReturned)),
-			uintptr(unsafe.Pointer(&ov)),
+			0, // lpBytesReturned must be 0 for asynchronous overlapped calls
+			uintptr(unsafe.Pointer(ov)),
 			0,
 		)
 		if r1 == 0 && callErr != winErrorIOPending {
+			runtime.KeepAlive(buf)
+			runtime.KeepAlive(ov)
 			if w.isClosed() {
 				return
 			}
-			time.Sleep(200 * time.Millisecond)
-			w.reconcile()
-			continue
+			closeDir()
+			w.runFallbackPoll()
+			return
 		}
 
+	waitLoop:
 		for {
 			waitMs := uintptr(500)
 			if w.hasPending() {
@@ -190,25 +219,42 @@ func (w *windowsWatcher) run() {
 				0,
 				waitMs,
 			)
-			if waitRes == winWaitObject0 {
-				_, _, _ = procCancelIoEx.Call(uintptr(dirHandle), uintptr(unsafe.Pointer(&ov)))
+			switch waitRes {
+			case winWaitObject0:
+				cancelPendingIO(ov)
 				return
-			}
-			if waitRes == winWaitObject0+1 {
+			case winWaitObject0 + 1:
 				var transferred uint32
 				ok, _, _ := procGetOverlappedResult.Call(
 					uintptr(dirHandle),
-					uintptr(unsafe.Pointer(&ov)),
+					uintptr(unsafe.Pointer(ov)),
 					uintptr(unsafe.Pointer(&transferred)),
 					0,
 				)
-				if ok != 0 {
-					w.reconcile()
+				runtime.KeepAlive(buf)
+				runtime.KeepAlive(ov)
+				if ok == 0 {
+					if w.isClosed() {
+						return
+					}
+					closeDir()
+					w.runFallbackPoll()
+					return
 				}
-				break
-			}
-			if waitRes == winWaitTimeout {
 				w.reconcile()
+				break waitLoop
+			case winWaitTimeout:
+				w.reconcile()
+			default:
+				// Handle WAIT_FAILED (0xFFFFFFFF) or any unexpected wait result without
+				// spinning 100% CPU or pinning a deleted directory handle.
+				cancelPendingIO(ov)
+				if w.isClosed() {
+					return
+				}
+				closeDir()
+				w.runFallbackPoll()
+				return
 			}
 		}
 	}

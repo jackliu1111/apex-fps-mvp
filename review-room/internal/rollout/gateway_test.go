@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -45,6 +46,7 @@ func TestGatewayRefusesUnsafeRoutes(t *testing.T) {
 		req.Header.Set(StatusHeader, "1")
 		req.Header.Set("X-Forwarded-For", "1.2.3.4")
 		req.Header.Set("X-Forwarded-Port", "99")
+		req.Header.Set("X-Forwarded-Proto", "https")
 		req.Header.Set("X-Real-IP", "192.0.2.1")
 		w := httptest.NewRecorder()
 		g.ServeHTTP(w, req)
@@ -62,6 +64,28 @@ func TestGatewayRefusesUnsafeRoutes(t *testing.T) {
 		}
 		if (got.Header.Get("X-Real-IP") == "192.0.2.1") != trust {
 			t.Fatal("proxy trust mismatch")
+		}
+		if (got.Header.Get("X-Forwarded-Proto") == "https") != trust {
+			t.Fatalf("X-Forwarded-Proto trust mismatch (trust=%v): got %q", trust, got.Header.Get("X-Forwarded-Proto"))
+		}
+		if trust {
+			// Non-loopback remote and invalid protocol values must never forward X-Forwarded-Proto.
+			for _, tc := range []struct{ remote, proto string }{
+				{"203.0.113.5:51810", "https"},
+				{"127.0.0.1:51810", "javascript"},
+			} {
+				badReq := httptest.NewRequest("GET", "/api/version", nil)
+				badReq.RemoteAddr, badReq.Host = tc.remote, "review.example"
+				badReq.Header.Set("X-Forwarded-Proto", tc.proto)
+				rw := httptest.NewRecorder()
+				g.ServeHTTP(rw, badReq)
+				if rw.Code != http.StatusNoContent {
+					t.Fatal(rw.Code)
+				}
+				if forwarded := (<-seen).Header.Get("X-Forwarded-Proto"); forwarded != "" {
+					t.Fatalf("unexpectedly forwarded X-Forwarded-Proto=%q for %+v", forwarded, tc)
+				}
+			}
 		}
 	}
 }
@@ -108,6 +132,43 @@ func TestUnhealthyOrIncompatibleSwitchIsAtomic(t *testing.T) {
 		}
 		if got, err := Active(state); err != nil || got != "a" {
 			t.Fatalf("active slot changed after failed %s", change)
+		}
+	}
+}
+
+func TestActivateWritesReadableStateFileMode0644(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "active")
+	start := func(slot string) string {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(Status{
+				Version: Version{Slot: slot, Web: "web-" + slot, Service: "service-" + slot, Protocol: "1"},
+				State:   state,
+			})
+		}))
+		t.Cleanup(s.Close)
+		return s.Listener.Addr().String()
+	}
+	g, err := NewGateway(start("a"), start("b"), state, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range []string{"a", "b"} {
+		if slot == "b" {
+			if err := os.Chmod(state, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := g.Activate(slot); err != nil {
+			t.Fatalf("Activate(%s): %v", slot, err)
+		}
+		info, err := os.Stat(state)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if runtime.GOOS != "windows" {
+			if got := info.Mode().Perm(); got != 0o644 {
+				t.Fatalf("Activate(%s) state mode = %04o, want 0644", slot, got)
+			}
 		}
 	}
 }

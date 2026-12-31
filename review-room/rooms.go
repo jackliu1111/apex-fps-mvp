@@ -37,6 +37,7 @@ type member struct {
 	token                   string
 	viewerGrant             string
 	socketAttempt           string
+	admissionKey            admissionAttempt
 	everConnected           bool      // False while an admitted seat has not opened its first socket.
 	graceUntil              time.Time // Admission or reconnect deadline while there is no socket.
 	peer                    *peer
@@ -172,6 +173,7 @@ type publicMember struct {
 }
 
 type room struct {
+	server                     *server
 	groupByDiscovery           bool
 	cutTasks                   []cutTask
 	stunURLs                   []string
@@ -203,6 +205,7 @@ type server struct {
 	creating                 int
 	stunURLs                 []string
 	corsOrigins              []string
+	trustLocalProxy          bool
 	mu                       sync.Mutex // Serializes admission, presence changes and publication order.
 	admissionLimits          admissionLimits
 	admissions               map[admissionAttempt]pendingAdmission
@@ -309,6 +312,9 @@ func (r *room) session(token string) *member {
 }
 
 func (r *room) remove(m *member) {
+	if r.server != nil {
+		r.server.forgetAdmissionLocked(m)
+	}
 	for _, c := range r.clips {
 		if c.Uploader == m.ID && c.handoff != nil && c.handoff.state == uploadPending {
 			c.handoff = nil
@@ -408,6 +414,7 @@ func (s *server) destroyLocked(r *room) {
 		}
 	}
 	for _, m := range r.members {
+		s.forgetAdmissionLocked(m)
 		if m.peer != nil {
 			retired.peers = append(retired.peers, m.peer)
 		}
@@ -504,11 +511,7 @@ func (s *server) lockStoredRoom(id string) *room {
 
 func (s *server) sweepLocked() {
 	now := s.now()
-	for key, pending := range s.admissions {
-		if !now.Before(pending.expires) {
-			delete(s.admissions, key)
-		}
-	}
+	s.pruneAdmissionsLocked(now)
 	reschedule := false
 	for _, r := range s.rooms {
 		if s.expireLocked(r, now) {

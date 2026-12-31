@@ -150,7 +150,7 @@ func (s *server) createRoom(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r := &room{
-		id: roomID, pass: randomPass(8), stunURLs: s.stunURLs,
+		server: s, id: roomID, pass: randomPass(8), stunURLs: s.stunURLs,
 		playback: playbackState{State: playbackPaused, PlaybackRate: 1},
 	}
 	s.mu.Lock()
@@ -276,7 +276,7 @@ func (s *server) refresh(w http.ResponseWriter, req *http.Request) {
 func (s *server) leave(w http.ResponseWriter, req *http.Request) {
 	var offline returnRequest
 	if req.Header.Get("X-Room-Recover") != "" {
-		if !recoveryRequest(req) || json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&offline) != nil || offline.Member == "" {
+		if !s.recoveryRequest(req) || json.NewDecoder(http.MaxBytesReader(w, req.Body, 4096)).Decode(&offline) != nil || offline.Member == "" {
 			reject(w, 403, "无法验证退出请求")
 			return
 		}
@@ -320,7 +320,7 @@ func (s *server) leave(w http.ResponseWriter, req *http.Request) {
 	}
 	if offline.Member != "" {
 		r.revokeViewer(offline.Member)
-		http.SetCookie(w, recoveryCookie(req, r.id, offline.Member, ""))
+		http.SetCookie(w, s.recoveryCookie(req, r.id, offline.Member, ""))
 	}
 	now := s.now()
 	r.active = now

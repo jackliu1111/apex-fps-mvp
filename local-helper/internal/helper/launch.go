@@ -63,6 +63,16 @@ func TrayInstanceSuffix(addr string) (string, error) {
 }
 
 func (p LaunchPages) WorkspaceBaseURL() string { return p.workspace }
+func (p LaunchPages) RoomBaseURL() string      { return p.room }
+func (p LaunchPages) origins() []string {
+	var out []string
+	for _, raw := range []string{p.workspace, p.room} {
+		if origin := extractURLOrigin(raw); origin != "" {
+			out = append(out, origin)
+		}
+	}
+	return out
+}
 func (p LaunchPages) WorkspaceURL(addr string) string {
 	target := p.workspace + "?helper=" + addr
 	if p.room == DefaultReviewRoomURL || p.room == AltReviewRoomURL || p.room == "http://127.0.0.1:18811/" {

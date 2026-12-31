@@ -1,15 +1,22 @@
 """Build standalone local launchers from the site/ directory or a release ZIP."""
 import argparse
+from fnmatch import fnmatch
 import hashlib
 import json
 import os
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import shutil
 import subprocess
 import tempfile
 from zipfile import ZipFile
 
 DEFAULT_SITE = Path(__file__).resolve().parents[1] / "site"
+IGNORED_PATTERNS = ("_headers", ".DS_Store", ".assetsignore", "go.mod", "*.go", "tests", "preview-server.log")
+
+
+def should_ignore_entry(name):
+    parts = PurePosixPath(name).parts
+    return any(fnmatch(part, pattern) for part in parts for pattern in IGNORED_PATTERNS)
 
 
 def verify_asset(path, manifest):
@@ -24,11 +31,11 @@ def build(source, output):
         stage = Path(temporary)
         site = stage / "site"
         if source.is_dir():
-            shutil.copytree(source, site, ignore=shutil.ignore_patterns("_headers", ".DS_Store"))
+            shutil.copytree(source, site, ignore=shutil.ignore_patterns(*IGNORED_PATTERNS))
         else:
             with ZipFile(source) as package:
                 for name in package.namelist():
-                    if name != "_headers":
+                    if not should_ignore_entry(name):
                         package.extract(name, site)
         for name in ("index.html", "app.js", "inference-worker.js", "LICENSE", "THIRD_PARTY_NOTICES.md"):
             if not (site / name).is_file():

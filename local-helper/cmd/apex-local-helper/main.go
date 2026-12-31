@@ -36,6 +36,7 @@ func main() {
 	roomURL := flag.String("room-url", helper.DefaultReviewRoomURL, "Room entry point (product or loopback)")
 	noTray := flag.Bool("no-tray", false, "Disable native system tray and single-instance wake-up")
 	printJSON := flag.Bool("print-json", false, "Emit a single JSON startup summary line to stdout")
+	allowLoopbackOrigins := flag.Bool("allow-loopback-origins", false, "Allow any loopback origin (127.0.0.1/localhost) to auto-pair")
 	flag.Parse()
 
 	pages, err := helper.NewLaunchPages(*workspaceURL, *roomURL)
@@ -89,17 +90,18 @@ func main() {
 	defer stopSignals()
 
 	srv, err := helper.NewServer(helper.Config{
-		Addr:              *addr,
-		StrictAddr:        *strictAddr,
-		Token:             *token,
-		Pages:             pages,
-		ConfigPath:        *configPath,
-		ExportDir:         *exportDir,
-		WatchDir:          *watchDir,
-		RoomAutoCutDir:    *roomAutoCutDir,
-		RoomCacheDir:      *roomCacheDir,
-		RoomCacheMaxBytes: cacheMaxBytes,
-		OnShutdown:        cancel,
+		Addr:                   *addr,
+		StrictAddr:             *strictAddr,
+		Token:                  *token,
+		AllowAnyLoopbackOrigin: *allowLoopbackOrigins || *printJSON,
+		Pages:                  pages,
+		ConfigPath:             *configPath,
+		ExportDir:              *exportDir,
+		WatchDir:               *watchDir,
+		RoomAutoCutDir:         *roomAutoCutDir,
+		RoomCacheDir:           *roomCacheDir,
+		RoomCacheMaxBytes:      cacheMaxBytes,
+		OnShutdown:             cancel,
 	})
 	if err != nil {
 		log.Fatalf("init local helper: %v", err)

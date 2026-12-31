@@ -44,7 +44,14 @@ func (r *room) shouldDestroy(now time.Time) bool {
 		return false
 	}
 	for _, c := range r.clips {
-		if h := c.handoff; h != nil && !h.expired(now) && (c.assisted() || now.Before(h.receiptUntil)) {
+		h := c.handoff
+		if h == nil || h.expired(now) {
+			continue
+		}
+		if c.assisted() && !(h.state == uploadPaused && c.staleEmptyReservation(now)) {
+			return false
+		}
+		if now.Before(h.receiptUntil) {
 			return false
 		}
 	}
@@ -135,7 +142,7 @@ func (s *server) createWorkspaceRoom(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	r := &room{
-		id: roomID, pass: randomPass(8), stunURLs: s.stunURLs,
+		server: s, id: roomID, pass: randomPass(8), stunURLs: s.stunURLs,
 		playback: playbackState{State: playbackPaused, PlaybackRate: 1},
 	}
 	s.mu.Lock()
@@ -251,7 +258,7 @@ func (s *server) claimHostHandoff(w http.ResponseWriter, req *http.Request) {
 	if input.Attempt != "" {
 		for _, holder := range r.members {
 			if !holder.everConnected && now.Before(holder.claimUntil) && secretEqual(input.Attempt, holder.claimAttempt) && secretEqual(input.Code, holder.claimCode) {
-				r.remember(w, req, holder)
+				s.rememberSeat(w, req, r, holder)
 				res := newAdmission(r, holder)
 				s.mu.Unlock()
 				reply(w, 201, res)
@@ -286,7 +293,7 @@ func (s *server) claimHostHandoff(w http.ResponseWriter, req *http.Request) {
 	}
 	r.assignIngest(h.ownerID, m.ID)
 	s.publishLocked(r, false)
-	r.remember(w, req, m)
+	s.rememberSeat(w, req, r, m)
 	res := newAdmission(r, m)
 	s.mu.Unlock()
 	reply(w, http.StatusCreated, res)

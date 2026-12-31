@@ -7,6 +7,7 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.parse import unquote, urlsplit
 
@@ -38,6 +39,11 @@ OPTIONAL_MODEL_ASSETS = {
 LAB_MODEL_ASSETS = {
     'EfficientSED 实验模型': MODEL_ASSETS['EfficientSED 模型'],
 }
+
+
+def background_log_path():
+    """Return a writable log path outside site/ for --background preview launches."""
+    return Path(tempfile.gettempdir()) / 'apex-local-cut-preview-server.log'
 
 
 def missing_assets(assets, model_assets=MODEL_ASSETS):
@@ -157,7 +163,7 @@ class StaticHandler(SimpleHTTPRequestHandler):
         self.send_header('Cross-Origin-Opener-Policy', 'same-origin')
         self.send_header('Cross-Origin-Embedder-Policy', 'require-corp')
         self.send_header('Cache-Control', 'no-store')
-        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; media-src 'self' blob:; img-src 'self' blob: data:; style-src 'self'; connect-src 'self' https://review.fpslocalcut.top wss://review.fpslocalcut.top https://www.fpslocalcut.top:8443 wss://www.fpslocalcut.top:8443 http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; object-src 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; worker-src 'self' blob:; media-src 'self' blob:; img-src 'self' blob: data:; style-src 'self'; connect-src 'self' https://review.fpslocalcut.top wss://review.fpslocalcut.top https://112.126.89.38 wss://112.126.89.38 https://www.fpslocalcut.top:8443 wss://www.fpslocalcut.top:8443 http://127.0.0.1:* ws://127.0.0.1:* http://localhost:* ws://localhost:*; object-src 'none'")
         super().end_headers()
 
     def list_directory(self, path):
@@ -179,7 +185,7 @@ if __name__ == '__main__':
         if not 0 < args.sample.stat().st_size < 100 * 1048576:
             parser.error('--sample must be nonempty and smaller than 100 MiB; import larger recordings in the browser')
     if args.background:
-        log = args.assets.resolve().parent / 'preview-server.log'
+        log = background_log_path()
         with log.open('ab', buffering=0) as stream:
             child = subprocess.Popen([sys.executable, '-u', str(Path(__file__).resolve()),
                 '--assets', str(args.assets.resolve()), '--port', str(args.port),

@@ -1,3 +1,4 @@
+import { roomBasePath } from './review-room-links.mjs';
 import { createIngestConnection, createWorkspaceRoom, joinWorkspaceIngest } from './room-upload-client.mjs';
 
 const RATE_STORAGE_KEY = 'apex-local-cut.room-upload-rate';
@@ -16,6 +17,29 @@ function readStorage(key) {
 
 function writeStorage(key, value) {
   try { globalThis.localStorage?.setItem(key, value); } catch {}
+}
+
+function clearLegacyCreateKey() {
+  try { globalThis.localStorage?.removeItem(CREATE_KEY_STORAGE); } catch {}
+}
+
+function readCreateKey() {
+  clearLegacyCreateKey();
+  try { return globalThis.sessionStorage?.getItem(CREATE_KEY_STORAGE) || ''; } catch { return ''; }
+}
+
+function writeCreateKey(value) {
+  clearLegacyCreateKey();
+  try { globalThis.sessionStorage?.setItem(CREATE_KEY_STORAGE, value); } catch {}
+}
+
+function resolveRoomHref(pathOrUrl, origin) {
+  const url = new URL(pathOrUrl, origin);
+  const basePath = roomBasePath(url.origin);
+  if (basePath !== '/' && (url.pathname === '/' || url.pathname === basePath.slice(0, -1))) {
+    url.pathname = basePath;
+  }
+  return url.href;
 }
 
 export function createRoomUploadQueue({
@@ -118,12 +142,12 @@ export function createRoomUploadQueue({
     let res;
     if (mode === 'create') {
       res = await createRoom(origin, { name: cleanName, key });
-      if (key) writeStorage(CREATE_KEY_STORAGE, key);
+      if (key) writeCreateKey(key);
     } else {
       res = await joinIngest(origin, room, { name: cleanName, pass });
     }
-    const inviteUrl = new URL(res.invite, origin).href;
-    const openUrl = res.handoffUrl ? new URL(res.handoffUrl, origin).href : inviteUrl;
+    const inviteUrl = resolveRoomHref(res.invite, origin);
+    const openUrl = res.handoffUrl ? resolveRoomHref(res.handoffUrl, origin) : inviteUrl;
     const claim = new URL(openUrl);
     if (res.handoffUrl) claim.hash += "&attempt=" + crypto.randomUUID();
     target = {
@@ -443,7 +467,7 @@ export function createRoomUploadQueue({
 
   return {
     get target() { return snapshot().target; },
-    get savedCreateKey() { return readStorage(CREATE_KEY_STORAGE); },
+    get savedCreateKey() { return readCreateKey(); },
     snapshot,
     bindRoom,
     markHandoffOpened,

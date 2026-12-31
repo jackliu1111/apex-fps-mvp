@@ -29,7 +29,7 @@ func ValidateScope(scope string) bool {
 // IsWritableScope returns true when write sessions are permitted for the scope.
 func IsWritableScope(scope string) bool {
 	switch scope {
-	case ScopeExport, ScopeRoomAutoCut, ScopeRoomCache:
+	case ScopeExport, ScopeRoomAutoCut:
 		return true
 	default:
 		return false

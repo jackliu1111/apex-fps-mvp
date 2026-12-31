@@ -1,6 +1,6 @@
 import {createRoomForSelection} from './desktop-room-create.mjs';
 import {dismissOnBackdrop} from './ui-feedback.mjs';
-import {parseRoomInvitation, resolveReviewRoomOrigin} from './review-room-links.mjs';
+import {buildSafeRoomUrl, parseRoomInvitation, resolveReviewRoomOrigin, roomBasePath} from './review-room-links.mjs';
 import {activeDelivery, observeDeliveries, sameDestination, uploadSelections} from './recording-delivery.mjs';
 import {ensureRecordingWatch} from './recording-client.mjs';
 
@@ -59,7 +59,7 @@ export function invitationTarget(text, name, expectedOrigin) {
   }
   const pass = pair?.[2] || parsed.pass;
   if (!pass) throw new Error('请一并粘贴房间口令');
-  const basePath = url?.pathname.startsWith('/review') || parsed.origin === 'https://112.126.89.38' ? '/review' : '';
+  const basePath = url?.pathname.startsWith('/review') || roomBasePath(parsed.origin) === '/review/' ? '/review' : '';
   return {origin: parsed.origin, basePath, roomId: parsed.room, pass, name: nickname};
 }
 
@@ -247,9 +247,18 @@ function requestTarget({dialog, client, selectViewer, source, member, proof}, au
         let target;
         if (useKnown()) {
           if (needsProof(known)) return void confirmRoom(known);
-          const auth = known.viewerId ? {viewerId:known.viewerId, member:known.member} : {bindingGeneration: binding.generation};
-          if (known.viewerId && !replacing) selectViewer(known);
-          target = {...destination(known), name: known.name, ...auth, control:proof(known)};
+          if (!known.viewerId) {
+            if (binding?.generation != null && known === binding) {
+              target = {...destination(known), name: known.name, bindingGeneration: binding.generation, control: proof(known)};
+            } else if (known.origin && known.roomId && known.member) {
+              return void confirmRoom(known);
+            } else {
+              throw new Error('当前房间绑定已失效，请粘贴完整邀请或重新创建房间');
+            }
+          } else {
+            if (!replacing) selectViewer(known);
+            target = {...destination(known), name: known.name, viewerId: known.viewerId, member: known.member, control: proof(known)};
+          }
         } else {
           target = invitationTarget(invite.value, nickname.value, resolveReviewRoomOrigin(location.hostname, location.search));
           if (source && source.origin === target.origin && target.roomId === source.roomId && !invite.value.includes('://')) {
@@ -285,7 +294,7 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
   const params = new URLSearchParams(location.search);
   const origin = resolveReviewRoomOrigin(location.hostname, location.search);
   const source = roomId ? {roomId, origin, basePath:
-    origin === 'https://112.126.89.38' || params.get('roomPath') === '/review' ? '/review' : ''} : null;
+    roomBasePath(origin) === '/review/' || params.get('roomPath') === '/review' ? '/review' : ''} : null;
   const seat = source && params.get('seat');
   const secure = client.getState().capabilities.includes('room-identity');
   let permission = launchControl && seat ? {...source, member:seat, control:launchControl} : null;
@@ -382,12 +391,12 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
     badge.textContent = badge.hidden ? '' : '当前成员 · ' + displayMember(candidate, binding) + (viewer ? '' : ' · 待恢复');
     const target = inviteOnly ? binding : pageAddress() || (!choices.length && !binding?.active && routes.target(activeId, revision));
     const room = target || candidate;
-    link.hidden = copy.hidden = !room;
-    if (!room) {
+    const url = room ? buildSafeRoomUrl(room.origin, room.basePath) : null;
+    link.hidden = copy.hidden = !url;
+    if (!url) {
       link.removeAttribute('href');
       return;
     }
-    const url = new URL(room.origin + (room.basePath || '') + '/');
     url.searchParams.set('room', room.roomId);
     if (helperOrigin) url.searchParams.set('helper', new URL(helperOrigin).host);
     const member = pageMember() || candidate?.member;

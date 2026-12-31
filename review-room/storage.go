@@ -17,6 +17,7 @@ const (
 	evictHighWatermarkPct = 90
 	evictLowWatermarkPct  = 85
 	defaultAutoPurgeDelay = 5 * time.Second
+	emptyReservationGrace = 60 * time.Second
 )
 
 func storageLimitFromEnv(key string, fallback int64) (int64, error) {
@@ -58,6 +59,7 @@ type clipFile struct {
 	size               int64
 	source             netip.Addr
 	room               *room
+	createdAt          time.Time
 	openFiles          int
 	unlinked           bool
 	deleting, released bool
@@ -164,13 +166,19 @@ func (s *server) cleanupStorage() {
 	}
 }
 
-func (r *room) isActivelyWatched(c *clip) bool {
+func (c *clip) staleEmptyReservation(now time.Time) bool {
+	return c.file != nil && !c.file.createdAt.IsZero() && c.file.openFiles == 0 &&
+		!slices.Contains(c.Ready, true) && !now.Before(c.file.createdAt.Add(emptyReservationGrace))
+}
+
+func (r *room) isActivelyWatched(c *clip, now time.Time) bool {
 	if r.activeClip != c.ID {
 		return false
 	}
 	// The first registration is selected automatically. An expired
-	// assistant without a single chunk has no playable bytes to protect.
-	if c.ingestClaim != "" && r.interrupted(c) && !slices.Contains(c.Ready, true) {
+	// assistant or any zero-chunk reservation past start grace has no
+	// playable bytes to protect.
+	if c.staleEmptyReservation(now) || (c.ingestClaim != "" && r.interrupted(c) && !slices.Contains(c.Ready, true)) {
 		return false
 	}
 	for _, m := range r.members {
@@ -181,8 +189,11 @@ func (r *room) isActivelyWatched(c *clip) bool {
 	return false
 }
 
-func (r *room) canPurgeRelay(c *clip) bool {
-	if c.assisted() || c.removing || c.CloudPurged || c.file == nil || c.file.unlinked || c.file.deleting || c.file.openFiles > 0 {
+func (r *room) canPurgeRelay(c *clip, now time.Time) bool {
+	if c.removing || c.CloudPurged || c.file == nil || c.file.unlinked || c.file.deleting || c.file.openFiles > 0 {
+		return false
+	}
+	if c.assisted() && !c.staleEmptyReservation(now) {
 		return false
 	}
 	if c.HasSource && !c.fullyUploaded() {
@@ -195,8 +206,8 @@ func (r *room) canPurgeRelay(c *clip) bool {
 	return true
 }
 
-func (r *room) allMembersReady(c *clip) bool {
-	if len(r.members) < 2 || !r.canPurgeRelay(c) {
+func (r *room) allMembersReady(c *clip, now time.Time) bool {
+	if len(r.members) < 2 || c.assisted() || !r.canPurgeRelay(c, now) {
 		return false
 	}
 	for _, m := range r.members {
@@ -208,7 +219,7 @@ func (r *room) allMembersReady(c *clip) bool {
 }
 
 func (s *server) refreshAutoPurgeLocked(r *room, c *clip, now time.Time) {
-	if r.allMembersReady(c) {
+	if r.allMembersReady(c, now) {
 		if c.purgeAt.IsZero() {
 			c.purgeAt = now.Add(s.effectiveAutoPurgeDelay())
 		}
@@ -254,20 +265,20 @@ func (s *server) evictSatisfiedLocked(r *room, source netip.Addr, incoming int64
 
 // Pick the oldest idle server backing file across all rooms (or restricted to
 // a room/source when only a sub-quota needs relief). Preserves playlist entries.
-func (s *server) nextEvictVictimLocked(excludeClip *clip, preferRoom *room, preferSource netip.Addr, needGlobal, needRoom, needSource bool) *clip {
+func (s *server) nextEvictVictimLocked(excludeClip *clip, preferRoom *room, preferSource netip.Addr, needGlobal, needRoom, needSource bool, now time.Time) *clip {
 	var victim *clip
 	for _, rm := range s.rooms {
 		if !needGlobal && needRoom && rm != preferRoom {
 			continue
 		}
 		for _, c := range rm.clips {
-			if c == excludeClip || !rm.canPurgeRelay(c) {
+			if c == excludeClip || !rm.canPurgeRelay(c, now) {
 				continue
 			}
 			if !needGlobal && !needRoom && needSource && c.file.source != preferSource {
 				continue
 			}
-			if rm.isActivelyWatched(c) {
+			if rm.isActivelyWatched(c, now) {
 				continue
 			}
 			if victim == nil || c.file.seq < victim.file.seq {
@@ -336,7 +347,7 @@ func (s *server) ensureStorageForLocked(r *room, m *member, excludeClip *clip, s
 		needGlobal := s.storageBytes+incoming > s.limits.global || s.storageBytes+incoming > s.limits.global*evictLowWatermarkPct/100
 		needRoom := r.storageBytes+incoming > s.limits.room
 		needSource := s.sourceBytes[source]+incoming > s.limits.source
-		victim := s.nextEvictVictimLocked(excludeClip, r, source, needGlobal, needRoom, needSource)
+		victim := s.nextEvictVictimLocked(excludeClip, r, source, needGlobal, needRoom, needSource, s.now())
 		if victim == nil {
 			break
 		}
@@ -371,12 +382,14 @@ func (s *server) allocateClipFileLocked(c *clip, source netip.Addr) error {
 	}
 	s.fileSeq++
 	cf := &clipFile{
-		owner: c, seq: s.fileSeq,
-		gen:    c.CloudGen,
-		path:   filePath,
-		size:   c.Size,
-		source: source,
-		room:   c.room,
+		owner:     c,
+		seq:       s.fileSeq,
+		gen:       c.CloudGen,
+		path:      filePath,
+		size:      c.Size,
+		source:    source,
+		room:      c.room,
+		createdAt: s.now(),
 	}
 	c.file = cf
 	c.path = filePath
@@ -399,7 +412,7 @@ func (s *server) runDueAutoPurges() {
 	var jobs []purgeJob
 	for _, r := range s.rooms {
 		for _, c := range r.clips {
-			if !c.purgeAt.IsZero() && !now.Before(c.purgeAt) && r.allMembersReady(c) {
+			if !c.purgeAt.IsZero() && !now.Before(c.purgeAt) && r.allMembersReady(c, now) {
 				jobs = append(jobs, purgeJob{clip: c, file: c.file})
 				c.file.deleting = true
 			}
