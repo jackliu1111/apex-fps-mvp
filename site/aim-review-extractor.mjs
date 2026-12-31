@@ -32,22 +32,30 @@ const DETECTOR_MAX_EXTRA_FIRING_FRAMES = 30;
 const DETECTOR_MAX_DETAIL_PASSES = 30;
 
 let sharedDetectorClient = null;
-let sharedDetectorFailed = false;
+let workerUnsupported = false;
 
-function getAimDetectorClient() {
-  if (sharedDetectorFailed || typeof Worker === 'undefined') return null;
+export function disposeAimDetectorClient() {
+  const client = sharedDetectorClient;
+  sharedDetectorClient = null;
+  client?.dispose?.();
+}
+
+export function getAimDetectorClient() {
+  if (workerUnsupported || typeof Worker === 'undefined') return null;
   if (sharedDetectorClient) return sharedDetectorClient;
 
   let worker;
   try {
     worker = new Worker(new URL('./aim-detector-worker.mjs', import.meta.url), { type: 'module' });
   } catch {
-    sharedDetectorFailed = true;
+    workerUnsupported = true;
     return null;
   }
 
   let nextReqId = 1;
+  let disposed = false;
   const pending = new Map();
+  let client = null;
 
   const rejectAll = (err) => {
     for (const entry of pending.values()) {
@@ -56,8 +64,19 @@ function getAimDetectorClient() {
     pending.clear();
   };
 
+  const teardown = (err, { notifyDispose = false } = {}) => {
+    if (disposed) return;
+    disposed = true;
+    if (sharedDetectorClient === client) sharedDetectorClient = null;
+    if (notifyDispose) {
+      try { worker.postMessage({ type: 'dispose', id: nextReqId++ }); } catch {}
+    }
+    rejectAll(err);
+    try { worker.terminate(); } catch {}
+  };
+
   worker.onmessage = ({ data }) => {
-    if (!data || typeof data !== 'object') return;
+    if (disposed || !data || typeof data !== 'object') return;
     const entry = pending.get(data.id);
     if (!entry) return;
     pending.delete(data.id);
@@ -69,13 +88,18 @@ function getAimDetectorClient() {
   };
 
   worker.onerror = (event) => {
-    sharedDetectorFailed = true;
-    sharedDetectorClient = null;
-    rejectAll(new Error(event?.message || 'Aim detector worker failed'));
-    try { worker.terminate(); } catch {}
+    teardown(new Error(event?.message || 'Aim detector worker failed'));
+  };
+
+  worker.onmessageerror = () => {
+    teardown(new Error('Aim detector worker message error'));
   };
 
   const request = (payload, transfer = [], signal = null) => new Promise((resolve, reject) => {
+    if (disposed) {
+      reject(new Error('Aim detector worker disposed'));
+      return;
+    }
     if (signal?.aborted) {
       reject(signal.reason || new DOMException('Aborted', 'AbortError'));
       return;
@@ -106,14 +130,12 @@ function getAimDetectorClient() {
   });
 
   let readyPromise = null;
-  sharedDetectorClient = {
+  client = {
     init(signal = null) {
       if (!readyPromise) {
         readyPromise = request({ type: 'init' }, [], null).catch((err) => {
           readyPromise = null;
-          sharedDetectorFailed = true;
-          sharedDetectorClient = null;
-          try { worker.terminate(); } catch {}
+          teardown(err);
           throw err;
         });
       }
@@ -138,8 +160,13 @@ function getAimDetectorClient() {
         signal,
       );
     },
+    dispose() {
+      readyPromise = null;
+      teardown(new DOMException('Aim detector disposed', 'AbortError'), { notifyDispose: true });
+    },
   };
 
+  sharedDetectorClient = client;
   return sharedDetectorClient;
 }
 

@@ -123,6 +123,7 @@ export function createIngestConnection({
   room,
   token,
   WebSocketImpl = globalThis.WebSocket,
+  waitTimeoutMs = 60000,
   onClaim = () => {},
   onFatal = () => {},
 } = {}) {
@@ -209,30 +210,60 @@ export function createIngestConnection({
     return false;
   }
 
-  async function waitUntil(predicate, signal) {
-    const deadline = AbortSignal.timeout(60000);
-    signal = signal ? AbortSignal.any([signal, deadline]) : deadline;
+  async function waitUntil(predicate, signal, { isPaused = () => false, waitUnpaused = async () => {}, timeoutMs = waitTimeoutMs } = {}) {
+    let deadlineAt = Date.now() + timeoutMs;
     while (true) {
-      signal.throwIfAborted();
+      signal?.throwIfAborted();
       if (fatalError) throw fatalError;
       if (closed) throw new Error('投递连接已关闭');
+      if (isPaused()) {
+        await waitUnpaused(signal);
+        signal?.throwIfAborted();
+        if (fatalError) throw fatalError;
+        if (closed) throw new Error('投递连接已关闭');
+        deadlineAt = Date.now() + timeoutMs;
+        continue;
+      }
       if (predicate()) return;
-      await new Promise((resolve, reject) => {
+      const remaining = deadlineAt - Date.now();
+      if (remaining <= 0) {
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      }
+      const outcome = await new Promise((resolve, reject) => {
+        let timer = null;
         const wake = () => {
           cleanup();
-          resolve();
+          resolve('wake');
+        };
+        const onTimeout = () => {
+          cleanup();
+          resolve('timeout');
         };
         const onAbort = () => {
           cleanup();
           reject(signal.reason || new DOMException('已取消', 'AbortError'));
         };
         function cleanup() {
+          clearTimeout(timer);
           waiters.delete(wake);
           signal?.removeEventListener('abort', onAbort);
         }
         waiters.add(wake);
         signal?.addEventListener('abort', onAbort, { once: true });
+        timer = setTimeout(onTimeout, remaining);
       });
+      if (outcome === 'timeout') {
+        signal?.throwIfAborted();
+        if (isPaused()) {
+          await waitUnpaused(signal);
+          deadlineAt = Date.now() + timeoutMs;
+          continue;
+        }
+        if (fatalError) throw fatalError;
+        if (closed) throw new Error('投递连接已关闭');
+        if (predicate()) return;
+        throw new DOMException('The operation was aborted due to timeout', 'TimeoutError');
+      }
     }
   }
 
@@ -281,7 +312,7 @@ export function createIngestConnection({
         throw error;
       }
     },
-    async uploadClipFile({ clip, file, signal, reserveUpload = async () => {}, getRateBytesPerSec = () => 0, isPaused = () => false, waitUnpaused = async () => {}, onProgress = () => {} }) {
+    async uploadClipFile({ clip, file, signal, reserveUpload = async () => {}, getRateBytesPerSec = () => 0, isPaused = () => false, waitUnpaused = async () => {}, waitTimeoutMs: uploadWaitTimeoutMs = waitTimeoutMs, onProgress = () => {} }) {
       try {
         const chunkSize = clip.chunkSize || 4 * 1024 * 1024;
         const totalChunks = clip.ready.length;
@@ -305,8 +336,7 @@ export function createIngestConnection({
           while (true) {
             signal?.throwIfAborted();
             if (isPaused()) await waitUnpaused(signal);
-            const bitmap = clipReady.get(clip.id);
-            if (bitmap?.[index]) break;
+            if (clipReady.get(clip.id)?.[index]) break;
             await waitUntil(() => {
               if (!connected) return false;
               const current = latestSnapshot.clips.find(c => c.id === clip.id);
@@ -316,7 +346,7 @@ export function createIngestConnection({
                 throw new Error('片段已删除或中转缓存已变更，请检查原房间');
               }
               return hasUploadGrant(clip.id) || clipReady.get(clip.id)?.[index];
-            }, signal);
+            }, signal, { isPaused, waitUnpaused, timeoutMs: uploadWaitTimeoutMs });
             if (clipReady.get(clip.id)?.[index]) break;
             if (isPaused()) await waitUnpaused(signal);
             const start = index * chunkSize;
@@ -338,7 +368,8 @@ export function createIngestConnection({
                 },
               });
               inFlightBytes.delete(index);
-              if (bitmap) bitmap[index] = true;
+              const latest = clipReady.get(clip.id);
+              if (latest) latest[index] = true;
               emitProgress();
               break;
             } catch (error) {

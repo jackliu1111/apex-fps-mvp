@@ -1,6 +1,6 @@
 import { t } from './i18n.js';
 import { buildAimReviewAnalysis, hasAimVisualEvidence, isAimDiagnosis } from './aim-review-engine.mjs';
-import { extractAimReviewSession } from './aim-review-extractor.mjs';
+import { disposeAimDetectorClient, extractAimReviewSession } from './aim-review-extractor.mjs';
 import { createAimReviewTrajectory } from './aim-review-trajectory.mjs';
 import { createAimPickController } from './aim-review-pick.mjs';
 import {
@@ -815,6 +815,7 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
     clearBitmapCache();
     session?.releaseDetectorCrops?.();
     session = null;
+    disposeAimDetectorClient();
     pick.reset();
     trajectory.setAnalysis(null);
     delete stageCanvas.dataset.frame;
@@ -1047,6 +1048,11 @@ export function createAimReviewModal({ root, MB, onOpen = () => {}, onClose = ()
 
   window.addEventListener('workspace-ui-change', () => {
     if (openState && session) renderFrame(curFrame);
+  });
+
+  window.addEventListener('pagehide', () => {
+    close();
+    disposeAimDetectorClient();
   });
 
   window.addEventListener('keydown', (e) => {

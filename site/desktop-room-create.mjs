@@ -1,4 +1,4 @@
-import {reviewRoomUrl} from './review-room-links.mjs';
+import {buildSafeRoomUrl, reviewRoomUrl} from './review-room-links.mjs';
 
 // The room signs in its own host. Only the matching, authorized registration
 // can resume this selection, even if another room opens in the meantime.
@@ -6,9 +6,16 @@ export async function createRoomForSelection({client, signal, existing}) {
   signal.throwIfAborted();
   const helper = client.getState();
   if (!helper.capabilities.includes('room-events')) throw Error('请先更新桌面助手，再创建复盘房');
-  const url = existing ? new URL(existing.origin + (existing.basePath || '') + '/')
-    : new URL(reviewRoomUrl(location.hostname, 'create', location.search));
-  if (!existing && new URLSearchParams(location.search).get('roomPath') === '/review') url.pathname = '/review/';
+  let url;
+  if (existing) {
+    url = buildSafeRoomUrl(existing.origin, existing.basePath);
+  } else {
+    const candidate = new URL(reviewRoomUrl(location.hostname, 'create', location.search));
+    if (new URLSearchParams(location.search).get('roomPath') === '/review') candidate.pathname = '/review/';
+    url = (candidate.protocol === 'http:' || candidate.protocol === 'https:') &&
+      !candidate.username && !candidate.password ? candidate : null;
+  }
+  if (!url) throw Error('复盘房地址无效，请检查房间链接后重试');
   const creationId = crypto.randomUUID();
   if (existing) {
     url.searchParams.set('room', existing.roomId);

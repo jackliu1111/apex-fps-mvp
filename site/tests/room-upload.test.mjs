@@ -37,11 +37,17 @@ function makeFakeDir() {
   };
 }
 
-test('resolveReviewRoomOrigin & parseRoomInvitation handle loopback override, prod safety, and Chinese invite text', () => {
+test('resolveReviewRoomOrigin & parseRoomInvitation handle loopback override, prod safety, and Chinese invite text', async () => {
+  const { roomBasePath } = await import('../review-room-links.mjs');
+  assert.equal(typeof roomBasePath, 'function');
+  assert.equal(roomBasePath('https://112.126.89.38'), '/review/');
+  assert.equal(roomBasePath('https://review.fpslocalcut.top'), '/');
+  assert.equal(roomBasePath('http://127.0.0.1:18811'), '/');
+
   assert.equal(resolveReviewRoomOrigin('www.fpslocalcut.top', '?reviewRoomOrigin=http://127.0.0.1:9999'), 'https://review.fpslocalcut.top');
   assert.equal(resolveReviewRoomOrigin('112.126.89.38', ''), 'https://112.126.89.38');
   assert.equal(reviewRoomUrl('112.126.89.38', 'create', ''), 'https://112.126.89.38/review/');
-  assert.equal(reviewRoomUrl('112.126.89.38', 'join', ''), 'https://112.126.89.38/?join=1');
+  assert.equal(reviewRoomUrl('112.126.89.38', 'join', ''), 'https://112.126.89.38/review/?join=1');
   assert.equal(resolveReviewRoomOrigin('127.0.0.1', ''), 'http://127.0.0.1:18811');
   assert.equal(resolveReviewRoomOrigin('127.0.0.1', '?reviewRoomOrigin=http://127.0.0.1:18821'), 'http://127.0.0.1:18821');
   assert.equal(resolveReviewRoomOrigin('localhost', '?reviewRoomOrigin=https://evil.example.com'), 'http://127.0.0.1:18811');
@@ -54,6 +60,42 @@ test('resolveReviewRoomOrigin & parseRoomInvitation handle loopback override, pr
     link: 'https://review.fpslocalcut.top/?room=AbCdEf123456',
     pass: 'X9kP2mQ7',
   });
+  assert.deepEqual(
+    parseRoomInvitation('https://112.126.89.38/review/?room=AbCdEf123456\n房间口令：X9kP2mQ7', 'https://112.126.89.38'),
+    {
+      room: 'AbCdEf123456',
+      origin: 'https://112.126.89.38',
+      link: 'https://112.126.89.38/review/?room=AbCdEf123456',
+      pass: 'X9kP2mQ7',
+    },
+  );
+  assert.deepEqual(
+    parseRoomInvitation('https://112.126.89.38/?room=AbCdEf123456', 'https://review.fpslocalcut.top'),
+    {
+      room: 'AbCdEf123456',
+      origin: 'https://112.126.89.38',
+      link: 'https://112.126.89.38/review/?room=AbCdEf123456',
+      pass: '',
+    },
+  );
+  assert.deepEqual(
+    parseRoomInvitation('http://127.0.0.1:18811/review/?room=AbCdEf123456', 'http://127.0.0.1:18811'),
+    {
+      room: 'AbCdEf123456',
+      origin: 'http://127.0.0.1:18811',
+      link: 'http://127.0.0.1:18811/review/?room=AbCdEf123456',
+      pass: '',
+    },
+  );
+  assert.deepEqual(
+    parseRoomInvitation('AbCdEf123456', 'https://112.126.89.38'),
+    {
+      room: 'AbCdEf123456',
+      origin: 'https://112.126.89.38',
+      link: 'https://112.126.89.38/review/?room=AbCdEf123456',
+      pass: '',
+    },
+  );
   assert.equal(parseRoomInvitation('https://evil.example.com/?room=AbCdEf123456', 'https://review.fpslocalcut.top'), null);
 });
 
@@ -333,4 +375,189 @@ test('grant wait exits on deletion, eviction, generation change or terminal sock
     await assert.rejects(work,/销毁|失效|已删除|已变更/);
     await conn.close();
   }
+});
+
+test('room-upload-queue preserves /review/ on single-origin invite and handoff URLs without double prefixing', async () => {
+  const mkQueue = (invite, handoffUrl) => createRoomUploadQueue({
+    stager: { stage: async () => ({}), dispose: async () => {} },
+    createRoom: async () => ({
+      room: 'room12345678',
+      invite,
+      pass: 'PASS1234',
+      token: 'tok',
+      member: 'ing1',
+      handoffUrl,
+    }),
+    connectIngest: () => ({ isClosed: false, close: async () => {} }),
+  });
+
+  const q1 = mkQueue('/?room=room12345678', '/?room=room12345678#handoff=hcode');
+  const t1 = await q1.bindRoom({ mode: 'create', origin: 'https://112.126.89.38', nickname: 'Alice' });
+  assert.equal(t1.inviteUrl, 'https://112.126.89.38/review/?room=room12345678');
+  assert.match(t1.openUrl, /^https:\/\/112\.126\.89\.38\/review\/\?room=room12345678#handoff=hcode&attempt=/);
+  await q1.dispose();
+
+  const q2 = mkQueue('/review/?room=room12345678', '/review/?room=room12345678#handoff=hcode');
+  const t2 = await q2.bindRoom({ mode: 'create', origin: 'https://112.126.89.38', nickname: 'Alice' });
+  assert.equal(t2.inviteUrl, 'https://112.126.89.38/review/?room=room12345678');
+  assert.doesNotMatch(t2.inviteUrl, /\/review\/review\//);
+  assert.match(t2.openUrl, /^https:\/\/112\.126\.89\.38\/review\/\?room=room12345678#handoff=hcode&attempt=/);
+  assert.doesNotMatch(t2.openUrl, /\/review\/review\//);
+  await q2.dispose();
+});
+
+test('room-upload-queue stores create-key in sessionStorage only, clears legacy localStorage, and keeps rate in localStorage', async (context) => {
+  const prevLocal = globalThis.localStorage;
+  const prevSession = globalThis.sessionStorage;
+  const local = makeMemoryStorage();
+  const session = makeMemoryStorage();
+  globalThis.localStorage = local;
+  globalThis.sessionStorage = session;
+  context.after(() => {
+    if (prevLocal !== undefined) globalThis.localStorage = prevLocal;
+    else delete globalThis.localStorage;
+    if (prevSession !== undefined) globalThis.sessionStorage = prevSession;
+    else delete globalThis.sessionStorage;
+  });
+
+  local.setItem('review-room.create-key', 'legacy-plain-secret');
+  const queue = createRoomUploadQueue({
+    stager: { stage: async () => ({}), dispose: async () => {} },
+    createRoom: async () => ({
+      room: 'room12345678',
+      invite: '/?room=room12345678',
+      pass: 'PASS1234',
+      token: 'tok',
+      member: 'ing1',
+    }),
+    connectIngest: () => ({ isClosed: false, close: async () => {} }),
+  });
+
+  // Reading savedCreateKey must wipe legacy localStorage secret and never expose it
+  assert.equal(queue.savedCreateKey, '');
+  assert.equal(local.getItem('review-room.create-key'), null);
+
+  // Writing a create key persists only to sessionStorage and clears any legacy localStorage key
+  local.setItem('review-room.create-key', 'stale-local-secret');
+  await queue.bindRoom({ mode: 'create', origin: 'http://127.0.0.1:18811', nickname: 'Alice', key: 'fresh-session-key' });
+  assert.equal(session.getItem('review-room.create-key'), 'fresh-session-key');
+  assert.equal(local.getItem('review-room.create-key'), null);
+  assert.equal(queue.savedCreateKey, 'fresh-session-key');
+
+  // Upload rate remains persisted in localStorage
+  queue.setRateMBps(5);
+  assert.equal(local.getItem('apex-local-cut.room-upload-rate'), '5');
+  assert.equal(session.getItem('apex-local-cut.room-upload-rate'), null);
+  await queue.dispose();
+});
+
+test('WS reconnect replacing clipReady during waitUntil still updates live bitmap and advances progress', async (context) => {
+  const { createIngestConnection } = await import('../room-upload-client.mjs');
+  let socket;
+  class Socket {
+    constructor() { socket = this; }
+    close() {}
+    send() {}
+    readyState = 1;
+  }
+  context.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }));
+  const conn = createIngestConnection({ origin: 'http://localhost', room: 'A', token: 't', WebSocketImpl: Socket });
+  const clip = { id: 'c1', ready: [false, false], chunkSize: 4, cloudGen: 1 };
+  const publish = (uploadFocus, ready) => socket.onmessage({
+    data: JSON.stringify({ members: [], uploadFocus, clips: [{ ...clip, ready }] }),
+  });
+
+  // Initial snapshot with no grant so uploadClipFile enters waitUntil for chunk 0
+  publish(null, [false, false]);
+  const progress = [];
+  const upload = conn.uploadClipFile({
+    clip,
+    file: new Blob([new Uint8Array(8)]),
+    signal: AbortSignal.timeout(2000),
+    onProgress: (p) => progress.push(p),
+  });
+
+  await new Promise((r) => setImmediate(r));
+  // Simulate WS reconnect delivering a fresh full snapshot (replaces clipReady array!) with upload grant
+  publish('c1', [false, false]);
+
+  await upload;
+  assert.equal(progress.at(-1), 1, `expected final progress 1, got ${JSON.stringify(progress)}`);
+  assert.ok(progress.includes(0.5), `expected 0.5 after chunk 0, got ${JSON.stringify(progress)}`);
+  await conn.close();
+});
+
+test('pausing longer than waitTimeoutMs during waitUntil does not throw TimeoutError and completes after resume', async (context) => {
+  const { createIngestConnection } = await import('../room-upload-client.mjs');
+  let socket;
+  class Socket {
+    constructor() { socket = this; }
+    close() {}
+    send() {}
+    readyState = 1;
+  }
+  context.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 204 }));
+  const conn = createIngestConnection({
+    origin: 'http://localhost',
+    room: 'A',
+    token: 't',
+    WebSocketImpl: Socket,
+    waitTimeoutMs: 40,
+  });
+  const clip = { id: 'c1', ready: [false], chunkSize: 4, cloudGen: 1 };
+  const publish = (uploadFocus) => socket.onmessage({
+    data: JSON.stringify({ members: [], uploadFocus, clips: [clip] }),
+  });
+  publish(null);
+
+  let paused = false;
+  let resumeResolver = null;
+  const waitUnpaused = (signal) => {
+    if (!paused) return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      const onAbort = () => reject(signal.reason || new DOMException('aborted', 'AbortError'));
+      resumeResolver = () => {
+        signal?.removeEventListener('abort', onAbort);
+        resolve();
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  };
+
+  let lastProgress = 0;
+  const upload = conn.uploadClipFile({
+    clip,
+    file: new Blob([new Uint8Array(4)]),
+    signal: AbortSignal.timeout(2000),
+    isPaused: () => paused,
+    waitUnpaused,
+    onProgress: (p) => { lastProgress = p; },
+  });
+
+  // Pause while waitUntil is actively awaiting the upload grant
+  await new Promise((r) => setTimeout(r, 10));
+  paused = true;
+  // Stay paused well beyond waitTimeoutMs (40ms)
+  await new Promise((r) => setTimeout(r, 85));
+  paused = false;
+  resumeResolver?.();
+
+  // Grant arrives after resume
+  await new Promise((r) => setTimeout(r, 10));
+  publish('c1');
+  await upload;
+  assert.equal(lastProgress, 1);
+
+  // Without pause, waiting beyond waitTimeoutMs still rejects with TimeoutError
+  const clip2 = { id: 'c2', ready: [false], chunkSize: 4, cloudGen: 1 };
+  socket.onmessage({ data: JSON.stringify({ members: [], uploadFocus: null, clips: [clip2] }) });
+  await assert.rejects(
+    conn.uploadClipFile({
+      clip: clip2,
+      file: new Blob([new Uint8Array(4)]),
+      signal: AbortSignal.timeout(2000),
+    }),
+    (err) => err?.name === 'TimeoutError',
+  );
+  await conn.close();
 });

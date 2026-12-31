@@ -38,11 +38,49 @@ export function resolveReviewRoomOrigin(hostname, search = '') {
   return REVIEW_ROOM_ORIGIN;
 }
 
+export function roomBasePath(origin) {
+  if (!origin) return '/';
+  try {
+    return new URL(origin).origin === PRIMARY_SINGLE_ORIGIN ? '/review/' : '/';
+  } catch {
+    return '/';
+  }
+}
+
+export function buildSafeRoomUrl(origin, basePath = '') {
+  let parsedOrigin;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    return null;
+  }
+  if ((parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') ||
+      parsedOrigin.username || parsedOrigin.password) {
+    return null;
+  }
+  if (basePath && (typeof basePath !== 'string' || !basePath.startsWith('/') || basePath.startsWith('//'))) {
+    return null;
+  }
+  const cleanBase = basePath ? basePath.replace(/\/+$/, '') : '';
+  let url;
+  try {
+    url = new URL((cleanBase || '') + '/', parsedOrigin.origin);
+  } catch {
+    return null;
+  }
+  if ((url.protocol !== 'http:' && url.protocol !== 'https:') ||
+      url.username || url.password || url.origin !== parsedOrigin.origin) {
+    return null;
+  }
+  return url;
+}
+
 export function reviewRoomUrl(hostname, action, search = '') {
   const origin = resolveReviewRoomOrigin(hostname, search);
+  const basePath = roomBasePath(origin);
   // Never pass workspace URLs, file names or handles to the room.
-  if (action === 'join') return new URL('/?join=1', origin).href;
-  return new URL(origin === PRIMARY_SINGLE_ORIGIN ? '/review/' : '/', origin).href;
+  if (action === 'join') return new URL(`${basePath}?join=1`, origin).href;
+  return new URL(basePath, origin).href;
 }
 
 export function parseRoomInvitation(text, expectedOrigin = REVIEW_ROOM_ORIGIN) {
@@ -63,10 +101,11 @@ export function parseRoomInvitation(text, expectedOrigin = REVIEW_ROOM_ORIGIN) {
       const room = normalizeRoomId(url.searchParams.get('room'));
       if (!room) return null;
       const passMatch = raw.match(/口令[：:\s]+([2-9A-HJ-NP-Za-km-z]{4,32})/);
+      const basePath = url.pathname.startsWith('/review') ? '/review/' : roomBasePath(url.origin);
       return {
         room,
         origin: url.origin,
-        link: `${url.origin}/?room=${encodeURIComponent(room)}`,
+        link: `${url.origin}${basePath}?room=${encodeURIComponent(room)}`,
         pass: passMatch ? passMatch[1] : '',
       };
     } catch {
@@ -75,10 +114,11 @@ export function parseRoomInvitation(text, expectedOrigin = REVIEW_ROOM_ORIGIN) {
   }
   const bareRoom = normalizeRoomId(raw);
   if (bareRoom) {
+    const basePath = roomBasePath(allowedOrigin);
     return {
       room: bareRoom,
       origin: allowedOrigin,
-      link: `${allowedOrigin}/?room=${encodeURIComponent(bareRoom)}`,
+      link: `${allowedOrigin}${basePath}?room=${encodeURIComponent(bareRoom)}`,
       pass: '',
     };
   }

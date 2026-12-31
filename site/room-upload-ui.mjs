@@ -487,10 +487,13 @@ export function mountRoomUploadUI({
           actions.append(btn);
         }
         li.append(head, bar, actions);
-        if (old && old.className === li.className) {
+        const oldButtons = old ? [...old.querySelectorAll('button')] : [];
+        const newButtons = [...actions.children];
+        const sameActions = oldButtons.length === newButtons.length &&
+          oldButtons.every((button, i) => button.textContent === newButtons[i].textContent);
+        if (old && old.className === li.className && sameActions) {
           old.querySelector('.room-upload-task-status').textContent = status.textContent;
           old.querySelector('.room-upload-progress-fill').style.width = fill.style.width;
-          [...actions.children].forEach((button,i) => { old.querySelectorAll('button')[i].textContent = button.textContent; });
         } else if (old) old.replaceWith(li);
         else trayTasks.insertBefore(li, trayTasks.children[state.tasks.length - 1 - state.tasks.indexOf(task)] || null);
       }

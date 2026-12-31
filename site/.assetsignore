@@ -1,0 +1,4 @@
+tests/
+*.go
+go.mod
+preview-server.log

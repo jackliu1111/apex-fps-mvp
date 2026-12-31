@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import test from 'node:test';
-import {autoToggleView, invitationTarget, resolveTargetPrefill} from '../desktop-sharing.mjs';
+import {autoToggleView, connectDesktopSharing, invitationTarget, resolveTargetPrefill} from '../desktop-sharing.mjs';
+import {createRoomForSelection} from '../desktop-room-create.mjs';
 import {sameDestination} from '../recording-delivery.mjs';
 
 const site = 'https://review.fpslocalcut.top';
@@ -178,4 +180,204 @@ test('助手正在申请授权时，界面不能再启动其他绑定', () => {
   assert.equal(view.connecting,true);
   assert.equal(view.active,false);
   assert.match(view.text,/连接中/);
+});
+
+function makeDomNode(extra = {}) {
+  const listeners = new Map();
+  return {
+    hidden: false,
+    disabled: false,
+    readOnly: false,
+    value: '',
+    textContent: '',
+    title: '',
+    dataset: {},
+    attributes: new Map(),
+    setAttribute(k, v) { this.attributes.set(k, String(v)); },
+    removeAttribute(k) { this.attributes.delete(k); if (k === 'href') delete this.href; },
+    addEventListener(type, fn, opts) {
+      if (!listeners.has(type)) listeners.set(type, new Set());
+      listeners.get(type).add(fn);
+      opts?.signal?.addEventListener('abort', () => listeners.get(type)?.delete(fn), {once: true});
+    },
+    dispatch(type, event = {}) {
+      event.preventDefault ??= () => {};
+      for (const fn of [...(listeners.get(type) || [])]) fn(event);
+    },
+    focus() {},
+    select() {},
+    setSelectionRange() {},
+    ...extra,
+  };
+}
+
+function setupDesktopSharingHarness(context, {capabilities, statusResponse}) {
+  const prevDoc = globalThis.document;
+  const prevLoc = globalThis.location;
+  const prevWin = globalThis.window;
+  const prevOpt = globalThis.Option;
+
+  const invite = makeDomNode();
+  const nickname = makeDomNode();
+  const hint = makeDomNode();
+  const errorBox = makeDomNode();
+  const submitBtn = makeDomNode();
+  const createBtn = makeDomNode();
+  const picker = makeDomNode({
+    parentElement: {hidden: false},
+    options: [],
+    selectedIndex: 0,
+    replaceChildren(...items) { this.options = items; },
+  });
+  const form = makeDomNode({
+    querySelector(sel) {
+      return {
+        textarea: invite,
+        input: nickname,
+        '.desktop-target-hint': hint,
+        '[role=alert]': errorBox,
+        '[type=submit]': submitBtn,
+        '#desktop-create-room': createBtn,
+        '#desktop-target-identity': picker,
+      }[sel];
+    },
+  });
+  const heading = makeDomNode();
+  const cancelBtn = makeDomNode();
+  const dialog = makeDomNode({
+    open: false,
+    showModal() { this.open = true; },
+    close() { this.open = false; },
+    querySelector(sel) {
+      return {form, strong: heading, '[type=button]': cancelBtn}[sel];
+    },
+  });
+  const elements = {
+    'desktop-target-dialog': dialog,
+    'desktop-room-toggle': makeDomNode(),
+    'desktop-room-status': makeDomNode(),
+    'desktop-binding-detail': makeDomNode(),
+    'desktop-auto': makeDomNode(),
+    'desktop-switch': makeDomNode(),
+    'desktop-room': makeDomNode(),
+    'desktop-room-copy': makeDomNode(),
+    'desktop-identity': makeDomNode({options: [], selectedIndex: 0, replaceChildren(...items) { this.options = items; }}),
+    'desktop-member': makeDomNode(),
+  };
+
+  const openedUrls = [];
+  globalThis.Option = class { constructor(text, value) { this.text = text; this.value = value; } };
+  globalThis.document = {getElementById: id => elements[id]};
+  globalThis.location = new URL('http://127.0.0.1:8793/');
+  globalThis.window = {
+    open() {
+      return {
+        opener: {},
+        location: { replace(href) { openedUrls.push(href); } },
+      };
+    },
+  };
+  context.after(() => {
+    if (prevDoc !== undefined) globalThis.document = prevDoc; else delete globalThis.document;
+    if (prevLoc !== undefined) globalThis.location = prevLoc; else delete globalThis.location;
+    if (prevWin !== undefined) globalThis.window = prevWin; else delete globalThis.window;
+    if (prevOpt !== undefined) globalThis.Option = prevOpt; else delete globalThis.Option;
+  });
+
+  const client = {
+    getState: () => ({origin: 'http://127.0.0.1:18793', token: 'tok', addr: '127.0.0.1:18793', capabilities}),
+    recordings: {
+      staging: {deliveries: async () => ({jobs: [], saved: []})},
+      autoUpload: {status: async () => statusResponse()},
+    },
+  };
+  return {elements, dialog, form, errorBox, openedUrls, client};
+}
+
+test('desktop-sharing reuses roomBasePath instead of duplicating hardcoded single-origin IP', async () => {
+  const source = await readFile(new URL('../desktop-sharing.mjs', import.meta.url), 'utf8');
+  assert.doesNotMatch(source, /112\.126\.89\.38/);
+});
+
+test('requestTarget handles null binding without crashing when submitting a known room without viewerId', async (context) => {
+  let state = {
+    active: false,
+    viewers: [],
+    recentRooms: [{origin: site, basePath: '', roomId, member: 'm1', name}],
+  };
+  const {form, errorBox, openedUrls, client} = setupDesktopSharingHarness(context, {
+    capabilities: ['auto-upload', 'room-events'],
+    statusResponse: () => state,
+  });
+  const sharing = connectDesktopSharing({client, MB: {}, notice() {}, update() {}});
+  context.after(() => sharing.dispose());
+
+  const controller = new AbortController();
+  const uploadPromise = sharing.upload({signal: controller.signal, clips: []});
+  await new Promise(r => setImmediate(r));
+
+  // Submitting known recent room (no viewerId, binding is null) must route to confirmRoom instead of throwing TypeError
+  form.dispatch('submit');
+  await new Promise(r => setImmediate(r));
+  assert.equal(errorBox.textContent, '');
+  assert.equal(openedUrls.length, 1);
+  assert.match(openedUrls[0], /^https:\/\/review\.fpslocalcut\.top\/\?room=MZ8-7WAF_8devgRE&seat=m1&authorizeFor=/);
+
+  controller.abort();
+  await assert.rejects(() => uploadPromise, err => err?.name === 'AbortError');
+
+  // Non-confirmable known room (missing member, binding is null) shows user-facing error instead of TypeError
+  state = {
+    active: false,
+    viewers: [],
+    recentRooms: [{origin: site, basePath: '', roomId, name}],
+  };
+  const controller2 = new AbortController();
+  const uploadPromise2 = sharing.upload({signal: controller2.signal, clips: []});
+  await new Promise(r => setImmediate(r));
+  form.dispatch('submit');
+  await new Promise(r => setImmediate(r));
+  assert.doesNotMatch(errorBox.textContent, /Cannot read properties of null|generation/i);
+  assert.ok(errorBox.textContent.length > 0, 'expected a clear user-facing error message');
+  controller2.abort();
+  await assert.rejects(() => uploadPromise2, err => err?.name === 'AbortError');
+});
+
+test('desktop-sharing and desktop-room-create reject javascript:, data:, and credentialed room origins', async (context) => {
+  const maliciousOrigins = [
+    'javascript:alert(1)//',
+    'data:text/html,<script>alert(1)</script>',
+    'https://user:pass@review.fpslocalcut.top',
+  ];
+
+  for (const badOrigin of maliciousOrigins) {
+    const {elements, openedUrls, client} = setupDesktopSharingHarness(context, {
+      capabilities: ['auto-upload', 'room-events'],
+      statusResponse: () => ({
+        active: true,
+        generation: 1,
+        origin: badOrigin,
+        basePath: '',
+        roomId,
+        name,
+        viewers: [],
+      }),
+    });
+    const sharing = connectDesktopSharing({client, MB: {}, notice() {}, update() {}});
+    context.after(() => sharing.dispose());
+    await new Promise(r => setImmediate(r));
+    assert.equal(elements['desktop-room'].hidden, true, `link must stay hidden for ${badOrigin}`);
+    assert.equal(elements['desktop-room'].href, undefined, `href must not be set for ${badOrigin}`);
+    sharing.dispose();
+
+    await assert.rejects(
+      () => createRoomForSelection({
+        client,
+        signal: AbortSignal.timeout(200),
+        existing: {origin: badOrigin, basePath: '', roomId, member: 'm1'},
+      }),
+      /地址无效|检查/,
+    );
+    assert.equal(openedUrls.length, 0, `must not open tab for ${badOrigin}`);
+  }
 });
