@@ -2,6 +2,7 @@ package main
 
 import (
 	"net/http"
+	"net/netip"
 	"net/url"
 	"slices"
 	"strings"
@@ -10,6 +11,7 @@ import (
 var defaultCORSOrigins = []string{
 	"https://www.fpslocalcut.top",
 	"https://review.fpslocalcut.top", "https://www.fpslocalcut.top:8443",
+	"https://112.126.89.38",
 	"http://127.0.0.1:*",
 	"http://localhost:*",
 	"http://[::1]:*",
@@ -66,13 +68,28 @@ func (s *server) originAllowed(origin string) bool {
 	return false
 }
 
+func (s *server) requestIsHTTPS(r *http.Request) bool {
+	if r.TLS != nil {
+		return true
+	}
+	if !s.trustLocalProxy {
+		return false
+	}
+	peer, err := netip.ParseAddrPort(r.RemoteAddr)
+	if err != nil || peer.Addr().Zone() != "" || !peer.Addr().Unmap().IsLoopback() {
+		return false
+	}
+	values := r.Header.Values("X-Forwarded-Proto")
+	return len(values) == 1 && strings.EqualFold(strings.TrimSpace(values[0]), "https")
+}
+
 func (s *server) requestOriginAllowed(r *http.Request) bool {
 	origin := r.Header.Get("Origin")
 	if origin == "" {
 		return true
 	}
 	scheme := "http"
-	if r.TLS != nil {
+	if s.requestIsHTTPS(r) {
 		scheme = "https"
 	}
 	return strings.EqualFold(origin, scheme+"://"+r.Host) || s.originAllowed(origin)

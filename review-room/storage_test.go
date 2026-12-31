@@ -6,6 +6,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -163,4 +165,132 @@ func TestLeaveAcknowledgesRetirementBeforeSlowMediaCleanup(t *testing.T) {
 		len(s.retiredStorage) != 1 || s.storageBytes != c.Size {
 		t.Fatal("leave must retire the room without releasing pending storage")
 	}
+}
+
+func TestStorageEvictsStaleZeroChunkActiveClipPastGrace(t *testing.T) {
+	f := setupWithStorage(t, "", 100, time.Hour)
+	first := f.create(t, "")
+	firstWS := f.connect(t, first)
+	readState(t, firstWS, first.Member, 1, 1)
+	// Reserve 100% of storage with zero uploaded chunks; clip becomes activeClip while host stays idle (progress 0).
+	clip1 := addClip(t, f, first, 100, "pin.mp4")
+
+	second := f.create(t, "")
+	secondWS := f.connect(t, second)
+	readState(t, secondWS, second.Member, 1, 1)
+
+	body, _ := json.Marshal(map[string]any{"name": "legit.mp4", "size": 100, "duration": 5, "width": 640, "height": 480})
+	// Within start grace (59s), the empty reservation is still protected.
+	f.clock.Add(int64(59 * time.Second))
+	clipRequest(t, f, http.MethodPost, "/api/rooms/"+second.Room+"/clips", second.Token, body, http.StatusInsufficientStorage)
+
+	// Past start grace (61s total), the zero-chunk activeClip is evicted so another room can upload.
+	f.clock.Add(int64(2 * time.Second))
+	clipRequest(t, f, http.MethodPost, "/api/rooms/"+second.Room+"/clips", second.Token, body, http.StatusCreated)
+	readArrangement(t, firstWS, func(state snapshot) bool {
+		return len(state.Clips) == 1 && state.Clips[0].ID == clip1.ID && state.Clips[0].CloudPurged && state.Clips[0].PurgeReason == "evicted"
+	})
+}
+
+func TestStorageEvictsStaleZeroChunkPausedHandoffPastGrace(t *testing.T) {
+	size := relayRecordingSize(t, "B.mp4")
+	f := setupWithStorage(t, "", size, time.Hour)
+	first := f.create(t, "")
+	firstWS := f.connect(t, first)
+	readState(t, firstWS, first.Member, 1, 1)
+
+	pinned := registerAssistedClip(t, f, first, "B.mp4", true)
+	grant := pinned.issue(t, f, first, "pin", 200)
+	pinned.checkHandoff(t, f, grant, "/claim", pinned.claimBody(true), "paused", false, false)
+
+	second := f.create(t, "")
+	secondWS := f.connect(t, second)
+	readState(t, secondWS, second.Member, 1, 1)
+
+	body, _ := json.Marshal(map[string]any{"name": "legit.mp4", "size": size, "duration": 5, "width": 640, "height": 480})
+	// Within start grace, the paused handoff reservation stays protected.
+	f.clock.Add(int64(59 * time.Second))
+	clipRequest(t, f, http.MethodPost, "/api/rooms/"+second.Room+"/clips", second.Token, body, http.StatusInsufficientStorage)
+
+	// Past start grace, the zero-chunk paused handoff clip is evicted instead of pinning the global pool.
+	f.clock.Add(int64(2 * time.Second))
+	clipRequest(t, f, http.MethodPost, "/api/rooms/"+second.Room+"/clips", second.Token, body, http.StatusCreated)
+	readArrangement(t, firstWS, func(state snapshot) bool {
+		return len(state.Clips) == 1 && state.Clips[0].ID == pinned.ID && state.Clips[0].CloudPurged && state.Clips[0].PurgeReason == "evicted"
+	})
+	clipRequest(t, f, http.MethodGet, pinned.base+"/handoff", grant.Ticket, nil, http.StatusUnauthorized)
+}
+
+func waitDetached(t *testing.T, f *fixture, member admission) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, f.url+"/api/rooms/"+member.Room+"/remember", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+member.Token)
+		req.Header.Set("X-Room-Recover", "1")
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode == http.StatusConflict || resp.StatusCode == http.StatusForbidden {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	t.Fatal("timed out waiting for peer disconnect")
+}
+
+func TestEmptyRoomWithStaleZeroChunkPausedHandoffExpires(t *testing.T) {
+	f := setup(t, "")
+	host := f.create(t, "")
+	ws := f.connect(t, host)
+	readState(t, ws, host.Member, 1, 1)
+
+	pinned := registerAssistedClip(t, f, host, "B.mp4", true)
+	grant := pinned.issue(t, f, host, "pin-empty", 200)
+	pinned.checkHandoff(t, f, grant, "/claim", pinned.claimBody(true), "paused", false, false)
+	ws.CloseNow()
+	waitDetached(t, f, host)
+
+	// Past reconnectGrace (30s) but still within emptyReservationGrace (60s): room stays alive.
+	f.clock.Add(int64(59 * time.Second))
+	pinned.checkHandoff(t, f, grant, "", nil, "paused", false, false)
+
+	// Past emptyReservationGrace (61s total): empty room with only zero-chunk paused handoff is destroyed.
+	f.clock.Add(int64(2 * time.Second))
+	clipRequest(t, f, http.MethodGet, pinned.base+"/handoff", grant.Ticket, nil, http.StatusNotFound)
+}
+
+func TestPausedHandoffWithUploadedChunkSurvivesGraceAndStoragePressure(t *testing.T) {
+	info, err := os.Stat(filepath.Join("..", "site", "demo-apex-clip.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := setupWithStorage(t, "", info.Size(), 10*time.Millisecond)
+	host := f.create(t, "")
+	ws := f.connect(t, host)
+	readState(t, ws, host.Member, 1, 1)
+
+	partial := registerAssistedClip(t, f, host, "demo-apex-clip.mp4", false)
+	grant := partial.issue(t, f, host, "partial", 200)
+	partial.checkHandoff(t, f, grant, "/claim", partial.claimBody(false), "active", true, false, false)
+	clipRequest(t, f, http.MethodPut, partial.base+"/handoff/chunks/0", grant.Ticket, partial.media[:chunkBytes], 204)
+	partial.checkHandoff(t, f, grant, "/pause", []byte(`{"paused":true}`), "paused", false, true, false)
+	ws.CloseNow()
+	waitDetached(t, f, host)
+
+	// Past emptyReservationGrace (60s), a paused handoff with >=1 uploaded chunk keeps the room alive
+	// and stays protected under storage pressure.
+	f.clock.Add(int64(90 * time.Second))
+	partial.checkHandoff(t, f, grant, "", nil, "paused", false, true, false)
+
+	other := f.create(t, "")
+	otherWS := f.connect(t, other)
+	readState(t, otherWS, other.Member, 1, 1)
+	body, _ := json.Marshal(map[string]any{"name": "blocked.mp4", "size": 1024, "duration": 5, "width": 640, "height": 480})
+	clipRequest(t, f, http.MethodPost, "/api/rooms/"+other.Room+"/clips", other.Token, body, http.StatusInsufficientStorage)
 }

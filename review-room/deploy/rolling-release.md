@@ -15,7 +15,7 @@ go build -trimpath -o room-a .
 go build -trimpath -o room-gateway ./cmd/room-gateway
 ```
 
-3. 让服务管理器启动 A。将建房密钥、允许的来源和 STUN 配置沿用到两个进程。仅在本机 HTTPS 反代覆盖 `X-Real-IP` 并封闭其他入口时，为网关和两个进程同时设置 `REVIEW_ROOM_TRUST_LOCAL_PROXY=1`。保留原反代的 Host、WebSocket 升级和无缓冲分片设置。
+3. 让服务管理器启动 A。将建房密钥、允许的来源和 STUN 配置沿用到两个进程。仅在本机 HTTPS 反代覆盖 `X-Real-IP` 和 `X-Forwarded-Proto` 并封闭其他入口时，为网关和两个进程同时设置 `REVIEW_ROOM_TRUST_LOCAL_PROXY=1`。保留原反代的 Host、WebSocket 升级和无缓冲分片设置。
 
 ```sh
 REVIEW_ROOM_SLOT=a REVIEW_ROOM_ADDR=127.0.0.1:8081 TMPDIR=/var/lib/review/a ./room-a
@@ -37,10 +37,10 @@ go build -trimpath -o room-b .
 REVIEW_ROOM_SLOT=b REVIEW_ROOM_ADDR=127.0.0.1:8082 TMPDIR=/var/lib/review/b ./room-b
 ```
 
-2. 切到 B。命令会检查两个进程的本机服务标记、状态文件路径和协议兼容性，再原子替换选择文件。检查失败时保留当前选择。修改不向后兼容的接口时，先更新 `version.go` 里的 `Protocol`。协议不兼容时安排停机切换，等两边的房间都结束后再按首次启用流程用新的状态路径启动。
+2. 切到 B。命令会检查两个进程的本机服务标记、状态文件路径和协议兼容性，再原子替换选择文件。请始终使用与常驻网关相同的服务账号执行 `activate` 和 `drained`（例如 `sudo -u <服务账号>`），避免以 `root` 替换状态文件导致归属漂移。检查失败时保留当前选择。修改不向后兼容的接口时，先更新 `version.go` 里的 `Protocol`。协议不兼容时安排停机切换，等两边的房间都结束后再按首次启用流程用新的状态路径启动。
 
 ```sh
-./room-gateway -state "$REVIEW_ROOM_STATE" activate b
+sudo -u <服务账号> ./room-gateway -state "$REVIEW_ROOM_STATE" activate b
 curl -fsS http://127.0.0.1:8080/api/version
 curl -fsS "http://127.0.0.1:8080/api/rooms/$OLD_ROOM_ID/version"
 ```

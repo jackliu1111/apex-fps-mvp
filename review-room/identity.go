@@ -66,32 +66,32 @@ func (r *room) issueIdentity(m *member) {
 	m.operations = v.operations
 }
 
-func browserHTTPS(req *http.Request) bool {
+func (s *server) browserHTTPS(req *http.Request) bool {
 	hostname, _, err := net.SplitHostPort(req.Host)
 	if err != nil {
 		hostname = req.Host
 	}
 	ip := net.ParseIP(strings.Trim(hostname, "[]"))
-	return req.TLS != nil || req.Header.Get("X-Forwarded-Proto") == "https" ||
+	return s.requestIsHTTPS(req) ||
 		strings.HasPrefix(req.Header.Get("Origin"), "https://") || (!ip.IsLoopback() && hostname != "localhost")
 }
 
-func recoveryCookie(req *http.Request, roomID, memberID, secret string) *http.Cookie {
+func (s *server) recoveryCookie(req *http.Request, roomID, memberID, secret string) *http.Cookie {
 	maxAge := 30 * 24 * 60 * 60
 	if secret == "" {
 		maxAge = -1
 	}
-	return &http.Cookie{Name: "apex-seat-" + memberID, Value: secret, Path: "/api/rooms/" + roomID + "/", MaxAge: maxAge, HttpOnly: true, Secure: browserHTTPS(req), SameSite: http.SameSiteStrictMode}
+	return &http.Cookie{Name: "apex-seat-" + memberID, Value: secret, Path: "/api/rooms/" + roomID + "/", MaxAge: maxAge, HttpOnly: true, Secure: s.browserHTTPS(req), SameSite: http.SameSiteStrictMode}
 }
 
-func (r *room) remember(w http.ResponseWriter, req *http.Request, m *member) {
+func (s *server) rememberSeat(w http.ResponseWriter, req *http.Request, r *room, m *member) {
 	v := r.identities[m.ID]
-	http.SetCookie(w, recoveryCookie(req, r.id, m.ID, v.secret))
+	http.SetCookie(w, s.recoveryCookie(req, r.id, m.ID, v.secret))
 	w.Header().Set("X-Room-Epoch", strconv.FormatUint(v.epoch, 10))
 	w.Header().Set("Cache-Control", "no-store")
 }
 
-func recoveryRequest(req *http.Request) bool {
+func (s *server) recoveryRequest(req *http.Request) bool {
 	if req.Header.Get("X-Room-Recover") != "1" {
 		return false
 	}
@@ -103,14 +103,14 @@ func recoveryRequest(req *http.Request) bool {
 		return true
 	}
 	scheme := "http"
-	if browserHTTPS(req) {
+	if s.browserHTTPS(req) {
 		scheme = "https"
 	}
 	return strings.EqualFold(origin, scheme+"://"+req.Host)
 }
 
 func (s *server) remember(w http.ResponseWriter, req *http.Request) {
-	if !recoveryRequest(req) {
+	if !s.recoveryRequest(req) {
 		reject(w, 403, "请从复盘房页面操作")
 		return
 	}
@@ -123,7 +123,7 @@ func (s *server) remember(w http.ResponseWriter, req *http.Request) {
 		reject(w, 403, "需要在线成员")
 		return
 	}
-	r.remember(w, req, m)
+	s.rememberSeat(w, req, r, m)
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -153,7 +153,7 @@ type returnCandidate struct {
 }
 
 func (s *server) recoverViewer(w http.ResponseWriter, req *http.Request) {
-	if !recoveryRequest(req) {
+	if !s.recoveryRequest(req) {
 		reject(w, 403, "请从复盘房页面操作")
 		return
 	}
@@ -211,7 +211,7 @@ func (s *server) recoverViewer(w http.ResponseWriter, req *http.Request) {
 	next := &member{publicMember: publicMember{ID: in.Member, Name: v.name},
 		everConnected: true, operations: v.operations, token: randomID(32), graceUntil: now.Add(reconnectGrace)}
 	if index := slices.Index(r.members, m); index >= 0 {
-		next.Color, next.updating = m.Color, m.updating
+		next.Color, next.updating, next.admissionKey = m.Color, m.updating, m.admissionKey
 		r.members[index] = next
 	} else {
 		r.members = append(r.members, next)
@@ -279,15 +279,34 @@ type pendingAdmission struct {
 	payload  admissionInput
 }
 
+func (s *server) forgetAdmissionLocked(m *member) {
+	if m != nil && m.admissionKey.nonce != "" {
+		delete(s.admissions, m.admissionKey)
+		m.admissionKey = admissionAttempt{}
+	}
+}
+
+func (s *server) pruneAdmissionsLocked(now time.Time) {
+	for key, pending := range s.admissions {
+		r := s.rooms[pending.room]
+		if !now.Before(pending.expires) || r == nil || r.ended || r.seat(pending.id) == nil {
+			delete(s.admissions, key)
+		}
+	}
+}
+
 func (s *server) recordAdmission(w http.ResponseWriter, req *http.Request, in admissionInput, r *room, m *member) {
-	r.remember(w, req, m)
+	s.rememberSeat(w, req, r, m)
 	if in.Attempt == "" {
 		return
 	}
 	if s.admissions == nil {
 		s.admissions = make(map[admissionAttempt]pendingAdmission)
 	}
-	s.admissions[admissionAttempt{req.PathValue("id"), in.Attempt}] = pendingAdmission{r.id, m.ID, m.graceUntil, in}
+	r.server = s
+	key := admissionAttempt{req.PathValue("id"), in.Attempt}
+	m.admissionKey = key
+	s.admissions[key] = pendingAdmission{r.id, m.ID, m.graceUntil, in}
 }
 
 func (s *server) replayAdmission(w http.ResponseWriter, req *http.Request, in admissionInput, now time.Time) bool {
@@ -297,14 +316,17 @@ func (s *server) replayAdmission(w http.ResponseWriter, req *http.Request, in ad
 	prev, ok := s.admissions[admissionAttempt{req.PathValue("id"), in.Attempt}]
 	if !ok {
 		if len(s.admissions) >= maxAdmissionWindows {
-			reject(w, 429, "稍后再试")
-			return true
+			s.pruneAdmissionsLocked(now)
+			if len(s.admissions) >= maxAdmissionWindows {
+				reject(w, 429, "稍后再试")
+				return true
+			}
 		}
 		return false
 	}
 	if r := s.rooms[prev.room]; r != nil && !r.ended && prev.payload == in && now.Before(prev.expires) {
 		if m := r.seat(prev.id); m != nil && !m.everConnected {
-			r.remember(w, req, m)
+			s.rememberSeat(w, req, r, m)
 			reply(w, 201, newAdmission(r, m))
 			return true
 		}

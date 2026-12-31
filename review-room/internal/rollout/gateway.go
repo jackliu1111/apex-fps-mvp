@@ -54,6 +54,11 @@ func NewGateway(a, b, state string, trustProxy bool) (*Gateway, error) {
 							p.Out.Header.Set("X-Real-IP", ip.Unmap().String())
 						}
 					}
+					if values := p.In.Header.Values("X-Forwarded-Proto"); len(values) == 1 {
+						if proto := strings.ToLower(strings.TrimSpace(values[0])); proto == "http" || proto == "https" {
+							p.Out.Header.Set("X-Forwarded-Proto", proto)
+						}
+					}
 				}
 				if origin := p.In.Header.Get("Origin"); origin != "" {
 					p.Out.Header.Set("Origin", origin)
@@ -157,6 +162,9 @@ func (g *Gateway) Activate(slot string) error {
 	}
 	defer os.Remove(tmp.Name())
 	_, err = tmp.WriteString(slot + "\n")
+	if err == nil {
+		err = tmp.Chmod(0o644)
+	}
 	if err == nil {
 		err = tmp.Sync()
 	}

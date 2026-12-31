@@ -56,9 +56,35 @@ async function openStore(room, member) {
   }
 }
 
-async function openClip(parent, clip) {
+export function safeMediaExt(name) {
+  const text = typeof name === "string" ? name : "";
+  const dot = text.lastIndexOf(".");
+  if (dot < 0) return "";
+  const ext = text.slice(dot).toLowerCase();
+  return /^\.[a-z0-9]{1,8}$/.test(ext) ? ext : "";
+}
+
+export function opfsMediaFileName(name) {
+  return "media" + safeMediaExt(name);
+}
+
+async function openMediaHandle(dir, clipName) {
+  const targetName = opfsMediaFileName(clipName);
+  let existing = null;
+  if (typeof dir.entries === "function") {
+    for await (const [name, entry] of dir.entries()) {
+      if (entry.kind !== "file" || name === "bitmap") continue;
+      if (name === targetName) return entry;
+      if (!existing) existing = entry;
+    }
+  }
+  if (existing) return existing;
+  return dir.getFileHandle(targetName, {create: true});
+}
+
+export async function openClip(parent, clip) {
   const dir = await parent.getDirectoryHandle(clip.id, {create: true});
-  const media = await dir.getFileHandle(clip.name.replaceAll(/[\\/]/g, "_"), {create: true});
+  const media = await openMediaHandle(dir, clip.name);
   const bitmap = await dir.getFileHandle("bitmap", {create: true});
   const flags = new Uint8Array(clip.ready.length);
   const cachedAt = (await media.getFile()).lastModified;
@@ -300,7 +326,7 @@ async function openHelperCacheStore(helperCache, room) {
 
 let initialized, store;
 let downloadRateBytesPerSec = 0;
-self.onmessage = async ({data}) => {
+if (typeof self !== "undefined") self.onmessage = async ({data}) => {
   try {
     if (data.type === "direct_progress") {
       directReads.get(data.token)?.receive(data.received);

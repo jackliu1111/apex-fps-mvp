@@ -49,15 +49,16 @@ func run() error {
 	}
 	defer closeSpool()
 	s := &server{
-		slot:        slot,
-		slotState:   state,
-		stunURLs:    stunURLs,
-		corsOrigins: parseCORSOrigins(os.Getenv("REVIEW_ROOM_CORS_ORIGINS")),
-		rooms:       map[string]*room{},
-		root:        root,
-		key:         os.Getenv("REVIEW_ROOM_CREATE_KEY"),
-		now:         time.Now,
-		limits:      limits,
+		slot:            slot,
+		slotState:       state,
+		stunURLs:        stunURLs,
+		corsOrigins:     parseCORSOrigins(os.Getenv("REVIEW_ROOM_CORS_ORIGINS")),
+		trustLocalProxy: os.Getenv("REVIEW_ROOM_TRUST_LOCAL_PROXY") == "1",
+		rooms:           map[string]*room{},
+		root:            root,
+		key:             os.Getenv("REVIEW_ROOM_CREATE_KEY"),
+		now:             time.Now,
+		limits:          limits,
 	}
 	srv := &http.Server{Addr: addr, Handler: s.handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

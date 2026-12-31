@@ -43,6 +43,31 @@ test('recovery after an interrupted response retries the same intent and never s
   assert.equal(sent[0].member, other.member);
 });
 
+test('consecutive recoverMember retries reuse the same attempt UUID after transient network failure', async () => {
+  const attempts = [];
+  async function request(path, options) {
+    assert.equal(path, '/api/rooms/' + room + '/recover');
+    const body = JSON.parse(options.body);
+    attempts.push(body.attempt);
+    if (attempts.length <= 2) throw new TypeError('network down');
+    return {room, member: other.member, token: 'rotated', epoch: 3};
+  }
+  await assert.rejects(recoverMember(request, room, other), TypeError);
+  assert.equal(attempts.length, 2);
+  const seat = await recoverMember(request, room, other);
+  assert.equal(seat.member, other.member);
+  assert.equal(seat.token, 'rotated');
+  assert.equal(attempts.length, 3);
+  assert.ok(attempts[0]);
+  assert.equal(new Set(attempts).size, 1);
+
+  // Subsequent recovery for a new epoch generates a fresh attempt UUID.
+  const nextSeat = await recoverMember(request, room, {...other, epoch: 3});
+  assert.equal(nextSeat.member, other.member);
+  assert.equal(attempts.length, 4);
+  assert.notEqual(attempts[3], attempts[0]);
+});
+
 test('invalid or superseded recovery cannot become a new user', async () => {
   let n = 0;
   const invalid = async () => { n++; throw Object.assign(Error(), {status:410}); };

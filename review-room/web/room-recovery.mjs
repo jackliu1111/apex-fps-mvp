@@ -44,9 +44,20 @@ export function newAdmission(request) {
   };
 }
 
+const recoveryAdmissions = new WeakMap();
+
+function recoveryAdmission(request) {
+  let admit = recoveryAdmissions.get(request);
+  if (!admit) {
+    admit = newAdmission(request);
+    recoveryAdmissions.set(request, admit);
+  }
+  return admit;
+}
+
 export async function recoverMember(request, room, seat) {
   const {member, epoch} = seat;
-  const result = await newAdmission(request)(endpoint(room) + '/recover', {member, epoch}, recoveryHeaders);
+  const result = await recoveryAdmission(request)(endpoint(room) + '/recover', {member, epoch}, recoveryHeaders);
   if (result?.room !== room || result.member !== member || !result.token) throw Error('无法确认原成员身份，请重新选择。');
   return result;
 }

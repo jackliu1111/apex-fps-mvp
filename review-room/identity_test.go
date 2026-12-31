@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/cookiejar"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -460,4 +461,94 @@ func TestRoomIdentityRejectsProtocolDowngrade(t *testing.T) {
 	})
 	browserRequest(t, http.DefaultClient, "POST", f.url+path, a.Token, map[string]any{"member": a.Member, "epoch": 1}, 204, nil)
 	closed(t, page, sessionEnded)
+}
+
+func TestAdmissionCyclingDoesNotSaturateGlobalAdmissions(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	s := &server{rooms: map[string]*room{}, root: t.TempDir(), now: func() time.Time { return now }}
+	handler := s.handler()
+	doJSON := func(method, path, token string, body any, want int) admission {
+		t.Helper()
+		var buf bytes.Buffer
+		if body != nil {
+			if err := json.NewEncoder(&buf).Encode(body); err != nil {
+				t.Fatal(err)
+			}
+		}
+		req, err := http.NewRequestWithContext(t.Context(), method, "http://127.0.0.1:8080"+path, &buf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.RemoteAddr = "127.0.0.1:50000"
+		req.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, req)
+		if w.Code != want {
+			t.Fatalf("%s %s: got %d (%s), want %d", method, path, w.Code, w.Body.String(), want)
+		}
+		var out admission
+		if want == http.StatusCreated {
+			if err := json.NewDecoder(w.Body).Decode(&out); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return out
+	}
+
+	hostAttempt := randomID(24)
+	host := doJSON(http.MethodPost, "/api/rooms", "", map[string]string{
+		"name": "Host", "attempt": hostAttempt,
+	}, http.StatusCreated)
+	// Keep the room alive with a connected host while a guest cycles join+leave.
+	s.mu.Lock()
+	r := s.rooms[host.Room]
+	hostMember := r.seat(host.Member)
+	hostMember.peer = &peer{updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
+	hostMember.everConnected = true
+	r.identities[host.Member].connected = true
+	s.mu.Unlock()
+
+	joinPath := "/api/rooms/" + host.Room + "/join"
+	leavePath := "/api/rooms/" + host.Room + "/leave"
+	for i := 0; i < 5000; i++ {
+		guest := doJSON(http.MethodPost, joinPath, "", map[string]string{
+			"name":    "Guest",
+			"pass":    host.Pass,
+			"attempt": randomID(24),
+		}, http.StatusCreated)
+		doJSON(http.MethodPost, leavePath, guest.Token, nil, http.StatusNoContent)
+	}
+
+	// Unrelated room creation and join with distinct attempts must still succeed.
+	other := doJSON(http.MethodPost, "/api/rooms", "", map[string]string{
+		"name": "OtherHost", "attempt": randomID(24),
+	}, http.StatusCreated)
+	doJSON(http.MethodPost, "/api/rooms/"+other.Room+"/join", "", map[string]string{
+		"name": "OtherGuest", "pass": other.Pass, "attempt": randomID(24),
+	}, http.StatusCreated)
+
+	// Replaying a live connected member's attempt still returns 409 instead of creating a duplicate room.
+	doJSON(http.MethodPost, "/api/rooms", "", map[string]string{
+		"name": "Host", "attempt": hostAttempt,
+	}, http.StatusConflict)
+
+	s.mu.Lock()
+	if got := len(s.admissions); got > 4 {
+		s.mu.Unlock()
+		t.Fatalf("s.admissions leaked departed seats: len=%d", got)
+	}
+	// Overflow pruning: stale/expired entries at maxAdmissionWindows must be reclaimed instead of returning 429.
+	for i := 0; i < maxAdmissionWindows; i++ {
+		s.admissions[admissionAttempt{room: "gone", nonce: randomID(24)}] = pendingAdmission{
+			room: "gone", id: "gone", expires: now.Add(time.Minute),
+		}
+	}
+	s.mu.Unlock()
+
+	doJSON(http.MethodPost, "/api/rooms/"+other.Room+"/join", "", map[string]string{
+		"name": "AfterPrune", "pass": other.Pass, "attempt": randomID(24),
+	}, http.StatusCreated)
 }
