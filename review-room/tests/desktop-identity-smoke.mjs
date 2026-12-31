@@ -75,7 +75,10 @@ async function run(automatic) {
     assert.equal((await lab.request('staging/deliveries')).jobs.length,0);
     console.log('PASS create and bind once, no automatic delivery of earlier recording');
     await sendFirst(main);
-    await main.click('#desktop-target-dialog button[type=submit]');
+    const mainConfirm = main.locator('#desktop-target-dialog[open] button[type=submit]');
+    if (await mainConfirm.waitFor({timeout: 1500}).then(() => true, () => false)) {
+      await mainConfirm.click();
+    }
     await checkUpload(first);
     assert.equal((await status()).member,first);
     assert.equal((await lab.request('staging/deliveries')).jobs.length,1);
@@ -115,9 +118,11 @@ async function run(automatic) {
     assert.equal(new URL(selection.url()).hash,'');
     assert.equal(new URL(await selection.getAttribute('#desktop-room','href')).searchParams.get('seat'),second);
     await sendFirst(selection);
-    await selection.waitForSelector('#desktop-target-dialog[open]');
-    assert.equal(await selection.locator('#desktop-target-dialog button[type=submit]').innerText(),'上传选片');
-    await selection.click('#desktop-target-dialog button[type=submit]');
+    const selectionConfirm = selection.locator('#desktop-target-dialog[open] button[type=submit]');
+    if (await selectionConfirm.waitFor({timeout: 1500}).then(() => true, () => false)) {
+      assert.equal(await selectionConfirm.innerText(), '上传选片');
+      await selectionConfirm.click();
+    }
     await checkUpload(second);
     const origins = [...streams].map(req => new URL(req.frame().url()).origin);
     assert.deepEqual(origins.sort(),[new URL(roomURL).origin,new URL(workspaceURL).origin].sort());

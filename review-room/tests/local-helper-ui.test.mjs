@@ -153,17 +153,28 @@ test('older helpers keep cache controls but cannot start obsolete recording mode
   assert.equal(ui.localHelperCacheSection.hidden, false);
   assert.equal(ui.localHelperWatch.hidden, true);
   assert.equal(ui.localHelperCacheDir.textContent, '未设置助手缓存目录');
+  assert.equal(ui.localHelperCacheStats.textContent, '设置目录后可清理闲置缓存');
   assert.equal(ui.localHelperClearCache.disabled, true);
+  assert.equal(ui.localHelperStatus.textContent, '已连接 · v0.6.1');
+  assert.equal(ui.localHelperIntro.hidden, false);
+  assert.equal(ui.localHelperLnaGuide.hidden, true);
+  assert.equal(ui.localHelperDisconnect.hidden, false);
   assert.equal(ui.browserCachePanel.hidden, false);
   assert.match(ui.localHelperFeedback.textContent, /更新助手/);
   assert.equal(ui.localHelperFeedback.dataset.tone, 'info');
   render({status: 'connected', version: '0.7.0', capabilities: ['recording-watch', 'room-cache']});
+  assert.equal(ui.localHelperStatus.textContent, '已连接 · v0.7.0');
   assert.equal(ui.localHelperSetup.hidden, false);
+  assert.equal(ui.localHelperIntro.hidden, false);
   assert.equal(ui.localHelperWatch.hidden, true);
   assert.match(ui.localHelperFeedback.textContent, /更新助手/);
   render({status: 'connected', capabilities: ['recording-watch', 'room-cache', 'staging', 'auto-upload'],
     scopes: {watch: {name: '录像'}}});
+  assert.equal(ui.localHelperStatus.textContent, '已连接');
   assert.equal(ui.localHelperSetup.hidden, true);
+  assert.equal(ui.localHelperIntro.hidden, true);
+  assert.equal(ui.localHelperLnaGuide.hidden, true);
+  assert.equal(ui.localHelperDisconnect.hidden, false);
   assert.equal(ui.localHelperWatch.hidden, false);
   assert.equal(ui.localHelperWatchDir.textContent, '录像');
   assert.equal(ui.localHelperFeedback.hidden, true);
@@ -286,4 +297,97 @@ test('changing the watch directory uses the read-only scope and cache failures a
   await ui.localHelperClearCache.onclick();
   assert.equal(ui.localHelperCacheResult.textContent, cleanup.cleanupMessage);
   assert.equal(ui.localHelperCacheResult.dataset.error, 'false');
+});
+
+test('unified helper dialog shows version, disconnect action, LNA guide, and unset cache hint', async t => {
+  const {ui, mountRoomLocalHelperUI} = await roomHelperPanel(t);
+  let disconnectCalls = 0;
+  const client = createLocalHelperClient({
+    storage: null,
+    locationObj: {protocol: 'https:'},
+    async fetchImpl(url) {
+      const pathname = new URL(url).pathname;
+      if (pathname === '/local-api/pair/auto') return Response.json({
+        ok: true, authenticated: true, token: 'tok', version: '0.7.2',
+        capabilities: ['room-cache', 'room-cache-lifetime', 'recording-watch', 'auto-upload', 'staging'],
+        scopes: {roomCache: {configured: false}},
+      });
+      if (pathname === '/local-api/cache/stats') return Response.json({
+        ok: true, configured: false, maxBytes: 0, usedBytes: 0, clipCount: 0, activeClips: 0,
+      });
+      return Response.json({ok: false}, {status: 404});
+    },
+  });
+  const realDisconnect = client.disconnect.bind(client);
+  client.disconnect = () => { disconnectCalls++; return realDisconnect(); };
+
+  const view = mountRoomLocalHelperUI({client});
+  // Initial disconnected state: intro visible, LNA guide visible & collapsed, disconnect hidden
+  assert.equal(ui.localHelperStatus.textContent, '未连接');
+  assert.equal(ui.localHelperIntro.hidden, false);
+  assert.equal(ui.localHelperLnaGuide.hidden, false);
+  assert.equal(ui.localHelperLnaGuide.open, false);
+  assert.equal(ui.localHelperDisconnect.hidden, true);
+  assert.equal(ui.localHelperFooter.hidden, true);
+
+  // LNA error auto-opens the troubleshooting guide; other errors keep it collapsed
+  view.render({status: 'error', errorCode: 'lna_blocked_or_not_running', capabilities: []});
+  assert.equal(ui.localHelperLnaGuide.hidden, false);
+  assert.equal(ui.localHelperLnaGuide.open, true);
+  view.render({status: 'error', errorCode: 'timeout', capabilities: []});
+  assert.equal(ui.localHelperLnaGuide.hidden, false);
+  assert.equal(ui.localHelperLnaGuide.open, false);
+
+  // Connected with unconfigured cache: shows version, hides intro/LNA guide, shows unset cache hint & disconnect
+  await ui.localHelperConnect.onclick();
+  assert.equal(ui.localHelperStatus.textContent, '已连接 · v0.7.2');
+  assert.equal(ui.localHelperStatus.dataset.state, 'connected');
+  assert.equal(ui.localHelperIntro.hidden, true);
+  assert.equal(ui.localHelperLnaGuide.hidden, true);
+  assert.equal(ui.localHelperLnaGuide.open, false);
+  assert.equal(ui.localHelperDisconnect.hidden, false);
+  assert.equal(ui.localHelperFooter.hidden, false);
+  assert.equal(ui.localHelperClearCache.disabled, true);
+  assert.equal(ui.localHelperCacheStats.textContent, '设置目录后可清理闲置缓存');
+
+  // Empty version falls back cleanly to 已连接
+  view.render({...client.getState(), version: ''});
+  assert.equal(ui.localHelperStatus.textContent, '已连接');
+
+  // Clicking disconnect delegates to client.disconnect() and restores disconnected dialog state
+  ui.localHelperDisconnect.onclick();
+  assert.equal(disconnectCalls, 1);
+  assert.equal(ui.localHelperStatus.textContent, '未连接');
+  assert.equal(ui.localHelperSetup.hidden, false);
+  assert.equal(ui.localHelperIntro.hidden, false);
+  assert.equal(ui.localHelperLnaGuide.hidden, false);
+  assert.equal(ui.localHelperDisconnect.hidden, true);
+  assert.equal(ui.localHelperFooter.hidden, true);
+
+  // Reopening the dialog after manual disconnect must not silently reconnect via ?helper=
+  let pairCount = 0;
+  const stickyClient = createLocalHelperClient({
+    storage: null, locationObj: {protocol: 'https:'},
+    async fetchImpl(url) {
+      if (new URL(url).pathname === '/local-api/pair/auto') {
+        pairCount++;
+        return Response.json({
+          ok: true, authenticated: true, token: 'tok', version: '0.7.2',
+          capabilities: ['recording-watch', 'staging', 'auto-upload'],
+        });
+      }
+      return Response.json({ok: false}, {status: 404});
+    },
+  });
+  const sticky = mountRoomLocalHelperUI({client: stickyClient, search: '?helper=127.0.0.1:18799'});
+  await sticky.reconnect();
+  assert.equal(stickyClient.isConnected(), true);
+  const beforeDisconnectPairs = pairCount;
+  ui.localHelperDisconnect.onclick();
+  assert.equal(stickyClient.isConnected(), false);
+  await sticky.reconnect();
+  assert.equal(pairCount, beforeDisconnectPairs);
+  assert.equal(stickyClient.isConnected(), false);
+  await ui.localHelperConnect.onclick();
+  assert.equal(stickyClient.isConnected(), true);
 });

@@ -101,7 +101,7 @@ test("restore must revalidate the exact artifact and use the original clip ID", 
   assert.equal(delivered[0].roomId, seat.room);
 });
 
-test("auto upload waits for initial sync and shows the full destination beside its label", async t => {
+test("auto upload waits for initial sync, keeps a compact topbar label, and preserves full room details in title/aria-label", async t => {
   const {registerHooks} = await import("node:module");
   const hooks = registerHooks({resolve(specifier, context, resolve) {
     if (specifier.startsWith("/cut/")) return resolve("../../site/" + specifier.slice(5), context);
@@ -176,14 +176,115 @@ test("auto upload waits for initial sync and shows the full destination beside i
   releaseDeliveries({active: true, roomId: seat.room, generation: 1, origin: "https://review.example", basePath: "/review"});
   await new Promise(resolve => setTimeout(resolve, 20));
   assert.equal(els.roomAutoUpload.disabled, false);
-  assert.equal(els.roomAutoUpload.textContent, "自动上传中 · 房间号：" + seat.room);
+  assert.equal(els.roomAutoUpload.textContent, "自动上传中");
   assert.match(els.roomAutoUpload.title, /点击停止/);
-  assert.ok(els.roomAutoUpload.title.includes(seat.room));
+  assert.ok(els.roomAutoUpload.title.includes("#" + seat.room));
   assert.match(els.roomAutoUpload.getAttribute("aria-label"), /点击停止/);
+  assert.ok(els.roomAutoUpload.getAttribute("aria-label").includes("#" + seat.room));
   await els.roomAutoUpload.onclick();
   assert.equal(stops, 1);
   assert.equal(els.roomAutoUpload.textContent, "自动上传");
   rec.dispose(false);
+});
+
+test("foreign auto upload uses compact labels for another room or another seat with full guidance in title/aria-label", async t => {
+  const {registerHooks} = await import("node:module");
+  const hooks = registerHooks({resolve(specifier, context, resolve) {
+    if (specifier.startsWith("/cut/")) return resolve("../../site/" + specifier.slice(5), context);
+    return resolve(specifier, context);
+  }});
+  t.after(() => hooks.deregister());
+  const makeEl = () => {
+    const attrs = new Map();
+    return {
+      hidden: false, disabled: false, textContent: "", title: "", href: "",
+      dataset: {},
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      getAttribute: k => attrs.get(k) ?? null,
+      removeAttribute: k => attrs.delete(k),
+      querySelector: () => null,
+    };
+  };
+  const els = {
+    roomAutoUpload: makeEl(),
+    openMainWorkspace: makeEl(),
+    chooseCut: makeEl(),
+    recordingPhase: makeEl(),
+    back: Object.assign(makeEl(), {href: "https://workspace.example/"}),
+  };
+  const prevDoc = globalThis.document, prevLoc = globalThis.location;
+  globalThis.document = {getElementById: id => els[id] ?? null};
+  globalThis.location = {origin: "https://review.example", pathname: "/review/"};
+  t.after(() => {
+    globalThis.document = prevDoc;
+    globalThis.location = prevLoc;
+  });
+  let currentBinding = {
+    active: true, roomId: "otherroom1234567", member: "someone", name: "队长乙",
+    generation: 2, origin: "https://review.example", basePath: "/review",
+  };
+  let emitWatch;
+  const state = {
+    status: "connected", origin: "http://127.0.0.1:18795", addr: "127.0.0.1:18795",
+    token: "tok", workspaceUrl: "http://127.0.0.1:8793/",
+    capabilities: ["recording-watch", "staging", "auto-upload"],
+  };
+  const client = {
+    getState: () => state,
+    isConnected: () => true,
+    subscribe: () => () => {},
+    recordings: {
+      subscribe: fn => { emitWatch = fn; return () => {}; },
+      staging: {
+        deliveries: async () => ({jobs: [], saved: []}),
+        claims: async () => ({claimTokens: []}),
+        roomClosed: async () => {},
+      },
+      autoUpload: {
+        status: async () => currentBinding,
+      },
+    },
+  };
+  const {mountRoomRecordings} = await import("../web/room-recordings.mjs");
+  const rec = mountRoomRecordings({
+    session: seat,
+    helper: {client, showWatch() {}, pair: async () => {}},
+    request: async () => ({room: seat.room, member: seat.member, name: "阿夏"}),
+    showNotice: () => {},
+    getClips: () => ({refreshDeliveries() {}, uploadBytesPerSec: 0}),
+  });
+  rec.update({members: [{id: seat.member, name: "阿夏", online: true}], clips: []});
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(els.roomAutoUpload.textContent, "自动上传中 · 其他房间");
+  assert.equal(els.roomAutoUpload.disabled, true);
+  assert.equal(els.roomAutoUpload.dataset.foreign, "true");
+  assert.ok(els.roomAutoUpload.title.includes("#otherroom1234567"));
+  assert.ok(els.roomAutoUpload.title.includes("队长乙"));
+  assert.equal(els.roomAutoUpload.getAttribute("aria-label"), els.roomAutoUpload.title);
+
+  currentBinding = {
+    active: true, roomId: seat.room, member: "other-seat", name: "队友甲",
+    generation: 3, origin: "https://review.example", basePath: "/review",
+  };
+  // Trigger another deliveries poll via a fresh mount for same-room different-seat check
+  rec.dispose(false);
+  const rec2 = mountRoomRecordings({
+    session: seat,
+    helper: {client, showWatch() {}, pair: async () => {}},
+    request: async () => ({room: seat.room, member: seat.member, name: "阿夏"}),
+    showNotice: () => {},
+    getClips: () => ({refreshDeliveries() {}, uploadBytesPerSec: 0}),
+  });
+  rec2.update({members: [{id: seat.member, name: "阿夏", online: true}], clips: []});
+  await new Promise(resolve => setTimeout(resolve, 20));
+  assert.equal(els.roomAutoUpload.textContent, "自动上传中 · 其他成员");
+  assert.equal(els.roomAutoUpload.disabled, true);
+  assert.equal(els.roomAutoUpload.dataset.foreign, "true");
+  assert.ok(els.roomAutoUpload.title.includes("#" + seat.room));
+  assert.ok(els.roomAutoUpload.title.includes("队友甲"));
+  assert.equal(els.roomAutoUpload.getAttribute("aria-label"), els.roomAutoUpload.title);
+  void emitWatch;
+  rec2.dispose(false);
 });
 
 test("workspace links remain visible with ?room= even without a connected helper", async t => {

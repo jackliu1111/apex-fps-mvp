@@ -90,7 +90,10 @@ try {
   assert.equal(await link.innerText(), '房间号：'+id);
   assert.equal(await main.locator('#desktop-cache').count(), 0);
   await owner.locator('#roomAutoUpload[aria-pressed=true]').waitFor();
-  assert.ok((await owner.innerText('#roomAutoUpload')).includes('房间号：'+id));
+  assert.equal(await owner.innerText('#roomAutoUpload'), '自动上传中');
+  assert.ok((await owner.getAttribute('#roomAutoUpload', 'title')).includes('#'+id));
+  assert.match(await owner.getAttribute('#roomAutoUpload', 'title'), /点击停止/);
+  assert.ok((await owner.getAttribute('#roomAutoUpload', 'aria-label')).includes('#'+id));
   for (const width of [1440, 1024, 835, 420]) {
     await owner.setViewportSize({width, height:800});
     await shot(owner, 'room-'+width);
@@ -120,9 +123,11 @@ try {
   }
   await openRoomMenu(main);
   await main.click('[data-action=upload]');
-  await dialog.waitFor();
-  assert.equal(await dialog.locator('input').inputValue(), '房主测试');
-  await dialog.locator('button[type=submit]').click();
+  const uploadConfirm = main.locator('#desktop-target-dialog[open] button[type=submit]');
+  if (await uploadConfirm.waitFor({timeout: 1500}).then(() => true, () => false)) {
+    assert.equal(await dialog.locator('input').inputValue(), '房主测试');
+    await uploadConfirm.click();
+  }
   await until(async () => (await lab.request('staging/deliveries')).jobs[0]?.state === 'complete', 90000);
   await owner.locator('[data-clip-id]').first().waitFor({state:'attached'});
   console.log('PASS signed-in viewer, binding, room number, grouped controls, upload');

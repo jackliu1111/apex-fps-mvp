@@ -51,7 +51,7 @@
       <span id="localHelperToggleText">桌面助手</span>
     </button>
     <button type="button" id="rasterMotionToggle" class="subtle raster-only" aria-pressed="true" hidden>动效: 开</button>
-    <button type="button" id="uiModeToggle" class="subtle" aria-pressed="false" title="切换界面风格"><span>像素界面</span></button>
+    <button type="button" id="uiModeToggle" class="subtle" aria-pressed="false" aria-label="切换界面风格" title="切换界面风格"><svg class="icon ui-mode-icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg><span>像素界面</span></button>
   </div>
 </header>
 <main>
@@ -425,14 +425,23 @@
 <dialog id="localHelperDialog" aria-labelledby="localHelperTitle">
   <div class="dialog-head">
     <h2 id="localHelperTitle">桌面助手</h2>
-    <span id="localHelperStatus" role="status">未连接</span>
+    <span id="localHelperStatus" data-state="disconnected" role="status">未连接</span>
     <button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button>
   </div>
+  <p id="localHelperIntro" class="helper-intro">连接桌面助手可开启后台扫描录像目录、停录自动上传与本地磁盘缓存。</p>
   <div id="localHelperSetup" class="helper-actions">
     <button type="button" id="localHelperConnect" class="primary">连接助手</button>
     <a id="localHelperDownload" class="helper-download-link" download target="_blank" rel="noopener noreferrer">下载助手<i data-icon="external"></i></a>
   </div>
   <p id="localHelperFeedback" class="helper-feedback" role="status" hidden></p>
+  <details id="localHelperLnaGuide" class="helper-lna-guide">
+    <summary>连不上怎么办？</summary>
+    <ol class="helper-lna-steps">
+      <li>先打开电脑上的桌面助手，再点「连接助手」。</li>
+      <li>Chrome 或 Edge 询问本地网络权限时，点「允许」。</li>
+      <li>如果以前点过「阻止」，请打开地址栏左侧的网站设置，允许本地网络访问。</li>
+    </ol>
+  </details>
   <section id="localHelperWatch" class="helper-cache-section" hidden>
     <div class="helper-row">
       <div class="helper-copy">
@@ -451,7 +460,7 @@
       <button type="button" id="localHelperPickCache">选择缓存目录</button>
     </div>
     <div class="helper-row">
-      <p id="localHelperCacheStats" class="hint" role="status"></p>
+      <p id="localHelperCacheStats" class="hint" role="status">设置目录后可清理闲置缓存</p>
       <button type="button" id="localHelperClearCache">清理缓存</button>
     </div>
     <p id="localHelperCacheResult" class="helper-cache-result" role="status" hidden></p>
@@ -466,6 +475,9 @@
     </div>
     <p id="browserCacheResult" class="helper-cache-result" role="status" hidden></p>
   </section>
+  <div id="localHelperFooter" class="helper-footer" hidden>
+    <button type="button" id="localHelperDisconnect" class="subtle" hidden>断开连接</button>
+  </div>
 </dialog>
 <dialog id="shortcutDialog" aria-labelledby="keysTitle">
   <div class="dialog-head"><h2 id="keysTitle">快捷键</h2><button class="subtle" data-close aria-label="关闭"><i data-icon="x"></i></button></div>

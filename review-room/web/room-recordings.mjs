@@ -124,12 +124,14 @@ export function mountRoomRecordings({session, helper, request, showNotice, getCl
   function renderControls() {
     const enabled = !!binding?.active;
     const syncing = !!pairing && !bindingReady;
-    const foreign = enabled && (!sameDestination(binding, address) ||
+    const sameRoom = enabled && sameDestination(binding, address);
+    const foreign = enabled && (!sameRoom ||
       (binding.member ? binding.member !== session.member : pairing?.capabilities.includes("room-events")));
     const who = binding?.name ? " · " + binding.name : "";
     auto.setAttribute("aria-pressed", String(enabled));
-    const label = enabled ? "自动上传中 · 房间号：" + binding.roomId :
-      binding?.stage === "connecting" ? "正在连接房间…" : "自动上传";
+    const label = enabled
+      ? (foreign ? (sameRoom ? "自动上传中 · 其他成员" : "自动上传中 · 其他房间") : "自动上传中")
+      : binding?.stage === "connecting" ? "正在连接房间…" : "自动上传";
     if (auto.textContent !== label) auto.textContent = label;
     auto.title = enabled
       ? "点击停止自动上传（#" + binding.roomId + "）"
@@ -138,7 +140,8 @@ export function mountRoomRecordings({session, helper, request, showNotice, getCl
       ? "自动上传中，#" + binding.roomId + "，点击停止自动上传"
       : "自动上传");
     if (foreign) {
-      auto.title = "助手正在为其他身份上传" + who + " · 房间号：" + binding.roomId + "，请在对应房间或助手中管理";
+      auto.title = (sameRoom ? "助手正在为当前房间的其他成员上传" : "助手正在为其他房间上传") +
+        who + " · #" + binding.roomId + "，请在对应房间或助手中管理";
       auto.setAttribute("aria-label", auto.title);
       auto.dataset.foreign = "true";
     } else {

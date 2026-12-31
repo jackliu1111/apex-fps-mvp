@@ -21,6 +21,12 @@
   white-space: nowrap;
 }
 
+#uiModeToggle .ui-mode-icon {
+  display: none;
+  width: 15px;
+  height: 15px;
+}
+
 html:not([data-ui="raster"]) .raster-only {
   display: none !important;
 }
@@ -480,12 +486,26 @@ html[data-ui="raster"] body[data-surface="ink"] .room-actions {
   background: transparent;
 }
 
-html[data-ui="raster"] body[data-surface="ink"] .room-actions button {
+html[data-ui="raster"] body[data-surface="ink"] .room-actions :is(button, .room-action-link) {
   border: 1px solid var(--line);
   background: transparent;
   color: var(--r-paper);
   min-height: 32px;
   padding: 4px 10px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+html[data-ui="raster"] body[data-surface="ink"] .room-actions .room-action-link:hover {
+  background: var(--hover);
+  color: var(--r-paper);
+  border-color: var(--line);
+}
+
+html[data-ui="raster"] body[data-surface="ink"] .room-actions #roomAutoUpload[aria-pressed="true"]:not([data-foreign="true"]) {
+  background: rgba(34, 201, 138, 0.16);
+  border-color: var(--r-mint);
+  color: var(--r-mint);
 }
 
 html[data-ui="raster"] body[data-surface="ink"] .room-actions #queueToggle[aria-expanded="true"] {
@@ -543,7 +563,7 @@ html[data-ui="raster"] #leave {
   html[data-ui="raster"] #roster,
   html[data-ui="raster"] #inviteButton,
   html[data-ui="raster"] #leave,
-  html[data-ui="raster"] body[data-surface="ink"] .room-actions button {
+  html[data-ui="raster"] body[data-surface="ink"] .room-actions :is(button, .room-action-link) {
     padding: 4px 6px;
   }
 }
@@ -1576,6 +1596,44 @@ html[data-ui="raster"] #diagnosticText {
   background: var(--r-ink);
   font-family: var(--r-font-mono);
   font-size: 12px;
+}
+
+html[data-ui="raster"] #localHelperStatus {
+  border-color: var(--line);
+  background: transparent;
+  font-family: var(--r-font-mono);
+}
+
+html[data-ui="raster"] #localHelperStatus[data-state="connected"] {
+  border-color: var(--green);
+  background: color-mix(in srgb, var(--green) 14%, transparent);
+  color: var(--green);
+}
+
+html[data-ui="raster"] .helper-lna-guide {
+  border-color: var(--line);
+  background: var(--control);
+}
+
+html[data-ui="raster"] .helper-lna-guide summary {
+  color: var(--text);
+}
+
+html[data-ui="raster"] .helper-footer {
+  border-top-color: var(--rule-subtle);
+}
+
+html[data-ui="raster"] #localHelperDisconnect:hover:not(:disabled) {
+  border-color: var(--error);
+  color: var(--error);
+}
+
+html[data-ui="raster"] #localHelperDialog > #localHelperIntro[hidden] + #localHelperSetup[hidden] + #localHelperFeedback[hidden] + #localHelperLnaGuide[hidden] + .helper-cache-section:not([hidden]),
+html[data-ui="raster"] #localHelperDialog > #localHelperIntro[hidden] + #localHelperSetup[hidden] + #localHelperFeedback[hidden] + #localHelperLnaGuide[hidden] + .helper-cache-section[hidden] + .helper-cache-section:not([hidden]),
+html[data-ui="raster"] #localHelperDialog > #localHelperIntro[hidden] + #localHelperSetup[hidden] + #localHelperFeedback[hidden] + #localHelperLnaGuide[hidden] + .helper-cache-section[hidden] + .helper-cache-section[hidden] + .helper-cache-section:not([hidden]) {
+  border-top: 0;
+  margin-top: 0;
+  padding-top: 4px;
 }
 
 /* ==========================================================================

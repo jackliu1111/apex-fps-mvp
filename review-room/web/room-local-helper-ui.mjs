@@ -3,6 +3,7 @@ import {inspectBrowserCache} from "./browser-room-cache.mjs";
 import {createLocalHelperClient, helperDownload, normalizeHelperOrigin, usePreviewDownload} from "/cut/local-helper-client.mjs";
 
 const byId = id => document.getElementById(id);
+const UNSET_CACHE_HINT = "设置目录后可清理闲置缓存";
 
 const connectionErrors = {
   upgrade_required: "请先退出旧版助手，再下载并运行新版。",
@@ -93,7 +94,10 @@ export function mountRoomLocalHelperUI({
   search = globalThis.location?.search,
 } = {}) {
   const toggle = byId("localHelperToggle"), dialog = byId("localHelperDialog");
-  const connect = byId("localHelperConnect"), feedback = byId("localHelperFeedback");
+  const statusEl = byId("localHelperStatus"), intro = byId("localHelperIntro");
+  const lnaGuide = byId("localHelperLnaGuide"), footer = byId("localHelperFooter");
+  const connect = byId("localHelperConnect"), disconnect = byId("localHelperDisconnect");
+  const feedback = byId("localHelperFeedback");
   const download = byId("localHelperDownload"), watch = byId("localHelperPickWatch");
   const pickCache = byId("localHelperPickCache"), clearDisk = byId("localHelperClearCache");
   const diskResult = byId("localHelperCacheResult"), diskStats = byId("localHelperCacheStats");
@@ -116,6 +120,7 @@ export function mountRoomLocalHelperUI({
   const candidate = /^127\.0\.0\.1:\d{1,5}$/.test(address) && normalizeHelperOrigin(address);
   client.followHelper?.(candidate);
   let diskCacheConfigured = false;
+  let manuallyDisconnected = false;
   let pairing;
   const pair = () => {
     const preferred = candidate || (client.hasPreviousConnection() && client.getState().origin);
@@ -123,7 +128,7 @@ export function mountRoomLocalHelperUI({
       .finally(() => { pairing = null; });
   };
   function reconnect() {
-    if (client.isConnected() || pairing) return pairing;
+    if (manuallyDisconnected || client.isConnected() || pairing) return pairing;
     if (candidate || client.hasPreviousConnection()) return pair();
   }
 
@@ -157,7 +162,7 @@ export function mountRoomLocalHelperUI({
 
   async function refreshCache() {
     if (!getHelperMode(client.getState()).canCache) return;
-    diskStats.textContent = "";
+    diskStats.textContent = diskCacheConfigured ? "" : UNSET_CACHE_HINT;
     try {
       const stats = await client.getRoomCacheStats();
       if (!client.isConnected()) return;
@@ -169,7 +174,7 @@ export function mountRoomLocalHelperUI({
       pickCache.textContent = diskCacheConfigured ? "更换缓存目录" : "选择缓存目录";
       clearDisk.disabled = !diskCacheConfigured;
       diskStats.textContent = diskCacheConfigured ? "已用 " + formatSize(stats.usedBytes) +
-        (stats.activeClips ? " · 使用中 " + stats.activeClips + " 段" : "") : "";
+        (stats.activeClips ? " · 使用中 " + stats.activeClips + " 段" : "") : UNSET_CACHE_HINT;
     } catch {
       report(diskResult, "暂时无法读取助手缓存。", true);
     }
@@ -186,17 +191,28 @@ export function mountRoomLocalHelperUI({
     const pairing = state.status === "connecting";
     const supported = mode.canPickRecordings;
     const failed = state.status === "error" || state.status === "auth_required";
+    const version = typeof state.version === "string" ? state.version.trim().replace(/^v/i, "") : "";
     toggle.dataset.helperState = state.status;
     toggle.hidden = false;
-    byId("localHelperStatus").textContent = connected ? "已连接" : pairing ? "连接中…" : "未连接";
+    statusEl.dataset.state = state.status;
+    statusEl.textContent = connected
+      ? (version ? "已连接 · v" + version : "已连接")
+      : pairing ? "连接中…" : "未连接";
+    if (intro) intro.hidden = supported;
     byId("localHelperSetup").hidden = supported;
     connect.hidden = connected;
     connect.disabled = pairing;
     connect.textContent = pairing ? "连接中…" : failed ? "重新连接" : "连接助手";
+    if (disconnect) disconnect.hidden = !connected;
+    if (footer) footer.hidden = !connected;
     const message = failed ? connectionErrors[state.errorCode] || "连接失败，请重新打开助手后再试。"
       : mode.needsUpgrade ? "更新助手后可选片并自动上传。" : "";
     feedback.dataset.tone = failed ? "error" : "info";
     report(feedback, message, failed);
+    if (lnaGuide) {
+      lnaGuide.hidden = connected;
+      lnaGuide.open = !connected && state.errorCode === "lna_blocked_or_not_running";
+    }
     byId("localHelperWatch").hidden = !supported;
     showWatch(state.scopes?.watch?.name);
     byId("localHelperCacheSection").hidden = !mode.canCache;
@@ -206,7 +222,8 @@ export function mountRoomLocalHelperUI({
     byId("localHelperCacheDir").textContent = diskCacheConfigured ? directory.name + " / ApexRoomCache" : "未设置助手缓存目录";
     pickCache.textContent = diskCacheConfigured ? "更换缓存目录" : "选择缓存目录";
     clearDisk.disabled = !diskCacheConfigured;
-    if (!diskCacheConfigured) diskStats.textContent = "";
+    if (!diskCacheConfigured) diskStats.textContent = UNSET_CACHE_HINT;
+    else if (diskStats.textContent === UNSET_CACHE_HINT) diskStats.textContent = "";
     browserPanel.hidden = false;
   }
 
@@ -268,9 +285,17 @@ export function mountRoomLocalHelperUI({
     await refreshCache();
   };
   connect.onclick = async () => {
+    manuallyDisconnected = false;
     await pair();
     if (client.isConnected()) await refreshCache();
   };
+  if (disconnect) {
+    disconnect.onclick = () => {
+      manuallyDisconnected = true;
+      report(diskResult);
+      client.disconnect();
+    };
+  }
   client.subscribe(render);
   render();
   if (candidate) void pair();

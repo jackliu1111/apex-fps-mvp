@@ -152,7 +152,7 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 .retry-direct {grid-column:2/-1;justify-self:end;padding:3px 9px;min-height:28px;color:var(--accent)}
 #memberNetwork {width:100%}
 .confirm-row {margin-top:18px;display:flex;justify-content:flex-end;gap:8px}
-@media(max-width:1190px) {
+@media(max-width:1240px) {
   .topbar:has(#crew:not([hidden])) :is(.topbar-nav,#leave span) {display:none}
 }
 @media(max-width:1000px) {
@@ -226,17 +226,42 @@ dialog::backdrop {background:#11172840;backdrop-filter:blur(5px)}
 .helper-row,.helper-actions {display:flex;align-items:center;gap:8px 14px;flex-wrap:wrap}
 .helper-row {justify-content:space-between}
 #localHelperDialog .helper-actions {margin-left:auto}
-#localHelperStatus,.helper-feedback {font-size:13px;color:var(--muted)}
+#localHelperStatus {
+  display:inline-flex;align-items:center;gap:5px;padding:2px 9px;border-radius:999px;
+  border:1px solid var(--line);background:var(--control);font-size:12px;font-weight:550;
+  color:var(--muted);font-variant-numeric:tabular-nums;
+}
+#localHelperStatus[data-state="connected"] {
+  border-color:color-mix(in srgb,var(--green) 35%,transparent);
+  background:color-mix(in srgb,var(--green) 10%,var(--panel));
+  color:var(--green);
+}
+#localHelperStatus[data-state="error"],#localHelperStatus[data-state="auth_required"] {
+  border-color:color-mix(in srgb,var(--warning) 35%,transparent);
+  background:color-mix(in srgb,var(--warning) 10%,var(--panel));
+  color:var(--warning);
+}
+.helper-intro {font-size:13px;line-height:1.55;color:var(--muted);margin-top:2px}
+.helper-feedback {font-size:13px;color:var(--muted)}
 .helper-download-link {display:inline-flex;align-items:center;gap:3px;min-height:34px;color:var(--accent);font-size:13px;font-weight:550}
 .helper-download-link .icon {width:14px;height:14px}
 .helper-download-link:hover {text-decoration:underline;text-underline-offset:3px}
-.helper-feedback {margin-top:8px}
+.helper-feedback {margin-top:10px}
 .helper-feedback[data-tone="error"],.helper-cache-result[data-error="true"] {color:var(--error)}
+.helper-lna-guide {
+  margin-top:12px;padding:10px 12px;border:1px solid var(--line);border-radius:10px;
+  background:var(--control);font-size:12.5px;color:var(--muted);
+}
+.helper-lna-guide summary {cursor:pointer;color:var(--text);font-weight:550}
+.helper-lna-steps {margin:8px 0 0;padding-left:18px;display:grid;gap:5px;line-height:1.55}
 .helper-cache-section {display:grid;gap:10px;padding-top:16px;margin-top:16px;border-top:1px solid var(--line)}
 .helper-copy {display:grid;gap:3px;min-width:0;flex:1 1 140px}
 .helper-copy h3 {margin:0;font-size:14px;font-weight:600}
 #browserCacheStats,#localHelperCacheStats,#cacheDialogStats {font-variant-numeric:tabular-nums}
 .helper-cache-result {font-size:13px;color:var(--green)}
+.helper-footer {display:flex;justify-content:flex-end;padding-top:14px;margin-top:16px;border-top:1px solid var(--line)}
+#localHelperDisconnect {color:var(--muted);font-size:13px}
+#localHelperDisconnect:hover:not(:disabled) {color:var(--error)}
 .transfer-tools {display:flex;justify-content:flex-end;gap:6px;flex-wrap:wrap;margin:2px 0 8px}
 .transfer-tools button {font-size:13px;color:var(--accent);min-height:30px}
 #cacheDialog {max-width:min(400px,94vw)}

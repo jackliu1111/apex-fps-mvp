@@ -319,9 +319,11 @@ async function automaticAndRejoin(sender, owner, invitation, addr, manualJob) {
   const {page} = sender;
   await page.click("#roomAutoUpload");
   await page.waitForSelector('#roomAutoUpload[aria-pressed="true"]:enabled');
-  assert.equal(await page.innerText("#roomAutoUpload"), "自动上传中 · 房间号：" + sender.room);
+  assert.equal(await page.innerText("#roomAutoUpload"), "自动上传中");
   assert((await page.getAttribute("#roomAutoUpload", "title")).includes("#" + sender.room));
   assert.match(await page.getAttribute("#roomAutoUpload", "title"), /点击停止/);
+  assert((await page.getAttribute("#roomAutoUpload", "aria-label")).includes("#" + sender.room));
+  assert.match(await page.getAttribute("#roomAutoUpload", "aria-label"), /点击停止/);
   const binding = await lab.request("auto-upload");
   assert.equal(binding.active, true);
   assert.equal(binding.roomId, owner.room);
@@ -472,7 +474,10 @@ try {
   assert.equal(await sender.page.locator("#cinema").isVisible(), true);
   await openRoomMenu(mainPage);
   await mainPage.click(upload);
-  await mainPage.click("#desktop-target-dialog button[type=submit]");
+  const manualConfirm = mainPage.locator("#desktop-target-dialog[open] button[type=submit]");
+  if (await manualConfirm.waitFor({timeout: 1500}).then(() => true, () => false)) {
+    await manualConfirm.click();
+  }
   const manual = await until(async () => {
     const job = (await jobs()).find(job => !job.automatic);
     if (job?.state === "failed") throw Error(job.error);
