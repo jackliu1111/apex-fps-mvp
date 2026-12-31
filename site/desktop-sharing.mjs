@@ -1,11 +1,39 @@
 import {createRoomForSelection} from './desktop-room-create.mjs';
 import {dismissOnBackdrop} from './ui-feedback.mjs';
-import {buildSafeRoomUrl, parseRoomInvitation, resolveReviewRoomOrigin, roomBasePath} from './review-room-links.mjs';
+import {parseRoomInvitation, resolveReviewRoomOrigin} from './review-room-links.mjs';
 import {activeDelivery, observeDeliveries, sameDestination, uploadSelections} from './recording-delivery.mjs';
 import {ensureRecordingWatch} from './recording-client.mjs';
 
 const nicknameKey = 'apex-local-cut.helper-nickname';
 const destination = ({origin, basePath = '', roomId}) => ({origin, basePath, roomId});
+const SINGLE_ORIGIN_REVIEW = 'https://112.126.89.38';
+
+function buildSafeRoomUrl(origin, basePath = '') {
+  let parsedOrigin;
+  try {
+    parsedOrigin = new URL(origin);
+  } catch {
+    return null;
+  }
+  if ((parsedOrigin.protocol !== 'http:' && parsedOrigin.protocol !== 'https:') ||
+      parsedOrigin.username || parsedOrigin.password) {
+    return null;
+  }
+  if (basePath && (typeof basePath !== 'string' || !basePath.startsWith('/') || basePath.startsWith('//'))) {
+    return null;
+  }
+  const cleanBase = basePath ? basePath.replace(/\/+$/, '') : '';
+  try {
+    const url = new URL((cleanBase || '') + '/', parsedOrigin.origin);
+    if ((url.protocol !== 'http:' && url.protocol !== 'https:') ||
+        url.username || url.password || url.origin !== parsedOrigin.origin) {
+      return null;
+    }
+    return url;
+  } catch {
+    return null;
+  }
+}
 
 // A second manual send may have a different room while the first is still
 // transferring. Keep only the destination, never an invitation or a token.
@@ -59,7 +87,7 @@ export function invitationTarget(text, name, expectedOrigin) {
   }
   const pass = pair?.[2] || parsed.pass;
   if (!pass) throw new Error('请一并粘贴房间口令');
-  const basePath = url?.pathname.startsWith('/review') || roomBasePath(parsed.origin) === '/review/' ? '/review' : '';
+  const basePath = url?.pathname.startsWith('/review') || parsed.origin === SINGLE_ORIGIN_REVIEW ? '/review' : '';
   return {origin: parsed.origin, basePath, roomId: parsed.room, pass, name: nickname};
 }
 
@@ -325,7 +353,7 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
   const params = new URLSearchParams(location.search);
   const origin = resolveReviewRoomOrigin(location.hostname, location.search);
   const source = roomId ? {roomId, origin, basePath:
-    roomBasePath(origin) === '/review/' || params.get('roomPath') === '/review' ? '/review' : ''} : null;
+    origin === SINGLE_ORIGIN_REVIEW || params.get('roomPath') === '/review' ? '/review' : ''} : null;
   const seat = source && params.get('seat');
   const secure = client.getState().capabilities.includes('room-identity');
   let permission = launchControl && seat ? {...source, member:seat, control:launchControl} : null;
