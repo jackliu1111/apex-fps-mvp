@@ -4,308 +4,311 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 )
 
-func revisionServer(t *testing.T) (*Server, string, string) {
-	t.Helper()
-	a, b := newOfflineTest(t), newOfflineTest(t)
-	a.add("same.mp4")
-	b.add("same.mp4")
-	b.add("private.mp4")
-	s, err := NewServer(Config{
-		Addr: "127.0.0.1:18794", Token: "tok-143", ConfigPath: a.config, RoomAutoCutDir: a.root,
-		PickDirFunc: func(context.Context, string) (string, error) { return b.root, nil },
-	})
+func TestRecordingDirectoryRequiresNativeSelection(t *testing.T) {
+	old := t.TempDir()
+	next := t.TempDir()
+	root := t.TempDir()
+	config := filepath.Join(root, "helper.json")
+	data, _ := json.Marshal(map[string]any{"scopes": map[string]string{"room-auto-cut": old, "watch": old}})
+	if err := os.WriteFile(config, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	picks := 0
+	s, err := NewServer(Config{Token: "tok-143", ConfigPath: config, PickDirFunc: func(_ context.Context, prompt string) (string, error) {
+		picks++
+		if prompt != "选择只读录像监听目录" {
+			t.Errorf("untrusted prompt %q", prompt)
+		}
+		return next, nil
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(s.Close)
-	return s, a.root, b.root
-}
-
-func assertRoomRevision(t *testing.T, res *httptest.ResponseRecorder, want uint64) {
-	t.Helper()
-	var view struct {
-		Scopes map[string]struct {
-			Name     string
-			Revision *uint64
-		}
-	}
-	if res.Code != 200 || json.Unmarshal(res.Body.Bytes(), &view) != nil {
-		t.Fatal("could not read helper scope snapshot", res.Code)
-	}
-	room := view.Scopes["roomAutoCut"]
-	if room.Name != "Recordings" || room.Revision == nil || *room.Revision != want {
-		t.Fatalf("room folder snapshot missing revision %d or selected name", want)
-	}
-	for key, scope := range view.Scopes {
-		if key != "roomAutoCut" && scope.Revision != nil {
-			t.Errorf("room revision appeared on %s", key)
-		}
-	}
-}
-
-func TestRoomCutRevisionSnapshots(t *testing.T) {
-	s, a, _ := revisionServer(t)
+	defer s.Close()
 	h := s.Handler()
-	assertRoomRevision(t, doReq(t, h, "GET", "/local-api/health", nil, nil), 0)
-	assertRoomRevision(t, doReq(t, h, "POST", "/local-api/pair/auto", nil, map[string]string{"X-Apex-Helper-Pair": "1", "X-Helper-Token": ""}), 0)
-	assertRoomRevision(t, doReq(t, h, "POST", "/local-api/pair/verify", nil, nil), 0)
-	assertRoomRevision(t, doReq(t, h, "POST", "/local-api/pick-dir", []byte(`{"scope":"room-auto-cut"}`), nil), 1)
-	body, _ := json.Marshal(map[string]string{"path": a})
-	assertRoomRevision(t, doReq(t, h, "POST", "/local-api/scopes/room-auto-cut", body, nil), 2)
-	assertRoomRevision(t, doReq(t, h, "GET", "/local-api/health", nil, nil), 2)
-	if r := doReq(t, h, "GET", "/local-api/health", nil, map[string]string{"X-Helper-Token": ""}); strings.Contains(r.Body.String(), "revision") {
-		t.Fatal("unauthenticated health exposed a directory revision")
-	}
-}
-
-func revisionRequest(h http.Handler, method, path, body string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, "http://127.0.0.1:18794/local-api/"+path, strings.NewReader(body))
-	req.Header.Set("X-Helper-Token", "tok-143")
-	req.Header.Set("Origin", offlineTestOrigin)
-	if strings.HasPrefix(path, "watch?") {
-		ctx, cancel := context.WithCancel(req.Context())
-		cancel()
-		req = req.WithContext(ctx)
-	}
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, req)
-	return rec
-}
-
-func TestRoomCutRevisionGuardsEveryRoomOperation(t *testing.T) {
-	s, _, b := revisionServer(t)
-	h := s.Handler()
-	if _, err := s.setScope(ScopeRoomAutoCut, b); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := EnsureRoomAutoCutOutputDir(b); err != nil {
-		t.Fatal(err)
-	}
-	const rel = "ApexLocalCut/private.json"
-	private := filepath.Join(b, filepath.FromSlash(rel))
-	if err := os.WriteFile(private, []byte("{}"), 0600); err != nil {
-		t.Fatal(err)
-	}
-	operations := []struct{ method, path, body string }{
-		{"POST", "room-auto-cut/open?cutRevision=", ""},
-		{"GET", "room-auto-cut/exists?path=" + rel + "&cutRevision=", ""},
-		{"GET", "files?scope=room-auto-cut&cutRevision=", ""},
-		{"GET", "watch?scope=room-auto-cut&cutRevision=", ""},
-		{"GET", "files/" + EncodeRelPathToken("same.mp4") + "?scope=room-auto-cut&cutRevision=", ""},
-		{"POST", "writes?cutRevision=", `{"scope":"room-auto-cut","relPath":"ApexLocalCut/room.json"}`},
-		{"DELETE", "files/" + EncodeRelPathToken(rel) + "?scope=room-auto-cut&cutRevision=", ""},
-	}
-	check := func(rev, want string) {
-		t.Helper()
-		for _, op := range operations {
-			rec := revisionRequest(h, op.method, op.path+rev, op.body)
-			var result apiError
-			if rec.Code != 409 || json.Unmarshal(rec.Body.Bytes(), &result) != nil || result.Code != want {
-				t.Errorf("%s %s expected 409 %s, got %d %s", op.method, op.path, want, rec.Code, result.Code)
-			}
+	for _, scope := range []string{"watch", "export", "room-cache", "room-auto-cut"} {
+		body, _ := json.Marshal(map[string]string{"path": old})
+		if rec := doReq(t, h, "POST", "/local-api/scopes/"+scope, body, nil); rec.Code < 400 {
+			t.Fatalf("raw path accepted for %s", scope)
 		}
 	}
-	check("0", "room_folder_changed")
-	for _, op := range operations {
-		path := strings.TrimSuffix(strings.TrimSuffix(op.path, "&cutRevision="), "?cutRevision=")
-		rec := revisionRequest(h, op.method, path, op.body)
-		if rec.Code != 409 || !strings.Contains(rec.Body.String(), "room_folder_changed") {
-			t.Errorf("legacy request reached a new folder: %s %s status %d", op.method, path, rec.Code)
+	for _, path := range []string{"files?scope=watch", "files?scope=room-auto-cut", "watch?scope=room-auto-cut", "watch?scope=watch", "offline-cuts"} {
+		if got := doReq(t, h, "GET", "/local-api/"+path, nil, nil); got.Code < 400 {
+			t.Fatalf("allowed stale endpoint %s", path)
 		}
 	}
-	const saved = "ApexLocalCut/done.mp4"
-	recording, err := os.ReadFile(filepath.Join(b, "same.mp4"))
-	if err != nil || os.WriteFile(filepath.Join(b, saved), recording, 0600) != nil {
-		t.Fatal("cannot prepare saved recording", err)
-	}
-	read := "files/" + EncodeRelPathToken(saved) + "?scope=room-auto-cut"
-	if got := revisionRequest(h, "GET", read, ""); got.Code != 200 || got.Body.Len() != len(recording) {
-		t.Fatal("could not restore a saved room clip", got.Code)
-	}
-	if rec := revisionRequest(h, "GET", "files?scope=room-auto-cut&cutRevision=1", ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), "private.mp4") {
-		t.Fatal("current room revision cannot read the chosen folder", rec.Code)
-	}
-	for _, rv := range []string{"", "junk", "1&cutRevision=1", "-1", "18446744073709551616"} {
-		if rec := revisionRequest(h, "GET", "files?scope=room-auto-cut&cutRevision="+rv, ""); rec.Code != 409 {
-			t.Errorf("invalid or repeated revision %q accepted", rv)
-		}
-	}
-	if err := s.startOffline(offlineTestOrigin, 1); err != nil {
-		t.Fatal(err)
-	}
-	check("1", "offline_watching")
-	if _, err := os.Stat(private); err != nil {
-		t.Fatal("stale delete affected the private folder", err)
-	}
-	if _, err := os.Stat(filepath.Join(b, "ApexLocalCut", "room.json")); !os.IsNotExist(err) {
-		t.Fatal("unexpected room output in private folder")
-	}
-	if files, _ := filepath.Glob(filepath.Join(b, "ApexLocalCut", ".apex-write-*")); len(files) != 0 {
-		t.Fatal("stale write left a staging file")
-	}
-}
-
-func TestRoomCutRevisionOldPageCannotFollowNewDirectory(t *testing.T) {
-	s, _, b := revisionServer(t)
-	h := s.Handler()
-	if r := revisionRequest(h, "GET", "files?scope=room-auto-cut", ""); r.Code != 200 {
-		t.Fatalf("unmodified legacy folder unavailable: %d", r.Code)
-	}
-	if _, err := s.setScope(ScopeRoomAutoCut, b); err != nil {
-		t.Fatal(err)
-	}
-	for _, req := range []struct{ method, url string }{
-		{"POST", "room-auto-cut/open"}, {"GET", "files?scope=room-auto-cut"}, {"GET", "watch?scope=room-auto-cut"},
+	for _, tc := range []struct{ path, body string }{
+		{"room-auto-cut/open", "{}"},
+		{"pick-dir", `{"scope":"room-auto-cut"}`},
+		{"writes", `{"scope":"room-auto-cut","relPath":"ApexLocalCut/legacy.mp4"}`},
+		{"writes", `{"scope":"watch","name":"candidate.mp4"}`},
 	} {
-		r := revisionRequest(h, req.method, req.url, "")
-		if r.Code != 409 || !strings.Contains(r.Body.String(), "room_folder_changed") {
-			t.Errorf("page without a confirmed folder followed a new selection: %s %d", req.url, r.Code)
+		if got := doReq(t, h, "POST", "/local-api/"+tc.path, []byte(tc.body), nil); got.Code < 400 {
+			t.Fatalf("old grant still permits %s", tc.path)
 		}
 	}
-	if r := revisionRequest(h, "GET", "files?scope=room-auto-cut&cutRevision=1", ""); r.Code != 200 {
-		t.Fatalf("confirmed selection denied: %d", r.Code)
+	if picks != 0 {
+		t.Fatalf("unexpected picker %d", picks)
 	}
-}
-
-func TestRoomCutRevisionRejectsReplacementAtTheSamePath(t *testing.T) {
-	s, a, _ := revisionServer(t)
-	h := s.Handler()
-	if err := os.Rename(a, a+"-archived"); err != nil {
-		t.Fatal(err)
+	health := doReq(t, h, "GET", "/local-api/health", nil, nil)
+	var view HealthResponse
+	if json.Unmarshal(health.Body.Bytes(), &view) != nil || view.Scopes["watch"].Configured || view.Scopes["roomAutoCut"].Configured {
+		t.Fatalf("old scope enlarged on upgrade: %s", health.Body)
 	}
-	if err := os.Mkdir(a, 0700); err != nil {
-		t.Fatal(err)
+	pick := doReq(t, h, "POST", "/local-api/pick-dir", []byte(`{"scope":"watch","prompt":"not the real prompt"}`), nil)
+	var picked scopeChoice
+	if pick.Code != http.StatusOK || json.Unmarshal(pick.Body.Bytes(), &picked) != nil || picks != 1 || picked.Name != filepath.Base(next) || picked.Scopes["watch"].Revision == nil {
+		t.Fatalf("native watch selection: %d %s", pick.Code, pick.Body)
 	}
-	for _, req := range []struct{ method, url string }{
-		{"POST", "room-auto-cut/open?cutRevision=0"}, {"GET", "files?scope=room-auto-cut&cutRevision=0"},
-		{"GET", "watch?scope=room-auto-cut&cutRevision=0"},
-	} {
-		r := revisionRequest(h, req.method, req.url, "")
-		if r.Code != 409 || !strings.Contains(r.Body.String(), "room_folder_changed") {
-			t.Errorf("confirmed path now points to a different directory: %s %d", req.url, r.Code)
+	for _, path := range []string{"health", "pair/auto"} {
+		verb := "POST"
+		if path == "health" {
+			verb = "GET"
+		}
+		got := doReq(t, h, verb, "/local-api/"+path, nil, map[string]string{"X-Apex-Helper-Pair": "1"})
+		var paired HealthResponse
+		if got.Code != 200 || json.Unmarshal(got.Body.Bytes(), &paired) != nil || paired.Scopes["watch"].Revision == nil || *paired.Scopes["watch"].Revision != *picked.Scopes["watch"].Revision || strings.Contains(got.Body.String(), next) {
+			t.Fatalf("incoherent scope snapshot at %s", path)
 		}
 	}
-	if s.startOffline(offlineTestOrigin, 0) == nil {
-		t.Fatal("started private processing on an unconfirmed replacement folder")
+	if got := doReq(t, h, "GET", "/local-api/health", nil, map[string]string{"X-Helper-Token": ""}); strings.Contains(got.Body.String(), "revision") {
+		t.Fatal("unauthenticated health exposed directory revision")
 	}
-	if _, err := os.Stat(filepath.Join(a, RoomAutoCutOutputDirName)); !os.IsNotExist(err) {
-		t.Errorf("created an output in the replacement folder: %v", err)
+	if entries, err := os.ReadDir(old); err != nil || len(entries) != 0 {
+		t.Fatalf("unexpected writes in legacy folder %v: %v", entries, err)
 	}
 }
 
-func TestRoomCutRevisionFailedSelectionKeepsOriginal(t *testing.T) {
-	s, a, b := revisionServer(t)
-	if err := os.Mkdir(s.scopes.configPath+".tmp", 0700); err != nil {
+func TestWatchRejectsOverlappingWriteGrants(t *testing.T) {
+	root := t.TempDir()
+	sub := filepath.Join(root, "Recordings")
+	if err := os.Mkdir(sub, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := s.setScope(ScopeRoomAutoCut, b); err == nil {
-		t.Fatal("unexpected settings write success")
-	}
-	if root, err := s.scopes.Get(ScopeRoomAutoCut); err != nil || root != a {
-		t.Fatal("a failed folder change redirected the old revision")
-	}
-}
-
-func TestRoomCutRevisionWriteStaysInSelectedFolder(t *testing.T) {
-	s, a, b := revisionServer(t)
-	h := s.Handler()
-	const rel = "ApexLocalCut/session.json"
-	rec := revisionRequest(h, "POST", "writes?cutRevision=0", `{"scope":"room-auto-cut","relPath":"ApexLocalCut/session.json"}`)
-	var session struct{ ID string }
-	if rec.Code != 201 || json.Unmarshal(rec.Body.Bytes(), &session) != nil || session.ID == "" {
-		t.Fatal("initial write refused", rec.Code)
-	}
-	if _, err := s.setScope(ScopeRoomAutoCut, b); err != nil {
+	config := filepath.Join(t.TempDir(), "helper.json")
+	s, err := NewServer(Config{Token: "tok-143", ConfigPath: config, WatchDir: root, ExportDir: root})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if rec = revisionRequest(h, "PUT", "writes/"+session.ID+"?offset=0", "{}"); rec.Code != 200 {
-		t.Fatal(rec.Code)
+	defer s.Close()
+	if s.scopeSnapshot()["export"].Configured {
+		t.Fatal("overlapping export grant still advertised")
 	}
-	if rec = revisionRequest(h, "POST", "writes/"+session.ID+"/commit", ""); rec.Code != 200 {
-		t.Fatal(rec.Code)
+	if w := doReq(t, s.Handler(), "POST", "/local-api/writes", []byte(`{"scope":"export","name":"unsafe.mp4"}`), nil); w.Code != 403 {
+		t.Fatalf("write returned %d", w.Code)
 	}
-	if raw, err := os.ReadFile(filepath.Join(a, rel)); err != nil || string(raw) != "{}" {
-		t.Fatal("original folder did not receive its own write", err)
+	for _, scope := range []string{ScopeExport, ScopeRoomCache} {
+		if _, err := s.setScope(scope, sub); err != errFolderOverlap {
+			t.Fatalf("scope %s got %v", scope, err)
+		}
 	}
-	if _, err := os.Stat(filepath.Join(b, rel)); !os.IsNotExist(err) {
-		t.Fatal("write followed a newer selection")
+	if entries, err := os.ReadDir(sub); err != nil || len(entries) > 0 {
+		t.Fatal("watch folder modified", entries, err)
+	}
+	out := t.TempDir()
+	if _, err := s.setScope(ScopeExport, out); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.setScope(ScopeWatch, out); err != errFolderOverlap {
+		t.Fatal("new watch under output allowed", err)
 	}
 }
 
-type revisionDelayedBody struct {
-	*strings.Reader
-	waiting chan struct{}
-	resume  chan struct{}
-}
-
-func (b *revisionDelayedBody) Read(dst []byte) (int, error) {
-	if b.waiting != nil {
-		close(b.waiting)
-		b.waiting = nil
-		<-b.resume
+func TestWatchProtectsDirectoryAliases(t *testing.T) {
+	base := t.TempDir()
+	root := filepath.Join(base, "Recordings")
+	sub := filepath.Join(root, "Inside")
+	if err := os.MkdirAll(sub, 0700); err != nil {
+		t.Fatal(err)
 	}
-	return b.Reader.Read(dst)
+	alias := filepath.Join(base, "recordings")
+	left, _ := os.Stat(root)
+	right, err := os.Stat(alias)
+	if err != nil || !os.SameFile(left, right) {
+		if err := os.Symlink(root, alias); err != nil {
+			t.Skip("no directory alias", err)
+		}
+	}
+	cfg := Config{Token: "tok-143", ConfigPath: filepath.Join(t.TempDir(), "helper.json"), WatchDir: root, ExportDir: alias, RoomCacheDir: filepath.Join(alias, "Inside")}
+	for start := 0; start < 2; start++ {
+		s, err := NewServer(cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		test := func() {
+			defer s.Close()
+			for _, scope := range []string{ScopeExport, ScopeRoomCache} {
+				for _, d := range []string{alias, filepath.Join(alias, "Inside")} {
+					if _, err := s.setScope(scope, d); err != errFolderOverlap {
+						t.Errorf("%d: %s alias %s accepted: %v", start, scope, d, err)
+					}
+				}
+				if _, err := s.scopes.Get(scope); err != errScopeReadOnly {
+					t.Errorf("%d: %s writable: %v", start, scope, err)
+				}
+			}
+			if w := doReq(t, s.Handler(), "POST", "/local-api/writes", []byte(`{"scope":"export","name":"unsafe.txt"}`), nil); w.Code != 403 {
+				t.Errorf("%d: export status %d", start, w.Code)
+			}
+			if entries, err := os.ReadDir(sub); err != nil || len(entries) > 0 {
+				t.Errorf("read-only directory changed: %v %v", entries, err)
+			}
+		}
+		test()
+		cfg.WatchDir, cfg.ExportDir, cfg.RoomCacheDir = "", "", ""
+	}
+	if !recordingFolderOverlap(filepath.Join(alias, "Inside"), root) {
+		t.Fatal("parent alias permitted")
+	}
 }
 
-func TestRoomCutRevisionChangesWhileWaitingForPickerOrWriteBody(t *testing.T) {
-	for _, op := range []string{"pick-dir", "writes?cutRevision=0"} {
-		t.Run(op, func(t *testing.T) {
-			s, a, b := revisionServer(t)
-			waiting, resume := make(chan struct{}), make(chan struct{})
-			body := &revisionDelayedBody{Reader: strings.NewReader(`{"scope":"room-auto-cut","relPath":"ApexLocalCut/new.json"}`)}
-			if op == "pick-dir" {
-				s.pickDir = func(context.Context, string) (string, error) {
-					close(waiting)
-					<-resume
-					return a, nil
-				}
-			} else {
-				body.waiting, body.resume = waiting, resume
+func TestWatchRejectsRepointedOutput(t *testing.T) {
+	base := t.TempDir()
+	root, out := filepath.Join(base, "Recordings"), filepath.Join(base, "Exports")
+	for _, p := range []string{root, out, filepath.Join(root, "Sub")} {
+		if err := os.Mkdir(p, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config := filepath.Join(t.TempDir(), "helper.json")
+	s, err := NewServer(Config{Token: "tok-143", WatchDir: root, ExportDir: out, ConfigPath: config})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err := os.Rename(out, out+"-old"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(root, "Sub"), out); err != nil {
+		t.Skip("no directory links", err)
+	}
+	if w := doReq(t, s.Handler(), "POST", "/local-api/writes", []byte(`{"scope":"export","name":"unsafe.txt"}`), nil); w.Code != 403 {
+		t.Fatalf("write status %d", w.Code)
+	}
+	if scope := NewScopeStore(config).StatusMap()["export"]; scope.Configured {
+		t.Fatal("repointed scope reauthorized on restart")
+	}
+	if entries, err := os.ReadDir(filepath.Join(root, "Sub")); err != nil || len(entries) > 0 {
+		t.Fatal(entries, err)
+	}
+}
+
+func TestWatchMissingQueueRequiresFreshSelection(t *testing.T) {
+	for _, loseGrant := range []bool{false, true} {
+		root := t.TempDir()
+		data, err := os.ReadFile("../../../tests/fixtures/recordings-v1/B.mp4")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, "B.mp4"), data, 0600); err != nil {
+			t.Fatal(err)
+		}
+		config := filepath.Join(t.TempDir(), "helper.json")
+		s, err := NewServer(Config{WatchDir: root, ConfigPath: config})
+		if err != nil {
+			t.Fatal(err)
+		}
+		first := s.offline.TrayStatus()
+		s.Close()
+		if !first.Enabled || len(first.Jobs) != 1 {
+			t.Fatal("watch setup", first)
+		}
+		if err := os.Rename(config+".recordings.json", config+".recordings.original"); err != nil {
+			t.Fatal(err)
+		}
+		if loseGrant {
+			grants, err := filepath.Glob(filepath.Join(filepath.Dir(config), ".offline-grant-*"))
+			if err != nil || len(grants) != 1 {
+				t.Fatal(grants, err)
 			}
-			req := httptest.NewRequest("POST", "http://127.0.0.1:18794/local-api/"+op, body)
-			req.Header.Set("X-Helper-Token", "tok-143")
-			h := s.Handler()
-			rec := httptest.NewRecorder()
-			done := make(chan struct{})
-			go func() { h.ServeHTTP(rec, req); close(done) }()
-			select {
-			case <-waiting:
-			case <-done:
-				t.Fatal("operation did not reach its waiting point", rec.Code)
-			case <-time.After(5 * time.Second):
-				close(resume)
-				t.Fatal("no picker or body read")
+			if err := os.Rename(grants[0], config+".original-authorization"); err != nil {
+				t.Fatal(err)
 			}
-			choice := make(chan error, 1)
-			go func() { _, err := s.setScope(ScopeRoomAutoCut, b); choice <- err }()
-			select {
-			case err := <-choice:
-				close(resume)
-				<-done
-				if err != nil {
-					t.Fatal("pending request prevented a directory change", err)
-				}
-			case <-time.After(5 * time.Second):
-				close(resume)
-				<-done
-				t.Fatal("directory lock held across picker or request body")
-			}
-			if op == "pick-dir" {
-				assertRoomRevision(t, rec, 2)
-				if root, err := s.scopes.Get(ScopeRoomAutoCut); err != nil || root != a {
-					t.Fatal("picker response used another selection")
-				}
-			} else if rec.Code != 409 || !strings.Contains(rec.Body.String(), "room_folder_changed") {
-				t.Fatal("write was authorized against the directory selected before decoding the body", rec.Code)
-			}
-		})
+		}
+		reloaded, err := NewServer(Config{ConfigPath: config})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reloaded.Close()
+		if old := reloaded.offline.TrayStatus(); old.Enabled || len(old.Jobs) != 0 {
+			t.Fatal("reopened without queue evidence", old)
+		}
+		if _, err := reloaded.setScope(ScopeWatch, root); err != nil {
+			t.Fatal(err)
+		}
+		next := reloaded.offline.TrayStatus()
+		if !next.Enabled || len(next.Jobs) != 1 || first.Jobs[0].ID == next.Jobs[0].ID || next.Jobs[0].Status != "unanalyzed" {
+			t.Fatal("explicit selection did not start fresh", next)
+		}
+	}
+}
+
+func TestWatchDoesNotContainHelperState(t *testing.T) {
+	root := t.TempDir()
+	config := filepath.Join(root, "State", "helper.json")
+	store := NewScopeStore(config)
+	if _, err := store.Set(ScopeWatch, root); err != errFolderOverlap {
+		t.Fatal("allowed configuration inside watch", err)
+	}
+	if entries, err := os.ReadDir(root); err != nil || len(entries) != 0 {
+		t.Fatal("created state in watch", entries, err)
+	}
+	for _, dir := range []string{config + ".staging", filepath.Join(config+".analysis", "other"), config + ".room-uploads"} {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.Set(ScopeWatch, dir); err != errFolderOverlap {
+			t.Fatal("allowed private helper state as watch", err)
+		}
+	}
+	sibling := filepath.Join(root, "State", "Recordings")
+	if err := os.Mkdir(sibling, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.Set(ScopeWatch, sibling); err != nil {
+		t.Fatal("rejected unrelated recording directory", err)
+	}
+}
+
+func TestWatchDamagedCheckpointRequiresNewGrant(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "helper.json")
+	root := t.TempDir()
+	s, err := NewServer(Config{ConfigPath: config, WatchDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := s.offline.TrayStatus()
+	s.Close()
+	damaged := []byte(`{"Enabled":`)
+	if err := os.WriteFile(config+".recordings.json", damaged, 0600); err != nil {
+		t.Fatal(err)
+	}
+	s, err = NewServer(Config{ConfigPath: config})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if s.offline.TrayStatus().Enabled || s.scopeSnapshot()["watch"].Configured {
+		t.Fatal("corrupt queue reopened")
+	}
+	if _, err := s.setScope(ScopeWatch, root); err != nil {
+		t.Fatal(err)
+	}
+	if refreshed := s.offline.TrayStatus(); !refreshed.Enabled || refreshed.WatchRevision <= first.WatchRevision {
+		t.Fatal("no new grant", refreshed)
+	}
+	backup, err := filepath.Glob(filepath.Join(dir, ".recordings-damaged-*.json"))
+	if err != nil || len(backup) != 1 {
+		t.Fatal("no backup", backup, err)
+	}
+	if data, err := os.ReadFile(backup[0]); err != nil || string(data) != string(damaged) {
+		t.Fatal("damaged checkpoint modified", err)
 	}
 }

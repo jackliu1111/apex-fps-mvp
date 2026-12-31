@@ -40,15 +40,17 @@ export function nextInQueue({clips, activeClip, nextClip}) {
 // Rebase names only when their own target has not changed. A team member
 // uploading another clip need not interrupt the person writing a title.
 export function editStillApplies(before, after, change) {
-  if (before.arrangementVersion === after.arrangementVersion) return true;
-  if (change.op === "delete_batch") {
-    // A new upload must neither cancel the confirmation nor join the batch.
-    return change.clipIds.every(id => {
+  // A claim can change an uploader without changing the layout revision.
+  // Check the exact clips the user saw, even if a new upload arrived meanwhile.
+  if (change.op === "delete_batch" || change.op === "delete") {
+    const ids = change.op === "delete" ? [change.clipId] : change.clipIds;
+    return ids.every(id => {
       const clip = before.clips.find(c => c.id === id);
       return !!clip && after.clips.some(c => c.id === id && c.uploader === clip.uploader &&
         c.displayName === clip.displayName && c.groupId === clip.groupId);
     });
   }
+  if (before.arrangementVersion === after.arrangementVersion) return true;
   if (change.op === "rename") {
     const group = before.groups.find(g => g.id === change.groupId);
     return !!group && after.groups.some(g => g.id === group.id && g.name === group.name);
@@ -72,6 +74,37 @@ export function moveClips({clips, groups}, ids, groupId, beforeId) {
   ordered.splice(position, 0, ...clipIds);
   if (original.length === ordered.length && original.every((id, i) => ordered[i] === id)) return null;
   return {op: "move", groupId, clipIds, ...(beforeId && {beforeId})};
+}
+
+// The same intent drives both the insertion preview and the command sent on drop.
+export function clipDrop(state, ids, groupId, targetId, fraction) {
+  const {clips, groups, groupByDiscovery, discoveryGroups} = state;
+  if (!targetId) {
+    if (groupByDiscovery) return null;
+    const change = moveClips(state, ids, groupId);
+    return change && {effect: "inside", change};
+  }
+  const index = clips.findIndex(c => c.id === targetId);
+  if (index < 0 || ids.includes(targetId) || (clips[index].groupId || "") !== groupId) return null;
+  if (groupByDiscovery) {
+    const section = discoveryGroups.find(group => group.clipIds.includes(targetId));
+    if (!section || !ids.every(id => section.clipIds.includes(id))) return null;
+  }
+
+  const center = !groupByDiscovery && fraction >= 0.25 && fraction <= 0.75;
+  const from = clips.filter(c => ids.includes(c.id));
+  if (!from.length || from.length !== ids.length) return null;
+  if (center && !groupId && from.every(c => !c.groupId)) {
+    let n = 1;
+    while (groups.some(g => g.name === "分组 " + n)) n++;
+    return {effect: "create", change: {op: "create", name: "分组 " + n, clipIds: [targetId, ...ids]}};
+  }
+  const crossing = from.some(c => (c.groupId || "") !== groupId);
+  const before = center ? !crossing && clips.indexOf(from[0]) > index : fraction < 0.5;
+  const anchor = before ? targetId :
+    clips.slice(index + 1).find(c => (c.groupId || "") === groupId && !ids.includes(c.id))?.id;
+  const change = moveClips(state, ids, groupId, anchor);
+  return change && {effect: center && crossing ? "join" : before ? "before" : "after", change};
 }
 
 function destination(items, id, move) {

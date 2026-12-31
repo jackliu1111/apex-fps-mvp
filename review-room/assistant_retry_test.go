@@ -102,7 +102,8 @@ func TestAssistantCannotTakeManualOrRemovedClip(t *testing.T) {
 }
 
 func TestAssistantQuotaFailureDoesNotTakeWebSource(t *testing.T) {
-	f := setupWithStorage(t, "", 700000, time.Hour)
+	capacity := max(relayRecordingSize(t, "A.mp4"), relayRecordingSize(t, "B.mp4"))
+	f := setupWithStorage(t, "", capacity, time.Hour)
 	host := f.create(t, "")
 	ws := f.connect(t, host)
 	readState(t, ws, host.Member, 1, 1)

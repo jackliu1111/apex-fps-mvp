@@ -17,7 +17,7 @@ import (
 const (
 	maxMembers      = 6
 	reconnectGrace  = 30 * time.Second
-	hostGrace       = 4 * time.Second
+	hostGrace       = 10 * time.Second
 	maxDisconnected = 2 * maxMembers
 	idleTimeout     = 6 * time.Hour
 
@@ -35,15 +35,29 @@ var colors = []string{"#f47e65", "#6ec8dd", "#e8bd58", "#90cf81", "#b59bf2", "#f
 type member struct {
 	publicMember
 	token                   string
+	viewerGrant             string
+	socketAttempt           string
 	everConnected           bool      // False while an admitted seat has not opened its first socket.
 	graceUntil              time.Time // Admission or reconnect deadline while there is no socket.
 	peer                    *peer
 	updating                bool
 	claimCode, claimAttempt string
+	pendingIngest           string
 	claimUntil              time.Time
 	operations              map[string]string
 	ingest                  bool
+	manual, draining        bool
+	ingestClaim             string
 	claimedBy               string
+	pinned                  bool
+}
+
+func (m *member) assistantIngest() bool {
+	return m.ingest && m.ingestClaim != ""
+}
+
+func (m *member) mediaConnected(now time.Time) bool {
+	return m.peer != nil || (m.assistantIngest() && now.Before(m.graceUntil))
 }
 
 func (m *member) occupiesSeat() bool {
@@ -163,12 +177,15 @@ type room struct {
 	stunURLs                   []string
 	id, pass, host             string
 	hostUntil                  time.Time
+	ended                      bool
+	identities                 map[string]*viewerIdentity
 	members                    []*member // Admission order determines host succession.
 	ingests                    []*member // Workspace upload sessions; do not occupy viewing seats.
 	handoff                    *hostHandoff
 	active                     time.Time
 	clips                      []*clip
 	groups                     []clipGroup
+	recordings                 map[recordingKey]*recordingSeries
 	arrangementVersion         uint64
 	nextClip                   string
 	usesArrangement            bool
@@ -188,6 +205,8 @@ type server struct {
 	corsOrigins              []string
 	mu                       sync.Mutex // Serializes admission, presence changes and publication order.
 	admissionLimits          admissionLimits
+	admissions               map[admissionAttempt]pendingAdmission
+	createMu                 sync.Mutex
 	rooms                    map[string]*room
 	root, key                string
 	now                      func() time.Time
@@ -266,6 +285,7 @@ func (r *room) admit(name string, now time.Time) *member {
 	if !r.reserveSeat(m) {
 		return nil
 	}
+	r.issueIdentity(m)
 	r.members = append(r.members, m)
 	r.active = now
 	for _, c := range r.clips {
@@ -305,6 +325,9 @@ func (r *room) remove(m *member) {
 			r.ingests = slices.Delete(r.ingests, index, index+1)
 		}
 		return
+	}
+	if !m.everConnected {
+		delete(r.identities, m.ID)
 	}
 	if index := slices.Index(r.members, m); index >= 0 {
 		r.members = slices.Delete(r.members, index, index+1)
@@ -456,6 +479,15 @@ func (s *server) expireLocked(r *room, now time.Time) bool {
 // lockRoom acquires s.mu and returns the live room with the lock held.
 // If the room is missing or expires on this access, it releases the lock and returns nil.
 func (s *server) lockRoom(id string) *room {
+	r := s.lockStoredRoom(id)
+	if r != nil && r.ended {
+		s.mu.Unlock()
+		return nil
+	}
+	return r
+}
+
+func (s *server) lockStoredRoom(id string) *room {
 	s.mu.Lock()
 	r := s.rooms[id]
 	if r == nil {
@@ -472,6 +504,11 @@ func (s *server) lockRoom(id string) *room {
 
 func (s *server) sweepLocked() {
 	now := s.now()
+	for key, pending := range s.admissions {
+		if !now.Before(pending.expires) {
+			delete(s.admissions, key)
+		}
+	}
 	reschedule := false
 	for _, r := range s.rooms {
 		if s.expireLocked(r, now) {

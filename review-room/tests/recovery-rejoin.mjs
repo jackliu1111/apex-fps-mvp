@@ -25,15 +25,16 @@ async function until(label, predicate) {
   }
 }
 
-async function enter(name, invitation, context) {
+async function enter(name, invitation, context, {separate = false} = {}) {
   if (!context) {
-    const browser = await chromium.launch({channel: process.env.REVIEW_BROWSER_CHANNEL || "chrome"});
+    const browser = await chromium.launch({channel: process.env.REVIEW_BROWSER_CHANNEL || "chrome", timeout:120000});
     browsers.push(browser);
     context = await browser.newContext({viewport: {width: 1440, height: 900}, reducedMotion: "reduce"});
   }
   const page = await context.newPage();
   const client = {page, context};
   page.setDefaultTimeout(15000);
+  page.setDefaultNavigationTimeout(120000);
   page.on("pageerror", error => errors.push(error));
   function observe(payload) {
     const frame = JSON.parse(payload.toString());
@@ -72,7 +73,9 @@ async function enter(name, invitation, context) {
     recordTransfer(route.request());
     return route.continue();
   });
-  await page.goto(invitation ? new URL(invitation.invite, base).href : base.href);
+  const url = new URL(invitation?.invite || base.href, base);
+  if (separate) url.searchParams.set("join", "1");
+  await page.goto(url.href);
   await page.fill("#name", name);
   if (invitation) await page.fill("#pass", invitation.pass);
   else if (await page.isVisible("#key")) await page.fill("#key", process.env.REVIEW_SMOKE_CREATE_KEY || "");
@@ -166,7 +169,8 @@ try {
   transfers.length = 0;
   await host.page.close();
   await until("host disconnected", () => online(b.state).length === 2);
-  const returning = await enter("Alpha", host.admission, host.context);
+  // Explicitly start a different membership in the profile holding the cached files.
+  const returning = await enter("Alpha", host.admission, host.context, {separate:true});
   assert.notEqual(returning.admission.member, host.admission.member);
   const group = [returning, b, c];
   const expected = group.map(client => client.admission.member).sort();

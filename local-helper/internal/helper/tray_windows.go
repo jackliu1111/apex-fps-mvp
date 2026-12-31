@@ -6,7 +6,6 @@ import (
 	"context"
 	"fmt"
 	"runtime"
-	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -50,13 +49,7 @@ const (
 	trayWindowName = "ApexLocalDiskHelperTrayV2"
 	trayMutexName  = `Local\ApexLocalDiskHelper-v2`
 
-	cmdPickCache     = 1001
-	cmdOpenRoom      = 1002
-	cmdOpenWorkspace = 1003
-	cmdQuit          = 1004
-	cmdClearCache    = 1005
-	cmdStopOffline   = 1006
-	cmdUploadBase    = 2000
+	cmdBase = 1001
 )
 
 var (
@@ -72,7 +65,6 @@ var (
 	procDestroyWindow          = user32Tray.NewProc("DestroyWindow")
 	procFindWindowW            = user32Tray.NewProc("FindWindowW")
 	procDefWindowProcW         = user32Tray.NewProc("DefWindowProcW")
-	procCacheMessageBox        = user32Tray.NewProc("MessageBoxW")
 	procGetMessageW            = user32Tray.NewProc("GetMessageW")
 	procTranslateMessage       = user32Tray.NewProc("TranslateMessage")
 	procDispatchMessageW       = user32Tray.NewProc("DispatchMessageW")
@@ -139,9 +131,11 @@ type notifyIconDataW struct {
 }
 
 type trayRuntime struct {
+	ctx              context.Context
 	opts             TrayOptions
 	hwnd             uintptr
 	icon             uintptr
+	iconSize         uintptr
 	customIcon       bool
 	wmTaskbarCreated uint32
 }
@@ -153,8 +147,8 @@ var (
 
 // TryActivateExistingInstance acquires the v2 single-instance mutex.
 // If already running, it notifies the existing tray icon to show a status balloon.
-func TryActivateExistingInstance() (bool, func()) {
-	namePtr, err := syscall.UTF16PtrFromString(trayMutexName)
+func TryActivateExistingInstance(suffix string) (bool, func()) {
+	namePtr, err := syscall.UTF16PtrFromString(trayMutexName + suffix)
 	if err != nil {
 		return false, func() {}
 	}
@@ -164,8 +158,8 @@ func TryActivateExistingInstance() (bool, func()) {
 	}
 	if errno, ok := callErr.(syscall.Errno); ok && errno == errorAlreadyExists {
 		_, _, _ = procCloseHandleTray.Call(h)
-		classPtr, _ := syscall.UTF16PtrFromString(trayClassName)
-		titlePtr, _ := syscall.UTF16PtrFromString(trayWindowName)
+		classPtr, _ := syscall.UTF16PtrFromString(trayClassName + suffix)
+		titlePtr, _ := syscall.UTF16PtrFromString(trayWindowName + suffix)
 		if hwnd, _, _ := procFindWindowW.Call(uintptr(unsafe.Pointer(classPtr)), uintptr(unsafe.Pointer(titlePtr))); hwnd != 0 {
 			_, _, _ = procPostMessageW.Call(hwnd, wmWakeNotify, 0, 0)
 		}
@@ -191,7 +185,16 @@ func copyUTF16Fixed(dst []uint16, s string) {
 	}
 }
 
-func loadTrayIcon() (uintptr, bool) {
+func trayIconSize() uintptr {
+	const smCXSmallIcon = 49
+	size, _, _ := user32Tray.NewProc("GetSystemMetrics").Call(smCXSmallIcon)
+	if size == 0 {
+		return 32
+	}
+	return size
+}
+
+func loadTrayIcon(size uintptr) (uintptr, bool) {
 	pngData := TrayIconPNG()
 	if len(pngData) > 0 {
 		h, _, _ := procCreateIconFromResEx.Call(
@@ -199,8 +202,8 @@ func loadTrayIcon() (uintptr, bool) {
 			uintptr(len(pngData)),
 			1,
 			0x00030000,
-			32,
-			32,
+			size,
+			size,
 			0,
 		)
 		if h != 0 {
@@ -211,24 +214,30 @@ func loadTrayIcon() (uintptr, bool) {
 	return h, false
 }
 
-func addOrUpdateTrayIcon(tr *trayRuntime, msg uint32, balloonTitle, balloonBody string) {
+func buildNotifyIconData(tr *trayRuntime, msg uint32, balloonTitle, balloonBody string) notifyIconDataW {
 	var nid notifyIconDataW
 	nid.cbSize = uint32(unsafe.Sizeof(nid))
 	nid.hWnd = tr.hwnd
 	nid.uID = 1
-	nid.uFlags = nifMessage | nifIcon | nifTip
+	nid.uFlags = nifMessage | nifTip
 	nid.uCallbackMessage = wmTrayIcon
-	nid.hIcon = tr.icon
-	tip := tr.opts.Tooltip
-	if tip == "" {
-		tip = "Apex 桌面助手（运行中）"
+	// Always attach the icon on NIM_ADD. For NIM_MODIFY balloons, a background
+	// action may post while the UI replaces its icon.
+	if msg == nimAdd || balloonBody == "" {
+		nid.uFlags |= nifIcon
+		nid.hIcon = tr.icon
 	}
-	copyUTF16Fixed(nid.szTip[:], tip)
+	copyUTF16Fixed(nid.szTip[:], trayTooltip)
 	if balloonBody != "" {
 		nid.uFlags |= nifInfo
 		copyUTF16Fixed(nid.szInfoTitle[:], balloonTitle)
 		copyUTF16Fixed(nid.szInfo[:], balloonBody)
 	}
+	return nid
+}
+
+func addOrUpdateTrayIcon(tr *trayRuntime, msg uint32, balloonTitle, balloonBody string) {
+	nid := buildNotifyIconData(tr, msg, balloonTitle, balloonBody)
 	_, _, _ = procShellNotifyIconW.Call(uintptr(msg), uintptr(unsafe.Pointer(&nid)))
 }
 
@@ -248,43 +257,24 @@ func appendMenuItem(menu uintptr, flags uint32, id uintptr, label string) {
 	procAppendMenuW.Call(menu, uintptr(flags), id, uintptr(unsafe.Pointer(ptr)))
 }
 
-func showCacheDialog(hwnd uintptr, rc *RoomCache) {
-	const (
-		info    = 0x40
-		confirm = 0x04 | 0x30 | 0x100 // Yes/No, warning, default to No.
-		yes     = 6
-	)
-	message := func(text string, flags uintptr) uintptr {
-		title, _ := syscall.UTF16PtrFromString("Apex · 复盘缓存")
-		body, _ := syscall.UTF16PtrFromString(text)
-		result, _, _ := procCacheMessageBox.Call(hwnd, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), flags)
-		return result
+func populateTrayMenu(menu uintptr, items []trayItem, actions *[]func() error) {
+	for _, item := range items {
+		switch {
+		case item.title == "":
+			appendMenuItem(menu, mfSeparator, 0, "")
+		case len(item.children) > 0:
+			sub, _, _ := procCreatePopupMenu.Call()
+			if sub != 0 {
+				populateTrayMenu(sub, item.children, actions)
+				appendMenuItem(menu, mfPopup, sub, item.title)
+			}
+		case item.run != nil:
+			appendMenuItem(menu, mfString, cmdBase+uintptr(len(*actions)), item.title)
+			*actions = append(*actions, item.run)
+		default:
+			appendMenuItem(menu, mfDisabled, 0, item.title)
+		}
 	}
-	rc.mu.Lock()
-	path, stats := rc.root, rc.statsLocked()
-	rc.mu.Unlock()
-	if !stats.Configured {
-		message("还没选择缓存目录，或目录不可用。清理浏览器缓存请前往复盘首页的「桌面助手」。", info)
-		return
-	}
-	text := fmt.Sprintf("%s\n\n共 %d 段（%.1f MB），其中 %d 段正在使用。\n", path, stats.ClipCount, float64(stats.UsedBytes)/(1<<20), stats.ActiveClips)
-	if stats.ClipCount == stats.ActiveClips && stats.PendingDeletes == 0 {
-		message(text+"没有可清理的闲置缓存。", info)
-		return
-	}
-	if message(text+"\n如仍在使用旧版复盘网页，请先关闭这些页面。\n清空闲置复盘缓存？原录像和导出成片都会保留。", confirm) != yes {
-		return
-	}
-	removed, err := rc.clearIdleAt(path)
-	if err != nil {
-		message("缓存目录已更改，请重新打开缓存管理。", info)
-		return
-	}
-	if rc.Stats().PendingDeletes > 0 {
-		message("部分文件仍被占用，助手会自动重试。", info)
-		return
-	}
-	message(fmt.Sprintf("已清理 %d 段闲置复盘缓存。", removed), info)
 }
 
 func showTrayContextMenu(tr *trayRuntime) {
@@ -294,33 +284,8 @@ func showTrayContextMenu(tr *trayRuntime) {
 	}
 	defer procDestroyMenu.Call(menu)
 
-	actions := appendUploadMenu(menu, tr.opts.Uploads)
-	if tr.opts.Offline != nil {
-		status := tr.opts.Offline.TrayStatus()
-		if status.StopPending {
-			appendMenuItem(menu, mfString, cmdStopOffline, "重试停止本机剪辑")
-		} else if status.Enabled {
-			label := "本机剪辑 · 正在监听 " + status.Folder
-			for _, job := range status.Jobs {
-				if job.Status == "analyzing" || job.Status == "cutting" {
-					label = fmt.Sprintf("本机剪辑 · %s · %d%%", job.Name, job.Percent)
-					break
-				}
-			}
-			appendMenuItem(menu, mfDisabled, 0, label)
-			appendMenuItem(menu, mfString, cmdStopOffline, "停止本机剪辑")
-		}
-	}
-	appendMenuItem(menu, mfString, cmdPickCache, "选择复盘缓存目录…")
-	appendMenuItem(menu, mfString, cmdClearCache, "查看并清理复盘缓存…")
-	appendMenuItem(menu, mfString, cmdOpenRoom, "打开复盘房")
-	appendMenuItem(menu, mfString, cmdOpenWorkspace, "打开本地选片")
-	appendMenuItem(menu, mfSeparator, 0, "")
-	quitLabel := "退出桌面助手"
-	if len(actions) > 0 {
-		quitLabel += "（再次启动后尝试续传）"
-	}
-	appendMenuItem(menu, mfString, cmdQuit, quitLabel)
+	var actions []func() error
+	populateTrayMenu(menu, tr.opts.items(tr.ctx), &actions)
 
 	var pt winPoint
 	_, _, _ = procGetCursorPos.Call(uintptr(unsafe.Pointer(&pt)))
@@ -334,54 +299,13 @@ func showTrayContextMenu(tr *trayRuntime) {
 		tr.hwnd,
 		0,
 	)
-	if cmd >= cmdUploadBase && cmd < cmdUploadBase+uintptr(len(actions)) {
-		item := actions[cmd-cmdUploadBase]
+	if cmd >= cmdBase && cmd < cmdBase+uintptr(len(actions)) {
+		action := actions[cmd-cmdBase]
 		go func() {
-			job, code := tr.opts.Uploads.action("", item.id, item.action)
-			if code >= 400 {
-				addOrUpdateTrayIcon(tr, nimModify, "后台上传", "操作未完成，请重新查看任务状态和磁盘空间。")
-				return
+			if err := action(); err != nil && tr.ctx.Err() == nil {
+				addOrUpdateTrayIcon(tr, nimModify, trayTooltip, err.Error())
 			}
-			addOrUpdateTrayIcon(tr, nimModify, "后台上传", job.trayLabel())
 		}()
-		return
-	}
-	switch cmd {
-	case cmdStopOffline:
-		if tr.opts.Offline != nil {
-			go func() {
-				message := "已停止监听和剪辑，已保存成片会留在本机。"
-				if tr.opts.Offline.TrayStop() != nil {
-					message = "剪辑已暂停，停用设置没有保存。请检查目录权限或可用空间，再点「重试停止本机剪辑」。"
-				}
-				addOrUpdateTrayIcon(tr, nimModify, "本机剪辑", message)
-			}()
-		}
-	case cmdPickCache:
-		if tr.opts.OnPickCacheDir != nil {
-			go func() {
-				name, err := tr.opts.OnPickCacheDir()
-				if err == nil && name != "" {
-					addOrUpdateTrayIcon(tr, nimModify, "Apex 桌面助手", "复盘缓存目录已设置为："+name)
-				}
-			}()
-		}
-	case cmdClearCache:
-		if tr.opts.Cache != nil {
-			showCacheDialog(tr.hwnd, tr.opts.Cache)
-		}
-	case cmdOpenRoom:
-		if tr.opts.OnOpenRoom != nil {
-			go tr.opts.OnOpenRoom()
-		}
-	case cmdOpenWorkspace:
-		if tr.opts.OnOpenWorkspace != nil {
-			go tr.opts.OnOpenWorkspace()
-		}
-	case cmdQuit:
-		if tr.opts.OnQuit != nil {
-			go tr.opts.OnQuit()
-		}
 	}
 }
 
@@ -396,6 +320,18 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 	}
 
 	switch msg {
+	case 0x02E0, 0x007E: // WM_DPICHANGED / WM_DISPLAYCHANGE
+		if tr != nil {
+			if size := trayIconSize(); size != tr.iconSize {
+				old, owned := tr.icon, tr.customIcon
+				tr.icon, tr.customIcon = loadTrayIcon(size)
+				tr.iconSize = size
+				addOrUpdateTrayIcon(tr, nimModify, "", "")
+				if owned {
+					procDestroyIcon.Call(old)
+				}
+			}
+		}
 	case wmTrayIcon:
 		if tr == nil {
 			return 0
@@ -407,7 +343,7 @@ func trayWndProc(hwnd uintptr, msg uint32, wParam, lParam uintptr) uintptr {
 		return 0
 	case wmWakeNotify:
 		if tr != nil {
-			addOrUpdateTrayIcon(tr, nimModify, "Apex 桌面助手运行中", "右键托盘图标可以查看或暂停后台上传。")
+			addOrUpdateTrayIcon(tr, nimModify, trayTooltip, "助手已在运行。")
 		}
 		return 0
 	case wmClose:
@@ -430,24 +366,23 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 	defer runtime.UnlockOSThread()
 
 	hInst, _, _ := procGetModuleHandleW.Call(0)
-	classPtr, err := syscall.UTF16PtrFromString(trayClassName)
+	classPtr, err := syscall.UTF16PtrFromString(trayClassName + opts.InstanceSuffix)
 	if err != nil {
 		return err
 	}
-	titlePtr, err := syscall.UTF16PtrFromString(trayWindowName)
+	titlePtr, err := syscall.UTF16PtrFromString(trayWindowName + opts.InstanceSuffix)
 	if err != nil {
 		return err
 	}
 	taskbarPtr, _ := syscall.UTF16PtrFromString("TaskbarCreated")
 	wmTaskbar, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(taskbarPtr)))
 
-	icon, customIcon := loadTrayIcon()
+	size := trayIconSize()
+	icon, customIcon := loadTrayIcon(size)
 	wc := wndClassExW{
 		cbSize:        uint32(unsafe.Sizeof(wndClassExW{})),
 		lpfnWndProc:   syscall.NewCallback(trayWndProc),
 		hInstance:     hInst,
-		hIcon:         icon,
-		hIconSm:       icon,
 		lpszClassName: classPtr,
 	}
 	_, _, _ = procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
@@ -467,10 +402,19 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 		return fmt.Errorf("create tray window: %w", callErr)
 	}
 
+	if opts.notify == nil {
+		opts.notify = func(message string) {
+			body, _ := syscall.UTF16PtrFromString(message)
+			title, _ := syscall.UTF16PtrFromString("Apex 桌面助手")
+			user32Tray.NewProc("MessageBoxW").Call(hwnd, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), 0x40)
+		}
+	}
 	tr := &trayRuntime{
+		ctx:              ctx,
 		opts:             opts,
 		hwnd:             hwnd,
 		icon:             icon,
+		iconSize:         size,
 		customIcon:       customIcon,
 		wmTaskbarCreated: uint32(wmTaskbar),
 	}
@@ -483,12 +427,17 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 			activeTray = nil
 		}
 		trayMu.Unlock()
-		if customIcon && icon != 0 {
-			_, _, _ = procDestroyIcon.Call(icon)
+		if tr.customIcon && tr.icon != 0 {
+			_, _, _ = procDestroyIcon.Call(tr.icon)
 		}
 	}()
 
-	addOrUpdateTrayIcon(tr, nimAdd, "Apex 桌面助手已就绪", "请在复盘房的「桌面助手」中连接。右键托盘图标可查看后台上传。")
+	var watch offlineStatus
+	if opts.Server != nil && opts.Server.offline != nil {
+		watch = opts.Server.offline.TrayStatus()
+	}
+	startupTitle, startupBody := startupTrayBalloon(watch.Enabled, watch.Folder)
+	addOrUpdateTrayIcon(tr, nimAdd, startupTitle, startupBody)
 
 	go func() {
 		<-ctx.Done()
@@ -505,46 +454,4 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 		_, _, _ = procDispatchMessageW.Call(uintptr(unsafe.Pointer(&m)))
 	}
 	return nil
-}
-
-func appendUploadMenu(menu uintptr, q *uploadQueue) []trayUploadAction {
-	if q == nil {
-		return nil
-	}
-	jobs := q.list("")
-	if len(jobs) == 0 {
-		appendMenuItem(menu, mfDisabled, 0, "暂无后台上传")
-		return nil
-	}
-	uploads, _, _ := procCreatePopupMenu.Call()
-	if uploads == 0 {
-		return nil
-	}
-	sort.SliceStable(jobs, func(i, j int) bool { return !jobs[i].State.terminal() && jobs[j].State.terminal() })
-	var actions []trayUploadAction
-	active := 0
-	for _, job := range jobs {
-		options := job.trayActions()
-		if len(options) == 0 && job.Error == "" {
-			appendMenuItem(uploads, mfDisabled, 0, job.trayLabel())
-			continue
-		}
-		sub, _, _ := procCreatePopupMenu.Call()
-		if sub == 0 {
-			continue
-		}
-		if len(options) > 0 {
-			active++
-		}
-		appendMenuItem(uploads, mfPopup, sub, job.trayLabel())
-		if job.Error != "" {
-			appendMenuItem(sub, mfDisabled, 0, job.Error)
-		}
-		for _, option := range options {
-			appendMenuItem(sub, mfString, cmdUploadBase+uintptr(len(actions)), option.label)
-			actions = append(actions, option)
-		}
-	}
-	appendMenuItem(menu, mfPopup, uploads, fmt.Sprintf("后台上传（%d 段未完成）", active))
-	return actions
 }

@@ -1,52 +1,286 @@
 package helper
 
-import "fmt"
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net/url"
+	"runtime"
+	"slices"
+	"strings"
+)
 
-// TrayOptions defines callbacks invoked from the native system tray menu.
+// Both native renderers dispatch actions from the same menu snapshot. A click
+// refers to the recording, watch grant or binding shown when the menu opened.
 type TrayOptions struct {
-	Tooltip         string
-	Cache           *RoomCache
-	Uploads         *uploadQueue
-	Offline         *offlineQueue
-	OnPickCacheDir  func() (string, error)
-	OnOpenRoom      func()
-	OnOpenWorkspace func()
-	OnQuit          func()
+	Server         *Server
+	Pages          LaunchPages
+	InstanceSuffix string
+	Open           func(string) error
+	OnQuit         func()
+	notify         func(string)
 }
 
-// RoomCache exposes the managed cache to the native tray only.
-func (s *Server) RoomCache() *RoomCache { return s.cache }
+const trayTooltip = "Apex 桌面助手"
 
-func (s *Server) RoomUploads() *uploadQueue { return s.uploads }
-
-func (s *Server) OfflineCuts() *offlineQueue { return s.offline }
-
-type trayUploadAction struct {
-	id, action, label string
+type trayItem struct {
+	title    string
+	run      func() error
+	children []trayItem
 }
 
-func (v uploadView) trayLabel() string {
-	state := map[uploadState]string{
-		preparing: "交接中", uploading: "上传中", uploadPaused: "已暂停", retrying: "正在重试",
-		uploadComplete: "已完成", uploadFailed: "失败", uploadCancelled: "已取消",
-	}[v.State]
-	name := []rune(v.Name)
-	if len(name) > 48 {
-		name = append(append(name[:16], '…'), name[len(name)-30:]...)
+func trayName(name string) string {
+	text := []rune(strings.Join(strings.Fields(name), " "))
+	if len(text) > 48 {
+		return string(text[:16]) + "…" + string(text[len(text)-30:])
 	}
-	return fmt.Sprintf("房间 %s · %s · %s %d%%", v.Room, string(name), state, v.Sent*100/v.Size)
+	return string(text)
 }
 
-func (v uploadView) trayActions() []trayUploadAction {
-	var actions []trayUploadAction
-	switch v.State {
-	case uploading, retrying:
-		actions = append(actions, trayUploadAction{v.ID, "pause", "暂停上传"})
-	case uploadPaused:
-		actions = append(actions, trayUploadAction{v.ID, "resume", "继续上传"})
-	case preparing:
+func (o TrayOptions) items(ctx context.Context) []trayItem {
+	s := o.Server
+	addr := s.ListenAddr()
+	workspace := o.Pages.WorkspaceURL(addr)
+	launch := func(target string) func() error {
+		return func() error {
+			if err := o.Open(target); err != nil {
+				return errors.New("无法打开浏览器，请检查默认浏览器设置。")
+			}
+			return nil
+		}
+	}
+	pick := func(scope, prompt string) func() error {
+		return func() error {
+			_, _, err := s.PickDirectory(ctx, scope, prompt)
+			if errors.Is(err, errFolderOverlap) {
+				return errFolderOverlap
+			}
+			if err != nil {
+				return errors.New("无法使用该目录，请检查目录权限或更换目录。")
+			}
+			return nil
+		}
+	}
+	viewers := s.workspaceViewers("")
+	choose := func(title, suffix string, room bool) trayItem {
+		item := trayItem{title: title}
+		if len(viewers) == 0 {
+			target := workspace + suffix
+			if room {
+				target = o.Pages.RoomURL(addr)
+			}
+			item.run = launch(target)
+			return item
+		}
+		for _, v := range viewers {
+			pages := LaunchPages{room: v.Origin + v.BasePath + "/", workspace: o.Pages.viewerWorkspace(v.roomAddress)}
+			if pages.workspace == "" {
+				continue
+			}
+			target := pages.WorkspaceURL(addr) + "&room=" + url.QueryEscape(v.RoomID) + "&seat=" + url.QueryEscape(v.Member) + suffix + "#control=" + url.QueryEscape(s.viewers.trayControl(v))
+			if room {
+				target = pages.RoomURL(addr) + "&room=" + url.QueryEscape(v.RoomID) + "#viewer=" + url.QueryEscape(v.ViewerID)
+			}
+			open := func() error {
+				if !slices.Contains(s.workspaceViewers(""), v) {
+					return errors.New("复盘房连接已变化，请重新打开菜单")
+				}
+				return launch(target)()
+			}
+			label := trayName(v.Name) + " · 房间号：" + v.RoomID
+			if len(viewers) == 1 {
+				item.run = open
+				if room {
+					item.title = "返回复盘房 · " + label
+				}
+				return item
+			}
+			label += " · " + v.Member[max(0, len(v.Member)-6):]
+			item.children = append(item.children, trayItem{title: label, run: open})
+		}
+		if room {
+			item.title = fmt.Sprintf("复盘房 · %d 个身份", len(viewers))
+			item.children = append(item.children, trayItem{}, trayItem{title: "新建或加入复盘房", run: launch(o.Pages.RoomURL(addr))})
+		}
+		return item
+	}
+	var watch offlineStatus
+	if s.offline != nil {
+		watch = s.offline.TrayStatus()
+	}
+	folder := trayItem{title: "选择监听目录", run: pick(ScopeWatch, "")}
+	pause := trayItem{title: "暂停监听"}
+	if watch.Enabled {
+		folder.title = "监听目录 · " + trayName(watch.Folder)
+		if watch.Paused {
+			pause.title = "继续监听"
+		}
+		pause.run = func() error { return s.offline.setPaused(!watch.Paused, watch.WatchRevision) }
+	} else if watch.StopPending {
+		pause = trayItem{title: "重试停止监听", run: func() error {
+			q := s.offline
+			q.mu.Lock()
+			defer q.mu.Unlock()
+			if q.closed || q.state.Enabled || !q.diskEnabled || q.state.Revision != watch.WatchRevision {
+				return errOfflineDirectory
+			}
+			return q.saveLocked()
+		}}
+	}
+	binding := s.AutoUploadStatus()
+	auto := choose("开启自动上传…", "&bind=1", false)
+	if binding.Active || binding.Stage == "connecting" {
+		stop := trayItem{title: "停止自动上传", run: func() error { return s.StopAutoUpload(binding.Generation) }}
+		auto = trayItem{title: "自动上传 · 连接中", children: []trayItem{stop}}
+		if binding.Active {
+			auto.title = "自动上传 · 已开启"
+			auto.children = []trayItem{
+				{title: "房间号：" + binding.RoomID},
+				{title: "上传身份 · " + trayName(binding.Name)},
+				{}, stop,
+			}
+		}
+	}
+	var recent []trayItem
+	received := s.cache.StatsSnapshot()
+	staged, deliveries := s.staging.traySnapshot(watch.WatchRevision)
+	if len(watch.Jobs) == 0 {
+		recent = append(recent, trayItem{title: "暂无录像"})
+	}
+	column := " · "
+	if runtime.GOOS == "windows" {
+		column = "\t" // Win32 aligns the status column independently of filename length.
+	}
+	for i := len(watch.Jobs) - 1; i >= max(0, len(watch.Jobs)-5); i-- {
+		job := watch.Jobs[i]
+		recent = append(recent, choose(trayName(job.Name)+column+trayPhase(job, binding, deliveries[job.ID]), "&recording="+url.QueryEscape(job.ID), false))
+	}
+	recent = append(recent, trayItem{}, choose("查看全部录像", "", false))
+	cache := trayItem{title: "缓存 · " + cacheBytes(received.UsedBytes+staged), children: []trayItem{
+		{title: "更换缓存目录", run: pick(ScopeRoomCache, "更换缓存目录")},
+		{title: "清理缓存", run: func() error {
+			result := s.clearIdleCache()
+			if ctx.Err() == nil && o.notify != nil {
+				o.notify(result.message())
+			}
+			return nil
+		}},
+		{},
+		{title: "复盘房缓存 · " + cacheBytes(received.UsedBytes)},
+		{title: "上传暂存 · " + cacheBytes(staged)},
+	}}
+	if received.PendingDeletes > 0 {
+		cache.children = append(cache.children, trayItem{title: fmt.Sprintf("等待删除 · %d 个文件", received.PendingDeletes)})
+	}
+	var roomOptions []trayItem
+	if rooms := s.recentRooms(""); len(rooms) > 0 {
+		item := trayItem{title: "最近的复盘房"}
+		for _, v := range rooms {
+			pages := LaunchPages{room: v.Origin + v.BasePath + "/"}
+			target := pages.RoomURL(addr) + "&room=" + url.QueryEscape(v.RoomID) + "&seat=" + url.QueryEscape(v.Member)
+			item.children = append(item.children, trayItem{title: trayName(v.Name) + " · 房间号：" + v.RoomID + " · " + v.Member[max(0, len(v.Member)-6):], run: launch(target)})
+		}
+		roomOptions = append(roomOptions, item)
+	}
+	if len(viewers) == 1 {
+		roomOptions = append(roomOptions, trayItem{title: "新建或加入复盘房", run: launch(o.Pages.RoomURL(addr))})
+	}
+	room := choose("打开复盘房", "", true)
+	quit := trayItem{title: "退出助手", run: func() error { o.OnQuit(); return nil }}
+	if watch.Enabled {
+		change := trayItem{title: "更换监听目录…", run: folder.run}
+		folder.run = nil
+		folder.children = []trayItem{pause, change}
+		if watch.Paused {
+			folder.title = "已暂停 · " + trayName(watch.Folder)
+		}
+	} else if watch.StopPending {
+		folder = pause
+	}
+	if len(roomOptions) > 0 {
+		if len(room.children) > 0 {
+			room.children = append(room.children, roomOptions...)
+		} else {
+			room = trayItem{title: "复盘房", children: append([]trayItem{room}, roomOptions...)}
+		}
+	}
+	return []trayItem{room, {title: "最近录像", children: recent}, {},
+		auto, folder, cache, {}, quit}
+}
+
+// Menu opening must not stat or verify saved videos on a potentially slow
+// volume. Only read the in-memory counters, never paths, tokens or file data.
+func (a *stagingArea) traySnapshot(revision uint64) (int64, map[string][]deliveryView) {
+	if a == nil {
+		return 0, nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	byRecording := make(map[string][]deliveryView)
+	for _, j := range a.deliveries.jobs {
+		if j.WatchRevision == revision && j.State != uploadCancelled {
+			byRecording[j.RecordingID] = append(byRecording[j.RecordingID], j.deliveryView)
+		}
+	}
+	return a.used, byRecording
+}
+
+func trayPhase(job offlineJob, binding AutoUploadStatus, deliveries []deliveryView) string {
+	switch job.Status {
+	case "unanalyzed":
+		return "未分析"
+	case "queued":
+		return "排队中"
+	case "analyzing":
+		return fmt.Sprintf("分析 %d%%", job.Percent)
+	case "empty":
+		return "无候选片段"
+	case "failed":
+		return "分析失败"
+	case "unavailable":
+		return "原录像不可用"
+	case "pending":
+		return "等待停录"
+	case "ready":
 	default:
-		return nil
+		return "等待中"
 	}
-	return append(actions, trayUploadAction{v.ID, "cancel", "取消后台上传，保留已保存成片"})
+	if binding.RecordingID == job.ID && binding.Stage == "cutting" {
+		return fmt.Sprintf("裁剪 %d%%", binding.Percent)
+	}
+	if binding.RecordingID == job.ID && binding.Stage == "failed" {
+		return "上传失败"
+	}
+	room := roomAddress{Origin: binding.Origin, BasePath: binding.BasePath, RoomID: binding.RoomID}
+	if !binding.Active && len(deliveries) > 0 {
+		room = deliveries[len(deliveries)-1].roomAddress
+	}
+	completed := make(map[stageRange]bool)
+	count := job.Count
+	for i := len(deliveries) - 1; i >= 0; i-- {
+		d := deliveries[i]
+		if d.roomAddress != room {
+			continue
+		}
+		if !d.State.terminal() && d.Size > 0 {
+			action := "上传"
+			if d.State == retrying {
+				action = "补传"
+			}
+			return fmt.Sprintf("%s %d%%", action, min(99, d.Sent*100/d.Size))
+		}
+		if d.State == uploadComplete {
+			completed[d.RequestedRange] = true
+			if d.Automatic && job.RoomCount > 0 {
+				count = job.RoomCount
+			}
+		}
+	}
+	if done := len(completed); done > 0 {
+		if done >= count {
+			return fmt.Sprintf("已上传 %d/%d", done, done)
+		}
+		return fmt.Sprintf("已上传 %d · %d 待选", done, count-done)
+	}
+	return fmt.Sprintf("%d 段待选", count)
 }

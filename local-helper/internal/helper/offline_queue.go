@@ -7,149 +7,217 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"time"
 )
 
 type offlineInput struct {
 	ID, Origin, Root string
 	FileEntry
-	CompletedAt int64
+	CompletedAt              int64
+	WatchRevision            uint64
+	RootID, SourceID, Sample string
+	StoppedAtMs              int64
+	importAttempt            string
+	scopes                   *ScopeStore
+	ctx                      context.Context
 }
 
 type offlineResult struct {
-	Status string
-	Count  int
-	Output string
+	Status    string
+	Count     int
+	RoomCount int
+	Duration  float64
 }
 
 type offlineWorker func(context.Context, offlineInput, func(stage string, percent int)) (offlineResult, error)
 
 type offlineStatus struct {
-	Enabled     bool         `json:"enabled"`
-	StopPending bool         `json:"stopPending,omitempty"`
-	Locked      bool         `json:"locked"`
-	Folder      string       `json:"folder,omitempty"`
-	Error       string       `json:"error,omitempty"`
-	Jobs        []offlineJob `json:"jobs,omitempty"`
+	Enabled       bool         `json:"enabled"`
+	Paused        bool         `json:"paused"`
+	StopPending   bool         `json:"stopPending,omitempty"`
+	Locked        bool         `json:"locked,omitempty"`
+	WatchRevision uint64       `json:"watchRevision"`
+	Folder        string       `json:"folder,omitempty"`
+	Error         string       `json:"error,omitempty"`
+	Jobs          []offlineJob `json:"jobs"`
 }
 
 type offlineJob struct {
-	ID          string `json:"id"`
-	Name        string `json:"name"`
-	CompletedAt int64  `json:"completedAt"`
-	Status      string `json:"status"`
-	Percent     int    `json:"percent"`
-	Count       int    `json:"count"`
-	Output      string `json:"output,omitempty"`
-	Error       string `json:"error,omitempty"`
+	ID          string         `json:"id"`
+	Name        string         `json:"name"`
+	Size        int64          `json:"size"`
+	ModTimeMs   int64          `json:"modTimeMs"`
+	CompletedAt int64          `json:"completedAt"`
+	Status      string         `json:"status"`
+	Percent     int            `json:"percent"`
+	Count       int            `json:"count"`
+	RoomCount   int            `json:"roomCount"`
+	Duration    float64        `json:"duration,omitempty"`
+	Error       string         `json:"error,omitempty"`
+	ErrorCode   offlineFailure `json:"errorCode,omitempty"`
 }
+
+type offlineFailure string
+
+const (
+	errNoBrowser           offlineFailure = "browser_unavailable"
+	errBrowserProfile      offlineFailure = "browser_profile_failed"
+	errBrowserStart        offlineFailure = "browser_start_failed"
+	errBrowserStartTimeout offlineFailure = "browser_start_timeout"
+	errAnalysisStart       offlineFailure = "analysis_start_failed"
+	errAnalysisExit        offlineFailure = "analysis_exited"
+	errAnalysisTimeout     offlineFailure = "analysis_unresponsive"
+	errInvalidRecording    offlineFailure = "recording_invalid"
+	errAnalysisFailed      offlineFailure = "analysis_failed"
+)
+
+var offlineMessages = map[offlineFailure]string{
+	errNoBrowser:           "未找到浏览器，请安装 Chrome 或 Edge 后重试",
+	errBrowserProfile:      "无法创建后台浏览器的临时目录，请检查磁盘空间和写入权限后重试",
+	errBrowserStart:        "后台浏览器启动失败，请确认 Chrome 或 Edge 能正常打开后重试",
+	errBrowserStartTimeout: "后台分析启动超时，请确认 Chrome 或 Edge 能正常打开后重试",
+	errAnalysisStart:       "无法启动本机分析服务，请重启桌面助手后重试",
+	errAnalysisExit:        "后台浏览器已退出，请重试",
+	errAnalysisTimeout:     "后台分析长时间未响应，请重启桌面助手后重试",
+	errInvalidRecording:    "无法读取原录像，请确认文件完整、可播放后重试",
+	errAnalysisFailed:      "后台分析未完成，请重试",
+}
+
+func (f offlineFailure) Error() string { return offlineMessages[f] }
 
 type offlineRecord struct {
 	offlineJob
-	Path, SourceID  string
-	Size, ModTimeMs int64
+	Path, SourceID, Sample string
+	stoppedAtMs, changedAt int64
+	importAttempt          string
+	ctx                    context.Context
+	cancel                 context.CancelFunc
 }
 
-func (r *offlineRecord) input(origin, root string) offlineInput {
-	return offlineInput{ID: r.ID, Origin: origin, Root: root, CompletedAt: r.CompletedAt, FileEntry: FileEntry{
-		Name: r.Name, Token: EncodeRelPathToken(r.Path), RelPath: r.Path, Size: r.Size, ModTimeMs: r.ModTimeMs, Ready: true,
-	}}
+func (r *offlineRecord) entry() FileEntry {
+	return FileEntry{Name: r.Name, Token: EncodeRelPathToken(r.Path), RelPath: r.Path, Size: r.Size, ModTimeMs: r.ModTimeMs, Ready: true}
+}
+
+func (q *offlineQueue) inputLocked(r *offlineRecord) offlineInput {
+	if q.ctx != nil && (r.ctx == nil || r.ctx.Err() != nil) {
+		r.ctx, r.cancel = context.WithCancel(q.ctx)
+	}
+	return offlineInput{
+		ID: r.ID, Root: q.state.Root, FileEntry: r.entry(), CompletedAt: r.CompletedAt,
+		WatchRevision: q.state.Revision, RootID: q.state.RootID, SourceID: r.SourceID, Sample: r.Sample,
+		StoppedAtMs: r.stoppedAtMs, importAttempt: r.importAttempt, scopes: q.scopes, ctx: r.ctx,
+	}
 }
 
 type offlineState struct {
-	Enabled              bool
-	Origin, Root, RootID string
-	Grant, GrantID       string
-	Seen                 map[string]bool
-	Jobs                 []*offlineRecord
+	watchGrant
+	Enabled, Paused bool
+	Root            string
+	Grant, GrantID  string
+	Seen            map[string]bool
+	Jobs            []*offlineRecord
 }
 
 type offlineQueue struct {
-	mu          sync.Mutex
-	wg          sync.WaitGroup
-	scopes      *ScopeStore
-	broker      *watchBroker
-	run         offlineWorker
-	origins     []string
-	path        string
-	checkpoint  offlineCheckpoint
-	diskEnabled bool
-	grant       *os.File
-	state       offlineState
-	problem     string
-	ctx         context.Context
-	cancel      context.CancelFunc
-	wake        chan struct{}
-	closed      bool
+	mu                sync.Mutex
+	wg                sync.WaitGroup
+	scopes            *ScopeStore
+	broker            *watchBroker
+	run               offlineWorker
+	origins           []string
+	path              string
+	checkpoint        offlineCheckpoint
+	damagedCheckpoint bool
+	diskEnabled       bool
+	grant             *os.File
+	state             offlineState
+	problem           string
+	ctx               context.Context
+	cancel            context.CancelFunc
+	wake              chan struct{}
+	changed           chan struct{}
+	scan              chan struct{}
+	liveFromMs        int64
+	importAttempt     string
+	closed            bool
 }
 
 var (
-	errOfflineOrigin      = errors.New("另一网站正在使用此目录，请从原网站管理")
-	errOfflineDirectory   = errors.New("录像目录已改变或不可用，请重新授权")
-	errOfflineStorage     = errors.New("无法保存本机剪辑队列，请检查磁盘空间和写入权限")
-	errOfflineStopPending = errors.New("本次剪辑已停止，但停用设置未保存。重启助手前，请解除文件占用或恢复写入权限，再次点击停止")
-	errOfflineStopped     = errors.New("本机后台剪辑已停止")
+	errOfflineOrigin      = errors.New("请从已配对的网站访问录像")
+	errOfflineDirectory   = errors.New("录像监听目录已改变或不可用，请重新选择")
+	errOfflineStorage     = errors.New("无法保存录像任务，请检查磁盘空间和写入权限")
+	errOfflineStopPending = errors.New("已停止监听，但未能保存设置。请检查磁盘空间和写入权限后重试")
+	errOfflineStopped     = errors.New("尚未开启录像监听")
 )
 
-const offlineReview = "可能已有成片，请先到 ApexLocalCut 检查，避免重复剪辑"
 const offlinePending = "录像尚未写完，更新后会重新分析"
 
 func newOfflineQueue(scopes *ScopeStore, broker *watchBroker, run offlineWorker, extraOrigins ...string) *offlineQueue {
-	q := &offlineQueue{scopes: scopes, broker: broker, run: run, origins: slices.Clone(extraOrigins), wake: make(chan struct{}, 1)}
-	if scopes.configPath != "" {
-		q.path = scopes.configPath + ".offline.json"
-	}
-	q.load()
-	q.wg.Add(1)
-	go q.work()
+	q := makeOfflineQueue(scopes, broker, run, extraOrigins...)
+	q.initializeQueue()
 	return q
 }
 
+func makeOfflineQueue(scopes *ScopeStore, broker *watchBroker, run offlineWorker, extraOrigins ...string) *offlineQueue {
+	q := &offlineQueue{scopes: scopes, broker: broker, run: run, origins: slices.Clone(extraOrigins),
+		wake: make(chan struct{}, 1), changed: make(chan struct{}), scan: make(chan struct{}, 1)}
+	if scopes.configPath != "" {
+		q.path = scopes.configPath + ".recordings.json"
+	}
+	return q
+}
+
+func (q *offlineQueue) initializeQueue() {
+	q.mu.Lock()
+	q.load()
+	q.wg.Add(1)
+	go q.work()
+	q.mu.Unlock()
+}
+
 func (q *offlineQueue) Start(origin string) error {
+	if !AllowedOrigin(origin, q.origins) {
+		return errOfflineOrigin
+	}
 	q.mu.Lock()
 	defer q.mu.Unlock()
+	return q.startLocked()
+}
+
+func (q *offlineQueue) startLocked() error {
 	if q.closed || q.run == nil {
 		return errOfflineStopped
 	}
-	if !AllowedOrigin(origin, q.origins) {
-		return errors.New("请从已配对的网站开启本机剪辑")
-	}
 	if !q.state.Enabled && q.diskEnabled {
-		if origin != q.state.Origin {
-			return errOfflineOrigin
-		}
 		return errOfflineStopPending
 	}
 	if q.state.Enabled {
-		if q.state.Origin != origin {
-			return errOfflineOrigin
-		}
 		if q.currentRoot() {
 			return nil
 		}
 		q.stopLocked(errOfflineDirectory.Error())
 		return errOfflineDirectory
 	}
-	root, id, err := q.directory()
+	root, grant, err := q.directory()
 	if err != nil {
 		return err
 	}
-	next := offlineState{Enabled: true, Origin: origin, Root: root, RootID: id, Seen: map[string]bool{}}
-	if prev := q.state; prev.Origin == origin && prev.Root == root && prev.RootID == id {
-		next.Jobs = prev.Jobs
-		next.Seen = prev.Seen
+	if root != q.state.Root || grant != q.state.watchGrant {
+		q.state = offlineState{Root: root, watchGrant: grant, Seen: map[string]bool{}}
 	}
-	for _, e := range scanWatchDirEntries(root) {
-		markExistingRecording(next.Seen, root, e)
-	}
-	q.state = next
+	q.state.Enabled = true
+	q.state.Paused = false
 	q.problem = ""
+	q.addHistoryLocked()
 	if !q.currentRoot() {
 		q.stopLocked(errOfflineDirectory.Error())
 		return errOfflineDirectory
 	}
 	if !q.createGrant() {
+		q.scopes.expireWatch(q.state.Revision)
 		q.state.Enabled = false
 		q.problem = errOfflineStorage.Error()
+		q.notifyLocked()
 		return errOfflineStorage
 	}
 	if err := q.saveLocked(); err != nil {
@@ -160,6 +228,7 @@ func (q *offlineQueue) Start(origin string) error {
 }
 
 func (q *offlineQueue) beginLocked() {
+	q.liveFromMs = time.Now().UnixMilli()
 	q.ctx, q.cancel = context.WithCancel(context.Background())
 	snapshot, events, unsub := q.broker.Subscribe()
 	q.wg.Add(1)
@@ -168,18 +237,10 @@ func (q *offlineQueue) beginLocked() {
 }
 
 func (q *offlineQueue) Stop(origin string) error {
-	q.mu.Lock()
-	defer q.mu.Unlock()
 	if !AllowedOrigin(origin, q.origins) {
 		return errOfflineOrigin
 	}
-	if !q.state.Enabled && !q.diskEnabled {
-		return nil
-	}
-	if q.state.Origin != origin {
-		return errOfflineOrigin
-	}
-	return q.stopLocked("")
+	return q.TrayStop()
 }
 
 func (q *offlineQueue) TrayStop() error {
@@ -196,23 +257,25 @@ func (q *offlineQueue) stopLocked(problem string) error {
 		q.cancel()
 	}
 	q.state.Enabled = false
+	q.importAttempt = ""
+	q.state.Paused = false
 	q.revokeGrant()
 	q.problem = problem
 	q.interruptLocked(true)
+	if problem == errOfflineDirectory.Error() {
+		for _, job := range q.state.Jobs {
+			job.unavailable()
+		}
+	}
 	return q.saveLocked()
 }
 
 func (q *offlineQueue) interruptLocked(stop bool) {
 	for _, r := range q.state.Jobs {
-		switch r.Status {
-		case "cutting":
-			r.Status, r.Error = "review", offlineReview
-		case "analyzing":
+		r.stoppedAtMs = 0
+		r.importAttempt = ""
+		if r.Status == "analyzing" || stop && r.Status == "queued" {
 			r.Status, r.Error = "failed", "分析已中断，可手动重试"
-		case "queued":
-			if stop {
-				r.Status, r.Error = "failed", "已停止，可重新开启后手动重试"
-			}
 		}
 	}
 }
@@ -220,47 +283,154 @@ func (q *offlineQueue) interruptLocked(stop bool) {
 func (q *offlineQueue) ScopeChanged() {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if !q.closed && q.state.Enabled && !q.currentRoot() {
-		q.stopLocked(errOfflineDirectory.Error())
+	if q.closed {
+		return
+	}
+	root, grant, err := q.directory()
+	if q.state.Enabled && (err != nil || root != q.state.Root || grant != q.state.watchGrant) {
+		if q.stopLocked(errOfflineDirectory.Error()) != nil {
+			return
+		}
+	}
+	if err == nil && !q.state.Enabled && (root != q.state.Root || grant != q.state.watchGrant) {
+		q.startLocked()
 	}
 }
 
-func (q *offlineQueue) Retry(origin, id string) error {
+func (q *offlineQueue) Pause() error  { return q.setPaused(true, 0) }
+func (q *offlineQueue) Resume() error { return q.setPaused(false, 0) }
+
+func (q *offlineQueue) setPaused(paused bool, revision uint64) error {
 	q.mu.Lock()
 	defer q.mu.Unlock()
 	if q.closed || !q.state.Enabled {
 		return errOfflineStopped
 	}
-	if q.state.Origin != origin {
+	if revision != 0 && revision != q.state.Revision || !q.currentRoot() {
+		return errOfflineDirectory
+	}
+	if q.state.Paused == paused {
+		return nil
+	}
+	if !paused && q.importAttempt != "" {
+		// Copies present at resume, including unfinished ones, are manual.
+		if !q.rememberPresentLocked() {
+			q.importAttempt = ""
+		}
+	}
+	q.state.Paused = paused
+	q.liveFromMs = time.Now().UnixMilli()
+	if err := q.saveLocked(); err != nil {
+		return err
+	}
+	select {
+	case q.scan <- struct{}{}:
+	default:
+	}
+	return nil
+}
+
+func (q *offlineQueue) Retry(origin, id string) error {
+	if !AllowedOrigin(origin, q.origins) {
 		return errOfflineOrigin
 	}
-	if !q.currentRoot() {
-		q.stopLocked(errOfflineDirectory.Error())
+	return q.enqueue(id, 0, true)
+}
+
+func (q *offlineQueue) enqueue(id string, revision uint64, retry bool) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed || !q.state.Enabled {
+		return errOfflineStopped
+	}
+	if revision != 0 && revision != q.state.Revision || !q.currentRoot() {
 		return errOfflineDirectory
 	}
 	for _, r := range q.state.Jobs {
-		if r.ID == id && (r.Status == "failed" || r.Status == "pending") {
-			r.Status, r.Percent, r.Error = "queued", 0, ""
-			if err := q.saveLocked(); err != nil {
-				return err
-			}
-			q.signalLocked()
+		if r.ID != id {
+			continue
+		}
+		switch r.Status {
+		case "queued", "analyzing", "ready", "empty":
 			return nil
+		case "unanalyzed":
+			if retry {
+				return errRecordingUnavailable
+			}
+		case "failed", "pending", "unavailable":
+			if !retry {
+				return errors.New("分析未完成，请重试")
+			}
+		default:
+			return errRecordingUnavailable
+		}
+		r.stoppedAtMs = 0
+		r.importAttempt = ""
+		r.Status, r.Percent, r.Error, r.ErrorCode = "queued", 0, "", ""
+		r.Count, r.RoomCount, r.Duration = 0, 0, 0
+		if err := q.saveLocked(); err != nil {
+			return err
+		}
+		q.signalLocked()
+		return nil
+	}
+	return errRecordingUnavailable
+}
+
+func (q *offlineQueue) Recording(id string, revision uint64) (offlineInput, error) {
+	q.mu.Lock()
+	if !q.closed && q.state.Enabled && !q.currentRoot() {
+		q.stopLocked(errOfflineDirectory.Error())
+	}
+	if q.closed || !q.state.Enabled || revision != q.state.Revision || revision == 0 {
+		q.mu.Unlock()
+		return offlineInput{}, errOfflineDirectory
+	}
+	var in offlineInput
+	for _, r := range q.state.Jobs {
+		if r.ID == id && r.Status != "unavailable" {
+			in = q.inputLocked(r)
+			break
 		}
 	}
-	return errors.New("该任务不能重试，请先检查已有成片")
+	q.mu.Unlock()
+	if in.ID == "" {
+		return offlineInput{}, errRecordingUnavailable
+	}
+	if !in.Valid() {
+		q.unavailable(in)
+		return offlineInput{}, errRecordingUnavailable
+	}
+	return in, nil
+}
+
+func (q *offlineQueue) unavailable(in offlineInput) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed || q.state.Revision != in.WatchRevision {
+		return
+	}
+	for _, r := range q.state.Jobs {
+		if r.ID == in.ID && r.Path == in.RelPath && r.Status != "unavailable" {
+			r.unavailable()
+			q.saveLocked()
+			return
+		}
+	}
+}
+
+func (r *offlineRecord) unavailable() {
+	if r.cancel != nil {
+		r.cancel()
+	}
+	r.Status, r.Error, r.ErrorCode, r.stoppedAtMs = "unavailable", errRecordingUnavailable.Error(), "", 0
 }
 
 func (q *offlineQueue) Status(origin string) offlineStatus {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if !AllowedOrigin(origin, q.origins) || q.state.Origin != "" && origin != q.state.Origin {
-		if q.state.Enabled || q.diskEnabled {
-			return offlineStatus{Enabled: q.state.Enabled, Locked: true, Error: errOfflineOrigin.Error()}
-		}
-		return offlineStatus{}
+	if !AllowedOrigin(origin, q.origins) {
+		return offlineStatus{Locked: true, Error: errOfflineOrigin.Error()}
 	}
-	return q.statusLocked()
+	return q.TrayStatus()
 }
 
 func (q *offlineQueue) TrayStatus() offlineStatus {
@@ -270,15 +440,19 @@ func (q *offlineQueue) TrayStatus() offlineStatus {
 }
 
 func (q *offlineQueue) statusLocked() offlineStatus {
-	s := offlineStatus{Enabled: q.state.Enabled, StopPending: !q.state.Enabled && q.diskEnabled}
+	s := offlineStatus{Enabled: q.state.Enabled, Paused: q.state.Paused, StopPending: !q.state.Enabled && q.diskEnabled, WatchRevision: q.state.Revision, Error: q.problem, Jobs: make([]offlineJob, 0, len(q.state.Jobs))}
 	if q.state.Root != "" {
 		s.Folder = filepath.Base(q.state.Root)
 	}
-	s.Error = q.problem
 	for _, r := range q.state.Jobs {
 		s.Jobs = append(s.Jobs, r.offlineJob)
 	}
 	return s
+}
+
+func (q *offlineQueue) notifyLocked() {
+	close(q.changed)
+	q.changed = make(chan struct{})
 }
 
 func (q *offlineQueue) Close() {
@@ -293,6 +467,7 @@ func (q *offlineQueue) Close() {
 			q.grant = nil
 		}
 		close(q.wake)
+		q.notifyLocked()
 	}
 	q.mu.Unlock()
 	q.wg.Wait()
@@ -315,37 +490,32 @@ func (q *offlineQueue) work() {
 			if job == nil {
 				break
 			}
-			if !job.readable(input) && !q.relocateQueued(ctx, job, &input) {
-				q.finish(ctx, job, offlineResult{}, errors.New("原录像已变化或无法读取"))
+			if !input.Valid() && !q.relocateQueued(ctx, job, &input) {
+				q.finish(ctx, job, offlineResult{}, errRecordingUnavailable)
 				continue
 			}
 			if ctx.Err() != nil {
 				continue
 			}
-			jobCtx, cancel := context.WithCancel(ctx)
+			jobCtx, cancel := context.WithCancel(input.ctx)
 			result, err := q.run(jobCtx, input, func(stage string, percent int) {
 				q.mu.Lock()
 				defer q.mu.Unlock()
-				if jobCtx.Err() != nil || job.Status != "analyzing" && job.Status != "cutting" {
+				if jobCtx.Err() != nil {
 					return
 				}
-				if stage == "cutting" && job.Status != "cutting" {
-					if !q.currentRoot() {
-						q.stopLocked(errOfflineDirectory.Error())
-						return
-					}
-					if !job.readable(input) {
-						cancel()
-						return
-					}
-					job.Status = "cutting"
-					if q.saveLocked() != nil {
-						return
-					}
+				if job.Status != "analyzing" || stage == "cutting" && !input.Valid() {
+					cancel()
+					return
 				}
-				job.Percent = min(99, max(0, percent))
+				if next := min(99, max(0, percent)); next != job.Percent {
+					job.Percent = next
+					q.notifyLocked()
+				}
 			})
-			if jobCtx.Err() != nil {
+			if !input.Valid() {
+				err = errRecordingUnavailable
+			} else if jobCtx.Err() != nil {
 				err = jobCtx.Err()
 			}
 			cancel()
@@ -368,30 +538,74 @@ func (q *offlineQueue) nextLocked() (context.Context, *offlineRecord, offlineInp
 			if q.saveLocked() != nil {
 				break
 			}
-			return q.ctx, job, job.input(q.state.Origin, q.state.Root)
+			return q.ctx, job, q.inputLocked(job)
 		}
 	}
 	return nil, nil, offlineInput{}
 }
 
+func (result offlineResult) analyzed() bool {
+	return result.Status == "ready" && result.Count > 0 || result.Status == "empty" && result.Count == 0
+}
+
+func (job *offlineRecord) analyzed(result offlineResult) {
+	job.importAttempt = ""
+	job.Status, job.Count, job.RoomCount, job.Duration = result.Status, result.Count, result.RoomCount, result.Duration
+	job.Percent, job.Error, job.ErrorCode = 100, "", ""
+}
+
+// A committed analysis is available to both viewers even while the same
+// isolated browser is still preparing an authorized upload.
+func (q *offlineQueue) publishAnalysis(in offlineInput, result offlineResult) bool {
+	if !result.analyzed() || !in.Valid() {
+		return false
+	}
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.closed || !q.state.Enabled || q.state.Revision != in.WatchRevision || !in.authorized() {
+		return false
+	}
+	for _, job := range q.state.Jobs {
+		if job.ID == in.ID && job.Status == "analyzing" && job.ctx == in.ctx {
+			job.analyzed(result)
+			return q.saveLocked() == nil
+		}
+	}
+	return false
+}
+
 func (q *offlineQueue) finish(ctx context.Context, job *offlineRecord, result offlineResult, err error) {
 	q.mu.Lock()
 	defer q.mu.Unlock()
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || job.Status != "analyzing" {
 		return
 	}
-	output, invalid := ValidateRelPath(result.Output)
 	switch {
-	case err == nil && result.Status == "done" && result.Count > 0 && invalid == nil:
-		job.Status, job.Count, job.Output, job.Percent = "done", result.Count, output, 100
-	case job.Status == "cutting" || result.Count > 0 || result.Output != "":
-		job.Status, job.Error = "review", offlineReview
-	case err == nil && result.Status == "empty" && result.Count == 0:
-		job.Status, job.Percent = "empty", 100
+	case errors.Is(err, errRecordingUnavailable):
+		job.unavailable()
+	case err == nil && result.analyzed():
+		job.analyzed(result)
 	case err == nil && result.Status == "pending":
 		job.Status, job.Error, job.Percent = "pending", offlinePending, 0
 	default:
-		job.Status, job.Error = "failed", "未能分析原录像，请确认文件完整、可读后重试"
+		var code offlineFailure
+		if !errors.As(err, &code) || code.Error() == "" {
+			code = errAnalysisFailed
+		}
+		job.Status, job.ErrorCode, job.Error = "failed", code, code.Error()
 	}
 	q.saveLocked()
+}
+
+func (q *offlineQueue) recordingInfo(id string, revision uint64) offlineJob {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.state.Revision == revision && q.state.Enabled {
+		for _, job := range q.state.Jobs {
+			if job.ID == id && job.Status != "unavailable" {
+				return job.offlineJob
+			}
+		}
+	}
+	return offlineJob{}
 }

@@ -19,15 +19,57 @@ func IsInternalTempName(name string) bool {
 	return strings.HasPrefix(name, tempFilePrefix) && strings.HasSuffix(name, tempFileSuffix)
 }
 
+// Writes and commits still require the current grant. Only cleanup follows
+// the original directory across a rename, and only for this temporary file.
+type writeTemp struct {
+	parent   *os.Root
+	file     *os.File
+	fileInfo os.FileInfo
+}
+
+func createWriteTemp(path string, dir os.FileInfo, mode os.FileMode) (writeTemp, error) {
+	parent, err := openVerifiedRoot(filepath.Dir(path), dir)
+	if err != nil {
+		return writeTemp{}, err
+	}
+	file, err := parent.OpenFile(filepath.Base(path), os.O_CREATE|os.O_EXCL|os.O_RDWR, mode)
+	if err != nil {
+		parent.Close()
+		return writeTemp{}, err
+	}
+	info, err := file.Stat()
+	if err != nil {
+		file.Close()
+		parent.Close()
+		return writeTemp{}, err
+	}
+	return writeTemp{parent: parent, file: file, fileInfo: info}, nil
+}
+
+func (t *writeTemp) removeTemp() error {
+	defer t.parent.Close()
+	name := filepath.Base(t.file.Name())
+	info, err := t.parent.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || !os.SameFile(info, t.fileInfo) {
+		return nil
+	}
+	return t.parent.Remove(name)
+}
+
 type writeSession struct {
+	writeTemp
 	mu       sync.Mutex
 	id       string
 	scope    string
 	scopeDir string
 	relPath  string
 	name     string
-	tmpPath  string
-	file     *os.File
 	maxEnd   int64
 	closed   bool
 }
@@ -47,16 +89,18 @@ type CommitResult struct {
 }
 
 type writeManager struct {
+	scopes   *ScopeStore
 	mu       sync.Mutex
 	sessions map[string]*writeSession
 	replace  func(src, dst string) error
 }
 
-func newWriteManager(replaceFn func(src, dst string) error) *writeManager {
+func newWriteManager(scopes *ScopeStore, replaceFn func(src, dst string) error) *writeManager {
 	if replaceFn == nil {
 		replaceFn = atomicReplace
 	}
 	return &writeManager{
+		scopes:   scopes,
 		sessions: make(map[string]*writeSession),
 		replace:  replaceFn,
 	}
@@ -85,20 +129,22 @@ func (m *writeManager) Create(scope, scopeDir, relOrName string) (string, string
 		return "", "", "", err
 	}
 	tmpPath := filepath.Join(filepath.Dir(dstPath), tempFilePrefix+id+tempFileSuffix)
-	f, err := os.OpenFile(tmpPath, os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o644)
+	dir, err := os.Lstat(filepath.Dir(tmpPath))
 	if err != nil {
 		return "", "", "", err
 	}
-
+	temp, err := createWriteTemp(tmpPath, dir, 0644)
+	if err != nil {
+		return "", "", "", err
+	}
 	leaf := filepath.Base(dstPath)
 	s := &writeSession{
-		id:       id,
-		scope:    scope,
-		scopeDir: scopeDir,
-		relPath:  cleanRel,
-		name:     leaf,
-		tmpPath:  tmpPath,
-		file:     f,
+		id:        id,
+		scope:     scope,
+		scopeDir:  scopeDir,
+		relPath:   cleanRel,
+		name:      leaf,
+		writeTemp: temp,
 	}
 	m.mu.Lock()
 	m.sessions[id] = s
@@ -113,6 +159,16 @@ func (m *writeManager) get(id string) (*writeSession, bool) {
 	return s, ok
 }
 
+func (s *writeSession) ownsTemp() bool {
+	info, err := os.Lstat(s.file.Name())
+	return err == nil && info.Mode().IsRegular() && os.SameFile(info, s.fileInfo)
+}
+
+func (m *writeManager) current(s *writeSession) bool {
+	root, err := m.scopes.Get(s.scope)
+	return err == nil && root == s.scopeDir && s.ownsTemp()
+}
+
 // WriteChunk writes body bytes at exact offset using os.File.WriteAt.
 func (m *writeManager) WriteChunk(id string, offset int64, body io.Reader) (written int64, maxEnd int64, err error) {
 	if offset < 0 {
@@ -124,10 +180,13 @@ func (m *writeManager) WriteChunk(id string, offset int64, body io.Reader) (writ
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.file == nil {
+	if s.closed {
 		return 0, 0, errWriteClosed
 	}
 
+	if !m.current(s) {
+		return 0, 0, errScopeReadOnly
+	}
 	buf := make([]byte, 256*1024)
 	curOffset := offset
 	for {
@@ -170,30 +229,29 @@ func (m *writeManager) Commit(id string) (CommitResult, error) {
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closed || s.file == nil {
+	if s.closed {
 		return CommitResult{}, errWriteClosed
 	}
 	s.closed = true
 
+	defer s.removeTemp()
 	syncErr := s.file.Sync()
 	closeErr := s.file.Close()
-	s.file = nil
 	if syncErr != nil {
-		_ = os.Remove(s.tmpPath)
 		return CommitResult{}, syncErr
 	}
 	if closeErr != nil {
-		_ = os.Remove(s.tmpPath)
 		return CommitResult{}, closeErr
 	}
 
+	if !m.current(s) {
+		return CommitResult{}, errScopeReadOnly
+	}
 	dstPath, cleanRel, err := ValidateTargetRelForWrite(s.scope, s.scopeDir, s.relPath)
 	if err != nil {
-		_ = os.Remove(s.tmpPath)
 		return CommitResult{}, err
 	}
-	if err := m.replace(s.tmpPath, dstPath); err != nil {
-		_ = os.Remove(s.tmpPath)
+	if err := m.replace(s.file.Name(), dstPath); err != nil {
 		return CommitResult{}, err
 	}
 	info, err := os.Stat(dstPath)
@@ -228,19 +286,18 @@ func (m *writeManager) Abort(id string) error {
 	if !ok {
 		return errWriteNotFound
 	}
+	return s.abort()
+}
+
+func (s *writeSession) abort() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.closed {
-		s.closed = true
-		if s.file != nil {
-			_ = s.file.Close()
-			s.file = nil
-		}
+	if s.closed {
+		return nil
 	}
-	if err := os.Remove(s.tmpPath); err != nil && !errors.Is(err, os.ErrNotExist) {
-		return err
-	}
-	return nil
+	s.closed = true
+	_ = s.file.Close()
+	return s.removeTemp()
 }
 
 // CloseAll aborts all open write sessions and removes their temp files.
@@ -253,16 +310,7 @@ func (m *writeManager) CloseAll() {
 	}
 	m.mu.Unlock()
 	for _, s := range sessions {
-		s.mu.Lock()
-		if !s.closed {
-			s.closed = true
-			if s.file != nil {
-				_ = s.file.Close()
-				s.file = nil
-			}
-		}
-		_ = os.Remove(s.tmpPath)
-		s.mu.Unlock()
+		_ = s.abort()
 	}
 }
 

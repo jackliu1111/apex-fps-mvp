@@ -8,7 +8,6 @@ import {fileURLToPath} from "node:url";
 import {chromium} from "playwright-core";
 import {loopbackPort} from "./loopback-port.mjs";
 import {observeMedia} from "./observe-media.mjs";
-import {assertDeferredCut} from "./deferred-cut.mjs";
 
 const work = await mkdtemp(join(tmpdir(), "rolling-review-"));
 const bins = process.env.REVIEW_RELEASE_BINARIES || work;
@@ -75,6 +74,20 @@ async function showVersions(page, expected) {
   await page.click("#roomVersion");
   await page.waitForFunction(web => document.querySelector("#latestWebVersion").textContent === web &&
     !document.querySelector("#checkVersion").disabled, expected);
+}
+
+async function checkHelperAssets(page, version) {
+  await page.click("#localHelperToggle");
+  await page.locator("#localHelperDialog").waitFor();
+  const paths = await page.evaluate(() => performance.getEntriesByType("resource")
+    .map(entry => new URL(entry.name).pathname).filter(path => path.includes("/cut/")));
+  const prefix = "/_web/" + version + "/cut/";
+  for (const module of ["local-helper-client.mjs", "recording-client.mjs", "recording-delivery-status.mjs"]) {
+    assert(paths.includes(prefix + module), "missing " + prefix + module);
+  }
+  for (const path of paths) assert(path.startsWith(prefix), path);
+  await page.locator("#localHelperDialog [data-close]").click();
+  console.log("PASS helper modules follow the loaded page", version);
 }
 
 async function checkExample() {
@@ -259,7 +272,7 @@ try {
   await page.click("#versionDialog [data-close]");
   console.log("PASS old room continues playback and relay transfers across cutover, update blocked during both");
   await checkNarrowScreens(second.page);
-  await assertDeferredCut(page, recording("B"), "a/web-A", true);
+  await checkHelperAssets(page, "a/web-A");
 
   await showVersions(first.page, "web-B");
   await first.page.click("#applyUpdate");
@@ -279,14 +292,6 @@ try {
   await page.click("#arrangeCompact");
   await page.click("#groupByDiscovery");
   await until("grouping on", () => host.state.groupByDiscovery);
-  await page.evaluate(() => {
-    window.showDirectoryPicker = async () =>
-      (await navigator.storage.getDirectory()).getDirectoryHandle("排位录像", {create: true});
-  });
-  await page.click("#autoCut");
-  await page.click("#cutPick");
-  await page.locator("#cutStatus").filter({hasText: "正在监听"}).waitFor();
-  await page.click("#cutDialog [data-close]");
   const before = host.state;
   const chunks = host.chunks;
   await second.page.evaluate(() => {
@@ -295,7 +300,6 @@ try {
   });
   await showVersions(page, "web-B");
   await page.locator("#applyUpdate:enabled").waitFor();
-  assert(await page.locator("#updateWatch").isVisible());
   await shot(page, "ready");
   const teammates = [first, second];
   const notices = await Promise.all(teammates.map(c => c.page.evaluateHandle(() => {
@@ -345,19 +349,10 @@ try {
   assert.equal(await page.innerText("#loadedVersion"), "web-B");
   assert.equal(await page.innerText("#roomServiceVersion"), "srv-A");
   assert.match(await page.innerText("#updateOutcome"), /进度已保留/);
-  assert.match(await page.innerText("#updateOutcome"), /恢复监听.*开启/);
   await shot(page, "returned");
   await page.click("#versionDialog [data-close]");
   console.log("PASS reader updated to web-B on srv-A with identity, clip, rate, time, pin, checks, compact and grouping retained");
-  await page.locator("#autoCut").filter({hasText: "恢复监听"}).click();
-  assert.match(await page.innerText("#cutStatus"), /监听已暂停/);
-  await page.locator("#cutResume").filter({hasText: "开启 · 排位录像"}).click();
-  await page.locator("#cutStatus").filter({hasText: "正在监听"}).waitFor();
-  assert.deepEqual(host.state.clips.map(c => c.id), order);
-  await page.click("#cutStop");
-  await page.click("#cutDialog [data-close]");
-  console.log("PASS watch paused through the update and resumed only after confirming the original directory");
-  await assertDeferredCut(page, recording("B"), "b/web-B", false);
+  await checkHelperAssets(page, "b/web-B");
   const newer = await open("新房主");
   await showVersions(newer.page, "web-B");
   assert.equal(await newer.page.innerText("#roomServiceVersion"), "srv-B");

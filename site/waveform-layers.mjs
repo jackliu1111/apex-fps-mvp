@@ -5,8 +5,8 @@ import { buildLevelDescriptors, propagatePyramidRange, visitPyramidRange } from 
 export const DEFAULT_DISPLAY_THRESHOLD = 0.2;
 export const DEFAULT_GAP_BRIDGE_MS = 80;
 export const DEFAULT_MIN_GUNSHOT_PX = 4;
-export const DEFAULT_WAVE_CSS_STRIDE = 4;
-export const DEFAULT_WAVE_CSS_BAR_WIDTH = 2;
+const DEFAULT_WAVE_CSS_STRIDE = 4;
+const DEFAULT_WAVE_CSS_BAR_WIDTH = 2;
 
 const SMOOTH_KERNEL_5 = Object.freeze([
   { offset: -2, weight: 0.14 },

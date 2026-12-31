@@ -54,9 +54,22 @@
 .queue-menu button.subtle {width:100%;min-height:34px;justify-content:flex-start;padding-inline:11px;font-size:13px}
 .queue-menu button:focus-visible {outline-offset:-2px;background:var(--control)}
 .queue-menu button:is([data-action=dissolve],[data-action=delete]) {color:var(--error);border-top:1px solid var(--line)}
-.arr-group[data-drop=inside] {background:var(--wash);outline:1px dashed var(--accent);border-radius:8px}
-:is(.clip-row,.arr-group)[data-drop=before] {box-shadow:0 -2px var(--accent)}
-:is(.clip-row,.arr-group)[data-drop=after] {box-shadow:0 2px var(--accent)}
+#clipList [data-dragging] {opacity:.42}
+#clipList .arr-group:is([data-drop=inside],[data-joining]),#clipList .clip-row[data-drop=create] {
+  background:var(--wash);outline:2px solid var(--accent);border-radius:8px
+}
+#clipList [data-drop=before] {box-shadow:0 -2px var(--accent)}
+#clipList :is([data-drop=after],[data-drop=join]) {box-shadow:0 2px var(--accent)}
+.clip-row:is([data-drop=create],[data-drop=join]) .clip-select {padding-inline-end:78px}
+.clip-row:is([data-drop=create],[data-drop=join]) .clip-meta {overflow:hidden}
+.clip-row:is([data-drop=create],[data-drop=join]) :is(.clip-resume,.clip-restore,[data-action=more]) {visibility:hidden}
+.clip-row[data-drop=create]::after,.clip-row[data-drop=join]::after {
+  position:absolute;inset-inline-end:6px;top:50%;transform:translateY(-50%);pointer-events:none;
+  padding:5px 9px;border-radius:6px;background:var(--accent);color:var(--panel);font-size:12px;font-weight:600
+}
+.clip-row[data-drop=create]::after {content:"松开以新建分组"}
+.clip-row[data-drop=join]::after {content:"松开以加入此组"}
+[data-group-id=""] .clip-row[data-drop=join]::after {content:"松开以移出分组"}
 #arrangeBatch,#arrangeEdit {flex:none;background:#f8f9fc;border-block:1px solid var(--line)}
 #arrangeBatch {padding:8px 12px;gap:6px;border-bottom:0}
 #arrangeBatch:not([hidden])+.queue-foot {display:none}

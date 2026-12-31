@@ -1,0 +1,141 @@
+#recordingPhase {margin-left:10px}
+html[data-ui="classic"] .room-actions #roomAutoUpload[aria-pressed=true] {
+  background: #e1f7e9;
+  border-color: #b7e5c8;
+  color: #0b6b3e;
+}
+.room-actions .room-action-link {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:6px;
+  min-height:31px;
+  padding:4px 10px;
+  border:1px solid transparent;
+  border-radius:7px;
+  background:transparent;
+  color:var(--text);
+  font-size:13px;
+  font-weight:550;
+  white-space:nowrap;
+  touch-action:manipulation;
+}
+.room-actions .room-action-link:hover {
+  background:var(--hover);
+  color:var(--text);
+}
+.room-actions .room-action-link:active {
+  transform:translateY(1px);
+}
+.stage-actions .stage-action-link {
+  display:inline-flex;
+  align-items:center;
+  justify-content:center;
+  gap:8px;
+  min-height:46px;
+  padding:10px 22px;
+  border:1px solid var(--border);
+  border-radius:28px;
+  background:var(--panel);
+  color:var(--text);
+  font-size:14px;
+  font-weight:550;
+  white-space:nowrap;
+  touch-action:manipulation;
+}
+.stage-actions .stage-action-link:hover {
+  background:var(--wash);
+  color:var(--accent);
+  border-color:currentColor;
+}
+@container stage (width < 570px) {
+  .stage-actions .stage-action-link {font-size:13px;padding-inline:14px;min-height:41px}
+}
+@container stage (width < 400px) {
+  .stage-actions .stage-action-link {padding:7px 12px;font-size:12px;min-height:38px}
+}
+html[data-ui="raster"] body[data-surface="ink"] .stage-actions .stage-action-link {
+  border-radius:0;
+  background:transparent;
+  color:var(--r-paper);
+  border-color:var(--line);
+  font-weight:600;
+}
+html[data-ui="raster"] body[data-surface="ink"] .stage-actions .stage-action-link:hover {
+  background:var(--hover);
+  color:var(--r-paper);
+}
+#localHelperDialog #localHelperStatus {margin-right:auto}
+#localHelperDialog #localHelperSetup {margin:12px 0 0}
+#localHelperDialog #localHelperCacheStats {font-size:13px}
+#localHelperToggle[data-helper-state="connected"] {color:var(--green)}
+@media (max-width:1360px) {
+  .topbar:has(#crew:not([hidden])) {gap:12px}
+  .topbar:has(#crew:not([hidden])) #crew {gap:8px}
+  .topbar:has(#crew:not([hidden])) .ui-controls {gap:4px}
+  .topbar:has(#crew:not([hidden])) #uiModeToggle {min-width:30px;padding:4px 6px}
+  .topbar:has(#crew:not([hidden])) #uiModeToggle .ui-mode-icon {display:block}
+  .topbar:has(#crew:not([hidden])) #uiModeToggle span {display:none}
+  .topbar:has(#crew:not([hidden])) #rasterMotionToggle {padding:4px 7px;font-size:11px}
+}
+@media (max-width:1240px) {
+  .topbar:has(#crew:not([hidden])) #rasterMotionToggle {display:none!important}
+  .topbar:has(#crew:not([hidden])) #avatars .avatar:nth-child(n+4) {display:none}
+  html[data-ui] .topbar:has(#crew:not([hidden])) #topbarNav:has(#recordingPhase:not([hidden])) {
+    display:flex;
+    border:0;
+    padding:0;
+    min-width:0;
+  }
+  #topbarNav:has(#recordingPhase:not([hidden])) .section-name {display:none}
+  #recordingPhase {margin:0;overflow:hidden;text-overflow:ellipsis}
+}
+@media (max-width:1160px) {
+  .topbar:has(#crew:not([hidden])) .brand .brand-text {display:none}
+}
+@media (max-width:1120px) {
+  .topbar:has(#crew:not([hidden])) :is(#inviteButton span,#localHelperToggleText) {display:none}
+  .topbar:has(#crew:not([hidden])) #inviteButton {padding-inline:10px}
+  .topbar:has(#crew:not([hidden])) #localHelperToggle {min-width:32px;min-height:34px}
+  .topbar:has(#crew:not([hidden])) #localHelperToggle .icon {width:18px;height:18px}
+}
+@media (max-width:1030px) {
+  .topbar:has(#crew:not([hidden])) .room-actions :is(button,.room-action-link) {padding-inline:6px}
+  .topbar:has(#crew:not([hidden])) .room-actions .wide-label {display:none}
+  .topbar:has(#crew:not([hidden])) #avatars .avatar:nth-child(n+2) {display:none}
+}
+@media (max-width:900px) {
+  .topbar:has(#crew:not([hidden])) .brand {display:none}
+  .topbar:has(#crew:not([hidden])) #crew {gap:4px}
+}
+@media (max-width:680px) {
+  .topbar:has(#crew:not([hidden])) {
+    height:90px;
+    position:relative;
+    padding:0 8px 44px;
+    gap:4px;
+  }
+  .topbar:has(#crew:not([hidden])) .room-actions {
+    position:absolute;
+    inset:auto 8px 5px;
+    justify-content:space-between;
+  }
+  .topbar:has(#crew:not([hidden])) #crew {flex:1;margin:0}
+  .topbar:has(#crew:not([hidden])) #roster {margin-right:auto}
+  #room {height:calc(100dvh - 90px)}
+}
+@media (min-width:681px) and (max-width:1020px) {
+  .topbar:has(#crew:not([hidden])):has(#recordingPhase:not([hidden])) {height:90px;padding-top:32px}
+  .topbar:has(#crew:not([hidden])) #topbarNav:has(#recordingPhase:not([hidden])) {position:absolute;top:6px}
+  body:has(#recordingPhase:not([hidden])) #room {height:calc(100dvh - 90px)}
+}
+@media (max-width:360px) {
+  .room-actions .room-action-link {font-size:12px}
+}
+html[data-ui] .room-actions #roomAutoUpload[data-foreign=true] {
+  background:var(--wash);
+  color:var(--text);
+  border-color:var(--border);
+  cursor:default;
+  opacity:1;
+}

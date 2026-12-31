@@ -8,7 +8,7 @@ export function parseInvitation(text, origin) {
   try { url = new URL(match[0]); } catch { return null; }
   if (url.origin !== origin && !(publicOrigins.includes(origin) && publicOrigins.includes(url.origin))) return null;
   const room = url.searchParams.get("room");
-  if (url.pathname !== "/" || url.username || url.password || !/^[\w-]{16}$/.test(room || "")) return null;
+  if (!["/", "/review/"].includes(url.pathname) || url.username || url.password || !/^[\w-]{16}$/.test(room || "")) return null;
   const pass = text.match(/房间口令[：:]\s*([a-zA-Z0-9]{8})(?!\w)/)?.[1];
-  return {room, pass, link: url.origin + "/?room=" + room};
+  return {room, pass, link: url.origin + url.pathname + "?room=" + room};
 }

@@ -12,7 +12,7 @@ permissions:
 jobs:
   review-room:
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 22
     defaults:
       run:
         working-directory: review-room
@@ -54,18 +54,24 @@ jobs:
           set -euo pipefail
           export TMPDIR="$(mktemp -d)"
           export REVIEW_ROOM_ADDR=127.0.0.1:18861
+          export REVIEW_ROOM_CORS_ORIGINS=http://127.0.0.1:8793
+          helper="$RUNNER_TEMP/apex-local-helper"
+          (cd ../local-helper && go build -o "$helper" ./cmd/apex-local-helper)
+          (cd .. && npm run serve -- --background)
           "$RUNNER_TEMP/review-room" &
           pid=$!
           trap 'kill "$pid" || true' EXIT
           url="http://$REVIEW_ROOM_ADDR"
           curl --retry 10 --retry-connrefused --retry-delay 1 -fsS "$url/api/config"
-          node tests/manual-cut-smoke.mjs "$url" --expire-seat
-          node tests/auto-cut-smoke.mjs "$url"
-          node tests/auto-cut-helper-smoke.mjs "$url" --direct
-          node tests/assistant-upload-smoke.mjs "$url"
-          node tests/assistant-upload-smoke.mjs "$url" --cancel --disconnect
-          node tests/assistant-upload-smoke.mjs "$url" --offline
-          node tests/assistant-upload-smoke.mjs "$url" --privacy
+          node tests/invitation-return-smoke.mjs "$url/"
+          node tests/identity-lifetime-smoke.mjs "$url/"
+          node tests/desktop-return-smoke.mjs "$url" "$helper" "$REVIEW_ROOM_CORS_ORIGINS"
+          node tests/desktop-identity-smoke.mjs "$url" "$helper" "$REVIEW_ROOM_CORS_ORIGINS"
+          node tests/recording-room-smoke.mjs "$url" "$helper" "$REVIEW_ROOM_CORS_ORIGINS"
+          node ../site/tests/recording-queue-smoke.mjs "$REVIEW_ROOM_CORS_ORIGINS" "$helper"
+          node ../site/tests/recording-auto-upload-smoke.mjs "$REVIEW_ROOM_CORS_ORIGINS" "$helper" "$url"
+          node ../site/tests/recording-auto-upload-smoke.mjs "$REVIEW_ROOM_CORS_ORIGINS" "$helper" "$url" --edges
+          node ../site/tests/recording-concurrent-smoke.mjs "$REVIEW_ROOM_CORS_ORIGINS" "$helper" "$url" --two-rooms
           node tests/presence-rejoin.mjs "$url"
           node tests/recovery-rejoin.mjs "$url" --delay-source
           node tests/recovery-rejoin.mjs "$url" --lose-both
@@ -77,10 +83,11 @@ jobs:
   windows-room:
     name: Windows Edge / Three-player review
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 20
     env:
       REVIEW_BROWSER_CHANNEL: msedge
       REVIEW_ROOM_ADDR: 127.0.0.1:18861
+      REVIEW_ROOM_CORS_ORIGINS: http://127.0.0.1:8793
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-go@v5
@@ -105,6 +112,8 @@ jobs:
         working-directory: review-room
         shell: pwsh
         run: |
+          npm run serve -- --background
+          if ($LASTEXITCODE -ne 0) { throw "Local workspace failed to start" }
           $edge = Get-Item "${env:ProgramFiles(x86)}/Microsoft/Edge/Application/msedge.exe" -ErrorAction Stop
           Write-Host "Edge $($edge.VersionInfo.ProductVersion), testing $(git rev-parse HEAD)"
           $binary = Join-Path $env:RUNNER_TEMP "review-room.exe"
@@ -115,15 +124,23 @@ jobs:
             $url = "http://$env:REVIEW_ROOM_ADDR"
             curl.exe --retry 10 --retry-connrefused --retry-delay 1 -fsS "$url/api/config"
             if ($LASTEXITCODE -ne 0 -or $server.HasExited) { throw "Review room failed to start" }
-            foreach ($scenario in 'presence-rejoin', 'recovery-rejoin', 'cache-smoke', 'auto-cut-smoke', 'assistant-upload-smoke') {
+            foreach ($scenario in 'presence-rejoin', 'recovery-rejoin', 'cache-smoke') {
               Write-Host "Testing $scenario"
               node "tests/$scenario.mjs" "$url"
               if ($LASTEXITCODE -ne 0) { throw "$scenario failed with exit code $LASTEXITCODE" }
             }
             node tests/recovery-rejoin.mjs "$url" --delay-source
             if ($LASTEXITCODE -ne 0) { throw "Delayed source update test failed" }
-            node tests/assistant-upload-smoke.mjs "$url" --offline
-            if ($LASTEXITCODE -ne 0) { throw "Desktop cuts after browser exit failed" }
+            node tests/recording-room-smoke.mjs "$url" "$env:REVIEW_HELPER_BIN" "$env:REVIEW_ROOM_CORS_ORIGINS"
+            if ($LASTEXITCODE -ne 0) { throw "Desktop analysis, identity or delivery failed" }
+            $env:APEX_TRAY_SITE = $env:REVIEW_ROOM_CORS_ORIGINS
+            $env:APEX_TRAY_ROOM = $url
+            $env:APEX_TRAY_CHANNEL = "msedge"
+            Push-Location ../local-helper
+            try {
+              go test -v -count=1 -run '^TestWin32TrayBrowser$' ./internal/helper
+              if ($LASTEXITCODE -ne 0) { throw "Win32 menu and Edge integration failed" }
+            } finally { Pop-Location }
           } finally {
             if (!$server.HasExited) { Stop-Process -Id $server.Id }
           }

@@ -320,8 +320,10 @@ func TestLaserClearsStateWhenActiveClipIsDeleted(t *testing.T) {
 	c2 := &clip{room: r, path: dir + "/c2.part", publicClip: publicClip{ID: "c2", Uploader: host.ID, Ready: []bool{true}, RelayNeeded: []bool{false}, Progress: map[string]float64{}, Routes: map[string]string{}}, writing: []bool{false}, deferred: map[string]bool{}, requests: map[string][]bool{}}
 	r.clips = []*clip{c1, c2}
 	s := &server{rooms: map[string]*room{r.id: r}, root: dir, now: func() time.Time { return time.Unix(1, 0) }}
-	s.reserveClipStorageLocked(c1)
-	s.reserveClipStorageLocked(c2)
+	c1.file = &clipFile{path: c1.path, size: c1.Size, source: c1.source, room: c1.room, owner: c1}
+	c2.file = &clipFile{path: c2.path, size: c2.Size, source: c2.source, room: c2.room, owner: c2}
+	s.reserveFileStorageLocked(c1.file)
+	s.reserveFileStorageLocked(c2.file)
 
 	x, y := 0.4, 0.5
 	r.applyLaserCommand(guest, roomCommand{Type: "laser_move", ClipID: "c1", X: &x, Y: &y}, time.Unix(1, 0))
@@ -329,7 +331,7 @@ func TestLaserClearsStateWhenActiveClipIsDeleted(t *testing.T) {
 		t.Fatalf("expected 1 active laser entry before delete, got %d", len(r.lasers))
 	}
 
-	s.deleteClip(r, host, hostPeer, "c1")
+	s.deleteClips(r, host, hostPeer, roomCommand{Type: "delete_clip", ClipID: "c1"})
 	if r.activeClip != "c2" {
 		t.Fatalf("expected activeClip to switch to c2, got %q", r.activeClip)
 	}

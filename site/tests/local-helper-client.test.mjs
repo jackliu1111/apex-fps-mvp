@@ -6,6 +6,8 @@ import {
   normalizeHelperOrigin,
   parseHelperFragment,
   createLocalHelperClient,
+  helperDownload,
+  usePreviewDownload,
 } from '../local-helper-client.mjs';
 
 function createMemoryStorage() {
@@ -16,6 +18,26 @@ function createMemoryStorage() {
     removeItem: (k) => { map.delete(k); },
   };
 }
+
+test('only local previews offer a matching build, only when the installer is present', async () => {
+  const link = {href: helperDownload().url};
+  const preview = {protocol: 'http:', hostname: '127.0.0.1'};
+  let request;
+  const fetchBuild = async (url, options) => {
+    request = {url, options};
+    return new Response(null, {headers: {'Content-Type': 'application/octet-stream', 'Content-Length': '721'}});
+  };
+  await usePreviewDownload(link, {protocol: 'https:', hostname: 'www.fpslocalcut.top'}, fetchBuild);
+  assert.equal(request, undefined);
+  await usePreviewDownload(link, preview, fetchBuild);
+  assert.equal(request.options.method, 'HEAD');
+  assert.equal(request.options.redirect, 'error');
+  assert.equal(request.options.credentials, 'omit');
+  assert.equal(link.href, request.url);
+  assert.match(link.href, /^http:\/\/127\.0\.0\.1:8793\/_preview\/local-helper-v0\.7\.2\/Apex-Local-Helper-/);
+  await usePreviewDownload(link, preview, async () => new Response(null, {status: 204}));
+  assert.equal(link.href, helperDownload().url);
+});
 
 test('normalizeHelperOrigin allows loopback host:port only', () => {
   assert.equal(normalizeHelperOrigin('127.0.0.1:18794'), 'http://127.0.0.1:18794');
@@ -107,6 +129,36 @@ test('client stays passive on init, scrubs fragment, and connects only on explic
   assert.equal(afterDisconnect.status, 'disconnected');
   assert.equal(afterDisconnect.token, '');
   assert.equal(client.isConnected(), false);
+});
+
+test('v0.7 keeps the loopback token in memory and pairs again at the remembered address', async () => {
+  const storage = createMemoryStorage();
+  const origin = 'http://127.0.0.1:18795';
+  const address = '127.0.0.1:18795';
+  const requests = [];
+  const fetchImpl = async url => {
+    requests.push(url);
+    return Response.json({
+      ok: true, authenticated: true, token: 'new-session', version: '0.7.0',
+      capabilities: ['recording-watch', 'auto-upload'],
+    });
+  };
+  const first = createLocalHelperClient({
+    storage, fetchImpl,
+    locationObj: { hash: '#helper_addr=' + address + '&helper_token=first-session' },
+    historyObj: { replaceState() {} },
+  });
+  assert.equal(first.getState().token, 'first-session');
+  assert.doesNotMatch(storage.getItem(DEFAULT_STORAGE_KEY) || '', /first-session/);
+  assert.equal((await first.connect()).status, 'connected');
+  assert.deepEqual(JSON.parse(storage.getItem(DEFAULT_STORAGE_KEY)), {origin, everConnected: true});
+  const next = createLocalHelperClient({ storage, fetchImpl });
+  assert.equal(next.hasPreviousConnection(), true);
+  assert.equal(next.getState().token, '');
+  assert.deepEqual(requests, [origin + '/local-api/health']);
+  assert.equal((await next.autoConnect()).token, 'new-session');
+  assert.equal(requests[1], origin + '/local-api/pair/auto');
+  assert.deepEqual(JSON.parse(storage.getItem(DEFAULT_STORAGE_KEY)), {origin, everConnected: true});
 });
 
 test('client classifies HTTPS LNA failure, HTTP unreachable, auth_required, and origin rejection', async () => {
@@ -810,4 +862,96 @@ test('cache lifetime uses distinct viewers, authenticated cleanup and preserves 
   assert.equal((await client.clearIdleCache()).removed, 2);
   assert.deepEqual(paths, ['/local-api/cache/rooms/room?viewer=' + first.viewer, '/local-api/cache/idle']);
   second.close();
+});
+
+test('a single tray target can finish pairing after the short port discovery window', async t => {
+  const {client, attempts} = delayedPairing(t, {
+    listeningAt: otherOrigin, delayMs: 4500, rememberedPairTimeoutMs: 15000,
+  });
+  const result = await client.autoConnect({candidates: [otherOrigin]});
+  assert.equal(result.status, 'connected');
+  assert.deepEqual(attempts, [otherOrigin]);
+});
+
+test('invalid explicit targets never pair to a different local helper', async () => {
+  let requests = 0;
+  const client = createLocalHelperClient({storage:null, fetchImpl: async () => {
+    requests++;
+    return Response.json({ok:true,authenticated:true,token:'local'});
+  }});
+  const result = await client.autoConnect({candidates:['https://example.org:1234']});
+  assert.equal(requests,0);
+  assert.equal(result.errorCode, 'invalid_origin');
+});
+
+test('a staging helper can retain room sources and clear idle clips while receiving through OPFS', async () => {
+  const paths = [];
+  let cache = {configured: false};
+  const client = createLocalHelperClient({
+    storage: createMemoryStorage(), locationObj: {protocol:'http:',hash:''}, historyObj: {replaceState() {}},
+    fetchImpl: async (url, init) => {
+      const path = new URL(url).pathname;
+      if (path.endsWith('/health')) return Response.json({ok:true, authenticated:true,
+        capabilities: ['room-cache','room-cache-lifetime','staging'], scopes:{roomCache:{...cache}}});
+      assert.equal(new Headers(init.headers).get('X-Helper-Token'), 'test-token');
+      if (path.endsWith('/cache/stats')) return Response.json({ok:true,...cache});
+      paths.push([init.method,path]);
+      return Response.json({ok:true,removed:1});
+    },
+  });
+  await client.connect({addr:'127.0.0.1:18794',token:'test-token'});
+  let alive = false;
+  class Presence {
+    constructor(target) {
+      assert.match(new URL(target).pathname,/^\/local-api\/cache\/rooms\/room\/presence\//);
+      alive = true;
+    }
+    close() {alive = false;}
+  }
+  assert.equal(client.getRoomCacheConfig(),null);
+  const presence = client.watchRoomCache('room',Presence);
+  assert(alive);
+  assert.equal((await client.clearIdleCache()).removed,1);
+  assert.deepEqual(paths,[['DELETE','/local-api/cache/idle']]);
+  assert.equal(client.getRoomCacheConfig(),null);
+  const changes=[];
+  client.subscribe(next => changes.push(next.scopes.roomCache));
+  cache={configured:true,dirName:'New Folder'};
+  await client.getRoomCacheStats();
+  await client.getRoomCacheStats();
+  assert.equal(client.getRoomCacheConfig().dirName,'New Folder');
+  cache={configured:false};
+  await client.getRoomCacheStats();
+  assert.equal(client.getRoomCacheConfig(),null);
+  assert.deepEqual(changes,[{configured:true,name:'New Folder'}, {configured:false}]);
+  presence.close();
+  assert(!alive);
+});
+
+test('client exposes validated optional workspaceUrl from health and clears it on disconnect', async () => {
+  let workspaceUrl = 'http://127.0.0.1:8793/';
+  let authenticated = false;
+  const client = createLocalHelperClient({
+    storage: createMemoryStorage(),
+    locationObj: {protocol: 'http:', hash: ''},
+    historyObj: {replaceState() {}},
+    fetchImpl: async () => Response.json({
+      ok: true,
+      authenticated,
+      version: '0.7.0',
+      capabilities: ['recording-watch'],
+      workspaceUrl,
+    }),
+  });
+  assert.equal((await client.connect({addr: '127.0.0.1:18794', token: ''})).workspaceUrl, 'http://127.0.0.1:8793/');
+  authenticated = true;
+  workspaceUrl = 'https://www.fpslocalcut.top/';
+  assert.equal((await client.connect({addr: '127.0.0.1:18794', token: 'tok'})).workspaceUrl, 'https://www.fpslocalcut.top/');
+  workspaceUrl = 'javascript:alert(1)';
+  assert.equal((await client.connect({addr: '127.0.0.1:18794', token: 'tok'})).workspaceUrl, '');
+  workspaceUrl = 'https://user:pass@www.fpslocalcut.top/';
+  assert.equal((await client.connect({addr: '127.0.0.1:18794', token: 'tok'})).workspaceUrl, '');
+  workspaceUrl = 'https://www.fpslocalcut.top/';
+  assert.equal((await client.connect({addr: '127.0.0.1:18794', token: 'tok'})).workspaceUrl, 'https://www.fpslocalcut.top/');
+  assert.equal(client.disconnect().workspaceUrl, '');
 });

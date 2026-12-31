@@ -79,6 +79,10 @@ export function createWorkspaceEngineBridge({
     ? Boolean(autoIntakeOptions.autoAnalyzeUncovered)
     : readBoolPref(AUTO_ANALYZE_UNCOVERED_KEY, storage);
 
+  // A new browser session invalidates work started before a desktop takeover.
+  // Keep the last confirmed browser handle even when IndexedDB is unavailable.
+  let browserSession = {};
+  let browserHandle = null;
   let watchDirHandle = null;
   let watchDirRestorePending = false;
   let watchDirName = null;
@@ -104,6 +108,16 @@ export function createWorkspaceEngineBridge({
     now,
     ...liveMonitorOptions,
   });
+
+  function clearPendingIntakes() {
+    for (const id of pendingIntakeIds) {
+      if (!queue?.records?.some((rec) => rec.sourceId === id)) {
+        uxController?.clearRecordingNew?.(id);
+      }
+    }
+    pendingIntakeIds.clear();
+    intakeWasEmptyById.clear();
+  }
 
   const autoIntake = providedAutoIntake || createAutoIntakeService({
     MB,
@@ -154,13 +168,7 @@ export function createWorkspaceEngineBridge({
       }
     },
     onError(err) {
-      for (const id of [...pendingIntakeIds]) {
-        if (!queue?.records?.some((rec) => rec.sourceId === id)) {
-          uxController?.clearRecordingNew?.(id);
-        }
-      }
-      pendingIntakeIds.clear();
-      intakeWasEmptyById.clear();
+      clearPendingIntakes();
       watchDirError = err?.message || String(err);
       onError(err);
       emit();
@@ -356,8 +364,15 @@ export function createWorkspaceEngineBridge({
     return liveMonitor.setPlaybackGate(unmuted, reason);
   }
 
-  async function setWatchDirectoryHandle(dirHandle, { requestPermission = false, persist = true } = {}) {
-    if (disposed) return snapshot().watchDirectory;
+  // Explicit selection takes precedence over an unfinished automatic restore.
+  function setWatchDirectoryHandle(dirHandle, options) {
+    if (browserSession) browserSession = {};
+    return startWatchDirectory(dirHandle, options);
+  }
+
+  async function startWatchDirectory(dirHandle, { requestPermission = false, persist = true } = {}) {
+    const session = browserSession;
+    if (!session) return snapshot().watchDirectory;
     if (!dirHandle) {
       return stopWatchingDirectory();
     }
@@ -369,16 +384,20 @@ export function createWorkspaceEngineBridge({
     watchDirStatusOverride = null;
     try {
       await autoIntake.startWatching(dirHandle, { requestPermission });
+      if (session !== browserSession) return snapshot().watchDirectory;
+      if (!dirHandle.__isLocalHelper) browserHandle = dirHandle;
       watchDirRestorePending = false;
       watchDirStatusOverride = null;
       watchDirError = null;
       if (persist && !dirHandle.__isLocalHelper && watchDirStore && typeof watchDirStore.save === 'function') {
         await watchDirStore.save(dirHandle);
+        if (session !== browserSession) return snapshot().watchDirectory;
       }
       emit();
       onWatchDirectoryChange({ handle: dirHandle, state: snapshot().watchDirectory });
       return snapshot().watchDirectory;
     } catch (err) {
+      if (session !== browserSession) return snapshot().watchDirectory;
       watchDirError = err?.message || String(err);
       if (!autoIntake.getState().watching) {
         if (isRestoringSameHandle) {
@@ -395,8 +414,9 @@ export function createWorkspaceEngineBridge({
   }
 
   function setWatchDirectoryRestoreNeeded(dirHandle, nameOverride = null) {
-    if (disposed) return snapshot().watchDirectory;
+    if (!browserSession) return snapshot().watchDirectory;
     watchDirHandle = dirHandle || null;
+    if (!dirHandle?.__isLocalHelper) browserHandle = watchDirHandle;
     watchDirName = extractBasename(nameOverride || dirHandle?.name || '') || null;
     watchDirRestorePending = Boolean(watchDirName);
     watchDirStatusOverride = watchDirRestorePending ? 'needs-permission' : null;
@@ -409,39 +429,25 @@ export function createWorkspaceEngineBridge({
     return snapshot().watchDirectory;
   }
 
-  async function clearStaleWatchDirectory() {
-    autoIntake.stopWatching();
-    cascadeStopLiveIfActive();
-    watchDirHandle = null;
-    watchDirName = null;
-    watchDirRestorePending = false;
-    watchDirStatusOverride = null;
-    watchDirError = null;
-    if (watchDirStore && typeof watchDirStore.clear === 'function') {
-      await watchDirStore.clear();
-    }
-    emit();
-    onWatchDirectoryChange({ handle: null, state: snapshot().watchDirectory });
-    return snapshot().watchDirectory;
-  }
-
   async function restoreWatchDirectory() {
-    if (disposed) return snapshot().watchDirectory;
-    if (!watchDirHandle) {
-      return chooseWatchDirectory();
-    }
+    if (!browserSession) return snapshot().watchDirectory;
+    const handle = watchDirHandle;
+    if (!handle) return chooseWatchDirectory();
     try {
-      return await setWatchDirectoryHandle(watchDirHandle, { requestPermission: true });
+      return await setWatchDirectoryHandle(handle, { requestPermission: true });
     } catch (err) {
-      if (err?.name === 'NotFoundError') {
-        await clearStaleWatchDirectory();
+      if (handle === watchDirHandle && err?.name === 'NotFoundError') {
+        browserHandle = null;
+        detachWatchDirectory();
+        await watchDirStore?.clear?.();
       }
       throw err;
     }
   }
 
   async function chooseWatchDirectory() {
-    if (disposed) return null;
+    const session = browserSession;
+    if (!session) return null;
     if (!isSecureContext()) {
       const err = new Error(msg('err_watch_dir_secure', 'Choosing a Watch Folder requires HTTPS or localhost.'));
       watchDirError = err.message;
@@ -461,6 +467,7 @@ export function createWorkspaceEngineBridge({
     try {
       picked = await picker({ id: 'apex-watch-recordings', mode: 'read' });
     } catch (err) {
+      if (session !== browserSession) return null;
       if (err?.name === 'AbortError') {
         onNotice(msg('note_watch_dir_aborted', 'Watch Folder selection cancelled.'), 'quiet');
         return null;
@@ -470,8 +477,9 @@ export function createWorkspaceEngineBridge({
       emit();
       throw err;
     }
-    if (!picked) return null;
+    if (!picked || session !== browserSession) return null;
     const state = await setWatchDirectoryHandle(picked, { requestPermission: true });
+    if (watchDirHandle !== picked || !state.watching) return null;
     onNotice(msg('note_watch_dir_started', `Watching folder: ${state.name}`, { name: state.name }), 'info');
     return state;
   }
@@ -486,25 +494,52 @@ export function createWorkspaceEngineBridge({
     return chooseWatchDirectory();
   }
 
-  function stopWatchingDirectory() {
-    if (disposed) return snapshot().watchDirectory;
-    autoIntake.stopWatching();
-    cascadeStopLiveIfActive();
+  function detachWatchDirectory() {
     watchDirHandle = null;
     watchDirName = null;
     watchDirRestorePending = false;
     watchDirStatusOverride = null;
     watchDirError = null;
-    if (watchDirStore && typeof watchDirStore.clear === 'function') {
-      void watchDirStore.clear();
-    }
+    clearPendingIntakes();
+    autoIntake.stopWatching();
+    cascadeStopLiveIfActive();
     emit();
     onWatchDirectoryChange({ handle: null, state: snapshot().watchDirectory });
     return snapshot().watchDirectory;
   }
 
+  function stopWatchingDirectory() {
+    if (!browserSession) return snapshot().watchDirectory;
+    browserSession = {};
+    if (!watchDirHandle?.__isLocalHelper) {
+      browserHandle = null;
+      void watchDirStore?.clear?.();
+    }
+    return detachWatchDirectory();
+  }
+
+  async function suspendForDesktop() {
+    if (browserSession) {
+      browserSession = null;
+      detachWatchDirectory();
+    }
+    if (cascadeStopPromise) await cascadeStopPromise;
+    return snapshot().watchDirectory;
+  }
+
+  async function resumeAfterDesktop() {
+    if (!disposed && !browserSession) {
+      browserSession = {};
+      const handle = browserHandle;
+      await restorePersistedWatchDirectory(handle ? { load: () => handle } : watchDirStore);
+    } else if (browserSession?.restoring) {
+      await browserSession.restoring;
+    }
+    return snapshot().watchDirectory;
+  }
+
   async function pollWatchDirectory() {
-    if (disposed) return null;
+    if (!browserSession) return null;
     const result = await autoIntake.pollNow();
     if (cascadeStopPromise) await cascadeStopPromise;
     return result;
@@ -529,6 +564,7 @@ export function createWorkspaceEngineBridge({
   async function dispose() {
     if (disposed) return;
     disposed = true;
+    browserSession = null;
     unsubLive();
     unsubIntake();
     pendingIntakeIds.clear();
@@ -539,10 +575,32 @@ export function createWorkspaceEngineBridge({
   }
 
   async function restorePersistedWatchDirectory(storeOverride = watchDirStore) {
-    if (disposed || !storeOverride) {
-      return { outcome: 'empty', handle: null, state: snapshot().watchDirectory };
-    }
-    const result = await restorePersistedWatchDir({ store: storeOverride, engineBridge: api });
+    const session = browserSession;
+    if (!session || !storeOverride) return { outcome: 'empty', handle: null, state: buildWatchDirState() };
+    session.restoring ??= restoreForSession(session, storeOverride).finally(() => { session.restoring = null; });
+    return session.restoring;
+  }
+
+  async function restoreForSession(session, storeOverride) {
+    // A late permission reply can also ask to clear a supposedly missing folder.
+    // Scope every effect of the store's restore routine to its original session.
+    const current = () => session === browserSession;
+    const result = await restorePersistedWatchDir({
+      store: {
+        async load() {
+          const handle = await storeOverride.load();
+          return current() && !handle?.__isLocalHelper ? handle : null;
+        },
+        clear: () => current() && storeOverride.clear?.(),
+      },
+      engineBridge: {
+        get watchDirState() { return buildWatchDirState(); },
+        activateWatchDirectory: (handle, options) => current() && startWatchDirectory(handle, options),
+        setWatchDirectoryRestoreNeeded: handle => current() && setWatchDirectoryRestoreNeeded(handle),
+        stopWatchingDirectory: () => current() && stopWatchingDirectory(),
+      },
+    });
+    if (!current()) return { outcome: 'empty', handle: null, state: buildWatchDirState() };
     if (result.outcome === 'restored' && result.state?.name) {
       onNotice(msg('note_watch_dir_restored', `Watch Folder restored automatically: ${result.state.name}`, { name: result.state.name }), 'quiet');
     } else if (result.outcome === 'needs-permission' && result.state?.name) {
@@ -570,6 +628,8 @@ export function createWorkspaceEngineBridge({
     setWatchDirectoryRestoreNeeded,
     restoreWatchDirectory,
     restorePersistedWatchDirectory,
+    suspendForDesktop,
+    resumeAfterDesktop,
     stopWatchingDirectory,
     pollWatchDirectory,
     registerExportedFilename,

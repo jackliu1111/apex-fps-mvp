@@ -8,398 +8,205 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
-	"time"
 )
 
-const (
-	cutTestHost = "127.0.0.1:18794"
-	cutTestDir  = "ApexLocalCut/2026-12-27/match/"
-	cutTestClip = "match__F01__00-00-00_00-00-01.mp4"
-)
+const workerTestHost = "127.0.0.1:18794"
 
-type cutTestClient struct {
+type workerClient struct {
 	*testing.T
 	job     *offlineSession
 	handler http.Handler
 	token   string
-	data    []byte
 	cancel  context.CancelFunc
 }
 
-func newCutTestClient(t *testing.T) *cutTestClient {
+func testInput(t *testing.T) (*offlineTest, offlineInput) {
 	t.Helper()
 	h := newOfflineTest(t)
-	src := h.add("games/match.mp4")
-	data, err := os.ReadFile(src)
+	h.add("games/match.mp4")
+	h.launch(offlineNeverRun(t))
+	status := h.queue.TrayStatus()
+	if len(status.Jobs) != 1 {
+		t.Fatal(status)
+	}
+	in, err := h.queue.Recording(status.Jobs[0].ID, status.WatchRevision)
 	if err != nil {
 		t.Fatal(err)
 	}
-	entry := scanWatchDirEntries(h.root)["games/match.mp4"]
-	entry.Ready = true
-	input := offlineInput{Root: h.root, FileEntry: entry, ID: offlineID(entry), Origin: offlineTestOrigin,
-		CompletedAt: time.Date(2026, 12, 27, 12, 0, 0, 0, time.Local).UnixMilli()}
-	ctx, cancel := context.WithCancel(context.Background())
+	return h, in
+}
+
+func newWorkerClient(t *testing.T, in offlineInput) *workerClient {
+	t.Helper()
+	ctx, cancel := context.WithCancel(in.ctx)
 	t.Cleanup(cancel)
-	job, err := newOfflineSession(ctx, input, func(string, int) {})
+	j, err := newOfflineSession(ctx, in, func(string, int) {})
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(job.local.writes.CloseAll)
-	c := &cutTestClient{T: t, job: job, handler: job.handler(cutTestHost), data: data, cancel: cancel}
-	key := job.key
-	boot := c.request("POST", "/begin", nil, map[string]string{"X-Offline-Key": key})
-	var start struct {
-		ID, Token   string
-		CompletedAt int64
+	c := &workerClient{T: t, job: j, handler: j.handler(workerTestHost), cancel: cancel}
+	key := j.key
+	headers := map[string]string{"X-Offline-Key": key}
+	reply := c.request("POST", "/begin", nil, headers)
+	var boot struct {
+		Job           offlineJob
+		WatchRevision uint64
+		Token         string
 	}
-	if boot.Code != 200 || json.Unmarshal(boot.Body.Bytes(), &start) != nil || start.ID != input.ID || start.CompletedAt != input.CompletedAt || start.Token == "" || start.Token == key {
-		t.Fatal("worker did not receive a separate credential and the expected job")
+	if reply.Code != 200 || json.Unmarshal(reply.Body.Bytes(), &boot) != nil || boot.Job.ID != in.ID || boot.Job.Name != in.Name || boot.Job.Size != in.Size || boot.WatchRevision != in.WatchRevision || boot.Token == "" || boot.Token == key ||
+		strings.Contains(reply.Body.String(), in.Root) || strings.Contains(reply.Body.String(), in.RelPath) || strings.Contains(reply.Body.String(), in.Token) {
+		t.Fatal("unexpected worker credentials or recording scope")
 	}
-	c.token = start.Token
-	if again := c.request("POST", "/begin", nil, map[string]string{"X-Offline-Key": key}); again.Code != 403 {
-		t.Fatalf("reused launch key returned HTTP %d", again.Code)
+	c.token = boot.Token
+	if c.request("POST", "/begin", nil, headers).Code != 403 {
+		t.Fatal("reused launch key")
 	}
 	return c
 }
 
-func (c *cutTestClient) request(method, path string, body []byte, headers map[string]string) *httptest.ResponseRecorder {
+func (c *workerClient) request(method, path string, body []byte, headers map[string]string) *httptest.ResponseRecorder {
 	c.Helper()
-	h := map[string]string{"Origin": "http://" + cutTestHost, "X-Helper-Token": c.token}
+	h := map[string]string{"Origin": "http://" + workerTestHost, "X-Helper-Token": c.token}
 	for k, v := range headers {
 		h[k] = v
 	}
 	return doReq(c.T, c.handler, method, path, body, h)
 }
 
-func (c *cutTestClient) expect(method, path string, body []byte, status int) []byte {
-	c.Helper()
-	rec := c.request(method, path, body, nil)
-	if rec.Code != status {
-		c.Fatalf("%s %s returned HTTP %d, want %d", method, path, rec.Code, status)
-	}
-	return rec.Body.Bytes()
+func sourceURL(in offlineInput, kind string) string {
+	return "/local-api/recordings/" + in.ID + "/" + kind + "?watchRevision=" + strconv.FormatUint(in.WatchRevision, 10)
 }
 
-func (c *cutTestClient) stage(rel string, data []byte) string {
-	c.Helper()
-	body, _ := json.Marshal(map[string]string{"scope": ScopeRoomAutoCut, "relPath": rel, "name": filepath.Base(rel)})
-	raw := c.expect("POST", "/local-api/writes", body, 201)
-	var write struct{ ID string }
-	if json.Unmarshal(raw, &write) != nil || write.ID == "" {
-		c.Fatal("missing write ID")
+func testSummary() analysisSummary {
+	return analysisSummary{
+		Duration: 60, Origin: 0, Tracks: []analysisTrack{{"aac"}}, AudioDuration: 60,
+		Model: "efficientsed", Threshold: 0.2, Strategy: "room-cut-v3",
+		RawCandidates: []analysisRange{{11.84, 33.84}}, RoomCandidates: []analysisRange{{11.84, 33.84}},
+		Waveform: []float64{1, 0.4}, Gunshot: []float64{0, 0.478},
 	}
-	path := "/local-api/writes/" + write.ID
-	c.expect("PUT", path+"?offset=0", data, 200)
-	return path
 }
 
-func (c *cutTestClient) save(name string, data []byte) CommitResult {
-	c.Helper()
-	path := c.stage(cutTestDir+name, data)
-	raw := c.expect("POST", path+"/commit", nil, 200)
-	var commit CommitResult
-	if json.Unmarshal(raw, &commit) != nil || !commit.OK || commit.Token == "" || commit.RoomUploadReady || commit.Size != int64(len(data)) {
-		c.Fatalf("unexpected local commit for %s", name)
-	}
-	return commit
-}
-
-func (c *cutTestClient) manifest(clip string) []byte {
-	c.Helper()
-	input := c.job.input
-	data, err := json.Marshal(map[string]any{
-		"source": input.Name, "size": input.Size, "modified": input.ModTimeMs, "durationMs": 1000, "strategy": "room-cut-v3",
-		"time": map[string]any{"id": input.ID, "completedAt": input.CompletedAt, "start": input.CompletedAt - 1000, "source": "live_start"},
-		"clips": []map[string]any{{"name": clip, "index": 1, "taskId": input.ID, "bytes": len(c.data), "saved": true, "verificationError": nil,
-			"startMs": 0, "endMs": 1000, "requestedStartMs": 0, "requestedEndMs": 1000, "measuredDurationMs": 1000, "exportMode": "copy"}},
-	})
+func TestOfflineSessionConfinedToVersion(t *testing.T) {
+	_, in := testInput(t)
+	c := newWorkerClient(t, in)
+	target := sourceURL(in, "source")
+	data, err := os.ReadFile(filepath.Join(in.Root, in.RelPath))
 	if err != nil {
-		c.Fatal(err)
+		t.Fatal(err)
 	}
-	return data
+	rec := c.request("GET", target, nil, map[string]string{"Range": "bytes=7-17"})
+	if rec.Code != http.StatusPartialContent || !bytes.Equal(rec.Body.Bytes(), data[7:18]) {
+		t.Fatal("bad range", rec.Code)
+	}
+	for _, headers := range []map[string]string{{"X-Helper-Token": ""}, {"X-Helper-Token": "tok-143"}, {"Origin": offlineTestOrigin}} {
+		if c.request("GET", target, nil, headers).Code < 400 {
+			t.Fatal("escaped worker credential")
+		}
+	}
+	for _, path := range []string{strings.Replace(target, in.ID, "someone-else", 1), target + "0", target + "&watchRevision=1", "/local-api/files", "/local-api/files/" + in.Token} {
+		if c.request("GET", path, nil, nil).Code < 400 {
+			t.Fatal("escaped worker input", path)
+		}
+	}
+	for _, path := range []string{"/local-api/room-uploads", "/local-api/pair/auto", "/local-api/pick-dir", "/local-api/room-auto-cut/open", "/local-api/writes", "/local-api/recordings"} {
+		if c.request("POST", path, nil, nil).Code != 404 {
+			t.Fatal("worker has write or pairing capability", path)
+		}
+	}
+	c.cancel()
+	if c.request("GET", target, nil, nil).Code != 403 {
+		t.Fatal("cancelled job read original")
+	}
 }
 
-func (c *cutTestClient) finish(stage string, count int) offlineResult {
-	c.Helper()
-	body, _ := json.Marshal(map[string]any{"stage": stage, "count": count})
-	c.expect("POST", "/progress", body, 204)
+func TestOfflineSessionSeparateProgressAndResult(t *testing.T) {
+	_, in := testInput(t)
+	c := newWorkerClient(t, in)
+	for _, body := range []string{`{"stage":"ready","count":1}`, `{"stage":"done","count":1}`, `{"stage":"cutting","percent":0}`, `{"stage":"analyzing","percent":-1}`, `{"stage":"empty"}`, `{"stage":"analyzing","waveform":[1]}`} {
+		if c.request("POST", "/progress", []byte(body), nil).Code != 400 {
+			t.Fatal("accepted invalid progress", body)
+		}
+	}
+	if c.request("POST", "/progress", []byte(`{"stage":"analyzing","percent":55}`), nil).Code != 204 {
+		t.Fatal("valid progress refused")
+	}
+	valid, _ := json.Marshal(testSummary())
+	for _, body := range []string{
+		strings.Replace(string(valid), "{", `{"pass":"should-not-be-stored",`, 1),
+		strings.Replace(string(valid), "{", `{"selected":[1],`, 1),
+		strings.Replace(string(valid), "11.84", "-1", 1),
+		strings.Replace(string(valid), "33.84", "60.1", 1),
+		strings.Replace(string(valid), `"outputAudioTrackIndex":0`, `"outputAudioTrackIndex":3`, 1),
+		strings.Replace(string(valid), `"waveform":[1,0.4]`, `"waveform":[1,1.5]`, 1),
+		string(valid) + "{}",
+	} {
+		if c.request("POST", "/result", []byte(body), nil).Code != 400 {
+			t.Fatal("invalid analysis accepted")
+		}
+	}
+	if _, err := os.Stat(in.analysisPath()); !os.IsNotExist(err) {
+		t.Fatal("published partial or invalid result")
+	}
+	if c.request("POST", "/result", valid, nil).Code != 204 {
+		t.Fatal("valid summary refused")
+	}
+	if c.request("POST", "/result", valid, nil).Code != 409 {
+		t.Fatal("result replaced")
+	}
+	if c.request("POST", "/progress", []byte(`{"stage":"failed"}`), nil).Code != 409 {
+		t.Fatal("replaced successful terminal result")
+	}
 	select {
 	case result := <-c.job.done:
-		return result
+		if result.Status != "ready" || result.Count != 1 || result.Duration != 60 {
+			t.Fatal(result)
+		}
 	default:
-		c.Fatal("missing terminal job result")
-		return offlineResult{}
+		t.Fatal("result never reached queue")
 	}
-}
-
-func TestOfflineSessionCompletionRequiresSavedFiles(t *testing.T) {
-	for _, tc := range []struct {
-		name, missing string
-		count         int
-		want          string
-	}{
-		{"complete", "", 1, "done"},
-		{"count differs", "", 2, "failed"},
-		{"clip moved after verification", cutTestClip, 1, "failed"},
-		{"manifest removed", "manifest.json", 1, "failed"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			c := newCutTestClient(t)
-			clip := c.save(cutTestClip, c.data)
-			if got := c.expect("GET", "/local-api/files/"+clip.Token, nil, 200); !bytes.Equal(got, c.data) {
-				t.Fatal("saved clip readback differs")
-			}
-			c.save("manifest.json", c.manifest(cutTestClip))
-			if tc.missing != "" {
-				if err := os.Remove(filepath.Join(c.job.input.Root, cutTestDir, tc.missing)); err != nil {
-					t.Fatal(err)
-				}
-			}
-			got := c.finish("done", tc.count)
-			if got.Status != tc.want || got.Status == "done" && (got.Count != 1 || got.Output != "2026-12-27/match") {
-				t.Fatalf("got %+v, want %s", got, tc.want)
-			}
-		})
-	}
-}
-
-func TestOfflineSessionRejectsUnrelatedManifest(t *testing.T) {
-	c := newCutTestClient(t)
-	c.save(cutTestClip, c.data)
-	path := c.stage(cutTestDir+"manifest.json", c.manifest("unrelated.mp4"))
-	rec := c.request("POST", path+"/commit", nil, nil)
-	if rec.Code == 200 && c.finish("done", 1).Status == "done" {
-		t.Fatal("reported a saved clip absent from the manifest")
-	}
-}
-
-func TestOfflineSessionPreservesReplacedManifest(t *testing.T) {
-	c := newCutTestClient(t)
-	c.save(cutTestClip, c.data)
-	manifest := c.manifest(cutTestClip)
-	c.save("manifest.json", manifest)
-	c.save("manifest.json", manifest)
-	target := filepath.Join(c.job.input.Root, cutTestDir, "manifest.json")
-	if err := os.Rename(target, target+".old"); err != nil {
-		t.Fatal(err)
-	}
-	replacement := []byte(`{"unrelated":true}`)
-	if err := os.WriteFile(target, replacement, 0600); err != nil {
-		t.Fatal(err)
-	}
-	path := c.stage(cutTestDir+"manifest.json", manifest)
-	if rec := c.request("POST", path+"/commit", nil, nil); rec.Code < 400 {
-		t.Fatal("replaced another writer's manifest")
-	}
-	if got, err := os.ReadFile(target); err != nil || !bytes.Equal(got, replacement) {
-		t.Fatal("foreign manifest changed", err)
-	}
-}
-
-func TestOfflineSessionReadsOnlyItsRecording(t *testing.T) {
-	c := newCutTestClient(t)
-	other := "games/other.mp4"
-	if err := os.WriteFile(filepath.Join(c.job.input.Root, other), c.data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	raw := c.expect("GET", "/local-api/files?scope=room-auto-cut", nil, 200)
-	var listing struct{ Files []FileEntry }
-	if json.Unmarshal(raw, &listing) != nil || len(listing.Files) != 1 || listing.Files[0] != c.job.input.FileEntry {
-		t.Fatal("unexpected recording listing")
-	}
-	path := "/local-api/files/" + c.job.input.Token
-	rec := c.request("GET", path, nil, map[string]string{"Range": "bytes=7-17"})
-	if rec.Code != 206 || !bytes.Equal(rec.Body.Bytes(), c.data[7:18]) {
-		t.Fatalf("unexpected input range response %d", rec.Code)
-	}
-	c.expect("GET", "/local-api/files/"+EncodeRelPathToken(other), nil, 403)
-	for _, headers := range []map[string]string{{"X-Helper-Token": ""}, {"X-Helper-Token": "tok-143"}, {"Origin": offlineTestOrigin}} {
-		if rec := c.request("GET", path, nil, headers); rec.Code < 400 {
-			t.Fatal("read recording outside worker authorization")
+	for _, path := range []string{in.Root, filepath.Join(in.Root, "games")} {
+		if entries, err := os.ReadDir(path); err != nil || len(entries) != 1 {
+			t.Fatal("wrote to read-only scope", entries, err)
 		}
 	}
-	for _, route := range []string{"/local-api/room-uploads", "/local-api/pair/auto", "/local-api/pick-dir"} {
-		c.expect("POST", route, nil, 404)
-	}
-	c.cancel()
-	c.expect("GET", path, nil, 403)
-}
-
-func TestOfflineCutsAPIRequiresPairedOrigin(t *testing.T) {
-	s, err := NewServer(Config{Token: "tok-143", ConfigPath: filepath.Join(t.TempDir(), "helper.json")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(s.Close)
-	h := s.Handler()
-	const endpoint = "/local-api/offline-cuts"
-	if rec := doReq(t, h, "GET", endpoint, nil, nil); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"enabled":false`) {
-		t.Fatalf("unexpected initial status %d %s", rec.Code, rec.Body)
-	}
-	for _, tc := range []struct {
-		suffix  string
-		headers map[string]string
-		body    string
-		code    int
-	}{
-		{"?token=tok-143", map[string]string{"X-Helper-Token": ""}, `{"action":"stop"}`, 401},
-		{"", map[string]string{"Origin": ""}, `{"action":"stop"}`, 403},
-		{"", map[string]string{"Origin": "https://invalid.example"}, `{"action":"stop"}`, 403},
-		{"", nil, `{"action":"stop","path":"/"}`, 400},
-		{"", nil, `{"action":"upload"}`, 400},
-		{"", nil, `{"action":"stop"}`, 200},
-	} {
-		if rec := doReq(t, h, "POST", endpoint+tc.suffix, []byte(tc.body), tc.headers); rec.Code != tc.code {
-			t.Errorf("offline action %s returned %d, want %d", tc.body, rec.Code, tc.code)
-		}
-	}
-}
-
-type watchStart struct {
-	*httptest.ResponseRecorder
-	ready chan bool
-}
-
-func (r *watchStart) Flush() {
-	r.ResponseRecorder.Flush()
-	select {
-	case r.ready <- true:
-	default:
-	}
-}
-
-func TestOfflineCutsBlockAnotherRoomWatchingTheFolder(t *testing.T) {
-	s, err := NewServer(Config{Token: "tok-143", RoomAutoCutDir: t.TempDir(),
-		ConfigPath: filepath.Join(t.TempDir(), "helper.json")})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer s.Close()
-	const events = "/local-api/watch?scope=room-auto-cut"
-	req := httptest.NewRequest("GET", "http://"+cutTestHost+events, nil)
-	req.Header.Set("Origin", offlineTestOrigin)
-	req.Header.Set("X-Helper-Token", "tok-143")
-	ctx, cancel := context.WithCancel(req.Context())
-	defer cancel()
-	h := s.Handler()
-	out := &watchStart{httptest.NewRecorder(), make(chan bool, 1)}
-	done := make(chan struct{})
-	go func() {
-		h.ServeHTTP(out, req.WithContext(ctx))
-		close(done)
-	}()
-	select {
-	case <-out.ready:
-	case <-done:
-		t.Fatalf("event stream closed with %d", out.Code)
-	case <-time.After(5 * time.Second):
-		t.Fatal("no room snapshot")
-	}
-	if err := s.startOffline(offlineTestOrigin, 0); err != errRoomWatching {
-		t.Fatal("room listener was redirected to local cuts", err)
-	}
-	if _, err := s.setScope(ScopeRoomAutoCut, t.TempDir()); err != errRoomWatching {
-		t.Fatal("redirected a live room to another folder", err)
-	}
-	cancel()
-	<-done
-	if _, err := s.setScope(ScopeRoomAutoCut, t.TempDir()); err != nil {
-		t.Fatal(err)
-	}
-	if err := s.startOffline(offlineTestOrigin, 0); err == nil {
-		t.Fatal("started after another page changed the approved folder")
-	}
-	if err := s.startOffline(offlineTestOrigin, 1); err != nil {
-		t.Fatal(err)
-	}
-	for _, path := range []string{events, "/local-api/files?scope=room-auto-cut"} {
-		if got := doReq(t, h, "GET", path, nil, nil); got.Code != http.StatusConflict {
-			t.Fatalf("room could access local-only watch at %s: %d", path, got.Code)
-		}
-	}
-	if err := s.offline.Stop(offlineTestOrigin); err != nil {
-		t.Fatal(err)
-	}
-	if got := doReq(t, h, "GET", "/local-api/files?scope=room-auto-cut&cutRevision=1", nil, nil); got.Code != 200 {
-		t.Fatalf("did not restore directory on stop: %d", got.Code)
-	}
-}
-
-func TestOfflineSessionStopDiscardsStagingOnly(t *testing.T) {
-	c := newCutTestClient(t)
-	c.expect("POST", "/local-api/room-auto-cut/open", nil, 200)
-	probe := c.stage("ApexLocalCut/write-check.tmp", []byte("1"))
-	c.expect("DELETE", probe, nil, 200)
-	c.save(cutTestClip, c.data)
-	next := c.stage(cutTestDir+"match__F02__00-00-01_00-00-02.mp4", c.data)
-	c.cancel()
-	c.expect("POST", next+"/commit", nil, 403)
-	c.job.local.writes.CloseAll()
-
-	dir := filepath.Join(c.job.input.Root, cutTestDir)
-	files, err := os.ReadDir(dir)
-	if err != nil || len(files) != 1 || files[0].Name() != cutTestClip {
-		t.Fatal("unfinished clips must be discarded and saved clips retained", files, err)
-	}
-	outputRoot := filepath.Join(c.job.input.Root, RoomAutoCutOutputDirName)
-	entries, err := os.ReadDir(outputRoot)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, entry := range entries {
-		if entry.Name() == "write-check.tmp" || IsInternalTempName(entry.Name()) {
-			t.Fatalf("leftover probe %s", entry.Name())
-		}
-	}
-	for _, path := range []string{filepath.Join(dir, cutTestClip), filepath.Join(c.job.input.Root, c.job.input.RelPath)} {
-		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, c.data) {
-			t.Fatal("stopping changed the recording or a saved clip", err)
-		}
+	data, err := os.ReadFile(in.analysisPath())
+	if err != nil || len(data) > 50_000 || bytes.Contains(data, []byte(c.token)) || bytes.Contains(data, []byte(in.Root)) || !bytes.Contains(data, []byte(in.Sample)) {
+		t.Fatal("unexpected record", len(data), err)
 	}
 }
 
 func TestOfflineSessionDeclinesReplacedRecording(t *testing.T) {
-	c := newCutTestClient(t)
-	src := filepath.Join(c.job.input.Root, c.job.input.RelPath)
-	stat, err := os.Stat(src)
+	_, in := testInput(t)
+	c := newWorkerClient(t, in)
+	src := filepath.Join(in.Root, in.RelPath)
+	info, err := os.Stat(src)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Rename(src, src+".old"); err != nil {
+	data, err := os.ReadFile(src)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(src, c.data, 0600); err != nil {
+	if err = os.Rename(src, src+".old"); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Chtimes(src, stat.ModTime(), stat.ModTime()); err != nil {
+	if err = os.WriteFile(src, data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if rec := c.request("GET", "/local-api/files/"+c.job.input.Token, nil, nil); rec.Code < 400 {
-		t.Fatal("served a replacement with the approved recording's size and modification time")
-	}
-	if got := c.finish("empty", 0); got.Status == "empty" {
-		t.Fatal("marked changed recording as successfully analyzed")
-	}
-}
-
-func TestOfflineSessionCannotWriteOutsideNewDirectory(t *testing.T) {
-	c := newCutTestClient(t)
-	c.expect("POST", "/local-api/room-auto-cut/open", nil, 200)
-	existing := "ApexLocalCut/2026-12-27/older/"
-	if err := os.MkdirAll(filepath.Join(c.job.input.Root, existing), 0700); err != nil {
+	if err = os.Chtimes(src, info.ModTime(), info.ModTime()); err != nil {
 		t.Fatal(err)
 	}
-	for _, rel := range []string{c.job.input.RelPath, existing + cutTestClip, cutTestDir + "note.txt"} {
-		body, _ := json.Marshal(map[string]string{"scope": ScopeRoomAutoCut, "relPath": rel})
-		if rec := c.request("POST", "/local-api/writes", body, nil); rec.Code < 400 {
-			t.Fatalf("accepted write to %s", rel)
-		}
+	if c.request("GET", sourceURL(in, "source"), nil, nil).Code < 400 {
+		t.Fatal("read replacement")
 	}
-	c.save(cutTestClip, c.data)
-	c.expect("POST", "/local-api/writes", []byte(`{"scope":"room-auto-cut","relPath":"ApexLocalCut/2026-12-27/another/clip.mp4"}`), 403)
-	if got := c.finish("done", 1); got.Status == "done" {
-		t.Fatal("saved clip has no manifest")
+	valid, _ := json.Marshal(testSummary())
+	if c.request("POST", "/result", valid, nil).Code != 409 {
+		t.Fatal("committed against replacement")
+	}
+	if _, err := os.Stat(in.analysisPath()); !os.IsNotExist(err) {
+		t.Fatal("committed against replacement")
 	}
 }

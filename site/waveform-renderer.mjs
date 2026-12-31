@@ -1,12 +1,10 @@
 import { DISPLAY_GROUPS } from './lab-display-groups.mjs';
 import {
   DEFAULT_DISPLAY_THRESHOLD,
-  groupScoresAtTime,
   layeredWaveColumns,
   overviewDistributionColumns,
   resolveWaveBarLayout,
 } from './waveform-layers.mjs';
-import { getLang, t } from './i18n.js';
 
 export function ensureCanvasSize(canvas, fallbackWidth, fallbackHeight) {
   const dpr = Math.max(1, Math.min((typeof window !== 'undefined' ? window.devicePixelRatio : 1) || 1, 3));
@@ -105,12 +103,13 @@ export function paintLayeredWaveform({
   enabledGroups = null,
   threshold = DEFAULT_DISPLAY_THRESHOLD,
   padCss = 10,
+  highlights = [],
 }) {
   if (!canvas || !context || !(end > start)) return;
   context.clearRect(0, 0, canvas.width, canvas.height);
   const pad = Math.round(padCss * dpr);
   const minBar = Math.max(1, Math.round(dpr));
-  const layout = resolveWaveBarLayout(canvas.width, dpr, { cssStride: 4, cssBarWidth: 2, minBars: 60 });
+  const layout = resolveWaveBarLayout(canvas.width, dpr);
   const columns = layeredWaveColumns({
     wave,
     scoreTimeline,
@@ -172,12 +171,27 @@ export function paintLayeredWaveform({
     }
   }
   context.globalAlpha = 1;
+  if (!highlights.length) return;
+  const scale = canvas.width / (end - start);
+  context.save();
+  for (const {start: from, end: to, color, background} of highlights) {
+    const x = (from - start) * scale, width = (to - from) * scale;
+    context.globalCompositeOperation = 'source-atop';
+    context.fillStyle = color;
+    context.fillRect(x, 0, width, canvas.height);
+    if (background) {
+      context.globalCompositeOperation = 'destination-over';
+      context.fillStyle = background;
+      context.fillRect(x, 0, width, canvas.height);
+    }
+  }
+  context.restore();
 }
 
 /**
  * Shared DISPLAY_GROUPS layer toggle bar controller (gunshot / grenade / speech / music / impact).
  */
-export function createGroupToggleBar({ host, enabledGroups, onToggle = () => {} }) {
+export function createGroupToggleBar({ host, enabledGroups, getLang, t, onToggle = () => {} }) {
   const buttons = new Map();
   let lastLang = null;
 
@@ -233,18 +247,4 @@ export function createGroupToggleBar({ host, enabledGroups, onToggle = () => {} 
   }
 
   return { sync };
-}
-
-/**
- * Format raw display-group prediction scores at a timeline timestamp for hover inspection.
- */
-export function formatHoverGroupScores(scoreTimeline, time) {
-  const probe = groupScoresAtTime(scoreTimeline, time);
-  if (probe.status !== 'ok' || !probe.scores) return null;
-  return DISPLAY_GROUPS.map((group, idx) => ({
-    id: group.id,
-    name: t(group.i18nKey),
-    color: group.color,
-    score: probe.scores[idx] || 0,
-  }));
 }

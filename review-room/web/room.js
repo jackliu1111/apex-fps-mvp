@@ -1,5 +1,8 @@
+import {returnPlan, recoverMember, profileMembers, newAdmission, rememberSeat, pendingLeave, leaveSeat} from "./room-recovery.mjs";
+import {returnFromInvitation, returnToViewer, shareInvitationSeat} from "./viewer-access.mjs";
+import {createNotice, dismissOnBackdrop} from "/cut/ui-feedback.mjs";
 import {parseInvitation} from "./invitation.mjs";
-import {endRefresh, readSession, sessionKey} from "./room-session.mjs";
+import {endRefresh, readSession, sessionKey, reconnectState} from "./room-session.mjs";
 import {mountClips} from "./clips.mjs";
 import {mountPlayback} from "./playback-controls.mjs";
 import {mountBrush} from "./brush.mjs";
@@ -8,8 +11,7 @@ import {mountPreview} from "./preview.mjs";
 import {motionEnabled} from "./flow.js";
 import {mountRasterTheme} from "./raster-theme.mjs";
 import {mountRoomLocalHelperUI} from "./room-local-helper-ui.mjs";
-import {mountAssistantUploads} from "./assistant-uploads-ui.mjs";
-import {mountLocalCuts} from "./local-cuts-ui.mjs";
+import {mountRoomRecordings} from "./room-recordings.mjs";
 import {mountRoomUpdates, updateWindowMs} from "./room-updates.mjs";
 
 const byId = id => document.getElementById(id);
@@ -37,7 +39,8 @@ if (!supportsDirect) document.querySelector(".direct-info").textContent = "浏�
 const storageKey = () => sessionKey(roomId);
 const keyName = "review-room.create-key";
 const CLOSE_REPLACED = 4000, CLOSE_ENDED = 4001, CLOSE_UPDATE = 4002, CLOSE_FULL = 4003, CLOSE_EXPIRED = 4004;
-let socket, clips, timer, noticeTimer, retryDelay = 400, keyRequired = false, leaving = false;
+let socket, clips, recordings, timer, retryDelay = 400, keyRequired = false, leaving = false;
+let pendingSocket;
 
 function readStorage(store, key) {
   try { return store.getItem(key); } catch { return null; }
@@ -55,7 +58,12 @@ const loadSession = () => readSession(roomId);
 
 let session = loadSession();
 function saveSession() {
-  writeStorage(sessionStorage, storageKey(), JSON.stringify(session));
+  writeStorage(sessionStorage, storageKey(), JSON.stringify(reconnectState(session)));
+}
+
+function invitationURL() {
+  const path = location.pathname.startsWith("/review/") ? "/review/" : "/";
+  return path + "?room=" + encodeURIComponent(session.room);
 }
 
 function setMode(value) {
@@ -64,22 +72,30 @@ function setMode(value) {
   send({type: "p2p_mode", p2p: session.p2p});
 }
 
-function showNotice(message) {
-  clearTimeout(noticeTimer);
-  notice.hidden = !message;
-  notice.textContent = message || "";
-  if (message) noticeTimer = setTimeout(() => { notice.hidden = true; notice.textContent = ""; }, 3500);
+const showNotice = createNotice(notice);
+const admit = newAdmission(request);
+const params = new URLSearchParams(location.search);
+const hashParams = new URLSearchParams(location.hash.replace(/^#/, ""));
+const createControl = hashParams.get("createControl");
+const validID = value => /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(value || "");
+const creation = validID(params.get("createFor")) && validID(createControl);
+const authorization = params.has("authorizeFor");
+if (["handoff", "viewer", "bound", "createControl", "control"].some(key => hashParams.has(key))) {
+  history.replaceState(null, "", location.pathname + location.search);
 }
 
 async function request(path, options) {
   const response = await fetch(path, options);
   let data = null;
   if (response.status !== 204) {
-    try { data = await response.json(); } catch {}
+    try { data = await response.json(); } catch {
+      if (response.status === 201) throw new TypeError("服务器响应中断，请重试");
+    }
   }
   if (!response.ok) {
     const error = new Error(data?.error || `请求失败 (${response.status})`);
     error.status = response.status;
+    error.api = !!data?.error;
     throw error;
   }
   return data;
@@ -120,12 +136,18 @@ function resetRoomUI() {
 
 function showEntry(message = "") {
   resetRoomUI();
+  byId("recoverSeat").hidden = true;
+  byId("recoverSeat").replaceChildren();
   entry.hidden = false;
   const join = joining();
   byId("entryHint").textContent = !join ? "最多 6 人，建房后可邀请队友一起复盘。"
     : roomId ? "输入昵称和队友发来的房间口令。" : "粘贴整条邀请信息，可自动填入房间口令。";
   byId("title").textContent = join ? "加入复盘房" : "创建复盘房";
   byId("submit").textContent = join ? "进入房间" : "创建房间";
+  if (!join && creation && params.get("createFor") === new URLSearchParams(location.search).get("createFor")) {
+    byId("entryHint").textContent = "建房后，发起请求的本地选片页将使用你的房主身份上传。";
+    byId("submit").textContent = "创建房间并授权选片";
+  }
   byId(join ? "createTab" : "joinTab").removeAttribute("aria-current");
   byId(join ? "joinTab" : "createTab").setAttribute("aria-current", "page");
   byId("keyField").hidden = !keyRequired || join;
@@ -192,7 +214,7 @@ let lastRoster, presenceTimer;
 let refreshingMembers = [];
 const memberRows = new Map();
 const pendingDepartures = new Map();
-const departureNoticeDelay = 4000; // Match the host handoff window. Seats update immediately.
+const departureNoticeDelay = 4000; // Suppress brief disconnects. Seats update immediately.
 
 function announcePresence(member, action) {
   const event = byId("presenceEvent");
@@ -272,9 +294,7 @@ function renderMembers({members, host, updating = []}) {
     const {name} = item;
     const announce = () => {
       pendingDepartures.delete(id);
-      if (![...memberRows.values()].some(row => row.name === name && row.online)) {
-        announcePresence(name, "离开了房间");
-      }
+      if (!memberRows.get(id)?.online) announcePresence(name, "离开了房间");
     };
     pendingDepartures.set(id, setTimeout(() => {
       // A refresh can be confirmed after the first disconnected snapshot.
@@ -312,6 +332,14 @@ function renderMembers({members, host, updating = []}) {
       seat.append(avatar.cloneNode(true), name, role);
       row = {li, label, media, route, retry, name:member.name, color:member.color, avatar:avatar.cloneNode(true), seat, role};
       memberRows.set(member.id, row);
+    } else if (row.name !== member.name) {
+      // A successful claim restores the name on the same online seat.
+      row.name = member.name;
+      row.retry.setAttribute("aria-label", "重试与 " + member.name + " 的直连");
+      row.seat.children[1].textContent = member.name;
+      for (const avatar of [row.avatar, row.li.firstElementChild, row.seat.firstElementChild]) {
+        avatar.textContent = Array.from(member.name)[0];
+      }
     }
     if (member.online) {
       avatars.push(row.avatar);
@@ -363,8 +391,16 @@ const laser = mountLaser({
   onActiveChange: active => { laserActive = active; syncStageBanner(); },
 });
 
+let releaseSeat;
+function stopOfferingSeat() {
+  releaseSeat?.();
+  releaseSeat = null;
+}
+
 function disconnect() {
+  stopOfferingSeat();
   clips?.stop();
+  recordings?.disconnect();
   playback.disconnect();
   brush.disconnect();
   laser.disconnect();
@@ -374,7 +410,9 @@ function disconnect() {
 // Switching tabs only changes visibility and must leave the socket alone.
 window.addEventListener("pagehide", event => {
   clearTimeout(timer);
+  stopOfferingSeat();
   if (event.persisted) disconnect();
+  else recordings?.disconnect();
   const old = socket;
   socket = null;
   if (updates.reloading) old?.close(CLOSE_UPDATE);
@@ -390,10 +428,15 @@ function connect() {
   url.protocol = location.protocol === "https:" ? "wss:" : "ws:";
   const ws = new WebSocket(url);
   let firstSnapshot = true;
+  let currentSeat;
   socket = ws;
   ws.onopen = () => {
     if (socket !== ws) return;
-    ws.send(JSON.stringify({token: session.token, mediaDeltas: true, retryP2P: true, p2p: supportsDirect && !!session.p2p, resumeCutTasks: !!clips?.autoCut.active, sourceClipIds: clips?.sourceClipIds || []}));
+    // Only retry a lost first snapshot from this page. Cloned tabs and other
+    // credentials start independent attempts and must match the current epoch.
+    if (pendingSocket?.session !== session) pendingSocket = {session, attempt:crypto.randomUUID()};
+    ws.send(JSON.stringify({token:session.token, epoch:session.epoch, attempt:pendingSocket.attempt,
+      mediaDeltas:true, retryP2P:true, p2p:supportsDirect && !!session.p2p, sourceClipIds:clips?.sourceClipIds || []}));
     playback.startClock();
   };
   ws.onmessage = ({data}) => {
@@ -413,28 +456,83 @@ function connect() {
     }
     endRefresh();
     retryDelay = 400;
+    currentSeat = state.members.some(m => m.id === session.member && m.online)
+      ? {host: state.host === session.member} : null;
+    if (session.epoch == null && currentSeat && !releaseSeat) {
+      releaseSeat = shareInvitationSeat(session, () =>
+        socket === ws && ws.readyState === WebSocket.OPEN && !leaving && currentSeat);
+    }
     if (room.hidden) enterRoom();
     room.classList.remove("disconnected");
     byId("connection").textContent = "已连接";
     if (!leaving) status.textContent = "";
     renderMembers(state);
     if (!clips) setQueue(true);
-    clips ??= mountClips({session, memberRows, player: byId("player"), request, send, showNotice, setMode, saveSession, localHelper: roomLocalHelper.client, uploads});
+    recordings ??= mountRoomRecordings({
+      session, helper: roomLocalHelper, request, showNotice, getClips: () => clips,
+    });
+    clips ??= mountClips({session, memberRows, player: byId("player"), request, send, showNotice, setMode, saveSession,
+      localHelper: roomLocalHelper.client, recordings});
+    recordings.update(state);
     playback.updateSnapshot(state);
     clips.update(state);
     if (firstSnapshot) {
       firstSnapshot = false;
+      pendingSocket = null;
+      // Each authenticated socket advances the epoch once. Keep the version
+      // even if we go offline before the server's /remember reply arrives.
+      if (Number.isSafeInteger(session.epoch)) {
+        session.epoch++;
+        saveSession();
+      }
+      void rememberSeat(session).then(epoch => {
+        if (epoch && ws === socket && !leaving && session.epoch == null) {
+          session.epoch = epoch;
+          saveSession();
+        }
+      }).catch(() => {});
       updates.connected();
     }
     brush.updateSnapshot(state);
     laser.updateSnapshot(state);
   };
-  ws.onclose = ({code}) => {
+  ws.onclose = async ({code}) => {
     // While leaving, the server ends this socket with 4001; don't flash the re-entry form.
     if (socket !== ws || leaving) return;
     disconnect();
+    if (code === CLOSE_ENDED && session.epoch && !pendingLeave(session)) {
+      room.classList.add("disconnected");
+      status.textContent = "正在恢复原房间身份…";
+      try {
+        const next = await recoverMember(request, roomId, session);
+        if (socket !== ws || leaving) return;
+        // Workers use the token from initialization. Recreate them without clearing this profile's files.
+        recordings?.dispose(false);
+        recordings = null;
+        await clips?.dispose(false);
+        clips = null;
+        if (socket !== ws || leaving) return;
+        session = {...reconnectState(session), ...next};
+        saveSession();
+        connect();
+        return;
+      } catch (error) {
+        if (socket !== ws || leaving) return;
+        if (error.status === 404) code = CLOSE_EXPIRED;
+        else if (error.status === 410) code = CLOSE_REPLACED;
+        else if (!error.status || error.status >= 500 || error.status === 429) {
+          timer = setTimeout(connect, 3000);
+          return;
+        }
+      }
+    }
     if ([CLOSE_REPLACED, CLOSE_ENDED, CLOSE_EXPIRED].includes(code)) {
       removeStorage(sessionStorage, storageKey());
+      pendingSocket = null;
+      // Reloading a displaced page must not silently take the new owner's socket back.
+      if (code !== CLOSE_EXPIRED) history.replaceState(null, "", invitationURL() + "&join=1");
+      recordings?.dispose(code === CLOSE_EXPIRED);
+      recordings = null;
       clips?.dispose(code === CLOSE_EXPIRED);
       clips = null;
       playback.clearRoom();
@@ -467,9 +565,7 @@ byId("roomLink").onpaste = event => {
 
 byId("entryForm").onsubmit = async event => {
   event.preventDefault();
-  if (roomLocalHelper.client.hasPreviousConnection?.() && !roomLocalHelper.client.isConnected()) {
-    void roomLocalHelper.client.autoConnect?.();
-  }
+  void roomLocalHelper.reconnect();
   const join = joining();
   const target = roomId || parseInvitation(byId("roomLink").value, location.origin)?.room;
   if (join && !target) {
@@ -483,16 +579,19 @@ byId("entryForm").onsubmit = async event => {
   byId("submit").disabled = true;
   try {
     const path = join ? `/api/rooms/${encodeURIComponent(target)}/join` : "/api/rooms";
-    session = await request(path, {
-      method: "POST", headers: {"Content-Type": "application/json"},
-      body: JSON.stringify({name: byId("name").value, [join ? "pass" : "key"]: byId(join ? "pass" : "key").value})
-    });
+    session = await admit(path, {name: byId("name").value,
+      [join ? "pass" : "key"]: byId(join ? "pass" : "key").value});
+    if (!join) {
+      const creationId = new URLSearchParams(location.search).get("createFor");
+      if (validID(creationId)) session.creationId = creationId;
+      if (creationId && creation) session.createControl = createControl;
+    }
     if (!join && keyRequired) writeStorage(localStorage, keyName, byId("key").value);
     byId("pass").value = byId("key").value = byId("roomLink").value = "";
     session.p2p = directChoice.checked && supportsDirect;
     roomId = session.room;
     saveSession();
-    history.replaceState(null, "", session.invite);
+    history.replaceState(null, "", invitationURL());
     // Leave the form in place until the first authenticated snapshot arrives.
     byId("entryForm").inert = true;
     byId("submit").textContent = "正在进房…";
@@ -531,8 +630,25 @@ byId("memberNetwork").onclick = () => {
 byId("roster").onclick = () => byId("memberDialog").showModal();
 inviteSeat.onclick = () => byId("inviteButton").click();
 byId("shortcuts").onclick = () => byId("shortcutDialog").showModal();
-byId("inviteButton").onclick = () => {
-  byId("invite").value = new URL(session.invite, location.origin).href;
+byId("inviteButton").onclick = async () => {
+  const current = session;
+  if (!current || leaving) return;
+  if (!current.pass) {
+    byId("inviteButton").disabled = true;
+    try {
+      const info = await request("/api/rooms/" + encodeURIComponent(current.room) + "/invitation", {
+        cache: "no-store", headers: {Authorization: "Bearer " + current.token}, signal: AbortSignal.timeout(8000),
+      });
+      if (session !== current || leaving) return;
+      current.pass = info.pass;
+    } catch (error) {
+      if (session === current) showNotice(error.message);
+      return;
+    } finally {
+      byId("inviteButton").disabled = false;
+    }
+  }
+  byId("invite").value = new URL(invitationURL(), location.origin).href;
   byId("sharePass").value = session.pass;
   byId("copyResult").textContent = "";
   byId("inviteDialog").showModal();
@@ -542,12 +658,7 @@ byId("inviteDialog").onclose = () => {
 };
 for (const dialog of document.querySelectorAll("dialog")) {
   dialog.querySelector("[data-close]").onclick = () => dialog.close();
-  dialog.onclick = event => {
-    if (event.target !== dialog) return;
-    const box = dialog.getBoundingClientRect();
-    if (event.clientX < box.left || event.clientX > box.right ||
-        event.clientY < box.top || event.clientY > box.bottom) dialog.close();
-  };
+  dismissOnBackdrop(dialog);
 }
 
 for (const id of ["invite", "sharePass"]) {
@@ -563,37 +674,30 @@ byId("copy").onclick = async () => {
   }
 };
 
+window.addEventListener("online", () => {
+  if (leaving && !byId("leave").disabled) byId("leave").click();
+});
 byId("leave").onclick = async () => {
-  if (clips?.autoCut.busy && !confirm("离开会取消未分享的选片，停止剪辑和网页上传。已保存成片会留在本地。确定离开？")) return;
   const button = byId("leave");
   button.disabled = true;
-  const current = session;
-  if (!await uploads.allowLeave() || current !== session) {
-    button.disabled = false;
-    return;
-  }
-  clips?.autoCut.stop();
   leaving = true;
+  stopOfferingSeat();
   // Stop file sharing before waiting for the leave request to reach the server.
   clips?.stop();
   status.textContent = "正在离开房间…";
   clearTimeout(timer);
+  room.classList.add("disconnected");
+  room.inert = true;
+  for (const control of byId("crew").children) if (control !== button) control.inert = true;
   try {
-    await request(`/api/rooms/${encodeURIComponent(roomId)}/leave`, {
-      method: "POST", headers: {Authorization: "Bearer " + session.token},
-      signal: AbortSignal.timeout(15000),
-    });
-  } catch (error) {
-    if (error.status !== 401 && error.status !== 404) {
-      leaving = false;
-      status.textContent = error.message;
-      button.disabled = false;
-      // Resume from a fresh snapshot since messages were ignored during leave.
-      socket?.close();
-      connect();
-      return;
-    }
+    await leaveSeat(request, session);
+  } catch {
+    status.textContent = "退出待确认，请检查网络后重试。";
+    button.querySelector("span").textContent = "重试退出";
+    button.disabled = false;
+    return;
   }
+  await Promise.race([recordings?.leave(), new Promise(resolve => setTimeout(resolve, 1200))]);
   const old = socket;
   socket = null;
   old?.close();
@@ -606,6 +710,7 @@ byId("leave").onclick = async () => {
   }
   brush.disconnect();
   laser.disconnect();
+  recordings?.dispose();
   playback.clearRoom();
   status.textContent = "正在清理本地缓存…";
   await clips?.dispose();
@@ -640,18 +745,14 @@ for (const tab of [byId("createTab"), byId("joinTab")]) {
   };
 }
 
-const roomLocalHelper = mountRoomLocalHelperUI({onNotice: showNotice});
-mountLocalCuts({client: roomLocalHelper.client, roomWatching: () => clips?.autoCut.active});
-const uploads = mountAssistantUploads({
-  client: roomLocalHelper.client, getContext: () => clips?.assistantContext, request, showNotice,
-});
+const roomLocalHelper = mountRoomLocalHelperUI();
 const updates = mountRoomUpdates({
   getSession: () => leaving ? null : session,
   getClips: () => clips,
   loadSession, playback, request, setQueue, showNotice, helper: roomLocalHelper.client,
 });
 
-if (location.hostname === "112.126.89.38") {
+if (location.pathname.startsWith("/review/") || location.hostname === "112.126.89.38") {
   byId("createTab").href = byId("home").href = "/review/";
   byId("joinTab").href = "/review/?join=1";
   for (const el of [document.querySelector(".brand"), byId("portal")]) {
@@ -660,20 +761,124 @@ if (location.hostname === "112.126.89.38") {
   if (byId("back")) byId("back").href = "/";
 }
 
-const hashParams = new URLSearchParams(location.hash.replace(/^#/, ""));
 const handoffCode = hashParams.get("handoff") || "";
-if (handoffCode) {
-  history.replaceState(null, "", location.pathname + location.search);
+const viewer = hashParams.get("viewer");
+const bound = hashParams.get("bound");
+const member = params.get("seat");
+const separate = params.get("join") === "1";
+const inherited = !!window.opener && performance.getEntriesByType("navigation")[0]?.type === "navigate";
+if (viewer || bound || handoffCode || separate || authorization || inherited || member && session?.member !== member) {
+  session = null;
+  if (roomId) removeStorage(sessionStorage, storageKey());
 }
 
-if (session) {
+function resumeRoom(next) {
+  session = next;
+  saveSession();
+  history.replaceState(null, "", invitationURL());
+  void roomLocalHelper.reconnect();
   document.body.classList.remove("lobby");
   connect();
   byId("player").play().then(
     () => { byId("audioWarning").hidden = true; },
     () => { byId("audioWarning").hidden = false; }
   );
+}
+
+async function restore(seat) {
+  const next = await recoverMember(request, roomId, seat);
+  if (authorization && next.member === member) {
+    next.creationId = params.get("authorizeFor");
+    next.createControl = createControl;
+  }
+  return {...next, p2p:supportsDirect && directChoice.checked};
+}
+
+function offerReturn(choices) {
+  const list = byId("recoverSeat");
+  list.hidden = false;
+  byId("entryHint").textContent = authorization
+    ? "确认后，本地选片页可使用此身份上传。若该身份正在观看，本页将接替原页面。"
+    : "选择要恢复的成员，或填写下方表单以新成员身份加入。";
+  for (const seat of choices) {
+    const button = document.createElement("button");
+    button.type = "button";
+    const action = authorization ? "确认并授权选片" : "返回房间";
+    button.textContent = action + " · " + seat.name + " · " + seat.member.slice(-6);
+    button.onclick = async () => {
+      const form = byId("entryForm");
+      if (form.inert || byId("submit").disabled) return;
+      form.inert = true;
+      try {
+        resumeRoom(await restore(seat));
+      } catch (error) {
+        form.inert = false;
+        entryError(error.message);
+      }
+    };
+    list.append(button);
+  }
+}
+
+async function returnToRoom() {
+  if (authorization && (!member || !validID(params.get("authorizeFor")) || !validID(createControl) || viewer || bound)) {
+    throw Error("请从本地选片重新选择要授权的成员。");
+  }
+  if (bound) {
+    await roomLocalHelper.reconnect();
+    const joined = await roomLocalHelper.client.recordings.enterBoundRoom({
+      origin: location.origin, basePath: location.pathname.startsWith("/review/") ? "/review" : "",
+      roomId, generation: Number(bound), control:hashParams.get("control") || undefined,
+    });
+    if (joined.room !== roomId || !joined.token || !joined.member) throw Error("请重新进房");
+    return {session:{...joined, p2p:supportsDirect}};
+  }
+  let members;
+  try {
+    members = await profileMembers(request, roomId);
+  } catch (error) {
+    if (error.status !== 404 || error.api || authorization) throw error;
+    return {session:viewer ? await returnToViewer(roomId, viewer, member) : await returnFromInvitation(roomId, member)};
+  }
+  let requested = member;
+  if (viewer) requested = (await returnToViewer(roomId, viewer, member, true)).member;
+  const {selected,choices} = returnPlan(members, requested);
+  if (!selected) {
+    if (requested) throw Error("无法验证指定的房间身份，请从原浏览器返回。");
+    return {choices};
+  }
+  if (authorization) return {choices:[selected]};
+  return {session:await restore(selected)};
+}
+
+let returnError = "", choices;
+if (session && pendingLeave(session)) {
+  const pending = session;
+  session = null;
+  removeStorage(sessionStorage, storageKey());
+  try {
+    await leaveSeat(request,pending);
+    returnError = "已退出原身份。";
+  } catch {
+    returnError = "退出待确认，请检查网络后刷新重试。";
+  }
+} else if (!session && roomId && !handoffCode && (!separate || viewer || bound)) {
+  byId("entry").hidden = true;
+  status.textContent = "正在返回复盘房…";
+  try {
+    ({session, choices} = await returnToRoom());
+  } catch (error) {
+    returnError = error.message;
+    if (viewer || bound || authorization) {
+      params.set("join", "1");
+      history.replaceState(null, "", location.pathname + "?" + params);
+    }
+  }
+}
+if (session) {
+  resumeRoom(session);
 } else if (roomId && handoffCode) {
+  void roomLocalHelper.reconnect();
   status.textContent = "正在进入复盘房…";
   try {
     session = await request(`/api/rooms/${encodeURIComponent(roomId)}/handoff`, {
@@ -683,21 +888,15 @@ if (session) {
     });
     session.p2p = supportsDirect;
     roomId = session.room;
-    saveSession();
-    history.replaceState(null, "", session.invite);
-    document.body.classList.remove("lobby");
-    connect();
-    byId("player").play().then(
-      () => { byId("audioWarning").hidden = true; },
-      () => { byId("audioWarning").hidden = false; }
-    );
+    resumeRoom(session);
   } catch (error) {
     showEntry(error.message);
   }
 } else {
   try {
     if (!joining()) keyRequired = (await request("/api/config")).keyRequired;
-    showEntry();
+    showEntry(returnError);
+    if (choices) offerReturn(choices);
   } catch {
     status.textContent = "无法连接复盘房服务，请刷新重试";
   }

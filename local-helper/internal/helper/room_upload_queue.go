@@ -41,7 +41,7 @@ func (state uploadState) terminal() bool {
 }
 
 func (r uploadRecord) valid() bool {
-	if !uploadIDPattern.MatchString(r.ID) || !validUploadOrigin(r.Origin) || !filepath.IsAbs(r.Root) ||
+	if !uploadIDPattern.MatchString(r.ID) || !validUploadOrigin(r.Origin, nil) || !filepath.IsAbs(r.Root) ||
 		!r.uploadRequest.valid() || !r.rateFitsDeadline() || r.Sent < 0 || r.Sent > r.Size {
 		return false
 	}

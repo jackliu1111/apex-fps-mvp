@@ -12,6 +12,7 @@ import (
 
 // FileEntry describes a discovered media file within a watched directory.
 type FileEntry struct {
+	changedAt int64
 	Token     string `json:"token"`
 	RelPath   string `json:"relPath"`
 	Name      string `json:"name"`
@@ -94,16 +95,29 @@ func isCandidateWatchVideo(name string) bool {
 // scanWatchDirEntries recursively scans root for candidate recordings, skipping symlinks
 // and excluded directories (e.g., _recording_obs, highlights, ApexLocalCut).
 func scanWatchDirEntries(root string) map[string]FileEntry {
+	return scanWatchFiles(root, false)
+}
+
+func scanWatchFiles(root string, trackChanges bool) map[string]FileEntry {
+	files, _ := watchInventory(root, trackChanges)
+	return files
+}
+
+// Regular polling can use partial results. A consent boundary needs to
+// distinguish an empty folder from one we could not fully enumerate.
+func watchInventory(root string, trackChanges bool) (map[string]FileEntry, bool) {
 	out := make(map[string]FileEntry)
 	if root == "" {
-		return out
+		return out, false
 	}
 	canonicalRoot, err := ResolveDirectory(root)
 	if err != nil {
-		return out
+		return out, false
 	}
-	_ = filepath.WalkDir(canonicalRoot, func(current string, d fs.DirEntry, walkErr error) error {
+	complete := true
+	err = filepath.WalkDir(canonicalRoot, func(current string, d fs.DirEntry, walkErr error) error {
 		if walkErr != nil {
+			complete = false
 			return nil
 		}
 		if current == canonicalRoot {
@@ -118,6 +132,7 @@ func scanWatchDirEntries(root string) map[string]FileEntry {
 		}
 		relRaw, err := filepath.Rel(canonicalRoot, current)
 		if err != nil {
+			complete = false
 			return nil
 		}
 		relSlash := filepath.ToSlash(relRaw)
@@ -135,10 +150,14 @@ func scanWatchDirEntries(root string) map[string]FileEntry {
 			return nil
 		}
 		info, err := d.Info()
-		if err != nil || !info.Mode().IsRegular() {
+		if err != nil {
+			complete = false
 			return nil
 		}
-		out[rel] = FileEntry{
+		if !info.Mode().IsRegular() {
+			return nil
+		}
+		entry := FileEntry{
 			Token:     EncodeRelPathToken(rel),
 			RelPath:   rel,
 			Name:      name,
@@ -146,9 +165,13 @@ func scanWatchDirEntries(root string) map[string]FileEntry {
 			ModTimeMs: info.ModTime().UnixMilli(),
 			Ready:     false,
 		}
+		if trackChanges {
+			entry.changedAt = watchChangeTime(info)
+		}
+		out[rel] = entry
 		return nil
 	})
-	return out
+	return out, complete && err == nil
 }
 
 func sortFileEntries(m map[string]FileEntry) []FileEntry {
@@ -171,6 +194,7 @@ type watchBroker struct {
 	mu      sync.Mutex
 	scope   string
 	dir     string
+	rootID  string
 	watcher dirWatcher
 	subs    map[chan watchNotification]struct{}
 	closed  bool
@@ -187,14 +211,18 @@ func newWatchBroker(scope string) *watchBroker {
 }
 
 func (b *watchBroker) SetDir(dir string) {
+	var id string
+	if dir != "" {
+		id = recordingDirectoryID(dir)
+	}
 	b.mu.Lock()
-	if b.closed {
+	if b.closed || b.dir == dir && id != "" && b.rootID == id && b.watcher != nil {
 		b.mu.Unlock()
 		return
 	}
 	old := b.watcher
 	b.watcher = nil
-	b.dir = dir
+	b.dir, b.rootID = dir, id
 	b.mu.Unlock()
 
 	if old != nil {

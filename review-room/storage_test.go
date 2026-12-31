@@ -91,15 +91,16 @@ func TestStorageReservationReleasedOnceAfterFinalClose(t *testing.T) {
 	s := &server{limits: storageLimits{global: 30, room: 30, source: 30}}
 	r := &room{}
 	c := &clip{room: r, publicClip: publicClip{clipMetadata: clipMetadata{Size: 10}}}
-	s.reserveClipStorageLocked(c)
+	c.file = &clipFile{size: c.Size, source: c.source, room: c.room, owner: c}
+	s.reserveFileStorageLocked(c.file)
 	c.file.openFiles = 2
-	s.markUnlinkedLocked(c)
-	s.closeClipFileLocked(c)
+	s.markFileUnlinkedLocked(c.file)
+	s.closeBackingFileLocked(c.file)
 	if s.storageBytes != 10 || r.storageBytes != 10 || s.sourceBytes[c.source] != 10 {
 		t.Fatal("unlink released quota while a reader was still active")
 	}
-	s.closeClipFileLocked(c)
-	s.markUnlinkedLocked(c)
+	s.closeBackingFileLocked(c.file)
+	s.markFileUnlinkedLocked(c.file)
 	if s.storageBytes != 0 || r.storageBytes != 0 || len(s.sourceBytes) != 0 {
 		t.Fatal("room expiry and clip deletion must release all counters exactly once")
 	}
@@ -135,7 +136,8 @@ func TestLeaveAcknowledgesRetirementBeforeSlowMediaCleanup(t *testing.T) {
 	s := &server{rooms: map[string]*room{r.id: r}, root: t.TempDir(), now: time.Now}
 	c := &clip{room: r, publicClip: publicClip{clipMetadata: clipMetadata{Size: 5}}}
 	r.clips = append(r.clips, c)
-	s.reserveClipStorageLocked(c)
+	c.file = &clipFile{size: c.Size, source: c.source, room: c.room, owner: c}
+	s.reserveFileStorageLocked(c.file)
 	ts := httptest.NewServer(s.handler())
 	defer ts.Close()
 

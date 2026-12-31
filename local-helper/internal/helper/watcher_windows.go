@@ -35,6 +35,7 @@ const (
 
 var (
 	kernel32Watch             = syscall.NewLazyDLL("kernel32.dll")
+	procWatchFileInfo         = kernel32Watch.NewProc("GetFileInformationByHandleEx")
 	procCreateFileW           = kernel32Watch.NewProc("CreateFileW")
 	procReadDirectoryChangesW = kernel32Watch.NewProc("ReadDirectoryChangesW")
 	procCreateEventW          = kernel32Watch.NewProc("CreateEventW")
@@ -67,7 +68,7 @@ func newDirWatcher(watchDir string, emit func(FileEvent)) dirWatcher {
 	initial := scanWatchDirEntries(watchDir)
 	for rel, entry := range initial {
 		full := filepath.Join(watchDir, filepath.FromSlash(rel))
-		entry.Ready = entry.Size > 0 && isWindowsFileReady(full)
+		entry.Ready, entry.changedAt = windowsRecordingProbe(full, entry.Size)
 		w.files[rel] = entry
 	}
 
@@ -78,13 +79,16 @@ func newDirWatcher(watchDir string, emit func(FileEvent)) dirWatcher {
 	return w
 }
 
-// isWindowsFileReady probes whether no process currently holds write access to fullPath.
+// windowsRecordingProbe probes whether no process currently holds write access to fullPath.
 // It intentionally omits FILE_SHARE_WRITE so active writers trigger ERROR_SHARING_VIOLATION,
 // while including FILE_SHARE_READ | FILE_SHARE_DELETE so external readers or deletion never block.
-func isWindowsFileReady(fullPath string) bool {
+func windowsRecordingProbe(fullPath string, size int64) (bool, int64) {
+	if size <= 0 {
+		return false, 0
+	}
 	p, err := syscall.UTF16PtrFromString(winExtendedPath(fullPath))
 	if err != nil {
-		return false
+		return false, 0
 	}
 	h, _, _ := procCreateFileW.Call(
 		uintptr(unsafe.Pointer(p)),
@@ -97,10 +101,16 @@ func isWindowsFileReady(fullPath string) bool {
 	)
 	handle := syscall.Handle(h)
 	if handle == syscall.InvalidHandle || handle == 0 {
-		return false
+		return false, 0
 	}
-	_ = syscall.CloseHandle(handle)
-	return true
+	defer syscall.CloseHandle(handle)
+	// FILE_BASIC_INFO also detects an in-place edit followed by restoring mtime.
+	var info struct {
+		CreationTime, LastAccessTime, LastWriteTime, ChangeTime int64
+		Attributes, Padding                                     uint32
+	}
+	procWatchFileInfo.Call(uintptr(handle), 0, uintptr(unsafe.Pointer(&info)), unsafe.Sizeof(info))
+	return true, info.ChangeTime
 }
 
 func (w *windowsWatcher) run() {
@@ -259,8 +269,7 @@ func (w *windowsWatcher) reconcile() {
 
 	for rel, cur := range scanned {
 		full := filepath.Join(w.watchDir, filepath.FromSlash(rel))
-		ready := cur.Size > 0 && isWindowsFileReady(full)
-		cur.Ready = ready
+		cur.Ready, cur.changedAt = windowsRecordingProbe(full, cur.Size)
 
 		prev, existed := w.files[rel]
 		if !existed {
@@ -288,7 +297,7 @@ func (w *windowsWatcher) reconcile() {
 			continue
 		}
 
-		changed := prev.Size != cur.Size || prev.ModTimeMs != cur.ModTimeMs
+		changed := prev.Size != cur.Size || prev.ModTimeMs != cur.ModTimeMs || prev.changedAt != cur.changedAt
 		becameReady := !prev.Ready && cur.Ready
 		w.files[rel] = cur
 

@@ -135,7 +135,7 @@ func (s *server) restoreClipSource(w http.ResponseWriter, req *http.Request) {
 	src := admissionSource(req)
 	if c.file == nil || c.file.unlinked {
 		gen := c.CloudGen
-		if !s.ensureStorageForLocked(r, m, c, src, c.Size) {
+		if !s.ensureStorageForLocked(r, m, c, src, c.Size) || m.draining {
 			s.mu.Unlock()
 			reject(w, http.StatusConflict, "请等待房间重新连接")
 			return
@@ -167,8 +167,14 @@ func (s *server) restoreClipSource(w http.ResponseWriter, req *http.Request) {
 	c.PreferDirect = false
 	c.Recoverable = true
 	if c.activeRestorer == "" {
-		c.announceUntil = s.now().Add(reconnectGrace)
 		c.activeRestorer = m.ID
+		// Only a browser announces sources over WebSocket. Assistant
+		// restores can wait behind another upload while their lease is live.
+		if m.assistantIngest() {
+			c.announceUntil = time.Time{}
+		} else {
+			c.announceUntil = s.now().Add(reconnectGrace)
+		}
 	}
 	c.HasSource = true
 	c.awaitingManualSource = false

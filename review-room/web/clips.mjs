@@ -1,5 +1,4 @@
-import {mountAutoCut} from "./auto-cut.mjs";
-import {arrival, displayClipName, formatBytes, percent, rateLabel} from "./clip-status.mjs";
+import {arrival, clipTitle, formatBytes, percent, rateLabel} from "./clip-status.mjs";
 import {createPeerTransport} from "./peer-transport.mjs";
 import {downloadFocus, downloadRoute, mountNetwork} from "./transfer-network.mjs";
 import {createUploadClient} from "./upload-client.mjs";
@@ -14,14 +13,12 @@ import {chunkRange} from "./transfer.mjs";
 
 const byId = id => document.getElementById(id);
 
-export function mountClips({session, memberRows, player, request, send, showNotice, setMode: changeMode, saveSession, localHelper = null, uploads}) {
+export function mountClips({session, memberRows, player, request, send, showNotice, setMode: changeMode, saveSession, localHelper = null, recordings}) {
   const base = `/api/rooms/${session.room}/clips`;
   const headers = {Authorization: "Bearer " + session.token};
   const localFiles = new Map();
   const cachedFiles = new Map();
   const failedUploads = new Set();
-  const assistantSources = new Map();
-  const handingOff = new Set();
   const assisted = id => state?.clips.some(clip => clip.id === id && clip.assistantUploading);
   const sourceIds = () => [...localFiles.keys()].filter(id => !failedUploads.has(id) && !assisted(id));
   const updateSource = clipId => send({type: "upload_sources", clipId, clipIds: sourceIds()});
@@ -44,7 +41,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   const drop = byId("room");
   let state, worker, workerPlan, source, sourceUrl, readyClip, resolveClose;
   let workerBackendKey = "";
-  let cacheWatch;
+  let cacheWatch, watchedToken;
   let switchingWorker = false;
   let receiving = "";
   let connected = false;
@@ -89,6 +86,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     retry: id => peers?.retry(id),
     sample: () => peers?.sample(),
     localTiming: () => arrivals.get(state?.activeClip)?.timing,
+    helperRate: recordings.helperRate,
     setMode(value) {
       changeMode(value);
       // Stop sharing immediately on opt-out. Enabling waits for the
@@ -121,7 +119,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       getSource(id) {
         const file = localFiles.get(id);
         const clip = file && state?.clips.find(c => c.id === id);
-        if (!connected || !clip?.preferDirect || clip.uploader !== session.member || handingOff.has(id) || clip.assistantUploading) return;
+        if (!connected || !clip?.preferDirect || clip.uploader !== session.member || clip.assistantUploading) return;
         return {file, size: clip.size, chunkSize: clip.chunkSize};
       },
       onBytes: network.record,
@@ -159,7 +157,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   const library = createClipLibrary({
     session, memberRows, localFiles, cachedFiles, mediaProgress, arrivals, send, routeFor, showNotice,
-    needsPermission,
+    needsPermission, canRestoreDelivery: recordings.canRestore, sending: recordings.sending,
     async resumeUpload(id, file) {
       try {
         if (!file) {
@@ -196,10 +194,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       mediaProgress.delete(id);
       reportedProgress.delete(id);
       failedUploads.delete(id);
-      assistantSources.delete(id);
-      handingOff.delete(id);
       upload.removeSource(id);
-      void autoCut.removeClip(id).finally(() => removeFileHandle(session.room, id));
+      void removeFileHandle(session.room, id);
     },
   });
 
@@ -207,7 +203,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     session,
     onBytes: bytes => network.record({bytes, direction: "upload"}),
     onError(message, id, error, attempt) {
-      if (handingOff.has(id) || assisted(id)) return false;
+      if (assisted(id)) return false;
       showNotice(message);
       if (!id || (![400, 401, 403, 404, 413, 507].includes(error?.status) && (attempt ?? 0) < 5)) return;
       // Keep the local file playable, but release this sender's lane until
@@ -225,11 +221,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   });
 
   function planUploads() {
-    const plan = state && handingOff.size
-      ? {...state, clips: state.clips.filter(clip => !handingOff.has(clip.id))}
-      : state;
-    upload.sync(plan, connected);
-    uploads?.refresh();
+    upload.sync(state, connected);
   }
 
   function postProgress(id, progress, deferred = false) {
@@ -318,7 +310,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     status.dataset.received = received;
     if (byId("receiveStage").textContent !== stage) byId("receiveStage").textContent = stage;
     const who = missing ? "原分享者 " + (clip.uploaderName || "已离房") : peer?.name || clip.uploaderName || "已离房";
-    const detail = who + " · " + (clip.displayName || displayClipName(clip.name));
+    const detail = who + " · " + clipTitle(clip);
     if (byId("receiveSource").textContent !== detail) byId("receiveSource").textContent = detail;
     status.classList.toggle("is-missing", !!missing);
     byId("recoverPrompt").hidden = !missing;
@@ -408,13 +400,20 @@ export function mountClips({session, memberRows, player, request, send, showNoti
 
   function desiredWorkerBackendKey() {
     const cfg = activeHelperCacheConfig();
-    return cfg ? `${cfg.origin}|${cfg.token}|${cfg.dirName}` : "opfs";
+    return cfg ? `${cfg.origin}|${cfg.token}|${cfg.dirName}|${cfg.revision || 0}` : "opfs";
+  }
+
+  function syncPresence() {
+    const pairing = localHelper?.getState?.();
+    const token = pairing?.status === "connected" ? pairing.token : null;
+    if (token && token === watchedToken && cacheWatch) return;
+    cacheWatch?.close();
+    watchedToken = token;
+    cacheWatch = token ? localHelper.watchRoomCache?.(session.room) : null;
   }
 
   async function stopWorker(remove = false) {
     const activeWorker = worker;
-    cacheWatch?.close();
-    cacheWatch = null;
     if (!activeWorker) return;
     worker = null;
     workerPlan = undefined;
@@ -441,10 +440,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       session.cacheOrigin = helperCache?.origin;
       saveSession();
     }
-    if (helperCache) {
-      cacheWatch = localHelper.watchRoomCache?.(session.room);
-      byId("clipMessages").hidden = true;
-    }
+    if (helperCache) byId("clipMessages").hidden = true;
     const activeWorker = new Worker(new URL("./opfs-worker.mjs", import.meta.url), {type: "module"});
     worker = activeWorker;
     activeWorker.onmessage = ({data}) => {
@@ -526,7 +522,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     try {
       const wasHelper = workerBackendKey && workerBackendKey !== "opfs";
       if (worker) {
-        if (wasHelper && nextKey === "opfs") {
+        if (wasHelper) {
           for (const [id, media] of cachedFiles) {
             if (media?.__isLocalHelperCache) {
               cachedFiles.delete(id);
@@ -555,13 +551,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     }
   }
 
-  // This runs after the server restores the same authenticated room seat.
-  // Resume its known helper only. Never discover ports or pair on page load.
-  const savedHelper = localHelper?.getState?.();
-  if (savedHelper?.origin && [session.cacheOrigin, session.sourceOrigin].includes(savedHelper.origin) &&
-      savedHelper.status === "paired_pending" && !savedHelper.fromFragment && localHelper.hasPreviousConnection()) {
-    void localHelper.connect();
-  }
+  // Helper reconnection is owned centrally by roomLocalHelper.reconnect() in room.js.
 
   function retryWaitingHelper() {
     if (!connected || disposed || !waitingForHelper.size || !localHelper?.isConnected()) return;
@@ -571,9 +561,11 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   const unsubscribeHelper = localHelper?.subscribe?.(() => {
+    syncPresence();
     void syncCacheBackend();
     retryWaitingHelper();
   }) || null;
+  syncPresence();
 
   function hasActiveRelayUpload() {
     if (!connected || !state || rateControl.state.pauseUpload) return false;
@@ -581,7 +573,6 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     return state.clips.some(clip =>
       laneIds.has(clip.id) &&
       localFiles.has(clip.id) &&
-      !handingOff.has(clip.id) &&
       !failedUploads.has(clip.id) &&
       !clip.cloudPurged &&
       (clip.sender === undefined || clip.sender === session.member) &&
@@ -689,7 +680,6 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         const clip = state?.clips.find(item => item.id === id);
         if (!clip || disposed || localFiles.has(id)) return;
         restoredOriginals.add(id);
-        if (handle?.roomUploadReady) assistantSources.set(id, {handle, fingerprint});
         if (clip.sender === session.member && !clip.recoverable && !clip.cloudPurged && !clip.ready.every(Boolean)) {
           attachSource(id, file);
         } else {
@@ -796,6 +786,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
         // Fall through to IndexedDB handle / picker.
       }
     }
+    if (!file && await recordings.restore(id)) return true;
     if (!file) file = await readHandle(await loadFileHandle(session.room, id), true);
     if (!file) return false;
     if (clip.size !== file.size) throw new Error("所选文件与原文件不一致，请重新选择");
@@ -860,33 +851,10 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       ? handle.toSerializableDescriptor()
       : handle;
     if (persistable?.kind === "local-helper") persistable.origin = rememberSourceOrigin();
-    if (persistable?.roomUploadReady) assistantSources.set(clip.id, {handle: persistable, fingerprint});
     if (persistable) void saveFileHandle(session.room, clip.id, persistable);
     attachSource(clip.id, file);
     return {clip, warning: warning ? file.name + " · 此视频可能需要软件解码，部分设备播放会卡顿" : ""};
   }
-
-  async function cancelShare(operationId, signal) {
-    const result = await request(`/api/rooms/${session.room}/cancel-upload`, {
-      method: "POST", headers: {...headers, "Content-Type": "application/json"},
-      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
-      body: JSON.stringify({operationId, manualCut: true}),
-    });
-    if (result?.completed !== false) throw Error("未确认撤回");
-  }
-
-  const autoCut = mountAutoCut(send, async (artifact, details, signal, progress) => {
-    const handle = artifact.fileHandle;
-    const file = await (handle.__isLocalHelper ? handle.getFile(signal) : handle.getFile());
-    signal.throwIfAborted();
-    if (file.size !== artifact.size || file.lastModified !== artifact.lastModified) {
-      throw Object.assign(Error("成片已更改，请先检查文件。"), {code: "saved_clip_changed"});
-    }
-    progress?.(0);
-    const {clip, warning} = await registerFile(file, {handle, signal, details, progress});
-    if (warning) showNotice(warning);
-    return clip.id;
-  }, {localHelper, session, shareWhole: addFiles, cancelShare});
 
   // Manual selections share one serial preflight queue.
   async function addFiles(files, isExample = false) {
@@ -943,7 +911,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   function clearCheck() {
     emptyTitle.textContent = emptyCopy.title;
     emptyHint.textContent = emptyCopy.hint;
-    choose.querySelector("span").textContent = "分享整段成片";
+    choose.querySelector("span").textContent = "上传整段";
     drop.classList.remove("checking", "file-drop");
     addStatus.hidden = true;
     addStatus.textContent = "";
@@ -1043,7 +1011,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     } else {
       files.push(...event.dataTransfer.files);
     }
-    if (files.length && connected && !disposed) autoCut.offer(files);
+    if (files.length && connected && !disposed) void addFiles(files);
   };
 
   if (!activeHelperCacheConfig() && (!navigator.storage?.getDirectory || !navigator.locks)) {
@@ -1064,21 +1032,11 @@ export function mountClips({session, memberRows, player, request, send, showNoti
   }
 
   return {
-    autoCut,
-    get assistantContext() {
-      return {
-        session, state, connected, sources: assistantSources,
-        busy: !!(autoCut.busy || checking || pendingFiles.length || loadingExample),
-        watching: autoCut.active,
-        paused: rateControl.state.pauseUpload, bytesPerSec: rateControl.uploadBytesPerSec,
-        hold(id, pending) {
-          if (disposed || pending === handingOff.has(id)) return;
-          if (pending) handingOff.add(id);
-          else handingOff.delete(id);
-          planUploads();
-        },
-      };
+    refreshDeliveries() {
+      if (connected && state && !disposed) library.render(state, connected);
     },
+    get uploadBytesPerSec() { return rateControl.uploadBytesPerSec; },
+    get uploadPaused() { return rateControl.state.pauseUpload; },
     captureQueueView: library.captureQueueView,
     restoreQueueView: library.restoreQueueView,
     onMessage(message) {
@@ -1113,8 +1071,7 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     get sourceClipIds() { return sourceIds(); },
     get updateBlock() {
       if (!connected) return "正在重新连接，请稍后更新。";
-      if (handingOff.size) return "正在交给桌面助手上传，请稍后更新。";
-      if (autoCut.busy) return "剪辑或选片还没完成，请先分享、保存或取消。";
+      if (recordings?.busy) return "片段正在准备上传，请稍后再更新。";
       if (checking || pendingFiles.length || loadingExample || checkingHandles.size ||
           [...validating.values()].some(check => !check.failed)) return "正在准备或校验片段，请稍后更新。";
       if (reads.size || state.clips.some(clip => {
@@ -1152,7 +1109,6 @@ export function mountClips({session, memberRows, player, request, send, showNoti
     update(snapshot) {
       state = snapshot;
       const restart = !connected;
-      autoCut.sync(snapshot, restart);
       if (restart) {
         connected = true;
         workerPlan = undefined;
@@ -1190,7 +1146,8 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       const usedHelperCache = Boolean((workerBackendKey && workerBackendKey !== "opfs") || activeHelperCacheConfig());
       const viewer = cacheWatch?.viewer;
       unsubscribeHelper?.();
-      const cutsClosed = autoCut.dispose(remove);
+      cacheWatch?.close();
+      cacheWatch = null;
       disposed = true;
       connected = false;
       pendingFiles.length = 0;
@@ -1205,15 +1162,12 @@ export function mountClips({session, memberRows, player, request, send, showNoti
       byId("retryCache").onclick = null;
       library.close();
       localFiles.clear();
-      assistantSources.clear();
-      handingOff.clear();
       cachedFiles.clear();
       state = null;
       setPlayer();
       byId("clipMessages").textContent = "";
       byId("clipMessages").hidden = true;
       await Promise.all([
-        cutsClosed,
         upload.close(),
         remove ? clearRoomHandles(session.room) : Promise.resolve(),
         stopWorker(remove).then(() => {

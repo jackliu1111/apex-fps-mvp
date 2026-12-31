@@ -2,6 +2,7 @@
 // Renders strictly from projected snapshots and emits user intents via callbacks.
 // Zero dependencies on audio capture, folder watching, alignment, or media engines.
 
+import { renderRecordingRows } from './recording-list.mjs';
 import { t as defaultTranslate } from './i18n.js';
 import {
   formatLiveStatusLabel,
@@ -463,31 +464,11 @@ export function createRecordingLibraryView({
       listContainer.setAttribute?.('role', 'listbox');
     }
 
-    const nextIds = new Set(items.map((item) => item.id));
-    for (const [id, row] of rowsById) {
-      if (!nextIds.has(id)) {
-        row.remove();
-        rowsById.delete(id);
-      }
-    }
-
     const transitions = [];
-    const orderedRows = items.map((item) => {
-      let row = rowsById.get(item.id);
-      if (!row) {
-        row = createRow(item);
-        rowsById.set(item.id, row);
-      }
+    renderRecordingRows(listContainer, rowsById, items, createRow, (row, item) => {
       const kind = updateRow(row, item);
       if (kind) transitions.push([row, kind]);
-      return row;
     });
-
-    const needsReorder = listContainer.children.length !== orderedRows.length
-      || orderedRows.some((row, index) => listContainer.children[index] !== row);
-    if (needsReorder) {
-      listContainer.replaceChildren(...orderedRows);
-    }
 
     if (typeof onRowTransition === 'function') {
       for (const [row, kind] of transitions) {

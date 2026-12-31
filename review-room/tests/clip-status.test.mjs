@@ -1,10 +1,20 @@
+import {formatDuration} from "../../site/media-time.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
 import {clipName} from "../../site/auto-cut-files.mjs";
 import {
-  clipDuration, displayClipName, formatBytes, measureRate, memberTransfer,
+  clipTitle, displayClipName, formatBytes, measureRate, memberTransfer,
   rateLifetime, transferEstimate, uploadedBytes,
 } from "../web/clip-status.mjs";
+
+test("numbered clips keep short titles when moved and when clearing a custom title", () => {
+  const clip = {name:"选片__F08__00-01-10_00-01-25.mp4", sourceNumber:2, sourceName:"20261226 亡灵", uploaderName:"阿夏"};
+  assert.equal(clipTitle(clip), "片段 02");
+  assert.equal(clipTitle({...clip, displayName:"绕后"}), "绕后");
+  assert.equal(clipTitle({...clip, groupId:"new", displayName:""}), "片段 02");
+  assert.equal(clipTitle({...clip, sourceNumber:103}), "片段 103");
+  assert.equal(clipTitle({name:"排位.mp4"}), "排位.mp4");
+});
 
 test("manual cuts show their range and keep repeated selections distinct", () => {
   assert.equal(displayClipName("选片__F01__00-00-11_00-00-33.mp4"), "选片 1 · 00:11–00:33");
@@ -25,8 +35,8 @@ test("compact labels preserve extensions and real names while removing exported 
   assert.equal(displayClipName("B-01-3e4fe7a9-5697-41ab-95f3-03683a935b7a.mp4"), "B-01.mp4");
   assert.equal(displayClipName("A.mkv"), "A.mkv");
   assert.equal(displayClipName("对局_2026-12-11_18-11-04.webm"), "对局_2026-12-11_18-11-04.webm");
-  assert.equal(clipDuration(2.989), "00:02");
-  assert.equal(clipDuration(3705), "1:01:45");
+  assert.equal(formatDuration(2.989), "00:02");
+  assert.equal(formatDuration(3705), "1:01:45");
   assert.equal(formatBytes(4194304), "4.2 MB");
 });
 

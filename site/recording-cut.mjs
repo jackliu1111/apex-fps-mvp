@@ -1,7 +1,7 @@
-import {createBrowserAnalysis} from "./browser-analysis.mjs";
+import {createRecordingAnalyzer} from "./recording-analysis.mjs";
 import {createBrowserConverter} from "./browser-export.mjs";
 import {clipName, cutMetadata, newRecordingDirectory, openOutput, savedClipProblem, saveManifest} from "./auto-cut-files.mjs";
-import {roomCandidates} from "./room-candidates.mjs";
+export {analyzeRecording} from "./recording-analysis.mjs";
 
 // The one-recording entry point has no delivery callback or room state.
 export async function saveLocalRecording({MB, root, file, handle, time, signal, onProgress}) {
@@ -20,30 +20,7 @@ export async function createRecordingCutter({MB, root, signal = new AbortControl
   check();
   const output = await openOutput(root, {signal});
   check();
-  const analysis = createBrowserAnalysis({MB, onChange(record) {
-    if (!signal.aborted && record.status === "analyzing" && record.duration) {
-      onProgress({stage: "analyzing", percent: Math.floor(100 * record.processedUntil / record.duration)});
-    }
-  }});
-  let disposing;
-  function dispose() {
-    signal.removeEventListener("abort", dispose);
-    return disposing ??= analysis.dispose();
-  }
-  signal.addEventListener("abort", dispose, {once: true});
-
-  async function analyze(file) {
-    const [record] = await analysis.importFiles([file]);
-    try {
-      await analysis.whenIdle();
-      check();
-      if (record.status !== "complete") throw Error(record.error || "分析未完成");
-      const {duration, origin, outputAudioTrackIndex} = record;
-      return {duration, origin, outputAudioTrackIndex, candidates: roomCandidates(record)};
-    } finally {
-      if (!disposing) analysis.remove(record.id);
-    }
-  }
+  const {analyze, dispose} = createRecordingAnalyzer({MB, signal, onProgress});
 
   async function save({file, handle, time, onFailure, onSaved}) {
     const verify = async () => {
@@ -58,7 +35,7 @@ export async function createRecordingCutter({MB, root, signal = new AbortControl
       throw Error("缺少录像任务编号或时间无效");
     }
     await verify();
-    const {duration, origin, outputAudioTrackIndex, candidates} = await analyze(file);
+    const {duration, origin, outputAudioTrackIndex, roomCandidates: candidates} = await analyze(file);
     await verify();
     const durationMs = Math.round(duration * 1000);
     const manifest = {source: file.name, size: file.size, modified: file.lastModified, durationMs,

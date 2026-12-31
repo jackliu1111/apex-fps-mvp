@@ -34,7 +34,7 @@ The unified landing page (`landing.html`) connects the local clipping workspace,
 
 - **Local clipping workspace**: Click **Import Videos** or pick a read-only watch folder. Video decoding, audio analysis, and export run locally on your machine. To share selected clips with teammates, click **Send to Room** to upload them directly without exporting to a local folder first.
 - **Online review room & auto-cut**: Watch clips in sync, step frame by frame, point with the synchronized laser pointer (`P`), draw on paused frames (`B`), and check the persistent bottom shortcut bar (`?` for all keys). Use **Auto Cut** to trim an existing recording locally before sharing, or enable room folder monitoring to auto-cut and share newly finished recordings (which may include voice chat).
-- **Optional desktop helper (v0.6.1)**: Watching, trimming, and in-tab auto-sharing run in the browser alone. Install the optional [desktop helper 0.6.1](local-helper/README.md) (Windows x64 and Apple silicon Mac) to hand off eligible room-watch uploads so they continue after you close the tab, run local-only cuts without sharing, or store room cache on another drive. Wait for the page to confirm you can close it. See the [three-player guide (Chinese)](docs/review/room-auto-cut-guide.md).
+- **[Optional desktop helper v0.7](local-helper/README.md)** runs on Windows x64 and Apple silicon Macs. Choose a read-only recording folder once. After recording stops, the helper keeps candidate ranges and a waveform. Select clips in the browser to save or share them. With Auto Upload enabled for a room, newly finished recordings can reach your teammates after you close the browser. [Three-player guide in Chinese](docs/review/room-auto-cut-guide.md).
 
 ---
 
@@ -126,7 +126,7 @@ For technical documentation and architectural decisions, see below:
 | :--- | :--- | :--- |
 | **Browser Workspace Guide** | [browser.prototype/README.md](model_web_ui/browser.prototype/README.md) | Local dev workflows, asset conversion, and model rebuilds |
 | **Online Review Room** | [review-room/README.md](review-room/README.md) | Go single-binary review room, P2P/relay protocol, and deployment |
-| **Desktop Helper (v0.6.1)** | [local-helper/README.md](local-helper/README.md) | Optional Windows/Mac sidecar install, background upload, and local-only cuts |
+| **Desktop Helper (v0.7)** | [local-helper/README.md](local-helper/README.md) | Read-only watch folder, selecting clips, saving and background room delivery |
 | **Video Script & Guidelines** | [docs/video-script.md](docs/video-script.md) | Demo workflow, recording commands, and OPFS demonstration boundary |
 | **Concepts & Terminology** | [CONTEXT.md](CONTEXT.md) | Canonical definitions for candidates, human decisions, requested ranges, and export batches |
 | **Timeline & UI Design** | [docs/design/DESIGN.md](docs/design/DESIGN.md) | Current workspace visual rules and single-row timeline architecture |

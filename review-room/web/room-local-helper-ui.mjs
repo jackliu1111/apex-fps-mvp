@@ -1,276 +1,303 @@
+import {cacheCleanupMessage} from "/cut/ui-feedback.mjs";
 import {inspectBrowserCache} from "./browser-room-cache.mjs";
-import {createLocalHelperClient, hasLocalCutUpdate, helperDownload, HELPER_VERSION} from "/cut/local-helper-client.mjs";
+import {createLocalHelperClient, helperDownload, normalizeHelperOrigin, usePreviewDownload} from "/cut/local-helper-client.mjs";
 
 const byId = id => document.getElementById(id);
+const UNSET_CACHE_HINT = "设置目录后可清理闲置缓存";
 
 const connectionErrors = {
   upgrade_required: "请先退出旧版助手，再下载并运行新版。",
   origin_rejected: "助手不支持这个网站，请更新助手后重试。",
-  lna_blocked_or_not_running: "没连上。请确认助手已打开，并允许浏览器访问本地网络。",
-  unreachable: "没找到桌面助手。请先在电脑上打开助手，再重试。",
+  lna_blocked_or_not_running: "请打开助手，并允许浏览器访问本地网络。",
+  unreachable: "没找到桌面助手，请先在电脑上打开助手。",
   timeout: "连接超时，请重试。",
-  unsupported: "这个浏览器无法连接助手，请用 Chrome 或 Edge。",
+  unsupported: "请使用 Chrome 或 Edge 连接助手。",
 };
 
-function renderHelperConnection(state, button, feedback) {
-  const connecting = state.status === "connecting";
-  const failed = state.status === "error" || state.status === "auth_required";
-  button.disabled = connecting;
-  button.textContent = connecting ? "连接中…" : failed ? "重新连接" : "连接助手";
-  feedback.hidden = !connecting && !failed;
-  feedback.dataset.tone = failed ? "error" : "info";
-  feedback.textContent = connecting
-    ? "如果浏览器询问是否允许访问本地网络，请点「允许」。"
-    : failed ? connectionErrors[state.errorCode] || "连接失败，请重新打开桌面助手后再试。" : "";
+function formatSize(bytes = 0) {
+  if (bytes >= 1000 ** 3) return (bytes / 1000 ** 3).toFixed(2) + " GB";
+  if (bytes >= 1000 ** 2) return (bytes / 1000 ** 2).toFixed(1) + " MB";
+  if (bytes >= 1000) return (bytes / 1000).toFixed(0) + " KB";
+  return bytes + " B";
+}
+
+function report(target, message = "", error = false) {
+  target.textContent = message;
+  target.hidden = !message;
+  target.dataset.error = String(error);
+}
+
+function parseHttpUrl(raw, base) {
+  if (!raw || typeof raw !== "string") return null;
+  try {
+    const parsed = base ? new URL(raw, base) : new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
+    if (parsed.username || parsed.password) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+export function getHelperMode(state) {
+  const connected = state?.status === "connected";
+  const capabilities = connected && Array.isArray(state.capabilities) ? state.capabilities : [];
+  const hasWatch = capabilities.includes("recording-watch");
+  const hasStaging = capabilities.includes("staging");
+  const canPickRecordings = connected && hasWatch && hasStaging;
+  const canAutoUpload = canPickRecordings && capabilities.includes("auto-upload");
+  const canCache = connected && capabilities.includes("room-cache");
+  const canClearCache = canCache && capabilities.includes("room-cache-lifetime");
+  return {
+    connected,
+    hasWatch,
+    hasStaging,
+    canPickRecordings,
+    canAutoUpload,
+    canCache,
+    canClearCache,
+    needsUpgrade: connected && !canPickRecordings,
+  };
+}
+
+export function buildWorkspaceUrl({
+  state = null,
+  roomId = "", member = "",
+  loc = globalThis.location,
+  backHref = "",
+} = {}) {
+  const originBase = loc?.origin && loc.origin !== "null" ? loc.origin : undefined;
+  const pathname = typeof loc?.pathname === "string" ? loc.pathname : "";
+  const pairedViewer = member && state?.status === "connected" && state.capabilities?.includes("room-viewer");
+  const publicRoom = originBase === "https://review.fpslocalcut.top" || originBase === "https://www.fpslocalcut.top:8443";
+  const url =
+    (pairedViewer && publicRoom ? new URL("https://www.fpslocalcut.top/") : null) ||
+    (pairedViewer && originBase === "https://112.126.89.38" ? new URL("/", originBase) : null) ||
+    parseHttpUrl(state?.workspaceUrl) ||
+    (pathname.startsWith("/review/") && originBase ? parseHttpUrl("/", originBase) : null) ||
+    parseHttpUrl(backHref, originBase);
+  if (!url) return "";
+  if (roomId) url.searchParams.set("room", roomId);
+  if (state?.status === "connected" && state.addr) {
+    url.searchParams.set("helper", state.addr);
+    if (pairedViewer) {
+      url.searchParams.set("seat", member);
+      url.searchParams.set("reviewRoomOrigin", loc.origin);
+      if (pathname.startsWith("/review/")) url.searchParams.set("roomPath", "/review");
+    }
+  }
+  return url.href;
 }
 
 export function mountRoomLocalHelperUI({
   client = createLocalHelperClient({rememberedPairTimeoutMs: 15000}),
-  onNotice,
+  search = globalThis.location?.search,
 } = {}) {
-  const toggleBtn = byId("localHelperToggle");
-  const dialog = byId("localHelperDialog");
-  if (!toggleBtn || !dialog) return {client, render: () => {}};
-
-  const connectBtn = byId("localHelperConnect");
-  const disconnectBtn = byId("localHelperDisconnect");
-  const download = byId("localHelperDownload");
+  const toggle = byId("localHelperToggle"), dialog = byId("localHelperDialog");
+  const statusEl = byId("localHelperStatus"), intro = byId("localHelperIntro");
+  const lnaGuide = byId("localHelperLnaGuide"), footer = byId("localHelperFooter");
+  const connect = byId("localHelperConnect"), disconnect = byId("localHelperDisconnect");
+  const feedback = byId("localHelperFeedback");
+  const download = byId("localHelperDownload"), watch = byId("localHelperPickWatch");
+  const pickCache = byId("localHelperPickCache"), clearDisk = byId("localHelperClearCache");
+  const diskResult = byId("localHelperCacheResult"), diskStats = byId("localHelperCacheStats");
+  const clearBrowser = byId("browserCacheClear"), browserResult = byId("browserCacheResult");
+  const browserPanel = byId("browserCachePanel"), browserStats = byId("browserCacheStats");
+  const cacheDialog = byId("cacheDialog");
+  const cacheDialogClear = byId("cacheDialogClear"), cacheDialogResult = byId("cacheDialogResult");
+  const cacheDialogStats = byId("cacheDialogStats");
+  const browserViews = [
+    {stats: browserStats, clear: clearBrowser, result: browserResult},
+    ...(cacheDialogStats && cacheDialogClear && cacheDialogResult
+      ? [{stats: cacheDialogStats, clear: cacheDialogClear, result: cacheDialogResult}]
+      : []),
+  ];
   const {mac, url} = helperDownload();
   download.href = url;
-  download.title = `下载桌面助手 v${HELPER_VERSION}（${mac ? "Mac · Apple 芯片" : "Windows x64"}）`;
-  const downloadText = download.firstChild ?? download;
-  const downloadLabel = mac ? "下载 Mac 版（Apple 芯片）" : downloadText.textContent;
-  const status = byId("localHelperStatus");
-  const intro = byId("localHelperIntro");
-  const setup = mac
-    ? "解压后打开「Apex 桌面助手」，菜单栏出现剪刀图标后点「连接助手」。需要 Apple 芯片和 macOS 13 或更高版本。"
-    : intro.textContent;
-  const feedback = byId("localHelperFeedback");
-  const lnaGuide = byId("localHelperLnaGuide");
-  const cacheSection = byId("localHelperCacheSection");
-  const cacheDirText = byId("localHelperCacheDir");
-  const pickCacheBtn = byId("localHelperPickCache");
-  const cacheControls = byId("localHelperCacheControls");
-  const cacheLimitSelect = byId("localHelperCacheLimit");
-  const cacheStatsText = byId("localHelperCacheStats");
-  const clearDisk = byId("localHelperClearCache");
-  const diskHint = byId("localHelperCacheHint");
-  const retention = byId("localHelperRetention");
-  const diskResult = byId("localHelperCacheResult");
-  const clearBrowser = byId("browserCacheClear");
-  const browserStats = byId("browserCacheStats");
-  const browserResult = byId("browserCacheResult");
-  let lastStats = null;
-  let clearingDisk = false;
+  download.title = mac ? "下载 Mac 版（Apple 芯片）" : "下载 Windows 版（x64）";
 
-  function formatSize(bytes) {
-    const n = Number(bytes) || 0;
-    if (n >= 1024 ** 3) return `${(n / 1024 ** 3).toFixed(2)} GB`;
-    if (n >= 1024 ** 2) return `${(n / 1024 ** 2).toFixed(1)} MB`;
-    if (n >= 1024) return `${(n / 1024).toFixed(0)} KB`;
-    return `${n} B`;
-  }
-
-  function report(target, message = "", error = false) {
-    target.textContent = message;
-    target.hidden = !message;
-    target.dataset.error = String(error);
+  const address = new URLSearchParams(search).get("helper");
+  const candidate = /^127\.0\.0\.1:\d{1,5}$/.test(address) && normalizeHelperOrigin(address);
+  client.followHelper?.(candidate);
+  let diskCacheConfigured = false;
+  let manuallyDisconnected = false;
+  let pairing;
+  const pair = () => {
+    const preferred = candidate || (client.hasPreviousConnection() && client.getState().origin);
+    return pairing ??= client.autoConnect(preferred ? {candidates: [preferred]} : undefined)
+      .finally(() => { pairing = null; });
+  };
+  function reconnect() {
+    if (manuallyDisconnected || client.isConnected() || pairing) return pairing;
+    if (candidate || client.hasPreviousConnection()) return pair();
   }
 
   async function refreshBrowserCache(clear = false) {
-    clearBrowser.disabled = true;
-    browserStats.textContent = clear ? "正在清理…" : "正在计算可清理的空间…";
+    for (const view of browserViews) {
+      view.clear.disabled = true;
+      view.stats.textContent = clear ? "正在清理…" : "正在计算可清理的空间…";
+    }
     try {
       const stats = await inspectBrowserCache({clear});
       if (!stats) {
-        browserStats.textContent = "这个浏览器不支持单独清理视频缓存。";
+        for (const view of browserViews) {
+          view.stats.textContent = "这个浏览器不支持单独清理视频缓存。";
+        }
         return;
       }
-      const active = stats.busyRooms ? ` · 已跳过 ${stats.busyRooms} 个使用中的房间` : "";
-      browserStats.textContent = `可清理 ${formatSize(stats.bytes)} · ${stats.clips} 段${active}`;
-      clearBrowser.disabled = !stats.clips;
-      if (clear) report(browserResult, `已清理 ${stats.removed} 段浏览器缓存。`);
+      const active = stats.busyRooms ? " · 已跳过使用中的房间" : "";
+      const summary = "可清理 " + formatSize(stats.bytes) + " · " + stats.clips + " 段" + active;
+      for (const view of browserViews) {
+        view.stats.textContent = summary;
+        view.clear.disabled = !stats.clips;
+        if (clear) report(view.result, "已清理 " + stats.removed + " 段浏览器缓存。");
+      }
     } catch {
-      browserStats.textContent = "暂时无法读取缓存，请关闭其他复盘页再试。";
-      if (clear) report(browserResult, "清理未完成，请稍后再试。", true);
+      for (const view of browserViews) {
+        view.stats.textContent = "暂时无法读取缓存，请稍后再试。";
+        if (clear) report(view.result, "清理未完成，请稍后再试。", true);
+      }
     }
   }
 
-  async function refreshCacheStats() {
-    const state = client.getState();
-    if (state.status !== "connected" || !state.capabilities.includes("room-cache")) return;
+  async function refreshCache() {
+    if (!getHelperMode(client.getState()).canCache) return;
+    diskStats.textContent = diskCacheConfigured ? "" : UNSET_CACHE_HINT;
     try {
       const stats = await client.getRoomCacheStats();
       if (!client.isConnected()) return;
-      lastStats = stats;
+      diskCacheConfigured = Boolean(stats.configured);
+      const dirName = client.getState().scopes?.roomCache?.name;
+      byId("localHelperCacheDir").textContent = diskCacheConfigured
+        ? (dirName || "磁盘") + " / ApexRoomCache"
+        : "未设置助手缓存目录";
+      pickCache.textContent = diskCacheConfigured ? "更换缓存目录" : "选择缓存目录";
+      clearDisk.disabled = !diskCacheConfigured;
+      diskStats.textContent = diskCacheConfigured ? "已用 " + formatSize(stats.usedBytes) +
+        (stats.activeClips ? " · 使用中 " + stats.activeClips + " 段" : "") : UNSET_CACHE_HINT;
     } catch {
-      lastStats = null;
-      report(diskResult, "无法读取缓存。请确认桌面助手仍在运行，再重新连接。", true);
-      connectBtn.hidden = false;
-      connectBtn.textContent = "重新连接";
+      report(diskResult, "暂时无法读取助手缓存。", true);
     }
-    renderCache(client.getState());
   }
 
-  function renderCache(state) {
-    const supported = state.status === "connected" && state.capabilities.includes("room-cache");
-    cacheSection.hidden = !supported;
-    if (!supported) {
-      lastStats = null;
-      return;
-    }
-    const scope = state.scopes?.roomCache;
-    const canClear = state.capabilities.includes("room-cache-lifetime");
-    const drive = lastStats?.drive ? `${lastStats.drive[0]} 盘 · ` : "";
-    cacheDirText.textContent = scope?.configured
-      ? `${drive}${scope.name} / ApexRoomCache`
-      : "目前用浏览器缓存。";
-    pickCacheBtn.textContent = scope?.configured ? "更换目录" : "选择目录";
-    diskHint.hidden = scope?.configured && canClear;
-    diskHint.textContent = !scope?.configured
-      ? "选好目录后，新收到的片段会存进其中的 ApexRoomCache 文件夹。"
-      : "更新桌面助手后，就能在这里清理缓存。";
-    retention.hidden = !scope?.configured || !canClear;
-    cacheControls.hidden = !scope?.configured || !lastStats?.configured;
-    clearDisk.hidden = !canClear;
-    clearDisk.disabled = clearingDisk || !lastStats?.configured ||
-      (lastStats.clipCount <= lastStats.activeClips && !lastStats.pendingDeletes);
-    cacheStatsText.hidden = !scope?.configured || !lastStats;
-    if (!scope?.configured || !lastStats) return;
-    if (!lastStats.configured) {
-      cacheStatsText.textContent = "这个目录暂时不可用，请检查磁盘或更换目录。";
-      return;
-    }
-    const value = String(lastStats.maxBytes);
-    if (![...cacheLimitSelect.options].some(option => option.value === value)) {
-      cacheLimitSelect.add(new Option(formatSize(lastStats.maxBytes), value));
-    }
-    cacheLimitSelect.value = value;
-    const pending = lastStats.pendingDeletes ? ` · ${lastStats.pendingDeletes} 个文件待清理` : "";
-    const active = lastStats.activeClips ? ` · 使用中 ${lastStats.activeClips} 段` : "";
-    cacheStatsText.textContent = `已用 ${formatSize(lastStats.usedBytes)} · ${lastStats.clipCount} 段${active}${pending}`;
+  function showWatch(name) {
+    byId("localHelperWatchDir").textContent = name || "未选择";
+    watch.textContent = name ? "更换监听目录" : "选择监听目录";
   }
 
-  const keep = "会跳过使用中的房间，保留原录像、成片和复盘清单。再看这些片段时，可能需要队友补传。";
-  clearBrowser.onclick = () => {
-    if (confirm("清理这个网站在浏览器里的闲置缓存？\n" + keep)) {
-      void refreshBrowserCache(true);
+  function render(state = client.getState()) {
+    const mode = getHelperMode(state);
+    const {connected} = mode;
+    const pairing = state.status === "connecting";
+    const supported = mode.canPickRecordings;
+    const failed = state.status === "error" || state.status === "auth_required";
+    const version = typeof state.version === "string" ? state.version.trim().replace(/^v/i, "") : "";
+    toggle.dataset.helperState = state.status;
+    toggle.hidden = false;
+    statusEl.dataset.state = state.status;
+    statusEl.textContent = connected
+      ? (version ? "已连接 · v" + version : "已连接")
+      : pairing ? "连接中…" : "未连接";
+    if (intro) intro.hidden = supported;
+    byId("localHelperSetup").hidden = supported;
+    connect.hidden = connected;
+    connect.disabled = pairing;
+    connect.textContent = pairing ? "连接中…" : failed ? "重新连接" : "连接助手";
+    if (disconnect) disconnect.hidden = !connected;
+    if (footer) footer.hidden = !connected;
+    const message = failed ? connectionErrors[state.errorCode] || "连接失败，请重新打开助手后再试。"
+      : mode.needsUpgrade ? "更新助手后可选片并自动上传。" : "";
+    feedback.dataset.tone = failed ? "error" : "info";
+    report(feedback, message, failed);
+    if (lnaGuide) {
+      lnaGuide.hidden = connected;
+      lnaGuide.open = !connected && state.errorCode === "lna_blocked_or_not_running";
     }
-  };
+    byId("localHelperWatch").hidden = !supported;
+    showWatch(state.scopes?.watch?.name);
+    byId("localHelperCacheSection").hidden = !mode.canCache;
+    clearDisk.hidden = !mode.canClearCache;
+    const directory = state.scopes?.roomCache;
+    diskCacheConfigured = Boolean(directory?.configured);
+    byId("localHelperCacheDir").textContent = diskCacheConfigured ? directory.name + " / ApexRoomCache" : "未设置助手缓存目录";
+    pickCache.textContent = diskCacheConfigured ? "更换缓存目录" : "选择缓存目录";
+    clearDisk.disabled = !diskCacheConfigured;
+    if (!diskCacheConfigured) diskStats.textContent = UNSET_CACHE_HINT;
+    else if (diskStats.textContent === UNSET_CACHE_HINT) diskStats.textContent = "";
+    browserPanel.hidden = false;
+  }
 
+  for (const view of browserViews) {
+    view.clear.onclick = () => refreshBrowserCache(true);
+  }
   clearDisk.onclick = async () => {
-    if (!confirm("清理桌面助手保存的闲置缓存？如有旧版复盘页，请先关闭。\n" + keep)) return;
-    clearingDisk = true;
+    if (!diskCacheConfigured) return;
     clearDisk.disabled = true;
     report(diskResult, "正在清理…");
     try {
-      lastStats = await client.clearIdleCache();
-      const pending = lastStats.pendingDeletes > 0;
-      report(diskResult, pending ? "部分文件被占用，助手会自动重试。" : `已清理 ${lastStats.removed} 段助手缓存。`, pending);
+      const stats = await client.clearIdleCache();
+      report(diskResult, cacheCleanupMessage(stats), Boolean(stats.cleanupFailed));
+      await refreshCache();
     } catch {
-      report(diskResult, "清理未完成。请确认桌面助手仍在运行，再重试。", true);
+      report(diskResult, "清理未完成，请确认助手仍在运行。", true);
     } finally {
-      clearingDisk = false;
-      renderCache(client.getState());
+      clearDisk.disabled = !diskCacheConfigured;
     }
   };
 
-  function render(state = client.getState()) {
-    const connected = state.status === "connected";
-    const needsUpdate = connected && !state.capabilities.includes("room-cache");
-    toggleBtn.dataset.helperState = state.status;
-    toggleBtn.hidden = false;
-    status.textContent = connected ? "已连接" + (state.version ? ` · v${state.version}` : "") : "未连接";
-    status.hidden = state.status === "connecting";
-    const update = hasLocalCutUpdate(state);
-    const message = update ? "新版「本机剪辑」核对成片时长更快。如需升级，请等任务完成。" : setup;
-    const label = update ? `${downloadLabel} · v${HELPER_VERSION}` : downloadLabel;
-    if (intro.textContent !== message) intro.textContent = message;
-    if (downloadText.textContent !== label) downloadText.textContent = label;
-    intro.hidden = connected && !update;
-    download.hidden = connected && !update && !needsUpdate && state.capabilities.includes("room-cache-lifetime") &&
-      state.capabilities.includes("room-upload") && state.capabilities.includes("offline-cut");
-    connectBtn.hidden = connected;
-    disconnectBtn.hidden = !connected;
-    renderHelperConnection(state, connectBtn, feedback);
-    if (needsUpdate) {
-      feedback.textContent = "要自选缓存目录，请先更新桌面助手。";
-      feedback.hidden = false;
-    } else if (connected && !state.capabilities.includes("room-upload")) {
-      feedback.textContent = "本次由网页上传。需要关页后继续传，请更新助手。";
-      feedback.hidden = false;
-    }
-    lnaGuide.hidden = state.errorCode !== "lna_blocked_or_not_running";
-    renderCache(state);
+  for (const [button, scope] of [[watch, "watch"], [pickCache, "room-cache"]]) {
+    button.onclick = async () => {
+      button.disabled = true;
+      report(feedback);
+      report(diskResult);
+      try {
+        await client.pickDirectory(scope);
+        if (scope === "room-cache") await refreshCache();
+      } catch (error) {
+        if (error.name !== "AbortError") report(feedback, scope === "watch"
+          ? "无法读取录像目录，请重新选择。" : "请选择可写的缓存目录。", true);
+      } finally {
+        button.disabled = false;
+      }
+    };
   }
 
-  const openCache = byId("openBrowserCache");
-  if (openCache) {
-    const cacheDialog = byId("cacheDialog");
-    const cachePanel = byId("browserCachePanel");
-    openCache.onclick = () => {
-      report(browserResult);
-      cacheDialog.append(cachePanel);
-      cacheDialog.showModal();
-      void refreshBrowserCache();
-    };
-    cacheDialog.addEventListener("close", () => dialog.append(cachePanel));
-  }
-  toggleBtn.onclick = async () => {
-    report(browserResult);
+  byId("openBrowserCache").onclick = () => {
+    for (const view of browserViews) report(view.result);
+    cacheDialog.showModal();
+    void refreshBrowserCache();
+  };
+  toggle.onclick = async () => {
+    for (const view of browserViews) report(view.result);
     report(diskResult);
-    lastStats = null;
-    retention.open = false;
     render();
     if (!dialog.open) dialog.showModal();
-    void refreshBrowserCache();
-    if (client.hasPreviousConnection() && !client.isConnected()) await client.autoConnect();
-    await refreshCacheStats();
+    if (!byId("localHelperSetup").hidden) {
+      const preview = globalThis.location?.origin === "http://127.0.0.1:18811" ? new URL("http://127.0.0.1:8793") : globalThis.location;
+      void usePreviewDownload(download, parseHttpUrl(client.getState().workspaceUrl) || preview);
+    }
+    await reconnect();
+    await refreshBrowserCache();
+    if (!client.isConnected()) return;
+    if (getHelperMode(client.getState()).canPickRecordings) {
+      void client.recordings.list().then(({folder}) => showWatch(folder)).catch(() => {});
+    }
+    await refreshCache();
   };
-
-  pickCacheBtn.onclick = async () => {
-    pickCacheBtn.disabled = true;
-    try {
-      await client.pickDirectory("room-cache");
+  connect.onclick = async () => {
+    manuallyDisconnected = false;
+    await pair();
+    if (client.isConnected()) await refreshCache();
+  };
+  if (disconnect) {
+    disconnect.onclick = () => {
+      manuallyDisconnected = true;
       report(diskResult);
-      await refreshCacheStats();
-    } catch (error) {
-      if (error?.name !== "AbortError") {
-        report(diskResult, "无法设置缓存目录，请选择可写的文件夹。", true);
-      }
-    } finally {
-      pickCacheBtn.disabled = false;
-    }
-  };
-
-  cacheLimitSelect.onchange = async () => {
-    const maxBytes = Number(cacheLimitSelect.value);
-    if (!Number.isFinite(maxBytes) || maxBytes <= 0) return;
-    cacheLimitSelect.disabled = true;
-    try {
-      lastStats = await client.setRoomCacheMaxBytes(maxBytes);
-      report(diskResult, "已更新缓存上限。");
-    } catch {
-      report(diskResult, "未能更改缓存上限，请稍后再试。", true);
-    } finally {
-      cacheLimitSelect.disabled = false;
-      renderCache(client.getState());
-    }
-  };
-
-  connectBtn.onclick = async () => {
-    report(diskResult);
-    const next = await client.autoConnect();
-    if (next.status === "connected") await refreshCacheStats();
-  };
-
-  disconnectBtn.onclick = () => {
-    client.disconnect();
-    onNotice?.("已断开网页连接。助手中已开始的任务会继续。");
-    if (dialog.open) dialog.close();
-  };
-
+      client.disconnect();
+    };
+  }
   client.subscribe(render);
   render();
-  return {client, render};
+  if (candidate) void pair();
+  return {client, render, pair, reconnect, showWatch};
 }

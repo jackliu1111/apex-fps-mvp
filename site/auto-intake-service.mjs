@@ -67,8 +67,11 @@ export function createAutoIntakeService({
 
   const subscribers = new Set();
   const exportedNames = new Set();
-  const processingFiles = new Set();
-  const inFlightSourceIds = new Set();
+  // Permission checks and ready files may outlive the directory watcher itself.
+  function newWatchSession() {
+    return { start: null, processingFiles: new Set(), inFlightSourceIds: new Set() };
+  }
+  let watchSession = newWatchSession();
   const ingestedBySourceId = new Map();
   const identityCache = new WeakMap();
 
@@ -88,8 +91,8 @@ export function createAutoIntakeService({
       startedAt: watcherState.startedAt,
       autoAnalyzeUncovered: autoAnalyze,
       tracked: Object.freeze(watcherState.tracked.map((entry) => Object.freeze({ ...entry }))),
-      processingCount: processingFiles.size,
-      processingFiles: Object.freeze([...processingFiles]),
+      processingCount: watchSession.processingFiles.size,
+      processingFiles: Object.freeze([...watchSession.processingFiles]),
       intakeCount,
       lastIntake: lastIntake ? Object.freeze({ ...lastIntake }) : null,
       error,
@@ -236,20 +239,24 @@ export function createAutoIntakeService({
   }
 
   async function handleReady({ name, file, meta = null }) {
-    if (disposed || !file || exportedNames.has(name) || exportedNames.has(file.name)) return null;
+    const session = watchSession;
+    const { processingFiles, inFlightSourceIds } = session;
+    const stopped = () => disposed || session !== watchSession;
+    const skip = () => stopped() || exportedNames.has(name) || exportedNames.has(file.name);
+    if (!file || skip()) return null;
     processingFiles.add(name);
     emit();
     let sourceKey = null;
     try {
       const identity = await identifyCached(file);
-      if (disposed || exportedNames.has(name) || exportedNames.has(file.name)) return null;
+      if (skip()) return null;
 
+      if (inFlightSourceIds.has(identity.id)) return null;
       sourceKey = identity.id;
-      if (inFlightSourceIds.has(sourceKey)) return null;
       inFlightSourceIds.add(sourceKey);
 
       const initialExisting = await findExistingRecord(identity, file);
-      if (disposed || exportedNames.has(name) || exportedNames.has(file.name)) return null;
+      if (skip()) return null;
       if (initialExisting && (initialExisting.status === 'complete' || initialExisting.status === 'preparing')) {
         ingestedBySourceId.set(identity.id, initialExisting.id);
         return null;
@@ -260,11 +267,11 @@ export function createAutoIntakeService({
       let conformAttempt = null;
       if (hasLiveHistoryCoverage(liveHistory)) {
         conformAttempt = await tryAlignWithLiveHistory(file, meta, liveHistory);
-        if (disposed || exportedNames.has(name) || exportedNames.has(file.name)) return null;
+        if (skip()) return null;
       }
 
       const existing = await findExistingRecord(identity, file);
-      if (disposed || exportedNames.has(name) || exportedNames.has(file.name)) return null;
+      if (skip()) return null;
       if (existing && (existing.status === 'complete' || existing.status === 'preparing')) {
         ingestedBySourceId.set(identity.id, existing.id);
         return null;
@@ -284,7 +291,7 @@ export function createAutoIntakeService({
       }
 
       if (typeof beforeImport === 'function') await beforeImport(file, identity);
-      if (disposed || exportedNames.has(name) || exportedNames.has(file.name)) return null;
+      if (skip()) return null;
 
       let record;
       let eventKind;
@@ -334,6 +341,7 @@ export function createAutoIntakeService({
           waveform: aligned.mapped.waveform,
         };
         record = await queue.importPrecomputed(file, precomputed, reusableExistingId);
+        if (stopped()) return null;
         if (!isFullCoverage) {
           if (autoAnalyze && record && record.status === 'unanalyzed') {
             await queue.start(record.id, { model: resolvedModel, threshold });
@@ -359,7 +367,7 @@ export function createAutoIntakeService({
           : INTAKE_EVENT_KINDS.UNANALYZED;
       }
 
-      if (disposed || !record) return null;
+      if (stopped() || !record) return null;
       if (record.status === 'failed') {
         reportError(new Error(record.error || `自动接入失败：${name}`));
         return null;
@@ -388,12 +396,12 @@ export function createAutoIntakeService({
       onIntake(event);
       return event;
     } catch (err) {
-      reportError(err);
+      if (!stopped()) reportError(err);
       return null;
     } finally {
       if (sourceKey) inFlightSourceIds.delete(sourceKey);
       processingFiles.delete(name);
-      emit();
+      if (!stopped()) emit();
     }
   }
 
@@ -430,9 +438,10 @@ export function createAutoIntakeService({
     },
   });
 
-  async function ensureReadOnlyPermission(dirHandle, { requestPermission = false } = {}) {
+  async function ensureReadOnlyPermission(dirHandle, { requestPermission = false }, stopped) {
     if (typeof dirHandle.queryPermission !== 'function') return;
     let permission = await dirHandle.queryPermission({ mode: 'read' });
+    if (stopped()) return;
     if (permission !== 'granted' && requestPermission && typeof dirHandle.requestPermission === 'function') {
       permission = await dirHandle.requestPermission({ mode: 'read' });
     }
@@ -444,18 +453,24 @@ export function createAutoIntakeService({
   async function startWatching(dirHandle, options = {}) {
     if (disposed) throw new Error('自动接入服务已销毁');
     if (!dirHandle) throw new Error('请选择录像监听目录');
+    const start = Symbol();
+    watchSession.start = start;
+    const stopped = () => disposed || start !== watchSession.start;
     try {
-      await ensureReadOnlyPermission(dirHandle, options);
+      await ensureReadOnlyPermission(dirHandle, options, stopped);
+      if (stopped()) return snapshot();
       error = null;
       try {
         await watcher.start(dirHandle);
       } catch (startErr) {
+        if (stopped()) return snapshot();
         if (
           options.requestPermission
           && isPermissionError(startErr)
           && typeof dirHandle.requestPermission === 'function'
         ) {
           const permission = await dirHandle.requestPermission({ mode: 'read' });
+          if (stopped()) return snapshot();
           if (permission !== 'granted') {
             throw new Error(MISSING_WATCH_PERMISSION_MESSAGE);
           }
@@ -466,6 +481,7 @@ export function createAutoIntakeService({
       }
       return snapshot();
     } catch (err) {
+      if (stopped()) return snapshot();
       status = watcherState.watching ? AUTO_INTAKE_STATES.WATCHING : AUTO_INTAKE_STATES.ERROR;
       reportError(err);
       throw err;
@@ -474,6 +490,7 @@ export function createAutoIntakeService({
 
   function stopWatching() {
     if (disposed) return snapshot();
+    watchSession = newWatchSession();
     watcher.stop();
     status = AUTO_INTAKE_STATES.IDLE;
     emit();
@@ -524,8 +541,7 @@ export function createAutoIntakeService({
     if (disposed) return;
     disposed = true;
     watcher.stop();
-    processingFiles.clear();
-    inFlightSourceIds.clear();
+    watchSession = newWatchSession();
     ingestedBySourceId.clear();
     status = AUTO_INTAKE_STATES.IDLE;
     subscribers.clear();

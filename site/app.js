@@ -1,3 +1,4 @@
+import { createNotice } from './ui-feedback.mjs';
 import { preview, mountReviewPreview, renderReviewPreview } from './review-preview.mjs';
 import { projectRecordingLibrary, extractBasename } from './recording-library-projection.mjs';
 import { formatStatusLabel, createRecordingLibraryView, createLibraryRowHoverCard } from './recording-library-view.mjs';
@@ -24,6 +25,8 @@ import { createReviewWorkspace } from './review-workspace.mjs';
 import { identifyFile } from './media-identity.mjs';
 import { createBrowserAnalysis } from './browser-analysis.mjs';
 import { DEFAULT_MODEL } from './model-registry.mjs';
+import { formatTime } from './media-time.mjs';
+import { bindSourceControls } from './player-controls.mjs';
 import { createSourcePlayer } from './source-player.mjs';
 import { createExportQueue } from './export-queue.mjs';
 import { createBrowserConverter } from './browser-export.mjs';
@@ -42,7 +45,8 @@ import { createAimReviewModal } from './aim-review-modal.mjs';
 import { createUploadStager } from './room-upload-staging.mjs';
 import { createRoomUploadQueue } from './room-upload-queue.mjs';
 import { mountRoomUploadUI } from './room-upload-ui.mjs';
-import { mountLocalHelperUI } from './local-helper-ui.mjs';
+import { mountLocalHelperUI, mountHelperStartupBanner } from './local-helper-ui.mjs';
+import { createDesktopEntry, desktopLink } from './desktop-entry.mjs';
 
 const $ = (id) => document.getElementById(id);
 const syncAimReviewButton = (expanded) => {
@@ -174,7 +178,7 @@ function getEffectiveSessionState() {
   };
 }
 
-const time = (seconds = 0) => `${Math.floor(seconds / 60).toString().padStart(2, '0')}:${Math.floor(seconds % 60).toString().padStart(2, '0')}`;
+const time = (seconds = 0) => formatTime(seconds, 0, 'minutes');
 const errorText = (error) => error?.message || String(error);
 const source = () => view.sources.find((item) => item.id === activeSourceId);
 const selectedClip = () => source()?.clips.find((clip) => clip.id === source().review.selectedClipId && !clip.excluded);
@@ -182,25 +186,19 @@ const reportedPage = () => {
   if (currentPage === 'exports') return 'exports';
   return libraryPreview ? 'analysis' : 'review';
 };
-let noteTimer = null;
+const showStatus = createNotice($('status'), 3500, node => {
+  if (reportedPage() === 'review') node.hidden = true;
+});
 const note = (message, tone = 'info') => {
   if (tone === 'error') diagnosticLog.record('ui.error', message);
   const pageKey = reportedPage();
-  $('status').textContent = message;
   $('status').dataset.tone = tone;
   $('status').dataset.page = pageKey;
-  $('status').hidden = false;
-  clearTimeout(noteTimer);
-  if (pageKey === 'review') {
-    noteTimer = setTimeout(() => {
-      if (reportedPage() === 'review') $('status').hidden = true;
-    }, tone === 'error' ? 6000 : 3500);
-  }
+  showStatus(message, pageKey !== 'review' ? 0 : tone === 'error' ? 6000 : 3500);
 };
 const safely = (action) => Promise.resolve().then(action).catch((error) => note(errorText(error), 'error'));
 const element = (tag, text, className) => { const node = document.createElement(tag); if (text !== undefined) node.textContent = text; if (className) node.className = className; return node; };
 const button = (text, action) => { const node = element('button', text); node.onclick = () => safely(action); return node; };
-const setValue = (node, value) => { if (document.activeElement !== node) node.value = value; };
 const workspace = createReviewWorkspace({ onChange(next) { view = next; render(); } });
 const queue = createBrowserAnalysis({ MB,
   onWaveform(record, waveform) { if (record.sourceId) workspace.updateWaveform(record.sourceId, waveform); },
@@ -267,7 +265,6 @@ const player = createSourcePlayer({ MB, canvas: $('source-canvas'), onState(next
   playerState = next;
   const frame = $('player-frame');
   if (frame) {
-    frame.dataset.playing = String(!!next.playing);
     if (!next.playing) {
       if (idleTimer) clearTimeout(idleTimer);
       frame.dataset.idle = 'false';
@@ -283,6 +280,12 @@ const player = createSourcePlayer({ MB, canvas: $('source-canvas'), onState(next
   engineBridge?.notifyPlayerState(next);
   renderPlayer();
 } });
+
+const sourceControls = bindSourceControls({
+  player, frame: $('player-frame'), canvas: $('source-canvas'), play: $('play-pause'),
+  mute: $('player-mute'), volume: $('player-volume'), fullscreen: $('player-fullscreen'),
+  t, report: error => note(errorText(error)),
+});
 
 let outputSettings = DEFAULT_EXPORT_SETTINGS;
 const browserConverter = createBrowserConverter({
@@ -344,7 +347,7 @@ engineBridge = createWorkspaceEngineBridge({
   identified,
   identify: identifyFile,
   async showDirectoryPicker(opts) {
-    if (localHelperUI?.client?.isConnected()) {
+    if (localHelperUI?.client?.isConnected() && !desktopEntry?.active) {
       await localHelperUI.client.pickDirectory('watch');
       return localHelperUI.client.createWatchDirectoryHandle();
     }
@@ -375,7 +378,7 @@ engineBridge = createWorkspaceEngineBridge({
     note(errorText(err), 'error');
   },
 });
-let localHelperUI = null;
+let localHelperUI = null, desktopEntry = null;
 function directoryCapabilityError() {
   if (localHelperUI?.client?.isConnected()) return null;
   if (!window.isSecureContext) return t('err_dir_secure');
@@ -793,10 +796,7 @@ function renderPlayer() {
   const bound = Boolean(record?.file);
   const isLoading = playerSync.isLoading;
   const loadedId = playerSync.loadedSourceId;
-  const playPauseBtn = $('play-pause');
-  playPauseBtn.disabled = !bound || isLoading || playerState.status === 'loading' || playerState.status === 'error';
-  playPauseBtn.dataset.playing = String(Boolean(playerState.playing));
-  (playPauseBtn.querySelector?.('.btn-label') || playPauseBtn).textContent = playerState.playing ? t('pause') : t('play');
+  sourceControls.render(playerState, !bound || isLoading);
   const clip = selectedClip();
   $('play-selection').disabled = $('play-pause').disabled || !clip || clip.provisional || !(clip.end > clip.start);
   $('play-selection').dataset.playing = String(!!playerState.playRange && playerState.playing);
@@ -804,28 +804,11 @@ function renderPlayer() {
   if (aimBtn) {
     aimBtn.disabled = !bound || Boolean(record?.isPreviewMock) || isLoading || !clip || clip.provisional || !(clip.end > clip.start);
   }
-  const volume = playerState.volume ?? 0.5, muted = !!playerState.muted;
-  const volumeText = `${Math.round(volume * 100)}%`;
-  setValue($('player-volume'), volume);
-  $('player-volume').setAttribute('aria-valuetext', `${volumeText}${muted ? ` (${t('volume_muted')})` : ''}`);
-  $('player-volume').title = muted ? t('volume_muted') : volumeText;
-  if ($('player-volume-value')) $('player-volume-value').textContent = muted ? t('volume_muted') : volumeText;
-  $('player-mute').setAttribute('aria-pressed', String(muted));
-  $('player-mute').dataset.silent = String(muted || volume === 0);
-  $('player-mute').title = muted ? t('unmute_title') : t('mute_title');
-  $('player-mute').setAttribute('aria-label', $('player-mute').title);
   const position = loadedId === saved.id ? playerState.position : saved.review.position;
   $('playback-time').textContent = `${time(position)} / ${time(saved.duration)}${playerState.actual !== null && loadedId === saved.id ? ` · ${t('frame_text')} ${time(playerState.actual)}` : ''}`;
   const neighbors = adjacentCandidates(saved, position);
   $('prev-candidate').disabled = !neighbors.previous;
   $('next-candidate').disabled = !neighbors.next && saved.analysis.status !== 'analyzing';
-  const fsBtn = $('player-fullscreen');
-  if (fsBtn) {
-    fsBtn.disabled = !bound || isLoading || playerState.status === 'error';
-    const isFull = document.fullscreenElement === $('player-frame') || document.webkitFullscreenElement === $('player-frame');
-    fsBtn.title = isFull ? t('exit_fullscreen_title') : t('fullscreen_title');
-    fsBtn.setAttribute('aria-label', fsBtn.title);
-  }
   if (record?.isPreviewMock) {
     renderWorkspacePreviewCanvas(saved, record);
     $('player-status').textContent = '';
@@ -1291,6 +1274,9 @@ if ($('welcome-standby-settings-btn')) {
 if ($('welcome-standby-import-btn')) {
   $('welcome-standby-import-btn').onclick = () => { if (!$('import-files').disabled) $('import-files').click(); };
 }
+if ($('welcome-helper-btn')) {
+  $('welcome-helper-btn').onclick = () => { $('local-helper-toggle')?.click(); };
+}
 
 // Floating detail hover card for single-line desktop sidebar recording rows
 const libraryRowHoverCard = createLibraryRowHoverCard({
@@ -1354,6 +1340,7 @@ function setWorkspaceDragOver(active) {
 }
 document.addEventListener('dragenter', (event) => {
   if (!isFileDrag(event)) return;
+  if (desktopEntry?.active) { event.preventDefault(); return; }
   if (!canAcceptWorkspaceDrop({ page: currentPage, hasFiles: true })) return;
   event.preventDefault();
   workspaceDragDepth += 1;
@@ -1362,7 +1349,7 @@ document.addEventListener('dragenter', (event) => {
 document.addEventListener('dragover', (event) => {
   if (!isFileDrag(event)) return;
   event.preventDefault();
-  const canImport = canAcceptWorkspaceDrop({ page: currentPage, hasFiles: true });
+  const canImport = !desktopEntry?.active && canAcceptWorkspaceDrop({ page: currentPage, hasFiles: true });
   if (event.dataTransfer) event.dataTransfer.dropEffect = canImport ? 'copy' : 'none';
   setWorkspaceDragOver(canImport);
 });
@@ -1379,6 +1366,7 @@ document.addEventListener('drop', (event) => {
   event.preventDefault();
   workspaceDragDepth = 0;
   setWorkspaceDragOver(false);
+  if (desktopEntry?.active) return;
   if (!canAcceptWorkspaceDrop({ page: currentPage, hasFiles: true })) return;
   const files = Array.from(event.dataTransfer?.files || []);
   if (files.length) safely(() => importFiles(files));
@@ -1388,7 +1376,6 @@ window.addEventListener('dragend', () => {
   setWorkspaceDragOver(false);
 });
 $('nav-exports').onclick = showExports;
-if ($('view-exports')) $('view-exports').onclick = showExports;
 $('nav-analysis').onclick = showAnalysis;
 if ($('review-primary-action')) {
   $('review-primary-action').onclick = () => safely(async () => {
@@ -1396,7 +1383,6 @@ if ($('review-primary-action')) {
     await dispatchLibraryAction(activeSourceId, item);
   });
 }
-$('play-pause').onclick = () => { if (playerState.playing) player.pause(); else player.play().catch((error) => note(errorText(error))); };
 $('play-selection').onclick = () => safely(() => {
   const clip = selectedClip();
   if (!$('play-selection').disabled && clip) return player.playRange({ start: clip.start, end: clip.end });
@@ -1441,11 +1427,6 @@ for (const menu of document.querySelectorAll('details.timeline-popover')) {
     if (menu.dataset.disabled === 'true' && menu.open) menu.open = false;
   });
 }
-$('player-mute').onclick = () => player.toggleMute();
-$('player-volume').oninput = () => {
-  player.setVolume(Number($('player-volume').value));
-  if (playerState.muted && playerState.volume > 0) player.toggleMute();
-};
 const playerFrame = $('player-frame');
 if (playerFrame) {
   playerFrame.addEventListener('mousemove', resetPlayerIdle);
@@ -1456,31 +1437,6 @@ if (playerFrame) {
     }
   });
 }
-function updateFullscreenState() {
-  const isFull = document.fullscreenElement === playerFrame || document.webkitFullscreenElement === playerFrame;
-  const btn = $('player-fullscreen');
-  if (btn) {
-    btn.dataset.fullscreen = String(isFull);
-    btn.title = isFull ? t('exit_fullscreen_title') : t('fullscreen_title');
-    btn.setAttribute('aria-label', btn.title);
-  }
-  if (playerFrame) playerFrame.dataset.fullscreen = String(isFull);
-}
-function toggleFullscreen() {
-  if (!playerFrame) return;
-  if (!document.fullscreenElement && !document.webkitFullscreenElement) {
-    if (playerFrame.requestFullscreen) playerFrame.requestFullscreen().catch((err) => note(errorText(err)));
-    else if (playerFrame.webkitRequestFullscreen) playerFrame.webkitRequestFullscreen();
-  } else {
-    if (document.exitFullscreen) document.exitFullscreen().catch((err) => note(errorText(err)));
-    else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
-  }
-}
-$('player-fullscreen').onclick = () => safely(toggleFullscreen);
-$('source-canvas').onclick = () => { if (!$('play-pause').disabled) $('play-pause').click(); };
-$('source-canvas').ondblclick = () => safely(toggleFullscreen);
-document.addEventListener('fullscreenchange', updateFullscreenState);
-document.addEventListener('webkitfullscreenchange', updateFullscreenState);
 async function seek(value) {
   const saved = source(); if (!saved) return;
   const position = Math.max(0, Math.min(saved.duration, Number(value)));
@@ -1535,6 +1491,7 @@ for (const key of ['start', 'end']) {
 // Register workspace-level keyboard shortcuts BEFORE selectionTimeline so Escape closes
 // the narrow library drawer cleanly without simultaneously resetting timeline zoom.
 window.addEventListener('keydown', (event) => {
+  if (desktopEntry?.active) return;
   const layout = resolveClippingLayout({
     page: currentPage,
     itemCount: latestLibrarySnapshot?.items.length ?? 0,
@@ -1570,7 +1527,7 @@ window.addEventListener('keydown', (event) => {
 });
 
 selectionTimeline = createSelectionTimeline({ MB, workspace, getSource: source, getRecord: (id) => bindings.get(id), selectRange, seek, pause: () => player.pause(),
-  isActive: () => currentPage === 'clipping' && Boolean(source()) && !playerSync.isLoading && !aimReviewModal?.isOpen(),
+  isActive: () => !desktopEntry?.active && currentPage === 'clipping' && Boolean(source()) && !playerSync.isLoading && !aimReviewModal?.isOpen(),
   playPause: () => { if (!$('play-pause').disabled) $('play-pause').click(); },
   playRange: () => { if (!$('play-selection').disabled) $('play-selection').click(); },
   toggleMute: () => player.toggleMute(),
@@ -1749,16 +1706,19 @@ function syncHelperWatchSubscription(handle) {
   });
 }
 
+const launchLink = desktopLink(location);
+const explicitDesktopLaunch = Boolean(launchLink.origin || launchLink.recordingId);
 localHelperUI = mountLocalHelperUI({
+  candidate: launchLink.origin,
   t,
   onLanguageChange,
   onStatusChange(state) {
     if (state.status === 'connected') {
-      if (state.scopes?.export?.configured && (!directoryHandle || directoryHandle.__isLocalHelper)) {
+      if (state.scopes?.export?.configured && !state.capabilities.includes('recording-watch') && (!directoryHandle || directoryHandle.__isLocalHelper)) {
         directoryHandle = localHelperUI.client.createExportDirectoryHandle();
         renderOutputDirectory();
       }
-      if (state.scopes?.watch?.configured) {
+      if (state.scopes?.watch?.configured && !state.capabilities.includes('recording-watch')) {
         const curWatch = engineBridge.getWatchDirectoryHandle();
         if (!curWatch || curWatch.__isLocalHelper) {
           void engineBridge.setWatchDirectoryHandle(
@@ -1779,6 +1739,13 @@ localHelperUI = mountLocalHelperUI({
     }
   },
 });
+const helperStartupBanner = mountHelperStartupBanner({
+  client: localHelperUI.client,
+  origin: launchLink.origin,
+  t,
+  onLanguageChange,
+  onHelp: () => localHelperUI.openDialog({ openLnaGuide: true }),
+});
 $('import-files').disabled = false;
 if (libraryPreview) {
   libraryPreviewHarness = mountLibraryPreview({
@@ -1788,8 +1755,32 @@ if (libraryPreview) {
 }
 render();
 note(t('status_ready'), 'quiet');
-const watchDirRestoreReady = (!preview && !libraryPreview && !workspacePreview)
-  ? engineBridge.restorePersistedWatchDirectory().catch(() => null)
+if (!preview && !libraryPreview && !workspacePreview) {
+  desktopEntry = createDesktopEntry({
+    client: localHelperUI.client, MB,
+    onOpen() {
+      player.pause();
+      selectionTimeline?.suspend();
+      syncHelperWatchSubscription(null);
+      void engineBridge.suspendForDesktop();
+    },
+    onClose() {
+      render();
+      void engineBridge.resumeAfterDesktop();
+    },
+  });
+}
+if (desktopEntry) {
+  if (document.documentElement.hasAttribute('data-desktop-pending')) document.body.dataset.desktop = 'pending';
+  void desktopEntry.start().catch(() => null).finally(() => {
+    if (!desktopEntry.active && document.body.dataset.desktop === 'pending') delete document.body.dataset.desktop;
+    if (explicitDesktopLaunch && !desktopEntry.active) {
+      helperStartupBanner.show();
+    }
+  });
+}
+const watchDirRestoreReady = desktopEntry
+  ? (desktopEntry.active ? Promise.resolve(null) : engineBridge.restorePersistedWatchDirectory().catch(() => null))
   : Promise.resolve(null);
 
 window.reviewApp = {

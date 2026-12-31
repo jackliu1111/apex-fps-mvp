@@ -175,12 +175,12 @@ func TestLifecycleB7(t *testing.T) {
 	ing := r.admitIngest("workspace", s.now())
 	ing.peer = &peer{updates: make(chan any, 40)}
 	c.ingestOwner = ing.ID
-	s.deleteClip(r, ing, ing.peer, c.ID)
+	s.deleteClips(r, ing, ing.peer, roomCommand{Type: "delete_clip", ClipID: c.ID})
 	if len(r.clips) != 1 {
 		t.Fatal("missing before purge")
 	}
 	s.purgeClipFile(c, c.file, "all_downloaded")
-	s.deleteClip(r, ing, ing.peer, c.ID)
+	s.deleteClips(r, ing, ing.peer, roomCommand{Type: "delete_clip", ClipID: c.ID})
 	if len(r.clips) != 1 {
 		t.Error("B7 playlist lost after purge + cancel")
 	}

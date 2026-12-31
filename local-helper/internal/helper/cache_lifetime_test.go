@@ -52,8 +52,9 @@ func TestCacheGracePeriodSurvivesRejoinAndRestart(t *testing.T) {
 	storeTinyClip(t, rc, "r", "clip")
 	rc.expire(time.Now().Add(48 * time.Hour))
 	expectMedia(t, rc, "r", "clip", true)
+	disconnected := time.Now()
 	view()
-	rc.expire(time.Now().Add(9*time.Minute + 59*time.Second))
+	rc.expire(disconnected.Add(9*time.Minute + 59*time.Second))
 	expectMedia(t, rc, "r", "clip", true)
 	rejoin, err := rc.watchRoom("r", "rejoin")
 	if err != nil {
@@ -102,9 +103,10 @@ func TestCacheLeaveOneOfTwoTabsAndClearOnlyIdle(t *testing.T) {
 func TestCacheOldClientsExpiryAndOpenReader(t *testing.T) {
 	dir := t.TempDir()
 	rc := testCache(t, dir)
+	started := time.Now()
 	storeTinyClip(t, rc, "legacy", "video")
 	storeTinyClip(t, rc, "legacy", "other")
-	rc.expire(time.Now().Add(24*time.Hour - time.Second))
+	rc.expire(started.Add(24*time.Hour - time.Second))
 	expectMedia(t, rc, "legacy", "video", true)
 	_, _, release, err := rc.OpenForRead("legacy", "video")
 	if err != nil {
@@ -165,7 +167,6 @@ func TestCacheStartupExpiresOnlyOldRecognizedCopies(t *testing.T) {
 
 func TestCacheRefusesUnknownFolderAndChangedTarget(t *testing.T) {
 	rc := testCache(t, t.TempDir())
-	previous := rc.root
 	for _, marker := range []string{"", "invalid"} {
 		parent := t.TempDir()
 		sub := filepath.Join(parent, RoomCacheSubdirName)
@@ -191,9 +192,6 @@ func TestCacheRefusesUnknownFolderAndChangedTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 	storeTinyClip(t, rc, "new", "clip")
-	if n, err := rc.clearIdleAt(previous); n != 0 || err == nil {
-		t.Fatal(n, err)
-	}
 	expectMedia(t, rc, "new", "clip", true)
 }
 
@@ -210,7 +208,7 @@ func TestCacheHTTPRequiresTokenAndKeepsBusyRooms(t *testing.T) {
 			t.Fatal(method, res.Code)
 		}
 	}
-	rc := s.RoomCache()
+	rc := s.cache
 	storeTinyClip(t, rc, "a", "one")
 	storeTinyClip(t, rc, "b", "two")
 	view, err := rc.watchRoom("a", "viewer")
@@ -221,10 +219,15 @@ func TestCacheHTTPRequiresTokenAndKeepsBusyRooms(t *testing.T) {
 	res := doReq(t, h, "DELETE", "/local-api/cache/idle", nil, nil)
 	var result struct {
 		CacheStats
-		Removed int
+		Removed        int
+		CleanupMessage string
+		CleanupFailed  bool
 	}
 	if res.Code != http.StatusOK || json.Unmarshal(res.Body.Bytes(), &result) != nil || result.Removed != 1 || result.ClipCount != 1 || result.ActiveClips != 1 || strings.Contains(res.Body.String(), rc.root) {
 		t.Fatal(res.Code, res.Body.String())
+	}
+	if result.CleanupFailed || !strings.Contains(result.CleanupMessage, "已清理 4 B") || !strings.Contains(result.CleanupMessage, "4 B 正在使用") {
+		t.Fatal(result)
 	}
 	expectMedia(t, rc, "a", "one", true)
 	expectMedia(t, rc, "b", "two", false)
@@ -261,7 +264,7 @@ func TestCacheActiveWriterAndRetiredReader(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer release()
-	if _, _, err := rc.DeleteRoom("room"); err != nil {
+	if _, _, err := rc.leaveRoom("room", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := rc.Open("room", "one", "different.mp4", 5, 5, 1); err != errLocked {

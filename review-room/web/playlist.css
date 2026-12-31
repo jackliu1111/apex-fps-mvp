@@ -86,12 +86,14 @@
   border-radius: 3px;
 }
 .clip-description { display: grid; min-width: 0; gap: 4px; }
-.clip-name, .clip-owner, .ready-name {
+.clip-name, .clip-owner, .clip-source, .ready-name {
   overflow: hidden;
   white-space: nowrap;
   text-overflow: ellipsis;
 }
 .clip-name { font-size: 13px; font-weight: 600; }
+.clip-source { font-size: 11px; color: var(--muted); font-weight: 400; }
+.clip-source:empty { display: none; }
 .is-active .clip-name { color: var(--accent); }
 .clip-meta {
   min-width: 0;
@@ -193,7 +195,7 @@
 #room.checking .clip-feedback { display:none; }
 #room.checking #emptyHint { max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 #room.file-drop #videoStage::after {
-  content:"松开鼠标，选择分享方式"; position:absolute; z-index:6; inset:10px;
+  content:"松开鼠标，上传整段成片"; position:absolute; z-index:6; inset:10px;
   border:2px dashed var(--accent); border-radius:12px; pointer-events:none; display:grid;
   place-items:center; background:var(--drop-bg); font-size:18px; font-weight:650; color:var(--text);
 }
@@ -215,57 +217,4 @@
   .room-actions button { font-size:12px; }
 }
 
-#cutDialog { max-width:min(540px,94vw); overflow-wrap:anywhere; }
-#cutDialog p { line-height:1.65; font-size:14px; }
 #emptyStage .stage-actions { flex-wrap:wrap; justify-content:center; }
-#cutFileDrop { padding:14px 16px; border:1px dashed var(--accent); border-radius:12px; background:var(--wash); }
-#cutFileDrop.dragging { outline:2px solid var(--accent); }
-#cutFileDrop .cut-actions { margin-top:12px; }
-#cutFileName { display:block; margin-bottom:5px; }
-#cutDialog #cutFileStatus { font-size:13px; }
-#cutFileStatus[data-tone=error] { color:var(--error); }
-#cutFileStatus[data-tone=success] { color:var(--green); }
-#cutFilePreview { display:block; width:100%; max-height:24vh; border-radius:8px; background:black; margin-top:10px; }
-#cutFileEditor { display:flex; flex-wrap:wrap; align-items:center; gap:6px; margin-top:7px; }
-#cutFileEditor button,#cutFileChoices button { padding-inline:8px; }
-#cutFileFocus { flex:1 0 100%; font-size:13px; font-variant-numeric:tabular-nums; }
-#cutFileChoices { max-height:24vh; overflow:auto; font-variant-numeric:tabular-nums; }
-#cutFileChoices>div { display:flex; align-items:center; gap:8px; margin-top:8px; padding:5px 8px; background:var(--panel); border-radius:8px; }
-#cutFileChoices>div[aria-current] { box-shadow:inset 0 0 0 1px var(--accent); }
-#cutFileChoices label { display:flex; flex:1; align-items:center; gap:8px; margin:0; font-size:13px; cursor:pointer; }
-#cutFileChoices input { margin:0; width:16px; height:16px; flex:none; accent-color:var(--accent); }
-#cutFileChoices span { text-wrap:balance; }
-#cutDialog :is(#cutFileSummary,#cutFileOverlap) { font-size:13px; margin-top:6px; font-variant-numeric:tabular-nums; }
-#cutFileOverlap { color:var(--warning); }
-@media(max-width:480px) {
-  #cutFileEditor { gap:4px; }
-  #cutFileEditor button,#cutFileChoices button { padding-inline:5px; font-size:12px; }
-  #cutFileChoices>div { gap:4px; padding-inline:6px; }
-  #cutFileChoices label { gap:5px; font-size:12px; }
-}
-.cut-watch-heading { margin:20px 0 6px; display:flex; align-items:baseline; gap:4px 12px; flex-wrap:wrap; font-size:13px; }
-.cut-watch-heading h3 { margin:0; font-size:15px; }
-#cutStatus { color:var(--muted); }
-#cutDialog .hint { margin-top:4px; font-size:13px; }
-#cutTimer { white-space:nowrap; font-variant-numeric:tabular-nums; }
-#cutDrop { flex:1 0 12em; padding:10px 8px; text-align:center; font-size:13px; color:var(--muted); border:1px dashed currentColor; border-radius:8px; }
-#cutDrop.dragging { background:var(--control); border-style:solid; }
-.cut-watch-info { font-size:13px; color:var(--muted); }
-.cut-watch-info summary { cursor:pointer; width:fit-content; }
-#cutDialog .cut-watch-info p { margin:6px 0 0; font-size:13px; }
-.cut-actions { display:flex; gap:8px; flex-wrap:wrap; margin-top:16px; }
-.cut-folders { margin-top:10px; }
-.cut-actions button { max-width:100%; white-space:normal; }
-#cutTasks { padding:0; margin:12px 0 0; max-height:36vh; overflow:auto; list-style:none; }
-#cutTasks li { display:grid; gap:4px; border-top:1px solid var(--line); padding:10px 0; font-size:13px; }
-#cutTasks span { font-variant-numeric:tabular-nums; opacity:.82; }
-#autoCut.watching { box-shadow:inset 0 -2px currentColor; }
-@media(max-width:650px) {
-  #autoCut { padding-inline:4px; font-size:11px; }
-}
-#cutActivity { margin:6px 2px 12px; padding:8px 10px; border-left:3px solid currentColor; white-space:pre-line; overflow-wrap:anywhere; background:var(--control); color:var(--text); font:500 12px/1.85 system-ui; font-variant-numeric:tabular-nums; max-height:9em; overflow:auto; }
-#autoCut, #cutTasks small { font-variant-numeric:tabular-nums; }
-#cutTasks small { color:var(--muted); }
-html[data-ui="classic"] #autoCut { background:var(--panel); border-color:var(--border); color:var(--text); }
-html[data-ui="classic"] #autoCut:is(.watching,:hover) { background:var(--wash); color:var(--accent); border-color:currentColor; }
-html[data-ui="classic"] #cutTasks span { opacity:1; }

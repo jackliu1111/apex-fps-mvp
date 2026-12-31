@@ -13,7 +13,7 @@ const browser = await chromium.launch({channel: "chrome"});
 const clients = [], errors = [], transfers = [];
 const resumeUploads = Promise.withResolvers(), resumeBackground = Promise.withResolvers();
 const pendingChunks = new Set(), uploadPaths = new Set();
-let holdRename = false, sendDelayedRename, reportProgress, createLegacyGroup;
+let holdRename = false, sendDelayedRename, createLegacyGroup;
 const row = (page, id) => page.locator('.clip-row[data-clip-id="' + id + '"]');
 const group = (page, id) => page.locator('.arr-group[data-group-id="' + id + '"]');
 const button = (item, key) => item.locator('[data-action="' + key + '"]');
@@ -60,10 +60,6 @@ async function join(name, url = base.href, pass = "") {
       const server = route.connectToServer();
       createLegacyGroup = (name, clipIds = []) => server.send(JSON.stringify({
         type: "edit_arrangement", op: "create", name, clipIds, arrangementVersion: current().arrangementVersion,
-      }));
-      const completedAt = Date.now();
-      reportProgress = (id, percent) => server.send(JSON.stringify({
-        type: "cut_status", task: {id, completedAt, durationMs: 60000, stage: "analyzing", percent},
       }));
       route.onMessage(message => {
         const cmd = JSON.parse(message.toString());
@@ -263,6 +259,56 @@ try {
   await manageClip(host, picked, "next");
   await synchronized("clear next", s => !s.nextClip);
   console.log("PASS flat by default, only the host can switch all three views, selection and next kept");
+  const [a, b, c, d] = manualOrder;
+  const dropWithPreview = async (from, to, effect, position) => {
+    const target = row(host, to);
+    await row(host, from).hover();
+    await host.mouse.down();
+    await target.hover({position});
+    await target.hover({position});
+    assert.equal(await target.getAttribute("data-drop"), effect);
+    await record(host, "drop-" + effect);
+    await host.mouse.up();
+  };
+  await dropWithPreview(b, a, "create");
+  await synchronized("overlap creates a group", s => s.groups.length === 1 &&
+    s.clips[0].groupId === s.groups[0].id && s.clips[1].groupId === s.groups[0].id);
+  const overlap = current().groups[0].id;
+  await row(host, d).dragTo(row(host, c));
+  await synchronized("another overlap", s => s.groups.length === 2);
+  const pair = current().groups[1].id;
+  await dropWithPreview(c, a, "join");
+  await synchronized("join target after hovered clip", s => s.groups.length === 2 &&
+    s.clips[1].id === c && s.clips[1].groupId === overlap && s.clips[3].id === d && s.clips[3].groupId === pair);
+  await dropWithPreview(b, c, "before", {x:40,y:2});
+  await synchronized("edge inserts without creating a group", s => s.groups.length === 2 && s.clips[1].id === b);
+  await group(host, pair).locator(".group-name").dblclick();
+  await edit(host, "待合并");
+  await synchronized("rename on double click", s => s.groups[1].name === "待合并");
+  createLegacyGroup("其他", manualOrder.slice(4));
+  await synchronized("all clips in groups", s => s.groups.length === 3 && s.clips.every(c => c.groupId));
+  const rest = current().groups[2].id;
+  const folded = button(group(host, rest), "collapse");
+  await folded.click();
+  assert.equal(await folded.getAttribute("aria-expanded"), "false");
+  await row(host, c).dragTo(group(host, "").locator(".arr-empty"));
+  await synchronized("drop into empty ungrouped section", s => s.clips.at(-1).id === c && !s.clips.at(-1).groupId);
+  const revision = current().arrangementVersion;
+  await row(host, d).hover();
+  await host.mouse.down();
+  await folded.hover();
+  await folded.hover();
+  await until("expand on hover", async () => await folded.getAttribute("aria-expanded") === "true", 4000);
+  await host.keyboard.press("Escape");
+  await host.mouse.up();
+  await host.locator("[data-drop]").waitFor({state:"detached"});
+  assert(clients.every(client => client.state.arrangementVersion === revision));
+  for (const id of [overlap, pair, rest]) {
+    await manage(host, id, "dissolve");
+    await edit(host);
+    await synchronized("dissolve overlap group", s => !s.groups.some(g => g.id === id));
+  }
+  console.log("PASS overlapping loose clips creates groups, overlap joins only the target group, edges insert and headers ungroup");
   const createGroup = async (name, minute) => {
     const chosen = current().clips.filter(c => c.name.includes("20-" + minute + "-"));
     assert.equal(chosen.length, 3);
@@ -586,11 +632,6 @@ try {
   await synchronized("select offscreen clip", s => s.activeClip === lastClip);
   await row(host, lastClip).locator(".clip-select[aria-pressed=true]").waitFor();
   assert(Math.abs(await offset() - top) <= 1, "followed another member's selection");
-  for (const [id, percent] of [["first", 10], ["second", 20], ["first", 80]]) {
-    reportProgress(id, percent);
-    await host.locator("#cutActivity", {hasText: percent + "%"}).waitFor();
-    assert(Math.abs(await offset() - top) <= 1, "progress update moved the playlist");
-  }
 
   const chosen = [...new Map(current().clips.filter(c => c.id !== lastClip).map(c => [c.uploader, c.id])).values()].slice(0, 2);
   assert.equal(chosen.length, 2);

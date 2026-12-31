@@ -1,5 +1,11 @@
 import {chunkRange} from "./transfer.mjs";
 
+export function clipTitle(clip) {
+  if (clip.displayName) return clip.displayName;
+  if (clip.sourceNumber) return "片段 " + String(clip.sourceNumber).padStart(2, "0");
+  return displayClipName(clip.name);
+}
+
 export function displayClipName(name) {
   const selection = /^选片__F(\d{2,})__(\d{2,}-[0-5]\d-[0-5]\d)_(\d{2,}-[0-5]\d-[0-5]\d)(?:__v(\d{2,}))?\.(?:mp4|webm)$/.exec(name);
   if (selection) {
@@ -9,13 +15,6 @@ export function displayClipName(name) {
     return "选片 " + Number(index) + suffix + " · " + clock(start) + "–" + clock(end);
   }
   return name.replace(/[-_][a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}(?=\.(mp4|mkv|webm)$)/i, "");
-}
-
-export function clipDuration(seconds) {
-  const time = Math.floor(seconds);
-  const two = n => String(n).padStart(2, "0");
-  return (time >= 3600 ? Math.floor(time / 3600) + ":" : "") +
-    two(Math.floor(time / 60) % 60) + ":" + two(time % 60);
 }
 
 export function uploadedBytes(clip) {

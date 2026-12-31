@@ -10,7 +10,7 @@ import (
 	"github.com/coder/websocket/wsjson"
 )
 
-func (r *room) bindPeer(m *member, p *peer) bool {
+func (r *room) bindPeer(m *member, p *peer, attempt string, replay bool) bool {
 	if !m.ingest && !r.reserveSeat(m) {
 		return false
 	}
@@ -21,9 +21,21 @@ func (r *room) bindPeer(m *member, p *peer) bool {
 	if r.host == m.ID {
 		r.hostUntil = time.Time{}
 	}
+	if v := r.identities[m.ID]; v != nil {
+		v.connected = true
+		if !replay {
+			v.epoch++
+		}
+		m.socketAttempt = attempt
+		m.viewerGrant = ""
+	}
 	m.peer = p
 	m.updating = false
 	m.everConnected = true
+	if m.pendingIngest != "" {
+		r.assignIngest(m.pendingIngest, m.ID)
+		m.pendingIngest = ""
+	}
 	m.claimCode, m.claimAttempt = "", ""
 	r.resetTransfers(m)
 	return true
@@ -86,6 +98,8 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		RetryP2P       bool
 		P2P            *bool
 		Token          string
+		Epoch          *uint64
+		Attempt        string
 		SourceClipIDs  []string
 		ResumeCutTasks bool
 	}
@@ -101,13 +115,39 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	m := r.session(auth.Token)
-	if m == nil {
+	if m == nil || m.draining {
 		s.mu.Unlock()
 		conn.Close(sessionEnded, "session expired")
 		return
 	}
+	// A copied session may have the right token but an obsolete connection.
+	// Only an unacknowledged attempt can replay its own transition, and only
+	// after the original transport has actually gone away.
+	if auth.Epoch == nil || len(auth.Attempt) < 16 || len(auth.Attempt) > 80 {
+		auth.Attempt = ""
+	}
+	replay := false
+	v := r.identities[m.ID]
+	if v != nil && v.versioned && auth.Epoch == nil {
+		s.mu.Unlock()
+		conn.Close(socketReplaced, "connection version required")
+		return
+	}
+	if v != nil && auth.Epoch != nil && *auth.Epoch != v.epoch {
+		if auth.Attempt == "" || !secretEqual(auth.Attempt, m.socketAttempt) || v.epoch == 0 || *auth.Epoch != v.epoch-1 {
+			s.mu.Unlock()
+			conn.Close(socketReplaced, "connection superseded")
+			return
+		}
+		if m.peer != nil {
+			s.mu.Unlock()
+			conn.Close(websocket.StatusTryAgainLater, "connection still active")
+			return
+		}
+		replay = true
+	}
 	p := &peer{mediaDeltas: auth.MediaDeltas, legacy: !m.ingest && auth.P2P == nil, updates: make(chan any, 32), ended: make(chan websocket.StatusCode, 1)}
-	if !r.bindPeer(m, p) {
+	if !r.bindPeer(m, p, auth.Attempt, replay) {
 		if m.updating && m.ID == r.host {
 			m.updating = false
 			r.host, r.hostUntil = "", time.Time{}
@@ -116,6 +156,9 @@ func (s *server) socket(w http.ResponseWriter, req *http.Request) {
 		s.mu.Unlock()
 		conn.Close(roomFull, "room full")
 		return
+	}
+	if v != nil && auth.Epoch != nil {
+		v.versioned = true
 	}
 	if !m.ingest {
 		m.RetryP2P = auth.RetryP2P

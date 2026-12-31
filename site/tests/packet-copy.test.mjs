@@ -98,3 +98,29 @@ test('stopping a packet copy removes the unfinished file without switching to an
   }), { name: 'AbortError' });
   assert.equal(removed, 'clip.mp4');
 });
+
+test('a failed final close rejects the selection and removes only the unfinished output', async () => {
+  const file = new File([readFileSync(fixture)], 'A.mp4');
+  const calls = [];
+  const directoryHandle = {
+    async createClip({name, exportMode}) {
+      assert.equal(exportMode, 'copy');
+      return {
+        name,
+        handle: {
+          createWritable: () => ({
+            write({data}) { assert(data.length > 0); },
+            async close() { calls.push('close'); throw new Error('final write failed'); },
+            async abort() { calls.push('abort'); },
+          }),
+          getFile() { assert.fail('unclosed output must not be verified as a saved clip'); },
+        },
+      };
+    },
+    removeEntry(name) { calls.push('remove ' + name); },
+  };
+  const convert = createBrowserConverter({MB, preferPacketCopy:true,outputName:()=>'chosen.mp4'});
+  await assert.rejects(convert({batch:{},source:{file,directoryHandle},clip:{start:11,end:25}}),/final write failed/);
+  assert.equal(calls[0], 'close');
+  assert.equal(calls.at(-1), 'remove chosen.mp4');
+});

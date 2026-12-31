@@ -2,7 +2,9 @@ package helper
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -19,7 +21,6 @@ const (
 	jobsURL         = "/local-api/room-uploads"
 	relayPath       = "/review/api/rooms/friends/clips/clip1/handoff"
 	testTicket      = "up_0123456789abcde0123456789abcde0123456789abc"
-	testFingerprint = "25f5cac501cb0507e7cd5e9be5946a1d63772ea3cd4a33e8afd04986e7d9057b"
 	demoFingerprint = "779821188248696b091e7ce0408bc55a5d142b2579625e34491ceba524c6d3ed"
 )
 
@@ -48,7 +49,7 @@ func startUploadTest(t *testing.T, relay http.HandlerFunc) *uploadTest {
 		t: t, origin: ts.URL, expires: time.Now().Add(6 * time.Hour).UnixMilli(),
 		cfg: Config{Token: "tok-143", ConfigPath: filepath.Join(t.TempDir(), "helper.json"), RoomAutoCutDir: t.TempDir()},
 	}
-	f.root = f.cfg.RoomAutoCutDir
+	f.root = canonicalTestDir(t, f.cfg.RoomAutoCutDir)
 	f.start()
 	t.Cleanup(func() { f.stop() })
 	return f
@@ -80,35 +81,41 @@ func (f *uploadTest) api(method, path string, body any) *httptest.ResponseRecord
 	return doReq(f.t, f.h, method, path, b, map[string]string{"Origin": f.origin})
 }
 
+func singleChunkFingerprint(t *testing.T, data []byte) string {
+	t.Helper()
+	if len(data) == 0 || len(data) > 4<<20 {
+		t.Fatalf("expected one upload chunk, got %d bytes", len(data))
+	}
+	chunk := sha256.Sum256(data)
+	return fmt.Sprintf("%x", sha256.Sum256(chunk[:]))
+}
+
 func (f *uploadTest) save(name string, demo bool) {
 	f.t.Helper()
-	path, fp := "../../../tests/fixtures/recordings-v1/B.mp4", testFingerprint
+	path := stageSource
 	if demo {
-		path, fp = "../../../site/demo-apex-clip.mp4", demoFingerprint
+		path = "../../../site/demo-apex-clip.mp4"
 	}
 	data, err := os.ReadFile(path)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	f.file = data
-	rec := f.api("POST", "/local-api/writes", map[string]string{
-		"scope": "room-auto-cut", "relPath": "ApexLocalCut/today/" + name,
-	})
-	var staged struct{ ID string }
-	if rec.Code != 201 || json.Unmarshal(rec.Body.Bytes(), &staged) != nil {
-		f.t.Fatalf("create %d %s", rec.Code, rec.Body.String())
+	fp := demoFingerprint
+	if !demo {
+		fp = singleChunkFingerprint(f.t, data)
 	}
-	rec = doReq(f.t, f.h, "PUT", "/local-api/writes/"+staged.ID+"?offset=0", data, map[string]string{"Origin": f.origin})
-	if rec.Code != 200 {
-		f.t.Fatal(rec.Body.String())
+	// Simulate the existing 0.6.1 receipt left by a successful directory write.
+	id, _, _, err := f.server.writes.Create(ScopeRoomAutoCut, f.root, "ApexLocalCut/today/"+name)
+	if err != nil {
+		f.t.Fatal(err)
 	}
-	rec = f.api("POST", "/local-api/writes/"+staged.ID+"/commit", nil)
-	var saved CommitResult
-	if rec.Code != 200 || json.Unmarshal(rec.Body.Bytes(), &saved) != nil {
-		f.t.Fatal(rec.Body.String())
+	if _, _, err := f.server.writes.WriteChunk(id, 0, bytes.NewReader(data)); err != nil {
+		f.t.Fatal(err)
 	}
-	if !saved.RoomUploadReady {
-		f.t.Fatal("committed clip was not available for handoff")
+	saved, err := f.server.writes.Commit(id)
+	if err != nil || !f.server.uploads.markCommit(f.origin, saved) {
+		f.t.Fatal("missing pre-upgrade receipt", err)
 	}
 	f.args = map[string]any{
 		"room": "friends", "clip": "clip1", "operationId": "op_1", "basePath": "/review",
@@ -260,7 +267,7 @@ func TestRoomUploadRejectsUntrustedInputs(t *testing.T) {
 	f := startUploadTest(t, func(w http.ResponseWriter, r *http.Request) { calls.Add(1); w.WriteHeader(401) })
 	f.save("first.mp4", false)
 	rec := f.api("GET", "/local-api/health", nil)
-	if !strings.Contains(rec.Body.String(), `"room-upload"`) || !strings.Contains(rec.Body.String(), `"0.6.1"`) {
+	if !strings.Contains(rec.Body.String(), `"room-upload"`) || !strings.Contains(rec.Body.String(), `"0.7.2"`) {
 		t.Fatal("missing capability or version")
 	}
 	for _, origin := range []string{"", "https://other.example", "http://127.0.0.1?", "https://www.fpslocalcut.top/"} {
@@ -408,8 +415,7 @@ func TestRoomUploadRequiresMatchingCommitAndRoot(t *testing.T) {
 	job := f.job(jobsURL, f.args)
 	f.wait(job.ID, "paused")
 	for _, root := range []string{t.TempDir(), f.root} {
-		res := f.api("POST", "/local-api/scopes/room-auto-cut", map[string]string{"path": root})
-		if res.Code != 200 {
+		if _, err := f.server.setScope(ScopeRoomAutoCut, root); err != nil {
 			t.Fatal("scope not changed")
 		}
 	}
@@ -495,6 +501,7 @@ func TestRoomUploadRejectsRedirectAndExpiredRoom(t *testing.T) {
 func TestRoomUploadLostClaimAndOfflineRestart(t *testing.T) {
 	var claimed, online, complete atomic.Bool
 	var claims, puts atomic.Int32
+	var expected []byte
 	expires := time.Now().Add(time.Hour).UnixMilli()
 	f := startUploadTest(t, func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
@@ -519,8 +526,8 @@ func TestRoomUploadLostClaimAndOfflineRestart(t *testing.T) {
 				w.WriteHeader(503)
 				return
 			}
-			n, err := io.Copy(io.Discard, r.Body)
-			if err != nil || n != 659726 {
+			got, err := io.ReadAll(r.Body)
+			if err != nil || !bytes.Equal(got, expected) {
 				t.Error("missing content on retry")
 			}
 			complete.Store(true)
@@ -536,6 +543,7 @@ func TestRoomUploadLostClaimAndOfflineRestart(t *testing.T) {
 		t.Fatal("offline progress includes unconfirmed bytes or has no explanation")
 	}
 	f.stop()
+	expected = f.file
 	online.Store(true)
 	f.start()
 	f.wait(job.ID, "complete")
@@ -588,7 +596,8 @@ func TestRoomUploadPauseAndCancelDuringTransfer(t *testing.T) {
 		}
 	})
 	f.save("fight.mp4", false)
-	f.args["bytesPerSec"] = 16 << 10
+	const transferSeconds = 40
+	f.args["bytesPerSec"] = max(1, len(f.file)/transferSeconds)
 	job := f.job(jobsURL, f.args)
 	select {
 	case <-started:
@@ -615,16 +624,8 @@ func TestRoomUploadPauseAndCancelDuringTransfer(t *testing.T) {
 	f.stop()
 	f.start()
 	f.wait(job.ID, "paused")
-	menu := f.server.RoomUploads().list("")
-	if len(menu) != 1 || !strings.Contains(menu[0].trayLabel(), "friends") || !strings.Contains(menu[0].trayLabel(), "fight.mp4") || !strings.Contains(menu[0].trayLabel(), "已暂停") {
-		t.Fatal("tray missing room, name or paused state")
-	}
-	actions := menu[0].trayActions()
-	if len(actions) != 2 || actions[0].action != "resume" || actions[1].action != "cancel" {
-		t.Fatal("missing tray controls")
-	}
-	if j, code := f.server.RoomUploads().action("", actions[1].id, actions[1].action); code != 200 || j.State != uploadCancelled {
-		t.Error("tray did not cancel the job")
+	if j := f.job(path, map[string]string{"action": "cancel"}); j.State != "cancelled" {
+		t.Error("could not cancel the paused legacy upload")
 	}
 	select {
 	case ok := <-release:
@@ -787,7 +788,7 @@ func TestRoomUploadPrivateRecordsAreNotFileTokens(t *testing.T) {
 	job := f.job(jobsURL, f.args)
 	f.wait(job.ID, "paused")
 	dir := f.cfg.ConfigPath + ".room-uploads"
-	if res := f.api("POST", "/local-api/scopes/export", map[string]string{"path": dir}); res.Code != 200 {
+	if _, err := f.server.setScope(ScopeExport, dir); err != nil {
 		t.Fatal("test could not assign export directory")
 	}
 	entries, err := os.ReadDir(dir)

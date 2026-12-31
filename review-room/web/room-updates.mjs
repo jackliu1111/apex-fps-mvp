@@ -33,8 +33,7 @@ export function resumeMessage(view, page, playback) {
   const same = view.clip === playback.clipId && Math.abs(playback.mediaTime - view.time) < 0.001 &&
     view.rate === playback.playbackRate && playback.state !== "playing";
   const position = same ? "进度已保留" : "已跟随房间最新进度";
-  return "网页已更新，已返回原房" + (view.clip ? "，" + position : "") +
-    (view.watching ? "。请点「恢复监听」，核对目录后点「开启」。" : "");
+  return "网页已更新，已返回原房" + (view.clip ? "，" + position : "");
 }
 
 export function mountRoomUpdates({getSession, loadSession, getClips, playback, helper, request, setQueue, showNotice}) {
@@ -70,7 +69,6 @@ export function mountRoomUpdates({getSession, loadSession, getClips, playback, h
     label("helperVersion", helperState.status === "connected" ? helperState.version || "已连接，版本未知" : "未连接");
     label("updateStatus", checking ? "正在检查版本…" : unsafe && pending ? "有新版网页，暂时无法安全更新。" : plan.message);
     label("updateOutcome", outcome);
-    byId("updateWatch").hidden = !pending || !getClips()?.autoCut.active;
     check.disabled = !!checking || refreshing;
     apply.hidden = !pending;
     apply.disabled = plan.kind !== "available" || check.disabled || unsafe;
@@ -107,7 +105,7 @@ export function mountRoomUpdates({getSession, loadSession, getClips, playback, h
       sessionStorage.setItem(viewKey(session.room), JSON.stringify({
         room: session.room, member: session.member, expires: Date.now() + updateWindowMs, target,
         clip: state.clipId, time: state.mediaTime, rate: state.playbackRate,
-        queueOpen: !byId("queue").hidden, queue: clips.captureQueueView(), watching: clips.autoCut.active,
+        queueOpen: !byId("queue").hidden, queue: clips.captureQueueView(),
       }));
       return true;
     } catch {
@@ -213,11 +211,25 @@ export function mountRoomUpdates({getSession, loadSession, getClips, playback, h
   const checkVisible = () => {
     if (!document.hidden && getSession() && getClips()) void refresh();
   };
+  const pollTimer = setInterval(checkVisible, 60_000);
+  const onPageHide = event => {
+    if (!event.persisted) {
+      clearInterval(pollTimer);
+      if (!reloading) saveView();
+    }
+  };
   window.addEventListener("focus", checkVisible);
   document.addEventListener("visibilitychange", checkVisible);
-  setInterval(checkVisible, 60_000);
-  window.addEventListener("pagehide", event => {
-    if (!event.persisted && !reloading) saveView();
-  });
-  return {connected, get reloading() { return reloading; }};
+  window.addEventListener("pagehide", onPageHide);
+  function dispose() {
+    clearInterval(monitor);
+    clearInterval(pollTimer);
+    window.removeEventListener("focus", checkVisible);
+    document.removeEventListener("visibilitychange", checkVisible);
+    window.removeEventListener("pagehide", onPageHide);
+    for (const event of ["loadeddata", "seeked", "playing", "ratechange", "canplay"]) {
+      player.removeEventListener(event, finishResume);
+    }
+  }
+  return {connected, dispose, get reloading() { return reloading; }};
 }

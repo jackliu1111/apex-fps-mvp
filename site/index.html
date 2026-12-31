@@ -6,12 +6,15 @@
   <meta name="theme-color" content="#f8f9fa">
   <title data-i18n="page_title">Apex Local Cut · Local Video Clipping Workspace</title>
   <link id="app-favicon" rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg%20xmlns%3D%22http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg%22%20viewBox%3D%220%200%2032%2032%22%3E%3Crect%20width%3D%2232%22%20height%3D%2232%22%20rx%3D%228%22%20fill%3D%22%2318181b%22%2F%3E%3Csvg%20x%3D%223.5%22%20y%3D%223.5%22%20width%3D%2225%22%20height%3D%2225%22%20viewBox%3D%2260%200%201080%201080%22%3E%3Cpath%20fill%3D%22%23ffffff%22%20fill-rule%3D%22evenodd%22%20d%3D%22M400%20320H580V220H620V320H800A200%20200%200%200%201%201000%20520V540H1060A30%2030%200%200%201%201090%20570V690A30%2030%200%200%201%201060%20720H1000V780A200%20200%200%200%201%20800%20980H400A200%20200%200%200%201%20200%20780V720H140A30%2030%200%200%201%20110%20690V570A30%2030%200%200%201%20140%20540H200V520A200%20200%200%200%201%20400%20320ZM550%20150A50%2050%200%201%200%20650%20150A50%2050%200%201%200%20550%20150ZM360%20450H840A90%2090%200%200%201%20930%20540V710A90%2090%200%200%201%20840%20800H360A90%2090%200%200%201%20270%20710V540A90%2090%200%200%201%20360%20450ZM395%20565A55%2055%200%201%200%20505%20565A55%2055%200%201%200%20395%20565ZM695%20565A55%2055%200%201%200%20805%20565A55%2055%200%201%200%20695%20565ZM480%20675H480A18%2018%200%200%201%20498%20693V707A18%2018%200%200%201%20480%20725H480A18%2018%200%200%201%20462%20707V693A18%2018%200%200%201%20480%20675ZM540%20650H540A18%2018%200%200%201%20558%20668V732A18%2018%200%200%201%20540%20750H540A18%2018%200%200%201%20522%20732V668A18%2018%200%200%201%20540%20650ZM600%20630H600A18%2018%200%200%201%20618%20648V752A18%2018%200%200%201%20600%20770H600A18%2018%200%200%201%20582%20752V648A18%2018%200%200%201%20600%20630ZM660%20650H660A18%2018%200%200%201%20678%20668V732A18%2018%200%200%201%20660%20750H660A18%2018%200%200%201%20642%20732V668A18%2018%200%200%201%20660%20650ZM720%20675H720A18%2018%200%200%201%20738%20693V707A18%2018%200%200%201%20720%20725H720A18%2018%200%200%201%20702%20707V693A18%2018%200%200%201%20720%20675Z%22%2F%3E%3C%2Fsvg%3E%3C%2Fsvg%3E">
+  <script src="desktop-launch.js"></script>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="tactical-theme.css">
   <link rel="stylesheet" href="selection-timeline.css">
   <link rel="stylesheet" href="aim-review.css">
   <link rel="stylesheet" href="aim-review-trajectory.css">
   <link rel="stylesheet" href="workspace-raster.css">
+  <link rel="stylesheet" href="desktop-entry.css">
+  <link rel="stylesheet" href="recording-workspace.css">
   <script type="module" src="review-room-links.mjs"></script>
 </head>
 <body>
@@ -44,6 +47,74 @@
     </div>
   </header>
   <main id="main" tabindex="-1">
+    <section id="desktop-local" aria-label="本地选片" hidden>
+      <header class="desktop-bar">
+        <a id="desktop-home" class="desktop-brand" href="landing.html" title="返回主页">
+          <span class="desktop-brand-mark" aria-hidden="true"><svg viewBox="60 0 1080 1080" aria-hidden="true"><use href="#brand-icon-path"/></svg></span>
+          <strong>本地选片</strong>
+        </a>
+        <div class="desktop-dropdown desktop-folder-group">
+          <button type="button" id="desktop-folder" aria-expanded="false" aria-controls="desktop-folder-menu">选择监听目录</button>
+          <div class="desktop-menu" id="desktop-folder-menu" role="group" aria-label="录像监听目录" hidden>
+            <div class="desktop-menu-info">
+              <div class="desktop-menu-title">录像监听目录<span id="desktop-folder-status">未设置</span></div>
+              <div id="desktop-folder-name"></div>
+            </div>
+            <button type="button" id="desktop-folder-toggle" hidden>暂停监听</button>
+            <button type="button" id="desktop-folder-change">选择监听目录</button>
+          </div>
+        </div>
+        <div id="desktop-actions" role="group" aria-label="保存与上传">
+          <button type="button" data-action="save" disabled>保存到本机</button>
+          <button type="button" data-action="upload" disabled>上传到房间</button>
+          <div class="desktop-dropdown">
+            <button type="button" id="desktop-room-toggle" aria-expanded="false" aria-controls="desktop-room-menu" hidden>复盘房</button>
+            <div class="desktop-menu" id="desktop-room-menu" role="group" aria-label="复盘房设置" hidden>
+              <div class="desktop-menu-info">
+                <div class="desktop-menu-title">复盘房<span id="desktop-room-status"></span></div>
+                <select id="desktop-identity" aria-label="选择当前房间和身份" hidden></select>
+                <span id="desktop-member" hidden></span>
+                <div class="desktop-room-address">
+                  <a id="desktop-room" target="_blank" rel="noopener noreferrer" hidden></a>
+                  <button type="button" id="desktop-room-copy" aria-label="复制房间号" hidden>复制</button>
+                </div>
+                <div id="desktop-binding-detail" hidden></div>
+              </div>
+              <button type="button" id="desktop-upload-other" hidden>上传到其他房间…</button>
+              <button type="button" id="desktop-switch" hidden>切换房间</button>
+              <button type="button" id="desktop-auto" hidden>开启自动上传</button>
+            </div>
+          </div>
+        </div>
+        <div class="desktop-bar-tools">
+          <button type="button" id="desktop-manage" title="桌面助手设置与缓存" aria-label="桌面助手"><span class="desktop-manage-dot" aria-hidden="true"></span>桌面助手</button>
+          <button type="button" id="desktop-ui-toggle" aria-pressed="false" title="切换到新版暗色界面">新版界面</button>
+        </div>
+      </header>
+      <p id="desktop-notice" role="status" hidden></p>
+      <div id="desktop-error" class="desktop-error" role="alert" hidden>
+        <span id="desktop-error-text"></span>
+        <button type="button" id="desktop-error-retry">重试</button>
+        <button type="button" id="desktop-error-fallback">返回普通浏览器模式</button>
+      </div>
+      <div id="desktop-workspace"></div>
+    </section>
+    <dialog id="desktop-target-dialog" aria-labelledby="desktop-target-title">
+      <form autocomplete="off">
+        <div class="desktop-target-head"><strong id="desktop-target-title">绑定复盘房</strong><button type="button">取消</button></div>
+        <button id="desktop-create-room" type="button">创建复盘房并上传</button>
+        <div class="desktop-target-divider" aria-hidden="true"><span>或粘贴已有房间邀请</span></div>
+        <label hidden>选择房间和身份<select id="desktop-target-identity"></select></label>
+        <p id="desktop-target-hint" class="desktop-target-hint" hidden></p>
+        <label>邀请链接或房号与口令
+          <textarea rows="2" required maxlength="1024" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="粘贴房间邀请"></textarea>
+        </label>
+        <label>昵称<input type="text" required maxlength="32" autocomplete="off"></label>
+        <span role="alert"></span>
+        <button type="submit">开启自动上传</button>
+      </form>
+    </dialog>
+    <div id="helper-startup-banner" class="helper-startup-banner" role="alert" hidden><span id="helper-startup-banner-text"></span><div class="helper-startup-banner-actions"><button type="button" id="helper-startup-retry" class="primary" data-i18n="helper_startup_retry">重试连接</button><button type="button" id="helper-startup-help" class="quiet" data-i18n="helper_startup_help">查看说明</button><button type="button" id="helper-startup-dismiss" class="quiet icon-only" aria-label="关闭">×</button></div></div>
     <p id="status" class="workspace-status" role="status" aria-live="polite" data-tone="quiet" data-i18n="status_ready">Workspace ready</p>
     <div id="ready-toast" class="ready-toast" role="status" aria-live="polite" data-coarse="false" hidden>
       <span id="ready-toast-dot" class="ready-toast-dot" aria-hidden="true"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l4 4L19 7"/></svg></span>
@@ -214,6 +285,7 @@
               <button id="welcome-standby-import-btn" class="quiet welcome-standby-secondary" type="button" data-i18n="welcome_standby_import_cta">Or manually import existing videos</button>
             </div>
           </div>
+          <div id="welcome-helper-strip" class="welcome-helper-strip"><span data-i18n="welcome_helper_copy">需要后台扫描子目录、多盘监听或自动上传复盘房？</span><button id="welcome-helper-btn" type="button" class="welcome-helper-link" data-i18n="welcome_helper_cta">连接桌面助手</button></div>
           <p class="welcome-local-note" data-i18n="welcome_local_note">Runs locally in browser · MP4, MKV, WebM, MOV</p>
         </div>
       </section>
@@ -569,11 +641,13 @@
         <li class="helper-cap-item" data-cap="watch" data-active="false">
           <span class="helper-cap-copy">
             <strong data-i18n="helper_cap_watch_title">Find new recordings</strong>
-            <small data-i18n="helper_cap_watch_desc">Include subfolders. Keep this page open for analysis.</small>
+            <small data-i18n="helper_cap_watch_desc">Includes subfolders. Original recordings remain unchanged.</small>
           </span>
           <span id="local-helper-cap-watch" class="helper-cap-tag"></span>
         </li>
       </ul>
+      <section id="local-helper-watch-section" class="helper-manage-section" hidden><div class="helper-manage-row"><div class="helper-manage-copy"><strong data-i18n="helper_watch_section_title">录像监听目录</strong><small id="local-helper-watch-dir" class="helper-field-hint"></small></div><button type="button" id="local-helper-pick-watch" class="quiet" data-i18n="helper_pick_watch">选择监听目录</button></div></section>
+      <section id="local-helper-cache-section" class="helper-manage-section" hidden><div class="helper-manage-row"><div class="helper-manage-copy"><strong data-i18n="helper_cache_section_title">桌面助手缓存</strong><small id="local-helper-cache-dir" class="helper-field-hint"></small></div><button type="button" id="local-helper-pick-cache" class="quiet" data-i18n="helper_pick_cache">选择缓存目录</button></div><div class="helper-manage-row"><small id="local-helper-cache-stats" class="helper-field-hint" role="status"></small><button type="button" id="local-helper-clear-cache" class="quiet" disabled data-i18n="helper_clear_cache">清理缓存</button></div><p id="local-helper-cache-result" class="helper-cache-result" role="status" hidden></p></section>
       <p id="local-helper-feedback" class="helper-feedback" role="status" aria-live="polite" hidden></p>
       <details id="local-helper-lna-guide" class="helper-lna-guide">
         <summary data-i18n="helper_lna_summary">Trouble connecting?</summary>

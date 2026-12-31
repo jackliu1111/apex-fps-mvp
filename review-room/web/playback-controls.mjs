@@ -1,7 +1,7 @@
 import {createPlaybackSync, formatTime} from "./playback.mjs";
 
 import {icon} from "./icons.mjs";
-import {displayClipName} from "./clip-status.mjs";
+import {clipTitle} from "./clip-status.mjs";
 import {discoveryName, nextInQueue} from "./arrangement-model.mjs";
 import {mountFilmstrip} from "./filmstrip.mjs";
 import {mountViewing} from "./viewing.mjs";
@@ -95,8 +95,8 @@ export function mountPlayback({player, send, localClip, showNotice}) {
     updateView(!!clip, playing && connected);
     byId("syncSummary").textContent = !connected || !clip ? "" : playing ? "同步播放中" : "已暂停";
     const title = byId("activeTitle");
-    title.textContent = clip ? clip.displayName || displayClipName(clip.name) : "同步播放器";
-    title.title = clip?.displayName ? clip.displayName + " · " + clip.name : clip?.name || "";
+    title.textContent = clip ? clipTitle(clip) : "同步播放器";
+    title.title = clip?.sourceFileName || (clip?.displayName ? clip.displayName + " · " + clip.name : clip?.name || "");
     const fps = byId("frameStepHint");
     fps.textContent = !clip ? "" : clip.frameRate ? Number(clip.frameRate.toFixed(3)) + " fps" : "60 fps · 估算";
     fps.title = clip?.frameRate ? "按视频轨道帧率逐帧，变帧率视频使用平均值" : "未读取到轨道帧率，按每秒 60 帧估算";
@@ -266,8 +266,8 @@ export function mountPlayback({player, send, localClip, showNotice}) {
       if (owner) ownerLabel.style.setProperty("--member-color", owner.color);
       else ownerLabel.style.removeProperty("--member-color");
       byId("previousClip").title = previousClip ?
-        "全员切到上一段 · " + (previousClip.displayName || displayClipName(previousClip.name)) : "没有上一段";
-      const nextTitle = nextClip && (nextClip.displayName || displayClipName(nextClip.name));
+        "全员切到上一段 · " + clipTitle(previousClip) : "没有上一段";
+      const nextTitle = nextClip && clipTitle(nextClip);
       byId("nextClip").title = nextTitle ? "全员切到下一段 · " + nextTitle : "没有下一段";
       if (clip?.id !== selection?.id) {
         hint.hidden = true;

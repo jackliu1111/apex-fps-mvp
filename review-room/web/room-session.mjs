@@ -1,9 +1,25 @@
+import {pendingLeave} from './room-recovery.mjs';
+
 export const sessionKey = room => "review-room.session." + room;
 
-export function readSession(room) {
+// Persist only the viewer reconnect token and room-local browser preferences.
+// Invitations, ingest claims and auto-upload credentials stay in memory.
+export function reconnectState({room, member, token, epoch, p2p, cacheOrigin, sourceOrigin, exampleClip}) {
+  return {room, member, token, epoch, p2p, cacheOrigin, sourceOrigin, exampleClip};
+}
+
+export function readSession(room, storage) {
   if (!room) return null;
-  try { return JSON.parse(sessionStorage.getItem(sessionKey(room))); }
-  catch { return null; }
+  try {
+    const key = sessionKey(room);
+    const store = storage ?? sessionStorage;
+    const saved = store.getItem(key);
+    if (!saved) return null;
+    const session = reconnectState(JSON.parse(saved));
+    const sanitized = JSON.stringify(session);
+    if (sanitized !== saved) store.setItem(key, sanitized);
+    return session.room === room && session.member && session.token ? session : null;
+  } catch { return null; }
 }
 
 let refresh;
@@ -37,7 +53,7 @@ async function notifyRefresh(room, token) {
 if (performance.getEntriesByType("navigation")[0]?.type === "reload") {
   const room = new URLSearchParams(location.search).get("room");
   const session = readSession(room);
-  if (session?.room === room && session?.token) {
+  if (session?.room === room && session?.token && !pendingLeave(session)) {
     window.addEventListener("pagehide", endRefresh, {once: true});
     void notifyRefresh(room, session.token);
   }

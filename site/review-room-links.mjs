@@ -3,6 +3,12 @@ const REVIEW_ROOM_ORIGIN = 'https://review.fpslocalcut.top';
 const PRIMARY_SINGLE_ORIGIN = 'https://112.126.89.38';
 const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '[::1]', '::1']);
 const PUBLIC_ORIGINS = new Set([REVIEW_ROOM_ORIGIN, PRIMARY_SINGLE_ORIGIN, 'https://www.fpslocalcut.top:8443']);
+const ROOM_ID_RE = /^[A-Za-z0-9_-]{8,32}$/;
+
+export function normalizeRoomId(input) {
+  const raw = String(input || '').trim();
+  return ROOM_ID_RE.test(raw) ? raw : null;
+}
 
 function isLoopbackHost(hostname) {
   return LOOPBACK_HOSTS.has(String(hostname || '').toLowerCase());
@@ -25,6 +31,9 @@ export function resolveReviewRoomOrigin(hostname, search = '') {
   }
   if (String(hostname || '').toLowerCase() === '112.126.89.38') {
     return PRIMARY_SINGLE_ORIGIN;
+  }
+  if (hostname === 'www.fpslocalcut.top' && new URLSearchParams(search).get('reviewRoomOrigin') === 'https://www.fpslocalcut.top:8443') {
+    return 'https://www.fpslocalcut.top:8443';
   }
   return REVIEW_ROOM_ORIGIN;
 }
@@ -51,8 +60,8 @@ export function parseRoomInvitation(text, expectedOrigin = REVIEW_ROOM_ORIGIN) {
       const publicMatch = PUBLIC_ORIGINS.has(url.origin) && PUBLIC_ORIGINS.has(allowedOrigin);
       const loopbackMatch = isLoopbackHost(url.hostname) && isLoopbackHost(new URL(allowedOrigin).hostname);
       if (!sameOrigin && !publicMatch && !loopbackMatch) return null;
-      const room = url.searchParams.get('room');
-      if (!room || !/^[A-Za-z0-9_-]{8,32}$/.test(room)) return null;
+      const room = normalizeRoomId(url.searchParams.get('room'));
+      if (!room) return null;
       const passMatch = raw.match(/口令[：:\s]+([2-9A-HJ-NP-Za-km-z]{4,32})/);
       return {
         room,
@@ -64,11 +73,12 @@ export function parseRoomInvitation(text, expectedOrigin = REVIEW_ROOM_ORIGIN) {
       return null;
     }
   }
-  if (/^[A-Za-z0-9_-]{8,32}$/.test(raw)) {
+  const bareRoom = normalizeRoomId(raw);
+  if (bareRoom) {
     return {
-      room: raw,
+      room: bareRoom,
       origin: allowedOrigin,
-      link: `${allowedOrigin}/?room=${encodeURIComponent(raw)}`,
+      link: `${allowedOrigin}/?room=${encodeURIComponent(bareRoom)}`,
       pass: '',
     };
   }
