@@ -278,3 +278,41 @@ func TestWin32TrayBrowser(t *testing.T) {
 		winInvokeMenu(t, auto, jobs, 3)
 	})
 }
+
+func TestStartupTrayNotifyIconData(t *testing.T) {
+	tr := &trayRuntime{hwnd: 0x1234, icon: 0x5678}
+
+	title, body := startupTrayBalloon(false, "")
+	addNid := buildNotifyIconData(tr, nimAdd, title, body)
+	if addNid.uFlags&(nifMessage|nifTip|nifIcon|nifInfo) != (nifMessage | nifTip | nifIcon | nifInfo) {
+		t.Fatalf("nimAdd with balloon missing required flags: %#x", addNid.uFlags)
+	}
+	if addNid.hIcon != tr.icon {
+		t.Fatalf("nimAdd hIcon=%#x, want %#x", addNid.hIcon, tr.icon)
+	}
+	if got := syscall.UTF16ToString(addNid.szTip[:]); got != trayTooltip {
+		t.Fatalf("szTip=%q, want %q", got, trayTooltip)
+	}
+	if got := syscall.UTF16ToString(addNid.szInfoTitle[:]); got != title {
+		t.Fatalf("szInfoTitle=%q, want %q", got, title)
+	}
+	if got := syscall.UTF16ToString(addNid.szInfo[:]); got != body {
+		t.Fatalf("szInfo=%q, want %q", got, body)
+	}
+
+	modBalloon := buildNotifyIconData(tr, nimModify, trayTooltip, "助手已在运行。")
+	if modBalloon.uFlags&nifIcon != 0 || modBalloon.hIcon != 0 {
+		t.Fatalf("nimModify balloon should not touch hIcon: flags=%#x hIcon=%#x", modBalloon.uFlags, modBalloon.hIcon)
+	}
+	if modBalloon.uFlags&nifInfo == 0 {
+		t.Fatalf("nimModify balloon missing nifInfo: %#x", modBalloon.uFlags)
+	}
+
+	modIcon := buildNotifyIconData(tr, nimModify, "", "")
+	if modIcon.uFlags&nifIcon == 0 || modIcon.hIcon != tr.icon {
+		t.Fatalf("nimModify icon refresh missing hIcon: flags=%#x hIcon=%#x", modIcon.uFlags, modIcon.hIcon)
+	}
+	if modIcon.uFlags&nifInfo != 0 {
+		t.Fatalf("nimModify icon refresh unexpectedly set nifInfo: %#x", modIcon.uFlags)
+	}
+}

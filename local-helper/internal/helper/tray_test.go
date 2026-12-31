@@ -301,3 +301,55 @@ func TestTrayCacheSizes(t *testing.T) {
 		}
 	}
 }
+
+func TestStartupTrayBalloon(t *testing.T) {
+	t.Run("unconfigured", func(t *testing.T) {
+		for _, folder := range []string{"", "OBS Recordings"} {
+			title, body := startupTrayBalloon(false, folder)
+			if title != "Apex 桌面助手已启动" {
+				t.Fatalf("folder=%q title=%q", folder, title)
+			}
+			if body != "点击右下角托盘图标选择录像监听目录或打开本地选片。" {
+				t.Fatalf("folder=%q body=%q", folder, body)
+			}
+		}
+	})
+
+	t.Run("configured", func(t *testing.T) {
+		title, body := startupTrayBalloon(true, "OBS Recordings")
+		if title != "Apex 桌面助手已在后台运行" {
+			t.Fatalf("title=%q", title)
+		}
+		wantBody := "正在监听录像目录（OBS Recordings），点击托盘图标可查看录像或打开复盘房。"
+		if body != wantBody {
+			t.Fatalf("body=%q, want %q", body, wantBody)
+		}
+	})
+
+	t.Run("long_folder_truncated", func(t *testing.T) {
+		raw := "Apex\t2026\n" + strings.Repeat("录", 48) + " 录像目录"
+		wantName := trayName(raw)
+		if strings.ContainsAny(wantName, "\t\n") || len([]rune(wantName)) > 48 || !strings.Contains(wantName, "…") {
+			t.Fatalf("unexpected trayName(%q) = %q", raw, wantName)
+		}
+		title, body := startupTrayBalloon(true, raw)
+		if title != "Apex 桌面助手已在后台运行" {
+			t.Fatalf("title=%q", title)
+		}
+		wantBody := "正在监听录像目录（" + wantName + "），点击托盘图标可查看录像或打开复盘房。"
+		if body != wantBody {
+			t.Fatalf("body=%q, want %q", body, wantBody)
+		}
+	})
+
+	t.Run("empty_folder_when_enabled", func(t *testing.T) {
+		title, body := startupTrayBalloon(true, " \t ")
+		if title != "Apex 桌面助手已在后台运行" {
+			t.Fatalf("title=%q", title)
+		}
+		wantBody := "正在监听录像目录，点击托盘图标可查看录像或打开复盘房。"
+		if body != wantBody {
+			t.Fatalf("body=%q, want %q", body, wantBody)
+		}
+	})
+}

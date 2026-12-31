@@ -214,15 +214,16 @@ func loadTrayIcon(size uintptr) (uintptr, bool) {
 	return h, false
 }
 
-func addOrUpdateTrayIcon(tr *trayRuntime, msg uint32, balloonTitle, balloonBody string) {
+func buildNotifyIconData(tr *trayRuntime, msg uint32, balloonTitle, balloonBody string) notifyIconDataW {
 	var nid notifyIconDataW
 	nid.cbSize = uint32(unsafe.Sizeof(nid))
 	nid.hWnd = tr.hwnd
 	nid.uID = 1
 	nid.uFlags = nifMessage | nifTip
 	nid.uCallbackMessage = wmTrayIcon
-	// A background action may post a balloon while the UI replaces its icon.
-	if balloonBody == "" {
+	// Always attach the icon on NIM_ADD. For NIM_MODIFY balloons, a background
+	// action may post while the UI replaces its icon.
+	if msg == nimAdd || balloonBody == "" {
 		nid.uFlags |= nifIcon
 		nid.hIcon = tr.icon
 	}
@@ -232,6 +233,11 @@ func addOrUpdateTrayIcon(tr *trayRuntime, msg uint32, balloonTitle, balloonBody 
 		copyUTF16Fixed(nid.szInfoTitle[:], balloonTitle)
 		copyUTF16Fixed(nid.szInfo[:], balloonBody)
 	}
+	return nid
+}
+
+func addOrUpdateTrayIcon(tr *trayRuntime, msg uint32, balloonTitle, balloonBody string) {
+	nid := buildNotifyIconData(tr, msg, balloonTitle, balloonBody)
 	_, _, _ = procShellNotifyIconW.Call(uintptr(msg), uintptr(unsafe.Pointer(&nid)))
 }
 
@@ -399,7 +405,7 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 	if opts.notify == nil {
 		opts.notify = func(message string) {
 			body, _ := syscall.UTF16PtrFromString(message)
-			title, _ := syscall.UTF16PtrFromString("Apex 桌面助手 · 清理缓存")
+			title, _ := syscall.UTF16PtrFromString("Apex 桌面助手")
 			user32Tray.NewProc("MessageBoxW").Call(hwnd, uintptr(unsafe.Pointer(body)), uintptr(unsafe.Pointer(title)), 0x40)
 		}
 	}
@@ -426,7 +432,12 @@ func RunTray(ctx context.Context, opts TrayOptions) error {
 		}
 	}()
 
-	addOrUpdateTrayIcon(tr, nimAdd, "", "")
+	var watch offlineStatus
+	if opts.Server != nil && opts.Server.offline != nil {
+		watch = opts.Server.offline.TrayStatus()
+	}
+	startupTitle, startupBody := startupTrayBalloon(watch.Enabled, watch.Folder)
+	addOrUpdateTrayIcon(tr, nimAdd, startupTitle, startupBody)
 
 	go func() {
 		<-ctx.Done()
