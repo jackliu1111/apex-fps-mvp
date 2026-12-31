@@ -290,3 +290,351 @@ func TestRoomCacheLRUEvictionAndStartupOrphanSweep(t *testing.T) {
 		t.Fatalf("unexpected in-memory StatsSnapshot: %+v", snap)
 	}
 }
+
+func TestRoomCacheConcurrentOpenDoesNotTruncateChunkWrite(t *testing.T) {
+	t.Run("stale-part-not-truncated-after-write", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		rc := newRoomCache(16*1024*1024, nil, nil)
+		defer rc.Close()
+		if err := rc.SetRoot(cacheDir); err != nil {
+			t.Fatalf("SetRoot: %v", err)
+		}
+
+		payload := make([]byte, 64*1024)
+		for i := range payload {
+			payload[i] = byte((i*29 + 13) % 251)
+		}
+		wantSum := sha256.Sum256(payload)
+
+		// Plant a pre-existing .part file at the target path so that if a concurrent
+		// Open()+WriteChunk(0) proceeds before Open #1 runs O_TRUNC+Truncate(size),
+		// WriteChunk(0) writes payload and Open #1 then silently zeroes .part.
+		partPath := filepath.Join(cacheDir, RoomCacheSubdirName, "roomRace__clip1.part")
+		if err := os.WriteFile(partPath, make([]byte, len(payload)), 0o600); err != nil {
+			t.Fatalf("seed part: %v", err)
+		}
+
+		enteredInit := make(chan struct{})
+		releaseInit := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseInit) }) }
+		defer release()
+
+		rc.beforePartInit = func() {
+			close(enteredInit)
+			<-releaseInit
+		}
+
+		// Goroutine 1: initializing Open(), paused right before O_TRUNC + Truncate(size).
+		open1Done := make(chan error, 1)
+		go func() {
+			_, err := rc.Open("roomRace", "clip1", "race.mp4", int64(len(payload)), int64(len(payload)), 1)
+			open1Done <- err
+		}()
+
+		<-enteredInit
+
+		// Goroutine 2: concurrent Open() + WriteChunk(0) + Finalize().
+		// Must wait for Open #1's disk init to complete before returning Allocated:true
+		// or touching .part.
+		open2Returned := make(chan struct{})
+		writeDone := make(chan error, 1)
+		go func() {
+			res, err := rc.Open("roomRace", "clip1", "race.mp4", int64(len(payload)), int64(len(payload)), 1)
+			close(open2Returned)
+			if err != nil {
+				writeDone <- err
+				return
+			}
+			if !res.Allocated {
+				writeDone <- errors.New("expected Allocated=true")
+				return
+			}
+			if _, err := rc.WriteChunk("roomRace", "clip1", 0, bytes.NewReader(payload)); err != nil {
+				writeDone <- err
+				return
+			}
+			if _, err := rc.Finalize("roomRace", "clip1"); err != nil {
+				writeDone <- err
+				return
+			}
+			writeDone <- nil
+		}()
+
+		// Give Goroutine 2 a brief window: with the allocation barrier in place,
+		// Open #2 must still be blocked waiting on Open #1.
+		select {
+		case <-open2Returned:
+			// Unblock Open #1 so it races (and on unfixed code truncates/zeroes .part).
+			release()
+			if err := <-open1Done; err != nil {
+				t.Fatalf("open1 failed: %v", err)
+			}
+			if err := <-writeDone; err != nil {
+				t.Fatalf("open2/write/finalize failed: %v", err)
+			}
+			// Check whether the finalized .media file was silently zeroed/corrupted.
+			f, _, rel, err := rc.OpenForRead("roomRace", "clip1")
+			if err != nil {
+				t.Fatalf("OpenForRead: %v", err)
+			}
+			got, rerr := io.ReadAll(f)
+			rel()
+			if rerr != nil {
+				t.Fatalf("ReadAll: %v", rerr)
+			}
+			if sha256.Sum256(got) != wantSum {
+				t.Fatalf("concurrent Open() returned before allocation completed and silently corrupted .media (SHA-256 mismatch, first 8 bytes=%x, want=%x)", got[:8], payload[:8])
+			}
+			t.Fatalf("concurrent Open() returned Allocated=true before initializing Open() completed")
+		case <-time.After(40 * time.Millisecond):
+			// Expected with barrier: Open #2 is waiting on allocDone.
+		}
+
+		release()
+		if err := <-open1Done; err != nil {
+			t.Fatalf("open1 failed: %v", err)
+		}
+		if err := <-writeDone; err != nil {
+			t.Fatalf("open2/write/finalize failed: %v", err)
+		}
+
+		f, _, rel, err := rc.OpenForRead("roomRace", "clip1")
+		if err != nil {
+			t.Fatalf("OpenForRead: %v", err)
+		}
+		got, rerr := io.ReadAll(f)
+		rel()
+		if rerr != nil {
+			t.Fatalf("ReadAll: %v", rerr)
+		}
+		if sha256.Sum256(got) != wantSum {
+			t.Fatalf("cached clip SHA-256 mismatch after concurrent Open + WriteChunk + Finalize")
+		}
+	})
+
+	t.Run("fresh-part-concurrent-write-and-finalize-wait", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		rc := newRoomCache(16*1024*1024, nil, nil)
+		defer rc.Close()
+		if err := rc.SetRoot(cacheDir); err != nil {
+			t.Fatalf("SetRoot: %v", err)
+		}
+
+		payload := bytes.Repeat([]byte("apex-race-chunk!"), 2048)
+		wantSum := sha256.Sum256(payload)
+
+		enteredInit := make(chan struct{})
+		releaseInit := make(chan struct{})
+		var releaseOnce sync.Once
+		release := func() { releaseOnce.Do(func() { close(releaseInit) }) }
+		defer release()
+
+		rc.beforePartInit = func() {
+			close(enteredInit)
+			<-releaseInit
+		}
+
+		open1Err := make(chan error, 1)
+		go func() {
+			_, err := rc.Open("roomFresh", "clip2", "fresh.mp4", int64(len(payload)), int64(len(payload)), 1)
+			open1Err <- err
+		}()
+		<-enteredInit
+
+		// Direct concurrent WriteChunk(0) and Finalize() while Open #1 is still allocating.
+		writeErr := make(chan error, 1)
+		go func() {
+			_, err := rc.WriteChunk("roomFresh", "clip2", 0, bytes.NewReader(payload))
+			writeErr <- err
+		}()
+		finalizeErr := make(chan error, 1)
+		go func() {
+			_, err := rc.Finalize("roomFresh", "clip2")
+			finalizeErr <- err
+		}()
+
+		select {
+		case err := <-writeErr:
+			release()
+			<-open1Err
+			<-finalizeErr
+			t.Fatalf("WriteChunk returned prematurely while Open() was still allocating: err=%v", err)
+		case err := <-finalizeErr:
+			release()
+			<-open1Err
+			<-writeErr
+			t.Fatalf("Finalize returned prematurely while Open() was still allocating: err=%v", err)
+		case <-time.After(40 * time.Millisecond):
+		}
+
+		release()
+		if err := <-open1Err; err != nil {
+			t.Fatalf("open1 failed: %v", err)
+		}
+		if err := <-writeErr; err != nil {
+			t.Fatalf("WriteChunk after allocDone failed: %v", err)
+		}
+		// Finalize either ran before WriteChunk (returning errCacheNotComplete) or after (succeeding);
+		// in either case a subsequent Finalize must succeed and data must match.
+		if err := <-finalizeErr; err != nil && !errors.Is(err, errCacheNotComplete) {
+			t.Fatalf("Finalize unexpected error: %v", err)
+		}
+		if res, err := rc.Finalize("roomFresh", "clip2"); err != nil || !res.Complete {
+			t.Fatalf("final Finalize failed: res=%+v err=%v", res, err)
+		}
+
+		f, _, rel, err := rc.OpenForRead("roomFresh", "clip2")
+		if err != nil {
+			t.Fatalf("OpenForRead: %v", err)
+		}
+		got, rerr := io.ReadAll(f)
+		rel()
+		if rerr != nil || sha256.Sum256(got) != wantSum {
+			t.Fatalf("data mismatch: err=%v", rerr)
+		}
+	})
+
+	t.Run("failed-init-propagates-error-and-allows-retry", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		rc := newRoomCache(16*1024*1024, nil, nil)
+		defer rc.Close()
+		if err := rc.SetRoot(cacheDir); err != nil {
+			t.Fatalf("SetRoot: %v", err)
+		}
+
+		payload := bytes.Repeat([]byte("retry-ok"), 512)
+		partPath := filepath.Join(cacheDir, RoomCacheSubdirName, "roomFail__clip3.part")
+		// Block .part creation by placing a non-empty directory at partPath so OpenFile fails cleanly.
+		if err := os.Mkdir(partPath, 0o700); err != nil {
+			t.Fatalf("mkdir blocker: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(partPath, "keep"), []byte("block"), 0o600); err != nil {
+			t.Fatalf("seed blocker: %v", err)
+		}
+
+		enteredInit := make(chan struct{})
+		releaseInit := make(chan struct{})
+		var hookOnce sync.Once
+		rc.beforePartInit = func() {
+			hookOnce.Do(func() {
+				close(enteredInit)
+				<-releaseInit
+			})
+		}
+
+		open1Err := make(chan error, 1)
+		go func() {
+			_, err := rc.Open("roomFail", "clip3", "fail.mp4", int64(len(payload)), int64(len(payload)), 1)
+			open1Err <- err
+		}()
+		<-enteredInit
+
+		open2Err := make(chan error, 1)
+		go func() {
+			_, err := rc.Open("roomFail", "clip3", "fail.mp4", int64(len(payload)), int64(len(payload)), 1)
+			open2Err <- err
+		}()
+		writeErr := make(chan error, 1)
+		go func() {
+			_, err := rc.WriteChunk("roomFail", "clip3", 0, bytes.NewReader(payload))
+			writeErr <- err
+		}()
+
+		time.Sleep(30 * time.Millisecond)
+		close(releaseInit)
+
+		if err := <-open1Err; err == nil {
+			t.Fatalf("expected open1 to fail when partPath is a directory")
+		}
+		if err := <-open2Err; err == nil {
+			t.Fatalf("expected concurrent open2 to propagate init error")
+		}
+		if err := <-writeErr; err == nil {
+			t.Fatalf("expected concurrent WriteChunk to propagate init error")
+		}
+
+		// Remove the blocker directory and confirm retry succeeds cleanly.
+		if err := os.RemoveAll(partPath); err != nil {
+			t.Fatalf("remove blocker: %v", err)
+		}
+		if _, err := rc.Open("roomFail", "clip3", "fail.mp4", int64(len(payload)), int64(len(payload)), 1); err != nil {
+			t.Fatalf("retry Open failed: %v", err)
+		}
+		if _, err := rc.WriteChunk("roomFail", "clip3", 0, bytes.NewReader(payload)); err != nil {
+			t.Fatalf("retry WriteChunk failed: %v", err)
+		}
+		f, _, rel, err := rc.OpenForRead("roomFail", "clip3")
+		if err != nil {
+			t.Fatalf("retry OpenForRead failed: %v", err)
+		}
+		got, _ := io.ReadAll(f)
+		rel()
+		if !bytes.Equal(got, payload) {
+			t.Fatalf("retry readback mismatch")
+		}
+	})
+
+	t.Run("deleted-during-init-propagates-error-and-allows-retry", func(t *testing.T) {
+		cacheDir := t.TempDir()
+		rc := newRoomCache(16*1024*1024, nil, nil)
+		defer rc.Close()
+		if err := rc.SetRoot(cacheDir); err != nil {
+			t.Fatalf("SetRoot: %v", err)
+		}
+
+		payload := bytes.Repeat([]byte("reopen-after-del"), 256)
+		enteredInit := make(chan struct{})
+		releaseInit := make(chan struct{})
+		var hookOnce sync.Once
+		rc.beforePartInit = func() {
+			hookOnce.Do(func() {
+				close(enteredInit)
+				<-releaseInit
+			})
+		}
+
+		open1Err := make(chan error, 1)
+		go func() {
+			_, err := rc.Open("roomDel", "clip4", "del.mp4", int64(len(payload)), int64(len(payload)), 1)
+			open1Err <- err
+		}()
+		<-enteredInit
+
+		open2Err := make(chan error, 1)
+		go func() {
+			_, err := rc.Open("roomDel", "clip4", "del.mp4", int64(len(payload)), int64(len(payload)), 1)
+			open2Err <- err
+		}()
+		time.Sleep(25 * time.Millisecond)
+
+		if deferred, _, err := rc.DeleteClip("roomDel", "clip4"); err != nil || !deferred {
+			t.Fatalf("DeleteClip during init: deferred=%v err=%v", deferred, err)
+		}
+		close(releaseInit)
+
+		if err := <-open1Err; !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("open1 expected os.ErrNotExist after DeleteClip, got %v", err)
+		}
+		if err := <-open2Err; !errors.Is(err, os.ErrNotExist) {
+			t.Fatalf("open2 expected os.ErrNotExist after DeleteClip, got %v", err)
+		}
+
+		// Subsequent Open + WriteChunk + OpenForRead succeeds cleanly.
+		if _, err := rc.Open("roomDel", "clip4", "del.mp4", int64(len(payload)), int64(len(payload)), 1); err != nil {
+			t.Fatalf("retry Open after delete failed: %v", err)
+		}
+		if _, err := rc.WriteChunk("roomDel", "clip4", 0, bytes.NewReader(payload)); err != nil {
+			t.Fatalf("retry WriteChunk after delete failed: %v", err)
+		}
+		f, _, rel, err := rc.OpenForRead("roomDel", "clip4")
+		if err != nil {
+			t.Fatalf("retry OpenForRead after delete failed: %v", err)
+		}
+		got, _ := io.ReadAll(f)
+		rel()
+		if !bytes.Equal(got, payload) {
+			t.Fatalf("retry readback mismatch")
+		}
+	})
+}

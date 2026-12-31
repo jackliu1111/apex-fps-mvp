@@ -87,6 +87,9 @@ type cacheEntry struct {
 	inFlightReads   int
 	activeWrites    int
 	markedForDelete bool
+	allocDone       chan struct{}
+	allocReady      bool
+	allocErr        error
 }
 
 // CacheOpenResult describes the opened or resumed state of a cached clip.
@@ -148,6 +151,7 @@ type RoomCache struct {
 	pendingDeletes map[string]cacheRoot
 	removeFn       func(string) error
 	replaceFn      func(src, dst string) error
+	beforePartInit func() // test hook invoked after reserving entry, before .part initialization
 	stopCh         chan struct{}
 	doneCh         chan struct{}
 	closed         bool
@@ -672,6 +676,28 @@ func (rc *RoomCache) writeMetaFile(e *cacheEntry) error {
 	return nil
 }
 
+// waitAllocLocked waits outside rc.mu until entry's initial disk allocation
+// finishes. Caller must hold rc.mu; rc.mu is held on return.
+func (rc *RoomCache) waitAllocLocked(key string, entry *cacheEntry) error {
+	if entry.allocDone == nil || entry.allocReady {
+		return nil
+	}
+	allocDone := entry.allocDone
+	rc.mu.Unlock()
+	<-allocDone
+	rc.mu.Lock()
+	if entry.allocErr != nil {
+		return entry.allocErr
+	}
+	if rc.closed {
+		return errScopeUnset
+	}
+	if entry.markedForDelete || rc.entries[key] != entry {
+		return os.ErrNotExist
+	}
+	return nil
+}
+
 // Open initializes or resumes a cached clip entry in the user's room-cache directory.
 func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, chunks int) (CacheOpenResult, error) {
 	if !validateCacheID(roomID) || !validateCacheID(clipID) {
@@ -719,6 +745,14 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 	}
 	if existing, ok := rc.entries[key]; ok && !existing.markedForDelete {
 		if existing.size == size && existing.chunkSize == chunkSize && existing.chunks == chunks {
+			if err := rc.waitAllocLocked(key, existing); err != nil {
+				rc.mu.Unlock()
+				return CacheOpenResult{}, err
+			}
+			if !existing.folder.valid() {
+				rc.mu.Unlock()
+				return CacheOpenResult{}, errInvalidDir
+			}
 			existing.lastAccess = time.Now()
 			readyCopy := append([]bool(nil), existing.ready...)
 			res := CacheOpenResult{
@@ -768,6 +802,7 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 		mediaPath:  filepath.Join(rc.root, prefix+".media"),
 		partPath:   filepath.Join(rc.root, prefix+".part"),
 		metaPath:   filepath.Join(rc.root, prefix+".meta.json"),
+		allocDone:  make(chan struct{}),
 	}
 	// Clear any pending delete records for paths we are recreating.
 	rc.cancelDeletesLocked(entry)
@@ -778,6 +813,10 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 	rc.mu.Unlock()
 
 	rc.FlushPendingDeletes()
+
+	if rc.beforePartInit != nil {
+		rc.beforePartInit()
+	}
 
 	// Initialize part file on disk.
 	initErr := func() error {
@@ -799,8 +838,9 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 
 	rc.mu.Lock()
 	entry.activeWrites--
-	if entry.markedForDelete {
-		delete(rc.retired, entry)
+	if rc.closed {
+		initErr = errScopeUnset
+	} else if entry.markedForDelete {
 		initErr = os.ErrNotExist
 	} else if initErr == nil {
 		initErr = rc.writeMetaFile(entry)
@@ -810,11 +850,19 @@ func (rc *RoomCache) Open(roomID, clipID, name string, size, chunkSize int64, ch
 			delete(rc.entries, key)
 		}
 		entry.markedForDelete = true
-		rc.scheduleEntryFilesDeleteLocked(entry)
+		if entry.inFlightReads == 0 && entry.activeWrites == 0 {
+			delete(rc.retired, entry)
+			rc.scheduleEntryFilesDeleteLocked(entry)
+		}
+		entry.allocErr = initErr
+		entry.allocReady = true
+		close(entry.allocDone)
 		rc.mu.Unlock()
 		rc.FlushPendingDeletes()
 		return CacheOpenResult{}, initErr
 	}
+	entry.allocReady = true
+	close(entry.allocDone)
 	readyCopy := append([]bool(nil), entry.ready...)
 	res := CacheOpenResult{
 		OK:         true,
@@ -849,6 +897,10 @@ func (rc *RoomCache) WriteChunk(roomID, clipID string, index int, r io.Reader) (
 	if index < 0 || index >= entry.chunks {
 		rc.mu.Unlock()
 		return CacheChunkResult{}, errInvalidChunk
+	}
+	if err := rc.waitAllocLocked(key, entry); err != nil {
+		rc.mu.Unlock()
+		return CacheChunkResult{}, err
 	}
 	if entry.complete {
 		if !entry.folder.valid() {
@@ -1021,6 +1073,10 @@ func (rc *RoomCache) Finalize(roomID, clipID string) (CacheOpenResult, error) {
 		if !ok || entry.markedForDelete {
 			rc.mu.Unlock()
 			return CacheOpenResult{}, os.ErrNotExist
+		}
+		if err := rc.waitAllocLocked(key, entry); err != nil {
+			rc.mu.Unlock()
+			return CacheOpenResult{}, err
 		}
 		if !entry.folder.valid() {
 			rc.mu.Unlock()

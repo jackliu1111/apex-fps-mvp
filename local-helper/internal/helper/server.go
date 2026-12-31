@@ -26,9 +26,10 @@ const (
 type Config struct {
 	Addr              string
 	StrictAddr        bool
-	Token             string
-	ExtraOrigins      []string
-	Pages             LaunchPages
+	Token                  string
+	ExtraOrigins           []string
+	AllowAnyLoopbackOrigin bool
+	Pages                  LaunchPages
 	Version           string
 	ConfigPath        string
 	DisableConfig     bool
@@ -344,8 +345,10 @@ func (s *Server) isAuthenticated(r *http.Request) bool {
 	if token := strings.TrimSpace(r.Header.Get("X-Helper-Token")); token != "" {
 		return TokensEqual(token, s.cfg.Token)
 	}
-	if token := strings.TrimSpace(r.URL.Query().Get("token")); token != "" {
-		return TokensEqual(token, s.cfg.Token)
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		if token := strings.TrimSpace(r.URL.Query().Get("token")); token != "" {
+			return TokensEqual(token, s.cfg.Token)
+		}
 	}
 	return false
 }
@@ -377,11 +380,22 @@ func (s *Server) capabilities() []string {
 	return capabilities
 }
 
+func (s *Server) autoPairOriginAllowed(origin string) bool {
+	if allowedOrigin(origin, s.cfg.ExtraOrigins, s.cfg.AllowAnyLoopbackOrigin) {
+		return true
+	}
+	pageOrigins := s.cfg.Pages.origins()
+	if len(pageOrigins) == 0 {
+		return false
+	}
+	return allowedOrigin(origin, pageOrigins, false)
+}
+
 // handleAutoPair issues the active session token automatically to strictly
 // allowlisted web origins after CORS preflight (enforced via X-Apex-Helper-Pair).
 func (s *Server) handleAutoPair(w http.ResponseWriter, r *http.Request) {
-	origin := strings.TrimSpace(r.Header.Get("Origin"))
-	if origin == "" || !AllowedOrigin(origin, s.cfg.ExtraOrigins) {
+	origin := r.Header.Get("Origin")
+	if len(r.Header.Values("Origin")) != 1 || !s.autoPairOriginAllowed(origin) {
 		writeJSON(w, http.StatusForbidden, map[string]string{"error": "origin not allowed"})
 		return
 	}
@@ -566,7 +580,8 @@ func (s *Server) handlePickDir(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusForbidden)
 		return
 	}
-	choice, cancelled, err := s.pickScope(r.Context(), scope, strings.TrimSpace(body.Prompt))
+	// Ignore client-supplied prompt; pickScope always uses fixed server-side prompts per scope.
+	choice, cancelled, err := s.pickScope(r.Context(), scope, "")
 	if err != nil {
 		writeMappedError(w, err)
 		return
@@ -608,7 +623,7 @@ func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = ScopeWatch
 	}
-	if !ValidateScope(scope) {
+	if !ValidateScope(scope) || scope == ScopeRoomCache {
 		writeMappedError(w, errInvalidScope)
 		return
 	}
@@ -942,7 +957,7 @@ func (s *Server) handleReadFile(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = ScopeExport
 	}
-	if !ValidateScope(scope) {
+	if !ValidateScope(scope) || scope == ScopeRoomCache {
 		writeMappedError(w, errInvalidScope)
 		return
 	}
@@ -1105,7 +1120,7 @@ func (s *Server) handleDeleteFile(w http.ResponseWriter, r *http.Request) {
 	if scope == "" {
 		scope = ScopeExport
 	}
-	if !ValidateScope(scope) {
+	if !ValidateScope(scope) || scope == ScopeRoomCache {
 		writeMappedError(w, errInvalidScope)
 		return
 	}

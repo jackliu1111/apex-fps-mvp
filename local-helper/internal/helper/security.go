@@ -22,24 +22,52 @@ var DefaultAllowedOrigins = []string{
 	"https://www.fpslocalcut.top:8443",
 }
 
-// AllowedOrigin returns true when origin is an exact allowlisted public origin
-// or a loopback origin (127.0.0.1 / localhost) over http or https.
-func AllowedOrigin(origin string, extra []string) bool {
+func normalizeOrigin(origin string) (normalized, host string, ok bool) {
 	if origin == "" || strings.TrimSpace(origin) != origin {
-		return false
+		return "", "", false
 	}
 	u, err := url.Parse(origin)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return false
+		return "", "", false
 	}
 	if u.User != nil || u.Path != "" || u.RawQuery != "" || u.Fragment != "" || u.Opaque != "" {
-		return false
+		return "", "", false
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme != "http" && scheme != "https" {
+		return "", "", false
+	}
+	if port := u.Port(); port != "" {
+		for i := 0; i < len(port); i++ {
+			if port[i] < '0' || port[i] > '9' {
+				return "", "", false
+			}
+		}
+	}
+	return scheme + "://" + strings.ToLower(u.Host), strings.ToLower(u.Hostname()), true
+}
+
+func extractURLOrigin(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme == "" || u.Host == "" || u.User != nil || u.Opaque != "" {
+		return ""
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return ""
+	}
+	return scheme + "://" + strings.ToLower(u.Host)
+}
+
+func allowedOrigin(origin string, extra []string, allowAnyLoopback bool) bool {
+	normalized, host, ok := normalizeOrigin(origin)
+	if !ok {
 		return false
 	}
-	normalized := scheme + "://" + strings.ToLower(u.Host)
 	for _, allowed := range DefaultAllowedOrigins {
 		if normalized == strings.ToLower(allowed) {
 			return true
@@ -50,18 +78,16 @@ func AllowedOrigin(origin string, extra []string) bool {
 			return true
 		}
 	}
-	host := strings.ToLower(u.Hostname())
-	if host != "127.0.0.1" && host != "localhost" {
+	if !allowAnyLoopback {
 		return false
 	}
-	if port := u.Port(); port != "" {
-		for i := 0; i < len(port); i++ {
-			if port[i] < '0' || port[i] > '9' {
-				return false
-			}
-		}
-	}
-	return true
+	return host == "127.0.0.1" || host == "localhost"
+}
+
+// AllowedOrigin returns true when origin is an exact allowlisted public origin
+// or a loopback origin (127.0.0.1 / localhost) over http or https.
+func AllowedOrigin(origin string, extra []string) bool {
+	return allowedOrigin(origin, extra, true)
 }
 
 func validUploadOrigin(origin string, extra []string) bool {
