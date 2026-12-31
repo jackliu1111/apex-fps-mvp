@@ -45,7 +45,7 @@ import { createAimReviewModal } from './aim-review-modal.mjs';
 import { createUploadStager } from './room-upload-staging.mjs';
 import { createRoomUploadQueue } from './room-upload-queue.mjs';
 import { mountRoomUploadUI } from './room-upload-ui.mjs';
-import { mountLocalHelperUI } from './local-helper-ui.mjs';
+import { mountLocalHelperUI, mountHelperStartupBanner } from './local-helper-ui.mjs';
 import { createDesktopEntry, desktopLink } from './desktop-entry.mjs';
 
 const $ = (id) => document.getElementById(id);
@@ -1274,6 +1274,9 @@ if ($('welcome-standby-settings-btn')) {
 if ($('welcome-standby-import-btn')) {
   $('welcome-standby-import-btn').onclick = () => { if (!$('import-files').disabled) $('import-files').click(); };
 }
+if ($('welcome-helper-btn')) {
+  $('welcome-helper-btn').onclick = () => { $('local-helper-toggle')?.click(); };
+}
 
 // Floating detail hover card for single-line desktop sidebar recording rows
 const libraryRowHoverCard = createLibraryRowHoverCard({
@@ -1703,8 +1706,10 @@ function syncHelperWatchSubscription(handle) {
   });
 }
 
+const launchLink = desktopLink(location);
+const explicitDesktopLaunch = Boolean(launchLink.origin || launchLink.recordingId);
 localHelperUI = mountLocalHelperUI({
-  candidate: desktopLink(location).origin,
+  candidate: launchLink.origin,
   t,
   onLanguageChange,
   onStatusChange(state) {
@@ -1734,6 +1739,13 @@ localHelperUI = mountLocalHelperUI({
     }
   },
 });
+const helperStartupBanner = mountHelperStartupBanner({
+  client: localHelperUI.client,
+  origin: launchLink.origin,
+  t,
+  onLanguageChange,
+  onHelp: () => localHelperUI.openDialog({ openLnaGuide: true }),
+});
 $('import-files').disabled = false;
 if (libraryPreview) {
   libraryPreviewHarness = mountLibraryPreview({
@@ -1762,6 +1774,9 @@ if (desktopEntry) {
   if (document.documentElement.hasAttribute('data-desktop-pending')) document.body.dataset.desktop = 'pending';
   void desktopEntry.start().catch(() => null).finally(() => {
     if (!desktopEntry.active && document.body.dataset.desktop === 'pending') delete document.body.dataset.desktop;
+    if (explicitDesktopLaunch && !desktopEntry.active) {
+      helperStartupBanner.show();
+    }
   });
 }
 const watchDirRestoreReady = desktopEntry

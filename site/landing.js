@@ -38,6 +38,18 @@
     }
   };
 
+  const HELPER_RELEASES_URL = 'https://github.com/jackliu1111/apex-fps-mvp/releases';
+  const HELPER_VERSION = '0.7.2';
+
+  function resolveHelperDownload(platform = globalThis.navigator?.userAgentData?.platform || globalThis.navigator?.platform) {
+    const mac = /^mac/i.test(platform || '');
+    const file = mac ? 'Apex-Local-Helper-macOS-arm64.zip' : 'Apex-Local-Helper-Windows-x64.exe';
+    return {
+      mac,
+      url: `${HELPER_RELEASES_URL}/download/local-helper-v${HELPER_VERSION}/${file}`,
+    };
+  }
+
   const I18N = {
     zh: {
       page_title: 'Apex Local Cut · 本地枪声选片与联机复盘',
@@ -53,6 +65,9 @@
       create_room: '创建复盘房',
       join_room_short: '凭口令加入 ↗',
       join_room_btn: '凭口令加入',
+      download_helper_short: '下载桌面助手 ↗',
+      download_helper_title_mac: `下载桌面助手 Mac 版（Apple 芯片 · v${HELPER_VERSION}）`,
+      download_helper_title_win: `下载桌面助手 Windows 版（x64 · v${HELPER_VERSION}）`,
       hero_scroll_cue: '↓ 实机演示',
       sec01_tag: '01 / 实机演示',
       sec01_meta: '14 秒 Apex 实机片段',
@@ -190,6 +205,9 @@
       create_room: 'Create Room',
       join_room_short: 'Join by Code ↗',
       join_room_btn: 'Join by Code',
+      download_helper_short: 'Download Desktop Helper ↗',
+      download_helper_title_mac: `Download Desktop Helper for Mac (Apple silicon · v${HELPER_VERSION})`,
+      download_helper_title_win: `Download Desktop Helper for Windows (x64 · v${HELPER_VERSION})`,
       hero_scroll_cue: '↓ Live Demo',
       sec01_tag: '01 / Live Demo',
       sec01_meta: '14s Apex gameplay sample',
@@ -384,6 +402,7 @@
     reelWaveform: document.getElementById('reel-waveform'),
     loadVideoBtn: document.getElementById('hero-load-video'),
     fileInput: document.getElementById('local-video-input'),
+    downloadHelper: document.getElementById('landing-download-helper'),
     langToggle: document.getElementById('lang-toggle'),
     walkVideo: document.getElementById('walkthrough-video'),
     walkClock: document.getElementById('walk-clock'),
@@ -1113,6 +1132,14 @@
     }
   }
 
+  function syncHelperDownloadLink() {
+    if (!els.downloadHelper) return;
+    const dict = I18N[state.lang];
+    const { mac, url } = resolveHelperDownload();
+    els.downloadHelper.href = url;
+    els.downloadHelper.title = mac ? dict.download_helper_title_mac : dict.download_helper_title_win;
+  }
+
   function applyLang(lang) {
     state.lang = lang === 'en' ? 'en' : 'zh';
     const dict = I18N[state.lang];
@@ -1141,6 +1168,7 @@
     }
     renderClipsList();
     renderWorkflowStrip();
+    syncHelperDownloadLink();
     window.dispatchEvent(new CustomEvent('landing-lang-change', { detail: { lang: state.lang } }));
   }
 
@@ -1149,6 +1177,7 @@
   syncClipCustomUI();
   renderClipsList();
   renderWorkflowStrip();
+  syncHelperDownloadLink();
   buildReel();
   bindEvents();
   updateHeaderScroll();

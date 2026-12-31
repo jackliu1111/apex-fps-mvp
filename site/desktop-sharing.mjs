@@ -1,6 +1,6 @@
 import {createRoomForSelection} from './desktop-room-create.mjs';
 import {dismissOnBackdrop} from './ui-feedback.mjs';
-import {parseRoomInvitation, resolveReviewRoomOrigin} from './review-room-links.mjs';
+import {buildSafeRoomUrl, parseRoomInvitation, resolveReviewRoomOrigin, roomBasePath} from './review-room-links.mjs';
 import {activeDelivery, observeDeliveries, sameDestination, uploadSelections} from './recording-delivery.mjs';
 import {ensureRecordingWatch} from './recording-client.mjs';
 
@@ -59,7 +59,7 @@ export function invitationTarget(text, name, expectedOrigin) {
   }
   const pass = pair?.[2] || parsed.pass;
   if (!pass) throw new Error('请一并粘贴房间口令');
-  const basePath = url?.pathname.startsWith('/review') || parsed.origin === 'https://112.126.89.38' ? '/review' : '';
+  const basePath = url?.pathname.startsWith('/review') || roomBasePath(parsed.origin) === '/review/' ? '/review' : '';
   return {origin: parsed.origin, basePath, roomId: parsed.room, pass, name: nickname};
 }
 
@@ -124,6 +124,36 @@ export function desktopIdentity(state, source, member) {
   return {viewer, choices, inviteOnly, foreign};
 }
 
+// Resolve whether top-level upload can proceed directly without opening the room
+// dialog: either a single verified live seat or an active invite-only binding.
+export function resolveDirectUploadTarget(state, {source = null, member = null, proof, secure = false} = {}) {
+  if (!state) return null;
+  const getProof = typeof proof === 'function' ? proof : () => undefined;
+  const needsProof = v => Boolean(secure && v?.member && (!v.viewerId || !getProof(v)));
+  const identity = desktopIdentity(state, source, member);
+  if (identity.viewer && identity.viewer.viewerId && !needsProof(identity.viewer)) {
+    const viewer = identity.viewer;
+    if (!buildSafeRoomUrl(viewer.origin, viewer.basePath)) return null;
+    return {
+      ...destination(viewer),
+      name: viewer.name,
+      viewerId: viewer.viewerId,
+      member: viewer.member,
+      control: getProof(viewer),
+    };
+  }
+  if (identity.inviteOnly && state.active && state.generation != null && (!secure || getProof(state))) {
+    if (!buildSafeRoomUrl(state.origin, state.basePath)) return null;
+    return {
+      ...destination(state),
+      name: state.name,
+      bindingGeneration: state.generation,
+      control: getProof(state),
+    };
+  }
+  return null;
+}
+
 function displayMember(person, state) {
   const duplicate = roomChoices(state, person).some(v => v.name === person.name &&
     sameDestination(v, person) && v.member !== person.member);
@@ -140,12 +170,12 @@ function identityOptions(select, state, choices, viewer, placeholder) {
   select.selectedIndex = choices.indexOf(viewer) + 1;
 }
 
-function requestTarget({dialog, client, selectViewer, source, member, proof}, automatic, signal, bound, replacing = false) {
-  const prefillRoomId = source?.roomId;
+function requestTarget({dialog, client, selectViewer, source, member, proof}, automatic, signal, bound, replacing = false, chooseOther = false) {
+  const prefillRoomId = chooseOther ? null : source?.roomId;
   const identity = desktopIdentity(bound, source, member);
   const binding = identity.inviteOnly ? bound : null;
   const choices = roomChoices(bound, source);
-  let known = replacing ? null : identity.viewer || binding || choices.find(v => v.member === member)
+  let known = replacing || chooseOther ? null : identity.viewer || binding || choices.find(v => v.member === member)
     || (!member && choices.length === 1 ? choices[0] : null);
   const secure = client.getState().capabilities.includes('room-identity');
   const needsProof = v => secure && v?.member && (!v.viewerId || !proof(v));
@@ -163,7 +193,7 @@ function requestTarget({dialog, client, selectViewer, source, member, proof}, au
   create.textContent = automatic ? '创建复盘房并开启自动上传' : '创建复盘房并上传';
   submit.textContent = automatic ? '开启自动上传' : '上传选片';
   error.textContent = '';
-  const prefill = resolveTargetPrefill(replacing ? null : binding, prefillRoomId);
+  const prefill = resolveTargetPrefill(replacing || chooseOther ? null : binding, prefillRoomId);
   const picker = form.querySelector('#desktop-target-identity');
   const needsChoice = !member && choices.length > (replacing ? 0 : 1);
   picker.parentElement.hidden = !needsChoice;
@@ -247,9 +277,18 @@ function requestTarget({dialog, client, selectViewer, source, member, proof}, au
         let target;
         if (useKnown()) {
           if (needsProof(known)) return void confirmRoom(known);
-          const auth = known.viewerId ? {viewerId:known.viewerId, member:known.member} : {bindingGeneration: binding.generation};
-          if (known.viewerId && !replacing) selectViewer(known);
-          target = {...destination(known), name: known.name, ...auth, control:proof(known)};
+          if (!known.viewerId) {
+            if (binding?.generation != null && known === binding) {
+              target = {...destination(known), name: known.name, bindingGeneration: binding.generation, control: proof(known)};
+            } else if (known.origin && known.roomId && known.member) {
+              return void confirmRoom(known);
+            } else {
+              throw new Error('当前房间绑定已失效，请粘贴完整邀请或重新创建房间');
+            }
+          } else {
+            if (!replacing) selectViewer(known);
+            target = {...destination(known), name: known.name, viewerId: known.viewerId, member: known.member, control: proof(known)};
+          }
         } else {
           target = invitationTarget(invite.value, nickname.value, resolveReviewRoomOrigin(location.hostname, location.search));
           if (source && source.origin === target.origin && target.roomId === source.roomId && !invite.value.includes('://')) {
@@ -277,6 +316,7 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
   const detail = document.getElementById('desktop-binding-detail');
   const automatic = document.getElementById('desktop-auto');
   const change = document.getElementById('desktop-switch');
+  const uploadOther = document.getElementById('desktop-upload-other');
   const link = document.getElementById('desktop-room');
   const copy = document.getElementById('desktop-room-copy');
   const controller = new AbortController();
@@ -285,7 +325,7 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
   const params = new URLSearchParams(location.search);
   const origin = resolveReviewRoomOrigin(location.hostname, location.search);
   const source = roomId ? {roomId, origin, basePath:
-    origin === 'https://112.126.89.38' || params.get('roomPath') === '/review' ? '/review' : ''} : null;
+    roomBasePath(origin) === '/review/' || params.get('roomPath') === '/review' ? '/review' : ''} : null;
   const seat = source && params.get('seat');
   const secure = client.getState().capabilities.includes('room-identity');
   let permission = launchControl && seat ? {...source, member:seat, control:launchControl} : null;
@@ -359,6 +399,9 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
     detail.textContent = lines.join('\n');
     change.hidden = !own || foreign;
     change.disabled = busy;
+    if (uploadOther) {
+      uploadOther.hidden = !resolveDirectUploadTarget(binding, {source: pageAddress(), member: pageMember(), proof, secure});
+    }
     automatic.hidden = false;
     automatic.textContent = view.connecting ? '正在连接…' : view.active ? '停止自动上传' : '开启自动上传';
     automatic.disabled = busy || foreign || view.connecting;
@@ -382,12 +425,12 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
     badge.textContent = badge.hidden ? '' : '当前成员 · ' + displayMember(candidate, binding) + (viewer ? '' : ' · 待恢复');
     const target = inviteOnly ? binding : pageAddress() || (!choices.length && !binding?.active && routes.target(activeId, revision));
     const room = target || candidate;
-    link.hidden = copy.hidden = !room;
-    if (!room) {
+    const url = room ? buildSafeRoomUrl(room.origin, room.basePath) : null;
+    link.hidden = copy.hidden = !url;
+    if (!url) {
       link.removeAttribute('href');
       return;
     }
-    const url = new URL(room.origin + (room.basePath || '') + '/');
     url.searchParams.set('room', room.roomId);
     if (helperOrigin) url.searchParams.set('helper', new URL(helperOrigin).host);
     const member = pageMember() || candidate?.member;
@@ -419,6 +462,7 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
   renderAutoButton();
   const observer = observeDeliveries({client, onChange: deliveryView, onError(error) {
     automatic.hidden = change.hidden = link.hidden = copy.hidden = badge.hidden = picker.hidden = detail.hidden = true;
+    if (uploadOther) uploadOther.hidden = true;
     toggle.dataset.state = 'error';
     toggle.textContent = '上传异常';
     status.textContent = '助手已断开';
@@ -492,11 +536,24 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
         void observer.refresh();
         throw new Error('上传房间已变化，请核对后重试');
       }
-      const target = await requestTarget(page(), false, selection.signal, state);
+      let target = selection.forceDialog
+        ? null
+        : resolveDirectUploadTarget(state, {source: pageAddress(), member: pageMember(), proof, secure});
+      const direct = Boolean(target);
+      if (target) {
+        if (target.viewerId) {
+          const matched = viewerFor(state, target, target.member);
+          if (matched) selectViewer(matched);
+        }
+        notice('正在上传到房间 #' + target.roomId);
+      } else {
+        const context = selection.forceDialog ? {...page(), source: null, member: null} : page();
+        target = await requestTarget(context, false, selection.signal, state, false, Boolean(selection.forceDialog));
+      }
       refreshRoomLink();
       renderAutoButton();
       if (!target.pass) {
-        const current = await auto.status(selection.signal);
+        const current = direct ? state : await auto.status(selection.signal);
         const identity = identityFor(current);
         const valid = target.viewerId ? identity.viewer?.viewerId === target.viewerId :
           identity.inviteOnly && target.bindingGeneration === current.generation;
@@ -513,6 +570,7 @@ export function connectDesktopSharing({client, MB, notice, update, helperOrigin,
       observer.dispose();
       controller.abort();
       toggle.hidden = automatic.hidden = change.hidden = link.hidden = copy.hidden = badge.hidden = picker.hidden = detail.hidden = true;
+      if (uploadOther) uploadOther.hidden = true;
     },
   };
 }

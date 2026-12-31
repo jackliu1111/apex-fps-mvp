@@ -90,6 +90,111 @@ export function recordingPhase(job, clips, deliveries = new Map(), mode = 'local
   return phase('ready', short, done ? '已上传 ' + done + ' · ' + pending + ' 待选' : short);
 }
 
+export function resolveWorkspaceMessage(snapshot = {}, activeJob = null, options = {}) {
+  const {phase, disconnected = false, loading = false, loadError = '', retrying = false} = options;
+  if (disconnected) {
+    return {
+      kind: 'disconnected',
+      title: '桌面助手已断开',
+      desc: '与桌面助手的连接已中断，可切换回普通浏览器模式继续剪辑。',
+      actionLabel: '返回浏览器模式',
+      actionType: 'disconnect',
+    };
+  }
+  if (!snapshot.enabled || !snapshot.folder) {
+    return {
+      kind: 'no-folder',
+      title: snapshot.error ? '录像监听目录不可用' : '选择录像监听目录',
+      desc: snapshot.error || '选择 OBS、NVIDIA 等录屏保存目录，桌面助手会自动发现新录像并提取精彩片段。',
+      actionLabel: '选择录像监听目录',
+      actionPrimary: true,
+      actionType: 'pick-folder',
+    };
+  }
+  if (snapshot.available === false) {
+    return {
+      kind: 'unavailable',
+      title: '需要 Chrome 或 Edge 分析录像',
+      desc: '请安装 Chrome 或 Edge 以便桌面助手自动分析录像。',
+    };
+  }
+  if (loadError) {
+    return {
+      kind: 'failed',
+      jobId: activeJob?.id,
+      title: activeJob?.name || '无法打开原录像',
+      desc: loadError,
+      actionLabel: '重新分析',
+      actionPrimary: true,
+      actionType: 'reopen',
+    };
+  }
+  if (loading) {
+    return {
+      kind: 'loading',
+      jobId: activeJob?.id,
+      title: '正在打开原录像',
+      desc: activeJob?.name || '',
+    };
+  }
+  if (activeJob) {
+    if (activeJob.status === 'analyzing') {
+      const progress = Math.max(0, Math.min(100, Math.round(Number(activeJob.percent) || 0)));
+      return {
+        kind: 'analyzing',
+        jobId: activeJob.id,
+        title: activeJob.name || '正在分析录像',
+        progress,
+        progressLabel: '分析中 ' + progress + '%',
+        hint: '分析在后台进行，你可以随时在左侧切换查看其他录像。',
+      };
+    }
+    if (activeJob.status === 'failed') {
+      return {
+        kind: 'failed',
+        jobId: activeJob.id,
+        title: activeJob.name || phase?.label || '分析失败',
+        desc: activeJob.error || phase?.label || '分析失败',
+        actionLabel: '重新分析',
+        actionPrimary: true,
+        actionDisabled: Boolean(retrying),
+        actionType: 'retry',
+      };
+    }
+    const hints = {
+      queued: '正在排队等待后台分析，完成后可立即开始选片。',
+      pending: '检测到录像仍在写入中，停止录制后将自动开始分析。',
+    };
+    return {
+      kind: activeJob.status || 'waiting',
+      jobId: activeJob.id,
+      title: activeJob.name || '等待中',
+      desc: activeJob.error || phase?.label || '等待中',
+      hint: hints[activeJob.status] || '',
+      actionLabel: activeJob.status === 'unanalyzed' ? '开始分析' : undefined,
+      actionPrimary: activeJob.status === 'unanalyzed',
+      actionDisabled: Boolean(retrying),
+      actionType: activeJob.status === 'unanalyzed' ? 'analyze' : undefined,
+    };
+  }
+  if (snapshot.jobs?.length) {
+    return {
+      kind: 'pick-recording',
+      title: '请选择原录像',
+      desc: '从左侧任务栏点击任意录像，即可预览精彩片段或开始分析。',
+    };
+  }
+  return {
+    kind: 'empty-folder',
+    title: '等待新录像',
+    desc: snapshot.paused
+      ? '监听已暂停，恢复监听后新录制的对局会自动出现在左侧列表。'
+      : '当前目录「' + snapshot.folder + '」暂无录像，结束本局录制后会自动出现在左侧列表。',
+    actionLabel: '更换监听目录',
+    actionType: 'pick-folder',
+  };
+}
+
 const playerMarkup = `
   <div class="rw-stage" data-playing="false">
     <canvas class="rw-video"></canvas>
@@ -114,17 +219,25 @@ const playerMarkup = `
   <div class="rw-axis"></div>`;
 
 export function mountRecordingWorkspace({root, actions, client, MB, mode = 'local', recordingId, resume, onConnectionError,
-  onSnapshot = () => {}, onNotice = () => {}, onUpload, onPhase, onActiveRecording}) {
+  onSnapshot = () => {}, onNotice = () => {}, onUpload, onPhase, onActiveRecording,
+  onPickFolder = () => client.pickDirectory?.('watch'),
+  onDisconnect = () => client.disconnect?.()}) {
   const {recordings} = client;
   const save = actions.querySelector('[data-action="save"]');
   const upload = actions.querySelector('[data-action="upload"]');
+  const uploadOther = actions.querySelector('#desktop-upload-other');
   save.hidden = mode === 'room';
   upload.hidden = !onUpload;
+  if (uploadOther && !onUpload) uploadOther.hidden = true;
   function resetActions() {
     save.disabled = upload.disabled = true;
     save.onclick = upload.onclick = null;
     save.textContent = '保存到本机';
     upload.textContent = '上传到房间';
+    if (uploadOther) {
+      uploadOther.disabled = true;
+      uploadOther.onclick = null;
+    }
   }
   resetActions();
   const shell = document.createElement('div');
@@ -143,7 +256,7 @@ export function mountRecordingWorkspace({root, actions, client, MB, mode = 'loca
       <div class="rw-head" hidden>
         <strong></strong><span class="rw-phase"></span><span class="rw-duration"></span>
       </div>
-      <div class="rw-content"></div>
+      <div class="rw-content" hidden></div>
       <div class="rw-message" role="status">正在读取录像</div>
     </div>`;
   root.replaceChildren(shell);
@@ -164,7 +277,7 @@ export function mountRecordingWorkspace({root, actions, client, MB, mode = 'loca
     syncExitGuard();
   }
   let snapshot = {jobs: [], watchRevision: resume?.watchRevision};
-  let activeId = resume?.activeId, current, link = recordingId, disposed = false;
+  let activeId = resume?.activeId, current, link = recordingId, disposed = false, disconnected = false;
   let results = {jobs: [], saved: []};
   const durations = createRecordingDurations({MB, recordings, onChange: renderTasks});
   const byId = id => snapshot.jobs.find(job => job.id === id);
@@ -265,40 +378,128 @@ export function mountRecordingWorkspace({root, actions, client, MB, mode = 'loca
     if (requests.has(id) || !(retry ? job.status === 'failed' : job.status === 'unanalyzed')) return;
     requests.add(id);
     renderTasks();
+    if (!current && activeId === id) showCurrent();
     try {
       await (retry ? recordings.retry(id, revision) : recordings.analyze(id, revision));
     } catch (error) {
       report(error);
     } finally {
       requests.delete(id);
-      if (!disposed) renderTasks();
+      if (!disposed) {
+        renderTasks();
+        if (!current && activeId === id) showCurrent();
+      }
     }
+  }
+
+  function renderMessage(descriptor) {
+    const existing = message.firstElementChild;
+    if (
+      descriptor.kind === 'analyzing' &&
+      existing?.classList?.contains('rw-card') &&
+      existing.dataset.kind === 'analyzing' &&
+      existing.dataset.jobId === (descriptor.jobId || '')
+    ) {
+      const bar = existing.querySelector('.rw-card-progress');
+      const fill = existing.querySelector('.rw-card-progress-fill');
+      const label = existing.querySelector('.rw-card-progress-label');
+      if (bar) bar.setAttribute('aria-valuenow', String(descriptor.progress));
+      if (fill) fill.style.width = descriptor.progress + '%';
+      if (label) label.textContent = descriptor.progressLabel;
+      return;
+    }
+    const card = document.createElement('div');
+    card.className = 'rw-card';
+    card.dataset.kind = descriptor.kind;
+    if (descriptor.jobId) card.dataset.jobId = descriptor.jobId;
+    const title = document.createElement('strong');
+    title.className = 'rw-card-title';
+    title.textContent = descriptor.title;
+    card.append(title);
+    if (descriptor.desc) {
+      const desc = document.createElement('p');
+      desc.className = 'rw-card-desc';
+      desc.textContent = descriptor.desc;
+      card.append(desc);
+    }
+    if (descriptor.progress != null) {
+      const bar = document.createElement('div');
+      bar.className = 'rw-card-progress';
+      bar.setAttribute('role', 'progressbar');
+      bar.setAttribute('aria-valuemin', '0');
+      bar.setAttribute('aria-valuemax', '100');
+      bar.setAttribute('aria-valuenow', String(descriptor.progress));
+      const fill = document.createElement('div');
+      fill.className = 'rw-card-progress-fill';
+      fill.style.width = descriptor.progress + '%';
+      bar.append(fill);
+      const label = document.createElement('div');
+      label.className = 'rw-card-progress-label';
+      label.textContent = descriptor.progressLabel;
+      card.append(bar, label);
+    }
+    if (descriptor.hint) {
+      const hint = document.createElement('p');
+      hint.className = 'rw-card-hint';
+      hint.textContent = descriptor.hint;
+      card.append(hint);
+    }
+    if (descriptor.actionLabel) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = descriptor.actionPrimary ? 'rw-card-action rw-card-action-primary' : 'rw-card-action';
+      btn.textContent = descriptor.actionLabel;
+      btn.disabled = Boolean(descriptor.actionDisabled);
+      btn.onclick = async () => {
+        if (btn.disabled) return;
+        if (descriptor.actionType === 'pick-folder') {
+          btn.disabled = true;
+          try {
+            await onPickFolder?.();
+          } catch (error) {
+            if (error?.name !== 'AbortError') report(error);
+          } finally {
+            if (!disposed) btn.disabled = false;
+          }
+        } else if (descriptor.actionType === 'retry' && descriptor.jobId) {
+          void open(descriptor.jobId, true);
+        } else if ((descriptor.actionType === 'analyze' || descriptor.actionType === 'reopen') && descriptor.jobId) {
+          void open(descriptor.jobId);
+        } else if (descriptor.actionType === 'disconnect') {
+          onDisconnect?.();
+        }
+      };
+      card.append(btn);
+    }
+    message.replaceChildren(card);
   }
 
   function showCurrent() {
     onActiveRecording?.(activeId, snapshot.watchRevision);
     renderTasks();
     const job = byId(activeId);
-    if (!analyzed(job) || !snapshot.enabled) {
+    if (disconnected || !analyzed(job) || !snapshot.enabled) {
       if (current) closePlayer();
       content.hidden = true;
       message.hidden = false;
-      message.textContent = !snapshot.enabled || !snapshot.folder ? (snapshot.error || '请选择录像监听目录') :
-        !snapshot.available ? '请安装 Chrome 或 Edge 以便分析录像' :
-        job ? job.error || phaseFor(job).label : snapshot.jobs.length ? '请选择原录像' : '暂无录像';
+      renderMessage(resolveWorkspaceMessage(snapshot, job, {
+        phase: job ? phaseFor(job) : null,
+        disconnected,
+        retrying: Boolean(job && requests.has(job.id)),
+      }));
       return;
     }
     if (current?.id === activeId) return;
     closePlayer();
     message.hidden = false;
-    message.textContent = '正在打开原录像';
+    renderMessage(resolveWorkspaceMessage(snapshot, job, {loading: true}));
     const page = current = {scope: new AbortController(), id: activeId};
     load(page, job, snapshot.watchRevision).catch(error => {
       if (current !== page) return;
       page.failed = true;
       resetActions();
       shell.onkeydown = null;
-      message.textContent = error.message;
+      renderMessage(resolveWorkspaceMessage(snapshot, job, {loadError: error.message}));
       message.hidden = false;
       content.hidden = true;
     });
@@ -306,6 +507,7 @@ export function mountRecordingWorkspace({root, actions, client, MB, mode = 'loca
 
   function receive(next) {
     if (disposed) return;
+    disconnected = false;
     if (next.watchRevision !== snapshot.watchRevision) {
       closePlayer();
       sessions.clear();
@@ -341,7 +543,7 @@ export function mountRecordingWorkspace({root, actions, client, MB, mode = 'loca
     current?.refresh?.();
   }
 
-  async function submit(page, scope, clips) {
+  async function submit(page, scope, clips, options = {}) {
     const {job, watchRevision, session} = page;
     const {id, analysis} = session;
     if (!clips.length || transfers.has(id)) return;
@@ -359,11 +561,16 @@ export function mountRecordingWorkspace({root, actions, client, MB, mode = 'loca
     update();
     try {
       if (scope === 'upload') {
-        await onUpload({job, watchRevision, analysis, clips, signal, onPrepare, onProgress({index, percent}) {
-          transfer.done = Math.max(0, clips.findIndex(item => item.index === index));
-          transfer.percent = percent;
-          update();
-        }});
+        await onUpload({
+          job, watchRevision, analysis, clips, signal,
+          forceDialog: Boolean(options.forceDialog),
+          onPrepare,
+          onProgress({index, percent}) {
+            transfer.done = Math.max(0, clips.findIndex(item => item.index === index));
+            transfer.percent = percent;
+            update();
+          },
+        });
         return;
       }
       if (!client.getState().scopes?.export?.configured) await client.pickDirectory('export');
@@ -495,6 +702,10 @@ export function mountRecordingWorkspace({root, actions, client, MB, mode = 'loca
         ? '上传中…' : '上传到房间 (' + send.length + ')';
       save.onclick = () => submit(page, 'save', keep);
       upload.onclick = () => submit(page, 'upload', send);
+      if (uploadOther) {
+        uploadOther.disabled = !!transfer || !send.length;
+        uploadOther.onclick = () => submit(page, 'upload', send, {forceDialog: true});
+      }
       if (transfer) {
         const target = transfer.action === 'save' ? save : upload;
         const progress = transfer.percent > 0 ? ' · ' + transfer.percent + '%' : '';
@@ -552,9 +763,10 @@ export function mountRecordingWorkspace({root, actions, client, MB, mode = 'loca
   if (mode === 'local' && !onUpload) window.addEventListener('focus', onWindowFocus);
   const unsubscribe = recordings.subscribe(receive, error => {
     if (disposed) return;
+    disconnected = true;
     closePlayer();
     message.hidden = false;
-    message.textContent = '桌面助手已断开';
+    renderMessage(resolveWorkspaceMessage(snapshot, null, {disconnected: true}));
     report(error);
     onConnectionError?.(error);
   });

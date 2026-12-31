@@ -1,4 +1,4 @@
-.recording-workspace, .rw-phase, #desktop-target-dialog {
+.recording-workspace, .rw-phase, #desktop-target-dialog, #desktop-local {
   --rw-stroke: #e1e5ed;
   --rw-ink: #191a20;
   --rw-muted: #656c7c;
@@ -159,7 +159,92 @@
   white-space: nowrap;
 }
 .rw-phase::before { content: ""; width: 6px; height: 6px; background: currentColor; border-radius: 50%; }
-.recording-workspace .rw-message { margin: auto; color: var(--rw-muted); font-size: 14px; }
+.recording-workspace .rw-message {
+  margin: auto;
+  width: min(440px, 100%);
+  padding: 24px 16px;
+  color: var(--rw-muted);
+  font-size: 14px;
+  text-align: center;
+}
+.recording-workspace .rw-card {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 24px 22px;
+  border-radius: 12px;
+  border: 1px solid var(--rw-stroke);
+  background: #f9fafc;
+  color: var(--rw-ink);
+  text-align: center;
+}
+.recording-workspace .rw-card[data-kind="failed"] {
+  border-color: #f3c4be;
+  background: #fff8f7;
+}
+.recording-workspace .rw-card-title {
+  font-size: 15px;
+  font-weight: 650;
+  line-height: 1.4;
+  color: var(--rw-ink);
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.recording-workspace .rw-card-desc {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--rw-muted);
+  overflow-wrap: anywhere;
+}
+.recording-workspace .rw-card[data-kind="failed"] .rw-card-desc {
+  color: #b42318;
+}
+.recording-workspace .rw-card-progress {
+  width: 100%;
+  max-width: 300px;
+  height: 8px;
+  border-radius: 999px;
+  background: #e5e9f2;
+  overflow: hidden;
+}
+.recording-workspace .rw-card-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: inherit;
+  background: var(--rw-blue);
+  transition: width .2s ease;
+}
+.recording-workspace .rw-card-progress-label {
+  font-size: 12.5px;
+  font-weight: 620;
+  color: var(--rw-blue);
+  font-variant-numeric: tabular-nums;
+}
+.recording-workspace .rw-card-hint {
+  margin: 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--rw-muted);
+}
+.recording-workspace .rw-card-action {
+  margin-top: 4px;
+  height: 34px;
+  padding: 0 16px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.recording-workspace .rw-card-action-primary {
+  background: var(--rw-blue);
+  border-color: var(--rw-blue);
+  color: #ffffff;
+}
+.recording-workspace .rw-card-action-primary:enabled:hover {
+  background: #194edb;
+  border-color: #194edb;
+  color: #ffffff;
+}
 .recording-workspace .rw-content {
   flex: 1;
   display: flex;
@@ -341,15 +426,15 @@
 }
 .recording-workspace .rw-edge:hover::before { width: 10px; }
 .recording-workspace .rw-ticks { justify-content: space-between; color: var(--rw-muted); font-size: 11px; margin-top: 6px; }
-#desktop-target-dialog button[type="submit"] {
+#desktop-target-dialog button[type="submit"]:enabled {
   background: var(--rw-blue);
   color: white;
   border-color: var(--rw-blue);
-  border-radius: 20px;
+  border-radius: 8px;
   font-weight: 620;
   padding-inline: 15px;
 }
-#desktop-target-dialog button[type="submit"]:hover { background: #194edb; }
+#desktop-target-dialog button[type="submit"]:enabled:hover { background: #194edb; border-color: #194edb; }
 @container workspace (max-width: 740px) {
   .recording-workspace .rw-panel { padding: 0 8px 8px; }
   .recording-workspace .rw-list { padding: 4px; }
@@ -369,4 +454,250 @@
   .recording-workspace .rw-rail { height: 60px; }
   .recording-workspace .rw-content { gap: 7px; }
   .recording-workspace .rw-toolbar { margin-bottom: 5px; }
+}
+
+/* ==========================================================================
+   RASTER/27 Dark Theme Overrides for Recording Workspace (strictly scoped)
+   ========================================================================== */
+html[data-ui="raster"] :is(.recording-workspace, .rw-phase, #desktop-target-dialog, #desktop-local) {
+  --rw-stroke: rgba(255, 255, 255, 0.14);
+  --rw-ink: #F5F5F7;
+  --rw-muted: rgba(255, 255, 255, 0.68);
+  --rw-blue: #3B82F6;
+  --rw-green: #22C98A;
+  --rw-orange: #F59E0B;
+}
+html[data-ui="raster"] .recording-workspace {
+  color-scheme: dark;
+  background: var(--r-ink, #0A0A0A);
+  color: var(--rw-ink);
+}
+html[data-ui="raster"] .recording-workspace button,
+html[data-ui="raster"] .recording-workspace input {
+  background: var(--r-ink-elev, #141417);
+  border-color: rgba(255, 255, 255, 0.2);
+  color: var(--rw-ink);
+}
+html[data-ui="raster"] .recording-workspace button:enabled:hover {
+  background: var(--r-ink-hover, #222229);
+  border-color: var(--r-sodium, #F3ACF0);
+  color: #FFFFFF;
+}
+html[data-ui="raster"] .recording-workspace button:enabled:active {
+  background: var(--r-ink-panel, #1B1B20);
+}
+html[data-ui="raster"] .recording-workspace :is(button, input, [tabindex]):focus-visible {
+  outline: 2px solid var(--r-sodium, #F3ACF0);
+  outline-offset: 1px;
+}
+html[data-ui="raster"] .recording-workspace .rw-sidebar {
+  background: var(--r-ink-elev, #141417);
+  border-right-color: var(--line, rgba(243, 172, 240, 0.32));
+}
+html[data-ui="raster"] .recording-workspace .rw-sidebar-head {
+  border-bottom-color: var(--rule-subtle, rgba(255, 255, 255, 0.12));
+  color: var(--rw-ink);
+}
+html[data-ui="raster"] .recording-workspace .rw-task {
+  background: transparent;
+  border-color: transparent;
+  color: var(--rw-muted);
+}
+html[data-ui="raster"] .recording-workspace .rw-task:hover {
+  background: var(--r-ink-panel, #1B1B20);
+}
+html[data-ui="raster"] .recording-workspace .rw-task.active {
+  background: var(--r-ink-hover, #222229);
+  border-color: var(--r-sodium, #F3ACF0);
+  box-shadow: none;
+}
+html[data-ui="raster"] .recording-workspace .rw-task .rw-open,
+html[data-ui="raster"] .recording-workspace .rw-task .rw-open:hover {
+  background: transparent;
+  border: 0;
+  color: var(--rw-ink);
+}
+html[data-ui="raster"] .recording-workspace .rw-task strong {
+  color: var(--rw-ink);
+}
+html[data-ui="raster"] .recording-workspace .rw-length {
+  color: var(--rw-muted);
+}
+html[data-ui="raster"] .recording-workspace [data-stage="failed"] {
+  --rw-state: #FF5A5A;
+}
+html[data-ui="raster"] .recording-workspace .rw-retry {
+  background: var(--r-ink, #0A0A0A);
+  border-color: rgba(255, 90, 90, 0.55);
+  color: #FCA5A5;
+}
+html[data-ui="raster"] .recording-workspace .rw-cleanup {
+  background: rgba(245, 158, 11, 0.14);
+  border-top-color: rgba(245, 158, 11, 0.45);
+  color: #FCD34D;
+}
+html[data-ui="raster"] .recording-workspace .rw-cleanup button {
+  background: var(--r-ink, #0A0A0A);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #FCD34D;
+}
+html[data-ui="raster"] .recording-workspace .rw-panel {
+  background: var(--r-ink, #0A0A0A);
+  color: var(--rw-ink);
+}
+html[data-ui="raster"] .recording-workspace .rw-head {
+  color: var(--rw-ink);
+}
+html[data-ui="raster"] .recording-workspace .rw-head strong {
+  color: #FFFFFF;
+}
+html[data-ui="raster"] .rw-phase:not([hidden]) {
+  background: color-mix(in srgb, currentColor 16%, #141417);
+  color: var(--rw-state, var(--rw-muted));
+}
+html[data-ui="raster"] .recording-workspace .rw-message {
+  color: var(--rw-muted);
+}
+html[data-ui="raster"] .recording-workspace .rw-card {
+  background: var(--r-ink-elev, #141417);
+  border-color: var(--line, rgba(243, 172, 240, 0.32));
+  color: var(--rw-ink);
+}
+html[data-ui="raster"] .recording-workspace .rw-card[data-kind="failed"] {
+  background: rgba(255, 90, 90, 0.08);
+  border-color: rgba(255, 90, 90, 0.45);
+}
+html[data-ui="raster"] .recording-workspace .rw-card-title {
+  color: #FFFFFF;
+}
+html[data-ui="raster"] .recording-workspace .rw-card-desc {
+  color: var(--rw-muted);
+}
+html[data-ui="raster"] .recording-workspace .rw-card[data-kind="failed"] .rw-card-desc {
+  color: #FCA5A5;
+}
+html[data-ui="raster"] .recording-workspace .rw-card-progress {
+  background: rgba(255, 255, 255, 0.14);
+}
+html[data-ui="raster"] .recording-workspace .rw-card-progress-fill {
+  background: var(--r-sodium, #F3ACF0);
+}
+html[data-ui="raster"] .recording-workspace .rw-card-progress-label {
+  color: var(--r-sodium, #F3ACF0);
+}
+html[data-ui="raster"] .recording-workspace .rw-card-hint {
+  color: rgba(255, 255, 255, 0.54);
+}
+html[data-ui="raster"] .recording-workspace .rw-card-action-primary {
+  background: var(--r-blue, #2370E8);
+  border-color: var(--r-blue, #2370E8);
+  color: #FFFFFF;
+}
+html[data-ui="raster"] .recording-workspace .rw-card-action-primary:enabled:hover {
+  background: #3380f5;
+  border-color: var(--r-sodium, #F3ACF0);
+  color: #FFFFFF;
+}
+html[data-ui="raster"] .recording-workspace .rw-stage button {
+  background: transparent;
+  color: #FFFFFF;
+  border: none;
+}
+html[data-ui="raster"] .recording-workspace .rw-stage button:enabled:hover {
+  background: #ffffff2b;
+  border: none;
+}
+html[data-ui="raster"] .recording-workspace .rw-stage .rw-play {
+  background: #151b2999;
+  border: 1px solid #ffffff75;
+}
+html[data-ui="raster"] .recording-workspace .rw-axis {
+  background: var(--r-ink-elev, #141417);
+  border-color: var(--rw-stroke);
+}
+html[data-ui="raster"] .recording-workspace .rw-toolbar {
+  color: var(--rw-ink);
+}
+html[data-ui="raster"] .recording-workspace .rw-toolbar button {
+  background: var(--r-ink, #0A0A0A);
+  border-color: rgba(255, 255, 255, 0.18);
+  color: var(--rw-ink);
+}
+html[data-ui="raster"] .recording-workspace .rw-toolbar button:enabled:hover {
+  background: var(--r-ink-hover, #222229);
+  border-color: var(--r-sodium, #F3ACF0);
+  color: #FFFFFF;
+}
+html[data-ui="raster"] .recording-workspace .rw-toolbar button[aria-pressed="true"] {
+  color: #93C5FD;
+  background: rgba(35, 112, 232, 0.24);
+  border-color: rgba(96, 165, 250, 0.65);
+}
+html[data-ui="raster"] .recording-workspace .rw-range input {
+  background: transparent;
+  border-color: transparent;
+  color: var(--rw-ink);
+}
+html[data-ui="raster"] .recording-workspace .rw-range input:hover {
+  border-color: var(--rw-stroke);
+  background: var(--r-ink-panel, #1B1B20);
+}
+html[data-ui="raster"] .recording-workspace .rw-zoom button {
+  color: var(--rw-muted);
+  background: transparent;
+  border-color: transparent;
+}
+html[data-ui="raster"] .recording-workspace .rw-zoom button:enabled:hover {
+  color: #FFFFFF;
+  background: var(--r-ink-hover, #222229);
+  border-color: var(--rw-stroke);
+}
+html[data-ui="raster"] .recording-workspace .rw-rail {
+  background: #0F1116;
+  border-color: var(--rw-stroke);
+}
+html[data-ui="raster"] .recording-workspace .rw-segment {
+  border-inline-color: rgba(96, 165, 250, 0.65);
+  background: rgba(35, 112, 232, 0.18);
+}
+html[data-ui="raster"] .recording-workspace .rw-segment.active {
+  border-color: #60A5FA;
+  background: rgba(35, 112, 232, 0.3);
+}
+html[data-ui="raster"] .recording-workspace .rw-segment.ignored {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+html[data-ui="raster"] .recording-workspace .rw-segment span {
+  background: rgba(10, 10, 10, 0.88);
+  color: #93C5FD;
+}
+html[data-ui="raster"] .recording-workspace .rw-segment.ignored span {
+  color: var(--rw-muted);
+}
+html[data-ui="raster"] .recording-workspace .rw-segment.delivering span {
+  color: #22C98A;
+}
+html[data-ui="raster"] .recording-workspace .rw-cursor {
+  background: var(--r-sodium, #F3ACF0);
+}
+html[data-ui="raster"] .recording-workspace .rw-cursor::before {
+  border-top-color: var(--r-sodium, #F3ACF0);
+}
+html[data-ui="raster"] .recording-workspace .rw-edge::before {
+  background: #60A5FA;
+  border-color: #0A0A0A;
+}
+html[data-ui="raster"] .recording-workspace .rw-ticks {
+  color: var(--rw-muted);
+}
+html[data-ui="raster"] #desktop-target-dialog button[type="submit"]:enabled {
+  background: var(--r-blue, #2370E8);
+  border-color: var(--r-blue, #2370E8);
+  color: #FFFFFF;
+}
+html[data-ui="raster"] #desktop-target-dialog button[type="submit"]:enabled:hover {
+  background: #3380f5;
+  border-color: var(--r-sodium, #F3ACF0);
+  color: #FFFFFF;
 }

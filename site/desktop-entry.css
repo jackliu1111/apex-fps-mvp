@@ -35,6 +35,9 @@ body[data-desktop] main#main {
   margin: 0;
   padding: 0;
 }
+#desktop-local {
+  --rw-blue: #245df3;
+}
 #desktop-local:not([hidden]) {
   display: grid;
   grid-template-rows: auto minmax(0, 1fr);
@@ -64,7 +67,6 @@ body[data-desktop] main#main {
   white-space: nowrap;
   flex-wrap: wrap;
 }
-.desktop-bar > strong { font-size: var(--text-base); line-height: 1.4; font-weight: 660; }
 .desktop-bar :is(a, button),
 :is(#desktop-target-dialog, #desktop-error) button {
   align-items: center;
@@ -93,6 +95,11 @@ body[data-desktop] main#main {
   background: var(--surface-low);
   border-color: var(--accent-border);
 }
+.desktop-bar :is(button, a):focus-visible,
+#desktop-error button:focus-visible {
+  outline: 2px solid var(--rw-blue, #245df3);
+  outline-offset: 2px;
+}
 .desktop-bar button:disabled,
 :is(#desktop-target-dialog, #desktop-error) button:disabled {
   color: var(--faint);
@@ -101,19 +108,81 @@ body[data-desktop] main#main {
   cursor: not-allowed;
   opacity: 0.72;
 }
-#desktop-manage {
-  background: var(--accent);
-  color: var(--surface);
-  border: 0;
-  padding: 3px;
-  min-width: 24px;
+.desktop-bar a.desktop-brand {
+  border-color: transparent;
+  background: transparent;
+  padding: 3px 6px 3px 2px;
+  gap: 8px;
+  color: var(--text);
+}
+.desktop-bar a.desktop-brand:hover {
+  background: var(--surface-low);
+  border-color: transparent;
+}
+.desktop-brand-mark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 24px;
-  min-height: 24px;
   height: 24px;
   border-radius: 7px;
+  background: var(--accent);
+  color: var(--surface);
+  flex: none;
 }
-#desktop-manage:hover:not(:disabled) { background: var(--accent-hover); }
-#desktop-manage svg { width: 17px; height: 17px; fill: currentColor; }
+.desktop-brand-mark svg {
+  width: 17px;
+  height: 17px;
+  fill: currentColor;
+  stroke: none;
+}
+.desktop-brand strong {
+  font-size: var(--text-base);
+  line-height: 1.4;
+  font-weight: 660;
+}
+.desktop-bar-tools {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding-left: 8px;
+  border-left: 1px solid var(--border);
+  flex-shrink: 0;
+}
+#desktop-manage {
+  border-radius: 999px;
+  padding: 4px 11px;
+  background: var(--surface);
+  border-color: color-mix(in srgb, var(--signal-lime) 38%, var(--border));
+  color: var(--text);
+  font-size: var(--text-xs);
+  font-weight: 600;
+}
+#desktop-manage:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--signal-lime) 10%, var(--surface));
+  border-color: color-mix(in srgb, var(--signal-lime) 60%, var(--border));
+}
+.desktop-manage-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--signal-lime);
+  flex: none;
+}
+#desktop-ui-toggle {
+  border-radius: 999px;
+  padding: 4px 10px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--muted);
+  border-color: var(--border);
+  background: var(--surface);
+}
+#desktop-ui-toggle:hover:not(:disabled) {
+  color: var(--text);
+  border-color: var(--control);
+  background: var(--surface-low);
+}
 .desktop-dropdown {
   position: relative;
   display: flex;
@@ -122,7 +191,7 @@ body[data-desktop] main#main {
 .desktop-folder-group {
   margin-right: auto;
   flex-shrink: 1;
-  max-width: min(320px, 32vw);
+  max-width: min(280px, 28vw);
 }
 #desktop-actions {
   display: flex;
@@ -130,6 +199,17 @@ body[data-desktop] main#main {
   align-items: center;
   gap: 8px;
   font-variant-numeric: tabular-nums;
+}
+#desktop-actions > [data-action="upload"]:enabled {
+  background: var(--rw-blue, #245df3);
+  border-color: var(--rw-blue, #245df3);
+  color: #ffffff;
+  font-weight: 600;
+}
+#desktop-actions > [data-action="upload"]:enabled:hover {
+  background: #194edb;
+  border-color: #194edb;
+  color: #ffffff;
 }
 .desktop-bar .desktop-dropdown > button {
   display: block;
@@ -241,8 +321,6 @@ body[data-desktop] main#main {
   border-color: transparent;
   background: var(--surface-low);
 }
-#desktop-actions [data-action="upload"]:enabled { color: var(--selection-ink); }
-#desktop-actions [data-action="upload"]:enabled:hover { background: var(--selection-tint); }
 #desktop-room {
   padding: 3px 0;
   min-height: 24px;
@@ -304,16 +382,17 @@ body[data-desktop] main#main {
   align-self: start;
 }
 #desktop-error-text { color: var(--negative); font-weight: 500; flex: 1 1 240px; }
-@media (max-width: 740px) {
+@media (max-width: 860px) {
   .desktop-bar { flex-wrap: wrap; gap: 6px; padding: 7px 12px; }
   .desktop-folder-group { max-width: 30vw; }
+  .desktop-bar-tools { border-left: 0; padding-left: 0; }
   #desktop-notice { top: auto; bottom: 12px; }
 }
 @media (max-width: 620px) {
   .desktop-bar { gap: 5px; padding-inline: 8px; }
   .desktop-bar :is(button, a) { padding: 5px 7px; font-size: var(--text-xs); }
-  .desktop-bar strong { display: none; }
-  .desktop-folder-group { max-width: calc(100% - 34px); position: static; }
+  .desktop-brand strong { display: none; }
+  .desktop-folder-group { max-width: calc(100% - 42px); position: static; }
   .desktop-dropdown > button { min-width: 0; }
   #desktop-folder-menu { left: 8px; }
   #desktop-actions { margin-left: auto; gap: 4px; }
@@ -324,25 +403,41 @@ body[data-desktop] main#main {
 #desktop-target-dialog {
   padding: 0;
   border: 1px solid var(--control);
-  border-radius: 14px;
+  border-radius: 10px;
   background: var(--surface);
   width: min(390px, 92vw);
   color: var(--text);
   box-shadow: 0 18px 56px rgba(24, 24, 27, 0.2);
 }
 #desktop-target-dialog::backdrop { background: rgba(24, 24, 27, 0.28); }
-#desktop-target-dialog form { display: grid; gap: 13px; margin: 0; padding: 15px 16px; font-size: var(--text-sm); }
-#desktop-target-dialog form > div { display: flex; align-items: center; justify-content: space-between; }
+#desktop-target-dialog form { display: grid; gap: 12px; margin: 0; padding: 16px; font-size: var(--text-sm); }
+#desktop-target-dialog .desktop-target-head,
+#desktop-target-dialog form > div:first-child { display: flex; align-items: center; justify-content: space-between; }
 #desktop-target-dialog strong { font-size: 15px; font-weight: 650; }
+#desktop-target-dialog .desktop-target-divider {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--faint);
+  font-size: var(--text-xs);
+  line-height: 1.2;
+}
+#desktop-target-dialog .desktop-target-divider::before,
+#desktop-target-dialog .desktop-target-divider::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: var(--border);
+}
 .desktop-target-hint {
   margin: 0;
   padding: 8px 10px;
   border-radius: 8px;
-  background: var(--selection-tint);
-  border: 1px solid var(--selection-border);
-  color: var(--selection-ink);
+  background: var(--surface-low);
+  border: 1px solid var(--border);
+  color: var(--muted);
   font-size: var(--text-xs);
-  line-height: 1.45;
+  line-height: 1.5;
 }
 #desktop-target-dialog label { display: grid; gap: 5px; color: var(--muted); font-size: var(--text-sm); }
 #desktop-target-dialog label[hidden] { display: none; }
@@ -351,10 +446,208 @@ body[data-desktop] main#main {
   font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--control);
   outline-offset: 1px; border-radius: 8px; resize: none;
 }
+#desktop-target-dialog :is(input, textarea, select):focus,
+#desktop-target-dialog :is(input, textarea, select, button):focus-visible {
+  outline: 2px solid var(--rw-blue, #245df3);
+  outline-offset: 1px;
+  border-color: var(--rw-blue, #245df3);
+}
 #desktop-target-dialog [role="alert"]:empty { display: none; }
 #desktop-target-dialog [role="alert"] { color: var(--negative); }
-#desktop-target-dialog button { justify-self: end; }
-#desktop-target-dialog #desktop-create-room { justify-self: stretch; color: var(--selection-ink); border-color: var(--selection-border); background: var(--selection-tint); }
+#desktop-target-dialog button { justify-self: end; border-radius: 8px; }
+#desktop-target-dialog #desktop-create-room {
+  justify-self: stretch;
+  color: var(--selection-ink);
+  border-color: var(--selection-border);
+  background: var(--selection-tint);
+  font-weight: 600;
+}
+#desktop-target-dialog #desktop-create-room:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--rw-blue, #245df3) 18%, var(--surface));
+  border-color: var(--rw-blue, #245df3);
+}
 #desktop-target-dialog #desktop-create-room:disabled { cursor: progress; }
-
 #desktop-target-dialog form, #desktop-target-dialog label { min-width: 0; }
+
+/* ==========================================================================
+   RASTER/27 Dark Theme Overrides for Desktop Shell (strictly scoped)
+   ========================================================================== */
+html[data-ui="raster"] body[data-desktop="active"],
+html[data-ui="raster"] #desktop-local {
+  background: var(--r-ink, #0A0A0A);
+  color: var(--text, #F5F5F7);
+}
+html[data-ui="raster"] #desktop-workspace {
+  --wave-bar: #7D8596;
+}
+html[data-ui="raster"] .desktop-bar {
+  background: var(--r-ink, #0A0A0A);
+  border-bottom: 1px solid var(--line, rgba(243, 172, 240, 0.32));
+  color: var(--text, #F5F5F7);
+}
+html[data-ui="raster"] .desktop-bar a.desktop-brand {
+  color: var(--r-paper, #FFFFFF);
+  background: transparent;
+  border-color: transparent;
+}
+html[data-ui="raster"] .desktop-bar a.desktop-brand:hover {
+  background: var(--r-ink-panel, #1B1B20);
+  border-color: transparent;
+}
+html[data-ui="raster"] .desktop-brand-mark {
+  background: var(--r-sodium, #F3ACF0);
+  color: var(--r-ink, #0A0A0A);
+}
+html[data-ui="raster"] .desktop-bar :is(a, button),
+html[data-ui="raster"] :is(#desktop-target-dialog, #desktop-error) button {
+  background: var(--r-ink-elev, #141417);
+  border-color: var(--control, rgba(255, 255, 255, 0.24));
+  color: var(--text, #F5F5F7);
+}
+html[data-ui="raster"] .desktop-bar :is(button, a):hover:not(:disabled),
+html[data-ui="raster"] :is(#desktop-target-dialog, #desktop-error) button:hover:not(:disabled) {
+  background: var(--r-ink-hover, #222229);
+  border-color: var(--r-sodium, #F3ACF0);
+  color: var(--r-paper, #FFFFFF);
+}
+html[data-ui="raster"] .desktop-bar button:disabled,
+html[data-ui="raster"] :is(#desktop-target-dialog, #desktop-error) button:disabled {
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.1);
+  color: var(--faint, rgba(255, 255, 255, 0.48));
+}
+html[data-ui="raster"] .desktop-bar-tools {
+  border-left-color: var(--rule-subtle, rgba(255, 255, 255, 0.12));
+}
+html[data-ui="raster"] #desktop-manage {
+  background: var(--r-ink-elev, #141417);
+  border-color: rgba(34, 201, 138, 0.45);
+  color: var(--text, #F5F5F7);
+}
+html[data-ui="raster"] #desktop-manage:hover:not(:disabled) {
+  background: rgba(34, 201, 138, 0.14);
+  border-color: var(--r-mint, #22C98A);
+  color: var(--r-paper, #FFFFFF);
+}
+html[data-ui="raster"] #desktop-ui-toggle {
+  background: transparent;
+  border-color: var(--line, rgba(243, 172, 240, 0.32));
+  color: var(--r-paper, #FFFFFF);
+}
+html[data-ui="raster"] #desktop-ui-toggle:hover:not(:disabled) {
+  background: var(--r-sodium, #F3ACF0);
+  border-color: var(--r-sodium, #F3ACF0);
+  color: var(--r-ink, #0A0A0A);
+}
+html[data-ui="raster"] #desktop-actions > [data-action="upload"]:enabled {
+  background: var(--r-blue, #2370E8);
+  border-color: var(--r-blue, #2370E8);
+  color: var(--r-paper, #FFFFFF);
+}
+html[data-ui="raster"] #desktop-actions > [data-action="upload"]:enabled:hover {
+  background: #3380f5;
+  border-color: var(--r-sodium, #F3ACF0);
+  color: var(--r-paper, #FFFFFF);
+}
+html[data-ui="raster"] .desktop-dropdown > button[aria-expanded="true"] {
+  background: var(--r-ink-panel, #1B1B20);
+  border-color: var(--r-sodium, #F3ACF0);
+}
+html[data-ui="raster"] #desktop-room-toggle[data-state="active"] {
+  color: var(--r-mint, #22C98A);
+  border-color: rgba(34, 201, 138, 0.55);
+  background: rgba(34, 201, 138, 0.12);
+}
+html[data-ui="raster"] .desktop-menu {
+  background: var(--r-ink-elev, #141417);
+  border-color: var(--line, rgba(243, 172, 240, 0.32));
+  color: var(--text, #F5F5F7);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+html[data-ui="raster"] .desktop-menu-info {
+  border-bottom-color: var(--rule-subtle, rgba(255, 255, 255, 0.12));
+  color: var(--muted, rgba(255, 255, 255, 0.68));
+}
+html[data-ui="raster"] .desktop-menu-title {
+  color: var(--r-paper, #FFFFFF);
+}
+html[data-ui="raster"] .desktop-bar .desktop-menu > button {
+  background: transparent;
+  border-color: transparent;
+  color: var(--text, #F5F5F7);
+}
+html[data-ui="raster"] .desktop-bar .desktop-menu > button:hover:enabled {
+  background: var(--r-ink-hover, #222229);
+  border-color: transparent;
+  color: var(--r-paper, #FFFFFF);
+}
+html[data-ui="raster"] #desktop-room {
+  color: var(--r-blue-bright, #60A5FA);
+  background: transparent;
+}
+html[data-ui="raster"] #desktop-binding-detail {
+  background: var(--r-ink-panel, #1B1B20);
+  color: var(--muted, rgba(255, 255, 255, 0.68));
+}
+html[data-ui="raster"] #desktop-identity {
+  background: var(--r-ink, #0A0A0A);
+  border-color: var(--control, rgba(255, 255, 255, 0.24));
+  color: var(--text, #F5F5F7);
+}
+html[data-ui="raster"] #desktop-notice {
+  background: var(--r-ink-elev, #141417);
+  border-color: var(--line, rgba(243, 172, 240, 0.32));
+  color: var(--text, #F5F5F7);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.55);
+}
+html[data-ui="raster"] .desktop-error:not([hidden]) {
+  background: var(--r-ink-elev, #141417);
+  border-color: rgba(255, 90, 90, 0.55);
+  color: var(--text, #F5F5F7);
+  box-shadow: none;
+}
+html[data-ui="raster"] #desktop-target-dialog {
+  background: var(--r-ink-elev, #141417);
+  border-color: var(--line, rgba(243, 172, 240, 0.32));
+  color: var(--text, #F5F5F7);
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.68);
+}
+html[data-ui="raster"] #desktop-target-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.72);
+}
+html[data-ui="raster"] #desktop-target-dialog strong {
+  color: var(--r-paper, #FFFFFF);
+}
+html[data-ui="raster"] #desktop-target-dialog .desktop-target-divider {
+  color: var(--faint, rgba(255, 255, 255, 0.48));
+}
+html[data-ui="raster"] #desktop-target-dialog .desktop-target-divider::before,
+html[data-ui="raster"] #desktop-target-dialog .desktop-target-divider::after {
+  background: var(--rule-subtle, rgba(255, 255, 255, 0.12));
+}
+html[data-ui="raster"] .desktop-target-hint {
+  background: var(--r-ink-panel, #1B1B20);
+  border-color: var(--rule-subtle, rgba(255, 255, 255, 0.12));
+  color: var(--muted, rgba(255, 255, 255, 0.68));
+}
+html[data-ui="raster"] #desktop-target-dialog :is(input, textarea, select) {
+  background: var(--r-ink, #0A0A0A);
+  border-color: var(--control, rgba(255, 255, 255, 0.24));
+  color: var(--text, #F5F5F7);
+}
+html[data-ui="raster"] #desktop-target-dialog :is(input, textarea, select):focus,
+html[data-ui="raster"] #desktop-target-dialog :is(input, textarea, select, button):focus-visible {
+  outline: 2px solid var(--r-sodium, #F3ACF0);
+  outline-offset: 1px;
+  border-color: var(--r-sodium, #F3ACF0);
+}
+html[data-ui="raster"] #desktop-target-dialog #desktop-create-room {
+  background: rgba(35, 112, 232, 0.22);
+  border-color: rgba(96, 165, 250, 0.55);
+  color: #93C5FD;
+}
+html[data-ui="raster"] #desktop-target-dialog #desktop-create-room:hover:not(:disabled) {
+  background: rgba(35, 112, 232, 0.34);
+  border-color: var(--r-blue-bright, #60A5FA);
+  color: var(--r-paper, #FFFFFF);
+}

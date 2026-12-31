@@ -60,7 +60,31 @@ export function createDesktopEntry({
     await (nextPause ? client.recordings.pause(watchRevision) : client.recordings.resume(watchRevision));
     notice(nextPause ? '已暂停监听录像目录' : '已继续监听录像目录');
   });
-  action($('desktop-manage'), () => $('local-helper-toggle').click());
+  action($('desktop-manage'), () => $('local-helper-toggle')?.click());
+  const uiToggle = $('desktop-ui-toggle');
+  function syncUiToggle(mode) {
+    if (!uiToggle) return;
+    const sourceBtn = $('ui-mode-toggle');
+    const currentMode = mode || document.documentElement?.dataset?.ui
+      || (sourceBtn?.getAttribute?.('aria-pressed') === 'true' ? 'raster' : 'classic');
+    const raster = currentMode === 'raster';
+    const sourceText = sourceBtn?.textContent?.trim();
+    uiToggle.textContent = sourceText === '经典版' || sourceText === '新版界面'
+      ? sourceText
+      : (raster ? '经典版' : '新版界面');
+    uiToggle.setAttribute('aria-pressed', String(raster));
+    uiToggle.title = raster ? '切换到经典浅色界面' : '切换到新版暗色界面';
+  }
+  if (uiToggle) {
+    syncUiToggle();
+    uiToggle.addEventListener('click', () => {
+      $('ui-mode-toggle')?.click();
+      syncUiToggle();
+    });
+    globalThis.window?.addEventListener?.('workspace-ui-change', event => {
+      syncUiToggle(event?.detail?.mode);
+    });
+  }
   action(errorRetry, async () => {
     if (errorBox) errorBox.hidden = true;
     connection = null;
@@ -141,6 +165,7 @@ export function createDesktopEntry({
       if (errorBox) errorBox.hidden = true;
       notice('');
       $('local-helper-dialog')?.close();
+      syncUiToggle();
       document.body.dataset.desktop = 'active';
       root.hidden = false;
       sharing = sharingModule?.connectDesktopSharing({
@@ -153,6 +178,8 @@ export function createDesktopEntry({
         recordingId: resume ? null : link.recordingId, resume, onConnectionError: reconnect,
         onSnapshot: setFolder, onNotice: notice, onUpload: sharing?.upload,
         onActiveRecording: sharing?.setActiveRecording,
+        onPickFolder: () => client.pickDirectory('watch'),
+        onDisconnect: () => client.disconnect(),
       });
     } catch (error) {
       if (current !== generation) return;
